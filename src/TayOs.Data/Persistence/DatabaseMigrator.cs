@@ -7,18 +7,6 @@ using Npgsql;
 
 namespace TayOs.Data;
 
-/// <summary>A set of database migrations that <see cref="DatabaseMigrator"/> applies at startup after the platform schema.</summary>
-public interface IDatabaseMigration
-{
-    /// <summary>A stable name that other contributions use in <see cref="DependsOn"/>.</summary>
-    string Name { get; }
-
-    /// <summary>Names of the contributions that must be migrated first. The platform schema is always migrated first.</summary>
-    IReadOnlyCollection<string> DependsOn { get; }
-
-    Task MigrateAsync(CancellationToken cancellationToken);
-}
-
 /// <summary>
 /// Brings the database schema up to date in <see cref="StartingAsync"/>, before any hosted service starts. It applies the
 /// platform <see cref="TayOsDbContext"/> migrations, then each <see cref="IDatabaseMigration"/> in dependency order, under
@@ -149,6 +137,18 @@ internal sealed class PlatformDatabaseMigration(IDbContextFactory<TayOsDbContext
     }
 }
 
+/// <summary>Gives plugin migrations contexts the platform's PostgreSQL connection.</summary>
+internal sealed class PostgresDatabaseProvider(IDbContextFactory<TayOsDbContext> contexts) : IDatabaseProvider
+{
+    public void Configure(DbContextOptionsBuilder options)
+    {
+        using var db = contexts.CreateDbContext();
+        // The configured string keeps its credentials; an opened connection's string doesn't.
+        options.UseNpgsql(RelationalOptionsExtension.Extract(db.GetService<IDbContextOptions>()).ConnectionString,
+            npgsql => npgsql.UseVector());
+    }
+}
+
 internal sealed class PostgresDatabaseMigrationLock(IDbContextFactory<TayOsDbContext> contexts) : IDatabaseMigrationLock
 {
     private const string LockKey = "pg_catalog.hashtextextended('taylor-os:database-migrator', 0)";
@@ -205,6 +205,7 @@ internal static class DatabaseMigratorRegistration
         services.AddTaylorOsExecutionScopes();
         services.TryAddSingleton<IDatabaseMigrationLock, PostgresDatabaseMigrationLock>();
         services.TryAddScoped<IPlatformDatabaseMigration, PlatformDatabaseMigration>();
+        services.TryAddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
         if (!services.Any(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(DatabaseMigrator)))
         {
             services.Insert(0, ServiceDescriptor.Singleton<IHostedService, DatabaseMigrator>());

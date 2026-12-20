@@ -111,15 +111,15 @@ public sealed class AutheliaDevelopmentTests
         {
             var settings = new ConnectedAccountSettings(webEnvironment.GetValueOrDefault);
             Assert.Empty(settings.Diagnostics);
-            var microsoft = Assert.Single(settings.Enabled, r => r.Provider == ConnectedAccountSettings.Graph);
-            var google = Assert.Single(settings.Enabled, r => r.Provider == ConnectedAccountSettings.Google);
-            Assert.Equal(microsoftClientId, microsoft.ClientId);
-            Assert.Equal(googleClientId, google.ClientId);
+            var microsoft = Assert.Single(settings.Enabled, r => r.ProviderId == ConnectedAccountSettings.Graph);
+            var google = Assert.Single(settings.Enabled, r => r.ProviderId == ConnectedAccountSettings.Google);
+            Assert.Equal(microsoftClientId, microsoft.Provider.ClientId);
+            Assert.Equal(googleClientId, google.Provider.ClientId);
             Assert.Equal(accountsOrigin + "/auth/accounts/graph/callback", microsoft.CallbackUrl);
             Assert.Equal(accountsOrigin + "/auth/accounts/google/callback", google.CallbackUrl);
-            Assert.Equal("https://login.microsoftonline.com/common/oauth2/v2.0/token", microsoft.TokenEndpoint);
-            Assert.Equal("synthetic-graph-secret", microsoft.ClientSecret);
-            Assert.Equal("synthetic-google-secret", google.ClientSecret);
+            Assert.Equal("https://login.microsoftonline.com/common/oauth2/v2.0/token", microsoft.Provider.TokenEndpoint);
+            Assert.Equal("synthetic-graph-secret", microsoft.Provider.ClientSecret);
+            Assert.Equal("synthetic-google-secret", google.Provider.ClientSecret);
             foreach (var name in new[] { "graph-client-secret", "google-client-secret" })
             {
                 var parameter = Assert.Single(builder.Resources.OfType<ParameterResource>(), r => r.Name == name);

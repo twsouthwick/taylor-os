@@ -26,7 +26,7 @@ internal sealed class CalendarStore(IUserDbContextFactory contexts, TimeProvider
 
     public async Task<CalendarSettings[]> ReadAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var accounts = await WithCalendar(db).AsNoTracking().OrderBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
             .Select(a => new
             {

@@ -138,7 +138,7 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
         }
 
         var ownerId = _currentUser.User.Id;
-        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await _contexts.CreatePlatformDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.LockUserAsync(cancellationToken);
         // Retention takes row locks when deleting expired approvals. Hold this row until the decision commits.
@@ -206,7 +206,7 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
 
     public async Task<string> CancelOperationAsync(string operationId, CancellationToken cancellationToken = default)
     {
-        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await _contexts.CreatePlatformDbContextAsync(cancellationToken);
         var cancelled = await db.PreparedMailboxOperations
             .Where(o => o.OperationId == operationId && o.Status == PreparedOperationStatus.Prepared)
             .ExecuteUpdateAsync(update => update.SetProperty(o => o.Status, PreparedOperationStatus.Canceled), cancellationToken);
@@ -215,7 +215,7 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
 
     private async Task<string> StoreAndPreviewAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
     {
-        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await _contexts.CreatePlatformDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.LockUserAsync(cancellationToken);
         db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord

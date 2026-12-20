@@ -127,7 +127,7 @@ internal sealed class JobWorker(
                 {
                     outcome = await _handlers[job.Kind].RunAsync(services, job.Payload, jobExecution, execution.Token);
                 }
-                catch (AccountFeatureUnavailableException exception)
+                catch (FeatureUnavailableException exception)
                 {
                     throw exception.ToJobFailure();
                 }

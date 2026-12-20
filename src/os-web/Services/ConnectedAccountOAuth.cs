@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -39,14 +41,15 @@ internal static class ConnectedAccountOAuth
         var auth = services.AddAuthentication();
         foreach (var registration in settings.Enabled)
         {
+            var provider = registration.Provider;
             auth.AddOAuth<OAuthOptions, ConnectedAccountOAuthHandler>(registration.Scheme, options =>
             {
-                options.ClientId = registration.ClientId;
-                options.ClientSecret = registration.ClientSecret;
+                options.ClientId = provider.ClientId;
+                options.ClientSecret = provider.ClientSecret;
                 options.CallbackPath = registration.CallbackPath;
-                options.AuthorizationEndpoint = registration.AuthorizationEndpoint;
-                options.TokenEndpoint = registration.TokenEndpoint;
-                options.UserInformationEndpoint = registration.UserInfoEndpoint;
+                options.AuthorizationEndpoint = provider.AuthorizationEndpoint;
+                options.TokenEndpoint = provider.TokenEndpoint;
+                options.UserInformationEndpoint = provider.UserInfoEndpoint;
                 options.BackchannelHttpHandler = new HttpClientHandler { AllowAutoRedirect = false };
                 options.BackchannelTimeout = TimeSpan.FromSeconds(15);
                 options.SignInScheme = OidcSignIn.CookieScheme;
@@ -56,15 +59,13 @@ internal static class ConnectedAccountOAuth
                 options.CorrelationCookie.Name = "__Secure-TaylorOs-account-";
                 options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.Always;
                 options.CorrelationCookie.SameSite = SameSiteMode.Lax;
-                foreach (var scope in registration.Scopes)
+                foreach (var scope in provider.SignInScopes)
                 {
                     options.Scope.Add(scope);
                 }
-                options.AdditionalAuthorizationParameters["prompt"] = "select_account";
-                if (registration.Provider == ConnectedAccountSettings.Google)
+                foreach (var (name, value) in provider.AuthorizationParameters)
                 {
-                    options.AdditionalAuthorizationParameters["access_type"] = "offline";
-                    options.AdditionalAuthorizationParameters["prompt"] = "consent select_account";
+                    options.AdditionalAuthorizationParameters[name] = value;
                 }
 
                 options.Events.OnTicketReceived = context =>
@@ -191,7 +192,6 @@ internal sealed class ConnectedAccountOAuthHandler(
     private TayOsUser? _user;
 
     private ConnectedAccountRegistration Registration => settings.Enabled.Single(p => p.Scheme == Scheme.Name);
-    private IAccountProvider Provider => Context.RequestServices.GetRequiredKeyedService<IAccountProvider>(Registration.Provider);
 
     protected override async Task<HandleRequestResult> HandleRemoteAuthenticateAsync()
     {
@@ -242,10 +242,83 @@ internal sealed class ConnectedAccountOAuthHandler(
         }
     }
 
-    protected override Task<OAuthTokenResponse> ExchangeCodeAsync(OAuthCodeExchangeContext context) =>
-        context.RedirectUri == Registration.CallbackUrl
-            ? Provider.ExchangeCodeAsync(Backchannel, Options, context, Context.RequestAborted)
-            : Task.FromResult(OAuthTokenResponse.Failed(new InvalidOperationException("Incorrect callback URL.")));
+    /// <summary>The standard OAuth 2.0 code exchange with PKCE, for every provider.</summary>
+    protected override async Task<OAuthTokenResponse> ExchangeCodeAsync(OAuthCodeExchangeContext context)
+    {
+        if (context.RedirectUri != Registration.CallbackUrl)
+        {
+            return OAuthTokenResponse.Failed(new InvalidOperationException("Incorrect callback URL."));
+        }
+        if (!context.Properties.Items.Remove(OAuthConstants.CodeVerifierKey, out var verifier) || string.IsNullOrEmpty(verifier))
+        {
+            return CodeExchangeRejected();
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, Options.TokenEndpoint)
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code",
+                ["client_id"] = Options.ClientId,
+                ["client_secret"] = Options.ClientSecret,
+                ["redirect_uri"] = context.RedirectUri,
+                ["code"] = context.Code,
+                [OAuthConstants.CodeVerifierKey] = verifier
+            })
+        };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var response = await Backchannel.SendAsync(request, Context.RequestAborted);
+        ProviderResponses.ThrowIfUnavailable(response);
+        if (!response.IsSuccessStatusCode)
+        {
+            return CodeExchangeRejected();
+        }
+
+        using var body = await response.Content.ReadAsStreamAsync(Context.RequestAborted);
+        var json = await JsonDocument.ParseAsync(body, cancellationToken: Context.RequestAborted);
+        if (json.RootElement.ValueKind != JsonValueKind.Object || json.RootElement.TryGetProperty("error", out _))
+        {
+            json.Dispose();
+            return CodeExchangeRejected();
+        }
+        return OAuthTokenResponse.Success(json);
+    }
+
+    /// <summary>Reads the signed-in account with OpenID Connect user info. Null when it has no usable stable subject.</summary>
+    private async Task<ProviderAccount?> GetUserInfoAsync(string accessToken, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, Options.UserInformationEndpoint);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var response = await Backchannel.SendAsync(request, ct);
+        ProviderResponses.ThrowIfUnavailable(response);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        }
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        using var body = await response.Content.ReadAsStreamAsync(ct);
+        using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
+        var subject = ProviderResponses.ReadString(json.RootElement, "sub");
+        if (subject is not { Length: > 0 and <= 255 } || subject.Any(c => c is <= ' ' or > '~'))
+        {
+            return null;
+        }
+
+        var email = DisplayText(ProviderResponses.ReadString(json.RootElement, "email"));
+        var name = DisplayText(ProviderResponses.ReadString(json.RootElement, "name"));
+        return new ProviderAccount(subject, email ?? name ?? "Connected account");
+    }
+
+    private static string? DisplayText(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= 256 && !value.Any(char.IsControl) ? value.Trim() : null;
+
+    private static OAuthTokenResponse CodeExchangeRejected() =>
+        OAuthTokenResponse.Failed(new InvalidOperationException("The provider rejected the code exchange."));
 
     protected override async Task<AuthenticationTicket> CreateTicketAsync(
         ClaimsIdentity identity, AuthenticationProperties properties, OAuthTokenResponse response)
@@ -264,7 +337,7 @@ internal sealed class ConnectedAccountOAuthHandler(
 
         var ct = Context.RequestAborted;
         var user = _user ?? throw new AuthenticationFailureException("The owner session was not verified.");
-        var profile = await Provider.GetUserInfoAsync(Backchannel, Options.UserInformationEndpoint, access, ct);
+        var profile = await GetUserInfoAsync(access, ct);
         if (profile is null || !sessions.IsActive(properties.GetString(ConnectedAccountOAuth.SessionKey)!))
         {
             throw new AuthenticationFailureException("The delegated account or owner session is no longer valid.");
@@ -272,13 +345,13 @@ internal sealed class ConnectedAccountOAuthHandler(
 
         var target = properties.GetString(ConnectedAccountOAuth.ConnectionKey) is { } id
             ? new ReconnectTarget(id, Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.RevisionKey)!, "N")) : null;
-        var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.ClientId);
+        var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.Provider.ClientId);
         // Only the explicit enable-cleanup flow turns cleanup on, and only when the provider granted its scope.
         var cleanup = properties.Items.ContainsKey(ConnectedAccountOAuth.CleanupKey);
         await using var scope = await serviceScopes.CreateUserScopeAsync(user);
         var store = scope.ServiceProvider.GetRequiredService<IConnectedAccountStore>();
-        var outcome = await store.SaveAsync(registration.Provider, target, profile, tokens, ct, cleanup,
-            scopes.GetCapabilities(json.RootElement, registration.Provider, ConnectedAccountOAuth.Requested(scopes, registration,
+        var outcome = await store.SaveAsync(registration.ProviderId, target, profile, tokens, ct, cleanup,
+            scopes.GetCapabilities(json.RootElement, registration.ProviderId, ConnectedAccountOAuth.Requested(scopes, registration,
                 properties.Items.ContainsKey(ConnectedAccountOAuth.MailOnlyKey))));
         if (cleanup && outcome == "reconnected")
         {
@@ -290,7 +363,7 @@ internal sealed class ConnectedAccountOAuthHandler(
 
     private HandleRequestResult Reject(string reason)
     {
-        Logger.LogWarning("Connected-account OAuth for {Provider} did not complete: {Reason}.", Registration.Provider, reason);
+        Logger.LogWarning("Connected-account OAuth for {Provider} did not complete: {Reason}.", Registration.ProviderId, reason);
         return HandleRequestResult.Fail("Could not verify the connected-account request.");
     }
 }

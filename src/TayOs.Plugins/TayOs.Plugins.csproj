@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TayOs.Data</RootNamespace>
+    <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TayOs.Data" />
+    <InternalsVisibleTo Include="TayOs.Data.Tests" />
+    <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
+    <InternalsVisibleTo Include="TayOs.Testing.AppHost" />
+    <InternalsVisibleTo Include="os-web.Tests" />
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
+  </ItemGroup>
+
+  <!-- Plugin assemblies build against Core and this project, so it holds only EF Core contracts, never a database provider. -->
+  <Target Name="CheckPluginsReferences" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_DisallowedPluginsFramework Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />
+      <_DisallowedPluginsPackage Include="@(PackageReference)" Exclude="Microsoft.EntityFrameworkCore.Relational" />
+    </ItemGroup>
+    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)'"
+           Text="TayOs.Plugins may only reference the TayOs.Core project: %(ProjectReference.Identity)" />
+    <Error Condition="'@(_DisallowedPluginsPackage)' != '' Or '@(Reference)' != '' Or '@(_DisallowedPluginsFramework)' != ''"
+           Text="TayOs.Plugins may reference only the .NET base framework, TayOs.Core and EF Core, not other packages or assemblies." />
+  </Target>
+
+</Project>

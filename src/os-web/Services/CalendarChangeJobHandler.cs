@@ -18,7 +18,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
     /// </summary>
     public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) =>
         services.AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, GraphCalendarChanges.WriteScope);
+            ConnectedAccountScopeUse.Optional, typeof(ICalendarWriteFeature), GraphCalendarChanges.WriteScope);
 
     public static void Register(IServiceCollection services)
     {
@@ -47,12 +47,10 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         {
             throw Reconnect();
         }
-        catch (AccountFeatureUnavailableException ex) when (ex.Feature == typeof(ICalendarWriteFeature))
+        catch (FeatureUnavailableException ex) when (ex.Feature == typeof(ICalendarWriteFeature))
         {
-            throw ex.Reason == AccountFeatureUnavailableReason.NotAllowed
-                ? Reconnect()
-                : new JobFailedException("calendar_changes_not_supported",
-                    $"{ex.Provider.CalendarLabel} calendars can't be changed here. No calendar changes were made.");
+            // BindAsync reports an unsupported provider itself, so only a grant that doesn't allow changes reaches here.
+            throw Reconnect();
         }
         catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or JsonException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
@@ -219,7 +217,15 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         {
             _label = account.Provider.CalendarLabel;
         }
-        return account.Require<ICalendarWriteFeature>();
+        try
+        {
+            return account.Require<ICalendarWriteFeature>();
+        }
+        catch (FeatureUnavailableException ex) when (ex.Reason == FeatureUnavailableReason.NotSupported)
+        {
+            throw new JobFailedException("calendar_changes_not_supported",
+                $"{account.Provider.CalendarLabel} calendars can't be changed here. No calendar changes were made.");
+        }
     }
 
     private async Task<CalendarConnection> RequireScopeAsync(string alias, CancellationToken ct) =>

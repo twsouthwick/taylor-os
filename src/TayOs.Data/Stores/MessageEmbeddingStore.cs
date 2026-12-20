@@ -25,7 +25,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
 {
     public async Task<EmbeddingPage?> ReadPageAsync(string alias, string? after, string model, int? dimensions, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var page = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias
                 && (after == null || string.Compare(m.ProviderMessageId, after) > 0))
@@ -79,7 +79,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
     {
         var validated = ValidateVectors(pending.Count, vectors, dimensions);
         var count = 0;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
@@ -127,7 +127,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
         {
             return [];
         }
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var source = await Current(db, alias).SingleOrDefaultAsync(e => e.ProviderMessageId == messageId, ct);
         if (source is null)
         {
@@ -164,7 +164,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
         {
             throw new ArgumentOutOfRangeException(nameof(limit));
         }
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         // Only vectors of each message's current content are compared, so a sync never leaves stale matches.
         var source = await Current(db, alias).SingleOrDefaultAsync(e => e.ProviderMessageId == messageId, ct);

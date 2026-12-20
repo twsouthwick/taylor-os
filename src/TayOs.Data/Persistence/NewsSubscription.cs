@@ -1,6 +1,6 @@
 namespace TayOs.Data;
 
-internal sealed class NewsSubscription
+internal sealed class NewsSubscription : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();

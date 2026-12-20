@@ -177,14 +177,14 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
     // Refresh jobs classify raw database failures themselves, so they're not translated here.
     private async Task<T> WithJobDatabaseAsync<T>(CancellationToken ct, Func<TayOsDbContext, Task<T>> operation)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await operation(db);
     }
 
     private Task<T> WithDatabaseAsync<T>(CancellationToken ct, Func<TayOsDbContext, Task<T>> operation) =>
         PersistenceAccessException.TranslateAsync(async () =>
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await operation(db);
     });
 }

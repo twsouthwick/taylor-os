@@ -512,7 +512,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
                     await using var db = test.Factory.CreateDbContext();
                     db.SetOwner(owner);
                     db.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = DateTimeOffset.UtcNow });
-                    db.MailboxAccounts.AddRange(new[] { "personal", "workiq" }.Select(alias => new MailboxAccount
+                    db.AccountConnections.AddRange(new[] { "personal", "workiq" }.Select(alias => new AccountConnection
                     {
                         OwnerId = owner, Alias = alias, Provider = "synthetic", CreatedAtUtc = DateTimeOffset.UtcNow
                     }));

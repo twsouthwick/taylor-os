@@ -107,10 +107,10 @@ internal static class AccountFeatureFailures
     /// Maps a missing account feature to a job failure: one the grant or settings don't allow needs a reconnect in Accounts,
     /// and one the provider can't do fails permanently.
     /// </summary>
-    public static JobFailureException ToJobFailure(this AccountFeatureUnavailableException exception) =>
-        exception.Reason == AccountFeatureUnavailableReason.NotAllowed
+    public static JobFailureException ToJobFailure(this FeatureUnavailableException exception) =>
+        exception.Reason == FeatureUnavailableReason.NotAllowed
             ? new JobReconnectException("Reconnect the account in Accounts to allow this.", "feature_not_allowed")
-            : new JobFailedException("feature_not_supported", $"{exception.Provider.Label} accounts don't support this.");
+            : new JobFailedException("feature_not_supported", $"{exception.SourceKind} accounts don't support this.");
 }
 
 /// <summary>A permanent, explained failure. Retrying without a change from the owner won't help.</summary>

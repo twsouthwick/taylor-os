@@ -1,6 +1,6 @@
 namespace TayOs.Data;
 
-internal sealed class NewsOpmlList
+internal sealed class NewsOpmlList : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();

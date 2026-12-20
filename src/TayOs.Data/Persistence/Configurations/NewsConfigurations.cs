@@ -3,13 +3,12 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace TayOs.Data;
 
-internal sealed class NewsSubscriptionConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsSubscription>
+internal sealed class NewsSubscriptionConfiguration : IEntityTypeConfiguration<NewsSubscription>
 {
     public void Configure(EntityTypeBuilder<NewsSubscription> entity)
     {
         entity.ToTable("news_subscriptions");
         entity.HasKey(feed => new { feed.OwnerId, feed.Id });
-        entity.HasQueryFilter(feed => context.CurrentOwnerId == feed.OwnerId);
         entity.Property(feed => feed.FeedUrl).HasMaxLength(2048).UseCollation("C");
         entity.Property(feed => feed.Title).HasMaxLength(256);
         entity.Property(feed => feed.SiteUrl).HasMaxLength(2048);
@@ -27,13 +26,12 @@ internal sealed class NewsSubscriptionConfiguration(TayOsDbContext context) : IE
     }
 }
 
-internal sealed class NewsOpmlListConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsOpmlList>
+internal sealed class NewsOpmlListConfiguration : IEntityTypeConfiguration<NewsOpmlList>
 {
     public void Configure(EntityTypeBuilder<NewsOpmlList> entity)
     {
         entity.ToTable("news_opml_lists");
         entity.HasKey(list => new { list.OwnerId, list.Id });
-        entity.HasQueryFilter(list => context.CurrentOwnerId == list.OwnerId);
         entity.Property(list => list.Url).HasMaxLength(2048).UseCollation("C");
         entity.Property(list => list.Title).HasMaxLength(256);
         entity.Property(list => list.ValidatorUrl).HasMaxLength(2048);
@@ -44,13 +42,12 @@ internal sealed class NewsOpmlListConfiguration(TayOsDbContext context) : IEntit
     }
 }
 
-internal sealed class NewsEntryConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsEntry>
+internal sealed class NewsEntryConfiguration : IEntityTypeConfiguration<NewsEntry>
 {
     public void Configure(EntityTypeBuilder<NewsEntry> entity)
     {
         entity.ToTable("news_entries");
         entity.HasKey(entry => new { entry.OwnerId, entry.SubscriptionId, entry.Key });
-        entity.HasQueryFilter(entry => context.CurrentOwnerId == entry.OwnerId);
         entity.Property(entry => entry.Key).HasMaxLength(64);
         entity.Property(entry => entry.ContentHash).HasMaxLength(64);
         entity.Property(entry => entry.FeedTitle).HasMaxLength(256);
@@ -73,13 +70,12 @@ internal sealed class NewsEntryConfiguration(TayOsDbContext context) : IEntityTy
     }
 }
 
-internal sealed class NewsCredentialConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsCredential>
+internal sealed class NewsCredentialConfiguration : IEntityTypeConfiguration<NewsCredential>
 {
     public void Configure(EntityTypeBuilder<NewsCredential> entity)
     {
         entity.ToTable("news_credentials");
         entity.HasKey(credential => new { credential.OwnerId, credential.SubscriptionId, credential.Use });
-        entity.HasQueryFilter(credential => context.CurrentOwnerId == credential.OwnerId);
         entity.Property(credential => credential.Origin).HasMaxLength(2048).UseCollation("C");
         entity.HasOne<NewsSubscription>().WithMany()
             .HasForeignKey(credential => new { credential.OwnerId, credential.SubscriptionId })
@@ -87,26 +83,24 @@ internal sealed class NewsCredentialConfiguration(TayOsDbContext context) : IEnt
     }
 }
 
-internal sealed class NewsPublisherSessionConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsPublisherSession>
+internal sealed class NewsPublisherSessionConfiguration : IEntityTypeConfiguration<NewsPublisherSession>
 {
     public void Configure(EntityTypeBuilder<NewsPublisherSession> entity)
     {
         entity.ToTable("news_publisher_sessions");
         entity.HasKey(session => new { session.OwnerId, session.PublisherId });
-        entity.HasQueryFilter(session => context.CurrentOwnerId == session.OwnerId);
         entity.Property(session => session.PublisherId).HasMaxLength(64).UseCollation("C");
         entity.Property(session => session.Origin).HasMaxLength(2048).UseCollation("C");
         entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(session => session.OwnerId).OnDelete(DeleteBehavior.Cascade);
     }
 }
 
-internal sealed class NewsPublisherConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsPublisherRecord>
+internal sealed class NewsPublisherConfiguration : IEntityTypeConfiguration<NewsPublisherRecord>
 {
     public void Configure(EntityTypeBuilder<NewsPublisherRecord> entity)
     {
         entity.ToTable("news_publishers");
         entity.HasKey(publisher => new { publisher.OwnerId, publisher.PublisherId });
-        entity.HasQueryFilter(publisher => context.CurrentOwnerId == publisher.OwnerId);
         entity.Property(publisher => publisher.PublisherId).HasMaxLength(64).UseCollation("C");
         entity.Property(publisher => publisher.Name).HasMaxLength(128);
         entity.Property(publisher => publisher.Origin).HasMaxLength(2048).UseCollation("C");
@@ -116,13 +110,12 @@ internal sealed class NewsPublisherConfiguration(TayOsDbContext context) : IEnti
     }
 }
 
-internal sealed class NewsPreferenceConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsPreferenceRecord>
+internal sealed class NewsPreferenceConfiguration : IEntityTypeConfiguration<NewsPreferenceRecord>
 {
     public void Configure(EntityTypeBuilder<NewsPreferenceRecord> entity)
     {
         entity.ToTable("news_preferences");
         entity.HasKey(preference => new { preference.OwnerId, preference.Kind, preference.Value });
-        entity.HasQueryFilter(preference => context.CurrentOwnerId == preference.OwnerId);
         entity.Property(preference => preference.Value).HasMaxLength(TayOs.Models.NewsPreferences.MaxSourceLength).UseCollation("C");
         entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(preference => preference.OwnerId).OnDelete(DeleteBehavior.Cascade);
     }

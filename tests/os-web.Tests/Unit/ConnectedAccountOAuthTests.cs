@@ -96,7 +96,7 @@ public sealed class ConnectedAccountOAuthTests
         var target = new ReconnectTarget(Guid.NewGuid().ToString("N"), Guid.NewGuid());
         var profile = new ProviderAccount("provider-subject", "shared@example.test");
         var tokens = new DelegatedTokens("synthetic-access-reconnect", "synthetic-refresh-reconnect",
-            clock.GetUtcNow().AddHours(1), test.Registration.ClientId);
+            clock.GetUtcNow().AddHours(1), test.Registration.Provider.ClientId);
         store[ownerId].GetReconnectTargetAsync(provider, target.Id, Arg.Any<CancellationToken>()).Returns(target);
         var capabilities = test.Scopes.Supports(provider, ConnectedAccountCapabilities.Calendar)
             ? ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar : ConnectedAccountCapabilities.Mail;
@@ -166,8 +166,9 @@ public sealed class ConnectedAccountOAuthTests
         SyncInboxJobHandler.AddConnectedAccountScopes(services);
         var scopes = new ConnectedAccountScopes(services.BuildServiceProvider()
             .GetRequiredService<Microsoft.Extensions.Options.IOptions<ConnectedAccountScopeOptions>>());
-        var registration = new ConnectedAccountRegistration("graph", "Outlook", "https://accounts.example.test", "client", "secret",
-            "https://example.test/authorize", "https://example.test/token", "https://example.test/userinfo", ["openid"]);
+        var registration = new ConnectedAccountRegistration(new AccountProviderRegistration(GraphAccountProvider.ProviderKind,
+            "client", "secret", "https://example.test/authorize", "https://example.test/token", "https://example.test/userinfo",
+            ["openid"], new Dictionary<string, string>()), "https://accounts.example.test");
 
         Assert.Equal(["openid", "Mail.Read"], scopes.Requested(registration));
         Assert.False(scopes.Supports("graph", ConnectedAccountCapabilities.Calendar));

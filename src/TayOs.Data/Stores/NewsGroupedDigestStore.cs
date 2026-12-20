@@ -33,7 +33,7 @@ internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, Pro
         string[] excludedFeeds, int limit, CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync<IReadOnlyList<NewsDigestCandidate>>(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             var rows =
                 from entry in db.NewsEntries.AsNoTracking()
                 join feed in db.NewsSubscriptions on entry.SubscriptionId equals feed.Id
@@ -63,7 +63,7 @@ internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, Pro
     public Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             var latest = await db.Jobs.AsNoTracking()
                 .Where(job => job.Kind == JobKind.DigestNews && job.Status == WorkItemStatus.Completed)
                 .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct);

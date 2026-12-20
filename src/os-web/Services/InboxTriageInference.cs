@@ -127,7 +127,7 @@ internal sealed class InboxTriageInference(IAgentFactory agents, IOptions<Copilo
 
         async Task<T> RunAsync<T>(AgentRequest request, object data) where T : class
         {
-            if (++calls > MaxCalls) throw InboxConversationReader.Incomplete();
+            if (++calls > MaxCalls) throw InboxConversationReader.IncompleteThread();
             await authorize(ct);
             var (_, response) = await CopilotJobFailures.RunAsync(() => CopilotRuns.RunAsync(agents, options.Value, clock, owner,
                 request, _ => Task.FromResult(data), value => "Untrusted conversation data (JSON):\n" + JsonSerializer.Serialize(value),

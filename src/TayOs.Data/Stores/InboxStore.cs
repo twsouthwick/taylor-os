@@ -52,7 +52,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
     /// </summary>
     public async Task<string?> GetCursorAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var stored = await db.InboxSyncStates.Where(s => s.MailboxAlias == alias).Select(s => s.Cursor).SingleOrDefaultAsync(ct);
         return stored is not null && ProtectedCache.TryUnprotect(cache.ForMailbox(ownerId, alias, "cursor"), stored, out var cursor)
@@ -71,7 +71,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
             return new InboxApplyResult(InboxWriteResult.LeaseLost);
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await CheckFenceAsync(db, alias, fence, ct);
@@ -145,7 +145,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
             return false;
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await CheckFenceAsync(db, alias, fence, ct);
@@ -172,7 +172,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
         await db.LockUserAsync(ct);
         var current = fence.GrantRevision is { } revision
             ? await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == alias && a.Revision == revision, ct)
-            : await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct);
+            : await db.AccountConnections.AnyAsync(a => a.Alias == alias, ct);
         return FenceResult(current, current ? await fence.Lease.LockAsync(db, ct) : JobLeaseState.Lost);
     }
 
@@ -196,7 +196,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
     /// <summary>Marks or unmarks a message as handled. This is Taylor OS state only and never reaches the provider.</summary>
     public async Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, time, alias, ct);
         DateTimeOffset? value = handled ? time.GetUtcNow() : null;
         return await db.InboxMessages.Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId)
@@ -211,7 +211,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
             throw new ArgumentOutOfRangeException(nameof(disposition));
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var grant = await db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
@@ -238,7 +238,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
 
     public async Task<bool> UndoDismissalAsync(InboxAttentionUndo undo, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var message = db.InboxMessages.Where(m => m.MailboxAlias == undo.Alias && m.ProviderMessageId == undo.MessageId
             && m.ContentVersion == undo.ContentVersion && db.ConnectedAccounts.Any(a => a.ConnectionId == undo.Alias
                 && a.Revision == undo.GrantRevision && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0));
@@ -284,7 +284,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
         CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await contexts.CreatePlatformDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         foreach (var classification in classifications)

@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261219235730_InitialCreate")]
-partial class _20261219235730_InitialCreate
+[Migration("20261220002508_InitialCreate")]
+partial class _20261220002508_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -26,6 +26,48 @@ partial class _20261219235730_InitialCreate
 
         NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+        modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Alias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("DisplayName")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<bool>("IsSelected")
+                    .HasColumnType("boolean");
+
+                b.Property<DateTimeOffset?>("LastUsedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Provider")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<uint>("xmin")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
+                b.HasKey("OwnerId", "Alias");
+
+                b.HasIndex("OwnerId", "IsSelected")
+                    .IsUnique()
+                    .HasFilter("\"IsSelected\" = true");
+
+                b.ToTable("account_connections");
+            });
 
         modelBuilder.Entity("TayOs.Data.AppUser", b =>
             {
@@ -791,48 +833,6 @@ partial class _20261219235730_InitialCreate
                 b.ToTable("job_request_aliases");
             });
 
-        modelBuilder.Entity("TayOs.Data.MailboxAccount", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<string>("Alias")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<DateTimeOffset>("CreatedAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("DisplayName")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
-
-                b.Property<bool>("IsSelected")
-                    .HasColumnType("boolean");
-
-                b.Property<DateTimeOffset?>("LastUsedAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("Provider")
-                    .IsRequired()
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)");
-
-                b.Property<uint>("xmin")
-                    .IsConcurrencyToken()
-                    .ValueGeneratedOnAddOrUpdate()
-                    .HasColumnType("xid")
-                    .HasColumnName("xmin");
-
-                b.HasKey("OwnerId", "Alias");
-
-                b.HasIndex("OwnerId", "IsSelected")
-                    .IsUnique()
-                    .HasFilter("\"IsSelected\" = true");
-
-                b.ToTable("mailbox_accounts");
-            });
-
         modelBuilder.Entity("TayOs.Data.MessageActionItemRecord", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -1475,6 +1475,15 @@ partial class _20261219235730_InitialCreate
                 b.ToTable("prepared_mailbox_operations");
             });
 
+        modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("TayOs.Data.AppUser", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
@@ -1492,7 +1501,7 @@ partial class _20261219235730_InitialCreate
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "MailboxAlias")
                     .OnDelete(DeleteBehavior.Cascade);
@@ -1500,7 +1509,7 @@ partial class _20261219235730_InitialCreate
 
         modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>
             {
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "MailboxAlias")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -1518,7 +1527,7 @@ partial class _20261219235730_InitialCreate
 
         modelBuilder.Entity("TayOs.Data.ConnectedAccount", b =>
             {
-                b.HasOne("TayOs.Data.MailboxAccount", "Mailbox")
+                b.HasOne("TayOs.Data.AccountConnection", "Mailbox")
                     .WithOne()
                     .HasForeignKey("TayOs.Data.ConnectedAccount", "OwnerId", "ConnectionId")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -1573,7 +1582,7 @@ partial class _20261219235730_InitialCreate
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
             {
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "MailboxAlias")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -1582,7 +1591,7 @@ partial class _20261219235730_InitialCreate
 
         modelBuilder.Entity("TayOs.Data.InboxSenderPreference", b =>
             {
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "MailboxAlias")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -1591,7 +1600,7 @@ partial class _20261219235730_InitialCreate
 
         modelBuilder.Entity("TayOs.Data.InboxSyncState", b =>
             {
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "MailboxAlias")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -1600,7 +1609,7 @@ partial class _20261219235730_InitialCreate
 
         modelBuilder.Entity("TayOs.Data.InboxTriageState", b =>
             {
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "MailboxAlias")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -1615,7 +1624,7 @@ partial class _20261219235730_InitialCreate
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "ConnectionAlias")
                     .OnDelete(DeleteBehavior.Cascade);
@@ -1629,15 +1638,6 @@ partial class _20261219235730_InitialCreate
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("TayOs.Data.MailboxAccount", b =>
-            {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
@@ -1674,7 +1674,7 @@ partial class _20261219235730_InitialCreate
 
         modelBuilder.Entity("TayOs.Data.MessageDigestThreadRecord", b =>
             {
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "ConnectionAlias")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -1760,12 +1760,12 @@ partial class _20261219235730_InitialCreate
 
         modelBuilder.Entity("TayOs.Data.PreparedMailboxOperationRecord", b =>
             {
-                b.HasOne("TayOs.Data.MailboxAccount", null)
+                b.HasOne("TayOs.Data.AccountConnection", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "MailboxAlias")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
-                    .HasConstraintName("FK_prepared_mailbox_operations_mailbox_accounts");
+                    .HasConstraintName("FK_prepared_mailbox_operations_account_connections");
             });
 
         modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>

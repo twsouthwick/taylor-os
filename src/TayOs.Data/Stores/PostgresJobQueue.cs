@@ -50,7 +50,7 @@ internal sealed partial class PostgresJobQueue(
 
     public async Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var jobs = db.Jobs.AsNoTracking();
         var active = await jobs.Where(j => j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)
             .OrderBy(j => j.Sequence).ToListAsync(ct);
@@ -62,7 +62,7 @@ internal sealed partial class PostgresJobQueue(
 
     public async Task<JobSnapshot?> GetAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return (await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, ct))?.ToSnapshot();
     }
 
@@ -133,7 +133,7 @@ internal sealed partial class PostgresJobQueue(
 
         JobAdmission.RequireConnectionRules(request, alias);
 
-        if (alias is not null && !await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct))
+        if (alias is not null && !await db.AccountConnections.AnyAsync(a => a.Alias == alias, ct))
         {
             if (request.Kind == JobKind.TriageInbox) throw new InboxTriageNotDueException();
             throw new InvalidOperationException("The selected connection does not belong to this owner.");
@@ -349,7 +349,7 @@ internal sealed partial class PostgresJobQueue(
 
     public async Task<bool> CancelAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE jobs

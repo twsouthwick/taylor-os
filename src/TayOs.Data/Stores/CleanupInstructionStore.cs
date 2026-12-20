@@ -17,7 +17,7 @@ internal sealed class CleanupInstructionStore(IUserDbContextFactory contexts, Ti
     /// <summary>The owner's instructions for every mailbox, then those for <paramref name="alias"/>, oldest first.</summary>
     public async Task<IReadOnlyList<CleanupInstructionView>> ListAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var instructions = await db.CleanupInstructions.AsNoTracking()
             .Where(i => i.MailboxAlias == null || i.MailboxAlias == alias)
             .OrderBy(i => i.MailboxAlias != null).ThenBy(i => i.CreatedAtUtc).ThenBy(i => i.Id).ToListAsync(ct);
@@ -43,7 +43,7 @@ internal sealed class CleanupInstructionStore(IUserDbContextFactory contexts, Ti
         await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var ownerId = locked.Db.RequiredOwnerId;
         var db = locked.Db;
-        if (alias is not null && !await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct))
+        if (alias is not null && !await db.AccountConnections.AnyAsync(a => a.Alias == alias, ct))
         {
             return (CleanupInstructionSaveResult.MailboxNotFound, null);
         }
@@ -65,7 +65,7 @@ internal sealed class CleanupInstructionStore(IUserDbContextFactory contexts, Ti
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await db.CleanupInstructions.Where(i => i.Id == id).ExecuteDeleteAsync(ct) == 1;
     }
 }

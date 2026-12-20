@@ -10,7 +10,7 @@ namespace TayOs.Services;
 /// Reads Google Calendar with the official Calendar v3 client and the read-only <c>calendar.readonly</c> grant, to the same
 /// contract as the Outlook reader: GET requests only, every calendar in the user's calendar list, expanded instances within the window, in UTC.
 /// </summary>
-internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccountSettings settings)
+internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccountSettings settings) : IProviderCalendarReader
 {
     internal const string ReadScope = "https://www.googleapis.com/auth/calendar.readonly";
     private const int MaxPages = 50;
@@ -18,7 +18,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
     public async Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
         CancellationToken ct)
     {
-        if (settings.Find(ConnectedAccountSettings.Google) is not { } registration || registration.ClientId != grant.ClientId)
+        if (settings.Find(ConnectedAccountSettings.Google) is not { } registration || registration.Provider.ClientId != grant.ClientId)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }

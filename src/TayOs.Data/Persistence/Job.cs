@@ -2,7 +2,7 @@ using TayOs.Models;
 
 namespace TayOs.Data;
 
-internal sealed class Job
+internal sealed class Job : IOwnedEntity
 {
     public Guid Id { get; set; }
     public Guid ExecutionId { get; set; }

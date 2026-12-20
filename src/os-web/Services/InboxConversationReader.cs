@@ -10,8 +10,6 @@ using GraphMessage = Microsoft.Graph.Models.Message;
 
 namespace TayOs.Services;
 
-internal sealed record ConversationMessage(string Id, DateTimeOffset Sent, string From, string Subject, string Body);
-
 /// <summary>
 /// Reads whole conversations for Inbox triage with read-only requests. Each provider's <see cref="IConversationFeature"/>
 /// binds its read; <paramref name="token"/> is called before each request and returns the access token to send.
@@ -233,6 +231,9 @@ internal static class InboxConversationReader
         messages.Add(message);
     }
 
-    internal static JobFailedException Incomplete() => new("incomplete_thread",
+    private static AccountProviderException Incomplete() => new(AccountProviderFailure.Incomplete);
+
+    /// <summary>The triage failure for a conversation that couldn't be read or summarized in full.</summary>
+    internal static JobFailedException IncompleteThread() => new("incomplete_thread",
         "A conversation could not be read in full. Its last good summary was kept.");
 }

@@ -52,7 +52,7 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, Time
     private Task<T> WithDatabaseAsync<T>(CancellationToken ct, Func<TayOsDbContext, Task<T>> operation) =>
         PersistenceAccessException.TranslateAsync(async () =>
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await operation(db);
     });
 

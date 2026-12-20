@@ -21,11 +21,29 @@ public sealed record AccountProviderKind(string Id, string Label)
 }
 
 /// <summary>
-/// One owner's connected account, bound for one job or request. <see cref="Features"/> holds what the account can do; a
-/// feature is present only when the provider supports it, its scopes were granted and the owner's settings allow it.
-/// Feature presence is a snapshot, not an authorization check: writes still check the grant when they commit.
+/// Something whose capabilities are exposed as features, such as a connected account or a followed feed. A feature is
+/// present only when the source supports it and is allowed it. Feature presence is a snapshot, not an authorization check.
 /// </summary>
-public interface IConnectedAccount
+public interface IFeatureHost
+{
+    /// <summary>The source's features. Read-only once the source is bound.</summary>
+    IFeatureCollection Features { get; }
+
+    /// <summary>
+    /// A one-shot token that fires when the source changes, such as a reconnect or a settings change. Anything that keeps
+    /// this bound source drops it when the token fires and resolves the source again.
+    /// </summary>
+    IChangeToken ChangeToken { get; }
+}
+
+/// <summary>
+/// One owner's connected account, bound for one job or request. <see cref="IFeatureHost.Features"/> holds what the account
+/// can do; a feature is present only when the provider supports it, its scopes were granted and the owner's settings allow
+/// it. Feature presence is a snapshot, not an authorization check: writes still check the grant when they commit. The
+/// <see cref="IFeatureHost.ChangeToken"/> fires when the account is reconnected or disconnected or its settings change, such
+/// as cleanup being turned on, and can also fire on the owner change poll.
+/// </summary>
+public interface IConnectedAccount : IFeatureHost
 {
     /// <summary>The owner-scoped connection alias, never a provider account ID.</summary>
     string Alias { get; }
@@ -34,16 +52,6 @@ public interface IConnectedAccount
 
     /// <summary>The provider's display name for the account. Untrusted provider text.</summary>
     string DisplayName { get; }
-
-    /// <summary>The account's features. Read-only once the account is bound.</summary>
-    IFeatureCollection Features { get; }
-
-    /// <summary>
-    /// A one-shot token that fires when the account is reconnected or disconnected or its settings change, such as cleanup
-    /// being turned on. It can also fire on the owner change poll. Anything that keeps this bound account drops it when
-    /// the token fires and resolves the account again.
-    /// </summary>
-    IChangeToken ChangeToken { get; }
 }
 
 /// <summary>Builds the current user's connected account from its stored grant. Each call binds a new account.</summary>
@@ -54,49 +62,59 @@ public interface IConnectedAccountResolver
 }
 
 /// <summary>
-/// The features an account's provider can offer, whether or not this account has them. It lets
-/// <see cref="ConnectedAccountExtensions.Require{T}"/> tell an unsupported feature from one the grant or settings don't allow.
+/// The features a source's kind can offer, whether or not this source has them. It lets
+/// <see cref="FeatureHostExtensions.Require{T}"/> tell an unsupported feature from one the source isn't allowed.
 /// </summary>
-public sealed class AccountFeatureSupport(IEnumerable<Type> supported)
+/// <param name="sourceKind">The kind of source, such as "Outlook", for messages. Never names a specific source.</param>
+public sealed class FeatureSupport(string sourceKind, IEnumerable<Type> supported)
 {
     private readonly HashSet<Type> _supported = [.. supported];
+
+    public string SourceKind { get; } = sourceKind;
 
     public bool Supports(Type feature) => _supported.Contains(feature);
 }
 
-public enum AccountFeatureUnavailableReason
+public enum FeatureUnavailableReason
 {
-    /// <summary>The provider can't do this.</summary>
+    /// <summary>The source's kind can't do this.</summary>
     NotSupported,
 
-    /// <summary>The provider can, but the account's grant or settings don't allow it. The owner can reconnect to allow it.</summary>
+    /// <summary>The kind can, but this source's grant or settings don't allow it. For an account, the owner can reconnect.</summary>
     NotAllowed,
 }
 
-/// <summary>A required account feature is missing. Its message names only the feature and provider kind.</summary>
-public sealed class AccountFeatureUnavailableException(Type feature, AccountProviderKind provider, AccountFeatureUnavailableReason reason)
-    : InvalidOperationException(reason == AccountFeatureUnavailableReason.NotSupported
-        ? $"{provider.Label} accounts don't support {feature.Name}."
-        : $"This {provider.Label} account doesn't allow {feature.Name}.")
+/// <summary>A required feature is missing. Its message names only the feature and the source kind.</summary>
+public sealed class FeatureUnavailableException(Type feature, string sourceKind, FeatureUnavailableReason reason)
+    : InvalidOperationException(reason == FeatureUnavailableReason.NotSupported
+        ? $"{sourceKind} sources don't support {feature.Name}."
+        : $"This {sourceKind} source doesn't allow {feature.Name}.")
 {
     public Type Feature { get; } = feature;
-    public AccountProviderKind Provider { get; } = provider;
-    public AccountFeatureUnavailableReason Reason { get; } = reason;
+    public string SourceKind { get; } = sourceKind;
+    public FeatureUnavailableReason Reason { get; } = reason;
 }
 
-public static class ConnectedAccountExtensions
+public static class FeatureHostExtensions
 {
-    /// <summary>The account's <typeparamref name="T"/> feature, or null when it doesn't have one.</summary>
-    public static T? Get<T>(this IConnectedAccount account) where T : class => account.Features.Get<T>();
+    /// <summary>The source's <typeparamref name="T"/> feature, or null when it doesn't have one.</summary>
+    public static T? Get<T>(this IFeatureHost host) where T : class => host.Features.Get<T>();
 
-    public static bool Has<T>(this IConnectedAccount account) where T : class => account.Features.Get<T>() is not null;
+    public static bool Has<T>(this IFeatureHost host) where T : class => host.Features.Get<T>() is not null;
 
-    /// <summary>The account's <typeparamref name="T"/> feature.</summary>
-    /// <exception cref="AccountFeatureUnavailableException">The account doesn't have the feature.</exception>
-    public static T Require<T>(this IConnectedAccount account) where T : class =>
-        account.Features.Get<T>() ?? throw new AccountFeatureUnavailableException(typeof(T), account.Provider,
-            account.Features.Get<AccountFeatureSupport>()?.Supports(typeof(T)) == true
-                ? AccountFeatureUnavailableReason.NotAllowed : AccountFeatureUnavailableReason.NotSupported);
+    /// <summary>The source's <typeparamref name="T"/> feature.</summary>
+    /// <exception cref="FeatureUnavailableException">The source doesn't have the feature.</exception>
+    public static T Require<T>(this IFeatureHost host) where T : class
+    {
+        if (host.Features.Get<T>() is { } feature)
+        {
+            return feature;
+        }
+
+        var support = host.Features.Get<FeatureSupport>();
+        throw new FeatureUnavailableException(typeof(T), support?.SourceKind ?? "Unknown",
+            support?.Supports(typeof(T)) == true ? FeatureUnavailableReason.NotAllowed : FeatureUnavailableReason.NotSupported);
+    }
 }
 
 /// <summary>A copy of a feature collection that rejects changes.</summary>
@@ -126,5 +144,5 @@ public sealed class ReadOnlyFeatureCollection : IFeatureCollection
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    private static InvalidOperationException ReadOnly() => new("The account's features can't change after it is bound.");
+    private static InvalidOperationException ReadOnly() => new("A source's features can't change after it is bound.");
 }

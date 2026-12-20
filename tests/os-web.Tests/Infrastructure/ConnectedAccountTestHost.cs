@@ -72,7 +72,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddScoped(sp => stores(sp.GetRequiredService<ICurrentUser>().User.Id));
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddSingleton<FakeMailProvider>();
-        builder.Services.AddKeyedSingleton<IAccountProvider>(registration.Provider, (services, _) =>
+        builder.Services.AddKeyedSingleton<IAccountProvider>(registration.ProviderId, (services, _) =>
             new FakeAccountProvider(services.GetRequiredService<FakeMailProvider>()));
         builder.Services.AddAuthentication(OidcSignIn.CookieScheme).AddCookie();
         builder.Services.AddOptions<CookieAuthenticationOptions>(OidcSignIn.CookieScheme)
@@ -91,7 +91,11 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         SyncCalendarJobHandler.AddConnectedAccountScopes(builder.Services);
         CalendarChangeJobHandler.AddConnectedAccountScopes(builder.Services);
         builder.Services.RemoveAll<ConnectedAccountStore>();
-        builder.Services.Configure<OAuthOptions>(registration.Scheme, options => options.TimeProvider = time);
+        builder.Services.AddOptions<OAuthOptions>(registration.Scheme).Configure<FakeMailProvider>((options, provider) =>
+        {
+            options.TimeProvider = time;
+            options.Backchannel = new HttpClient(provider.OAuthEndpoints);
+        });
 
         var app = builder.Build();
         try
@@ -166,14 +170,20 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         Assert.Equal("no-referrer", Assert.Single(result.Headers.GetValues("Referrer-Policy")));
         var location = Assert.IsType<Uri>(result.Headers.Location);
         var query = QueryHelpers.ParseQuery(location.Query);
-        Assert.Equal(Registration.AuthorizationEndpoint, location.GetLeftPart(UriPartial.Path));
+        Assert.Equal(Registration.Provider.AuthorizationEndpoint, location.GetLeftPart(UriPartial.Path));
         Assert.Equal(Registration.CallbackUrl, query["redirect_uri"].ToString());
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         Assert.Equal("code", query["response_type"].ToString());
         Assert.Equal((scopes ?? RequestedScopes).Order(), query["scope"].ToString().Split(' ').Order());
-        if (Registration.Provider == "google")
+        // The host sends each provider registration's extra authorization parameters.
+        if (Registration.ProviderId == "google")
         {
-            Assert.Equal("offline", query["access_type"].ToString());
+            Assert.Equal(("offline", "consent select_account"), (query["access_type"].ToString(), query["prompt"].ToString()));
+        }
+        else
+        {
+            Assert.Equal("select_account", query["prompt"].ToString());
+            Assert.False(query.ContainsKey("access_type"));
         }
         Assert.False(query.ContainsKey("client_secret"));
         return new Challenge(Registration.CallbackPath, query["state"].ToString(), query["code_challenge"].ToString());

@@ -4,7 +4,7 @@ namespace TayOs.Data;
 /// The owner's last good Messages digest. A refresh replaces it only after its output passes validation, so a refresh
 /// that is running or fails leaves it visible. <see cref="Topics"/> is protected JSON of topic titles and thread keys.
 /// </summary>
-internal sealed class MessageDigestRecord
+internal sealed class MessageDigestRecord : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
 
@@ -24,7 +24,7 @@ internal sealed class MessageDigestRecord
 /// so an unchanged thread keeps its summary instead of being summarized again with the same model and prompt version.
 /// <see cref="Subject"/> and <see cref="Summary"/> are protected.
 /// </summary>
-internal sealed class MessageDigestThreadRecord
+internal sealed class MessageDigestThreadRecord : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public string ThreadKey { get; set; } = null!;
@@ -46,7 +46,7 @@ internal sealed class MessageDigestThreadRecord
 /// drops the thread or removing its connection removes it. <see cref="Action"/> is protected. <see cref="ItemKey"/> is
 /// a hash of the thread key and the normalized action, so the same suggestion keeps its key across refreshes.
 /// </summary>
-internal sealed class MessageActionItemRecord
+internal sealed class MessageActionItemRecord : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public string ItemKey { get; set; } = null!;
@@ -67,7 +67,7 @@ internal sealed class MessageActionItemRecord
 /// Whether the owner marked an action item done or dismissed. It's Taylor OS state only, keyed by the item's stable key
 /// rather than the item row, so it survives refreshes that regenerate the item. An open item has no row.
 /// </summary>
-internal sealed class MessageActionItemStateRecord
+internal sealed class MessageActionItemStateRecord : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public string ItemKey { get; set; } = null!;

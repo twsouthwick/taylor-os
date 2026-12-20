@@ -21,7 +21,7 @@ internal enum CopilotSessionEventType
 }
 
 /// <summary>One Copilot session a job attempt ran, owned by the job's owner.</summary>
-internal sealed class CopilotSession
+internal sealed class CopilotSession : IOwnedEntity
 {
     public Guid Id { get; set; }
     public Guid OwnerId { get; set; }
@@ -38,7 +38,7 @@ internal sealed class CopilotSession
 /// One append-only session event. <see cref="Payload"/> is redacted, then protected per owner and session; it is never
 /// logged.
 /// </summary>
-internal sealed class CopilotSessionEvent
+internal sealed class CopilotSessionEvent : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public Guid SessionId { get; set; }

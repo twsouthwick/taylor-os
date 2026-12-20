@@ -10,8 +10,9 @@ internal static class PostgresPersistence
     internal static void AddTaylorOsPostgres(this IServiceCollection services, IConfiguration configuration, bool isDevelopment)
     {
         // Aspire provisions taylordb. Keep the raw factory for bootstrap and system paths, not for user operations.
-        services.AddDbContextFactory<TayOsDbContext>(options =>
-            options.UseNpgsql(configuration.GetConnectionString("taylordb"), npgsql => npgsql.UseVector()));
+        services.AddDbContextFactory<TayOsDbContext>((services, options) => options
+            .UseNpgsql(configuration.GetConnectionString("taylordb"), npgsql => npgsql.UseVector())
+            .UseModelPlugins(services.GetServices<IDbModelBuilderPlugin>()));
         services.RemoveAll<TayOsDbContext>(); // AddDbContextFactory also registers the context itself as scoped.
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresDataProtection(configuration, isDevelopment);

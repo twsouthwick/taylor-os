@@ -5,7 +5,7 @@ namespace TayOs.Data;
 /// disconnect can bump it durably; reconnect and credential revocation bump it too, making earlier
 /// connection-scoped cache entries unreachable. Rows are removed only with their owner.
 /// </summary>
-internal sealed class ConnectionCacheGeneration
+internal sealed class ConnectionCacheGeneration : IOwnedEntity
 {
     public Guid OwnerId { get; init; }
     public string ConnectionId { get; init; } = null!;

@@ -1,17 +1,17 @@
 namespace TayOs.Services;
 
 /// <summary>
-/// A configured provider. <see cref="Scopes"/> are only the sign-in scopes the connect flow itself needs; components add
-/// the delegated scopes for their features through <see cref="ConnectedAccountScopeOptions"/>.
+/// A configured provider: the provider's OAuth registration and the host's origin, callback path and scheme for it. The
+/// registration's scopes are only the sign-in scopes the connect flow itself needs; components add the delegated scopes for
+/// their features through <see cref="ConnectedAccountScopeOptions"/>.
 /// </summary>
-internal sealed record ConnectedAccountRegistration(
-    string Provider, string Label, string Origin, string ClientId, string ClientSecret,
-    string AuthorizationEndpoint, string TokenEndpoint, string UserInfoEndpoint, string[] Scopes)
+internal sealed record ConnectedAccountRegistration(AccountProviderRegistration Provider, string Origin)
 {
-    public string Scheme => $"ConnectedAccount-{Provider}";
-    public string CallbackPath => $"/auth/accounts/{Provider}/callback";
+    public string ProviderId => Provider.Kind.Id;
+    public string Scheme => $"ConnectedAccount-{ProviderId}";
+    public string CallbackPath => $"/auth/accounts/{ProviderId}/callback";
     public string CallbackUrl => Origin + CallbackPath;
-    public override string ToString() => Label;
+    public override string ToString() => Provider.Kind.Label;
 
     public bool MatchesOrigin(HttpRequest request) =>
         request.PathBase == PathString.Empty
@@ -22,8 +22,11 @@ internal sealed class ConnectedAccountSettings
 {
     internal const string Graph = ConnectedAccountProviders.Graph;
     internal const string Google = ConnectedAccountProviders.Google;
-    private const string EntraHost = "https://login.microsoftonline.com";
     private const string OriginKey = "TAYOS_CONNECTED_ACCOUNTS_ORIGIN";
+
+    /// <summary>Each provider's configuration reader, in the order their connections are listed.</summary>
+    private static readonly Func<Func<string, string?>, AccountProviderConfiguration>[] Providers =
+        [GraphAccountProvider.ReadConfiguration, GoogleAccountProvider.ReadConfiguration];
 
     public IReadOnlyList<ConnectedAccountRegistration> Enabled { get; }
     public IReadOnlyList<string> Diagnostics { get; }
@@ -36,90 +39,35 @@ internal sealed class ConnectedAccountSettings
         List<ConnectedAccountRegistration> enabled = [];
         List<string> diagnostics = [];
         var origin = GetOrigin(read(OriginKey));
-        AddGraph();
-        AddGoogle();
+        foreach (var provider in Providers)
+        {
+            var configuration = provider(read);
+            if (!configuration.IsConfigured)
+            {
+                continue;
+            }
+
+            List<string> invalid = [.. configuration.InvalidSettings];
+            if (origin is null)
+                invalid.Add(OriginKey);
+            if (configuration.Registration is not { } registration || invalid.Count != 0)
+            {
+                diagnostics.Add($"{configuration.Kind.Label} connections are disabled. Set valid values for {string.Join(", ", invalid)}.");
+                continue;
+            }
+
+            enabled.Add(new(registration, origin!));
+        }
+
         Enabled = enabled.AsReadOnly();
         Diagnostics = diagnostics.AsReadOnly();
-
-        void AddGraph()
-        {
-            var clientId = read("GRAPH_CLIENT_ID");
-            var secret = read("GRAPH_CLIENT_SECRET");
-            var tenant = read("GRAPH_TENANT_ID");
-            var authority = read("GRAPH_AUTHORITY");
-            if (clientId is null && secret is null && tenant is null && authority is null)
-            {
-                return;
-            }
-
-            var tenantFromAuthority = authority?.StartsWith(EntraHost + "/", StringComparison.Ordinal) == true
-                ? authority[(EntraHost.Length + 1)..].TrimEnd('/')
-                : null;
-            var tenantId = NormalizeTenant(tenant ?? tenantFromAuthority);
-            List<string> invalid = [];
-            if (!Guid.TryParseExact(clientId, "D", out var graphClientId) || graphClientId == Guid.Empty)
-                invalid.Add("GRAPH_CLIENT_ID");
-            if (!IsCredential(secret))
-                invalid.Add("GRAPH_CLIENT_SECRET");
-            if (tenantId is null || (authority is not null && NormalizeTenant(tenantFromAuthority) != tenantId))
-                invalid.Add("GRAPH_TENANT_ID or GRAPH_AUTHORITY");
-            if (origin is null)
-                invalid.Add(OriginKey);
-            if (invalid.Count != 0)
-            {
-                diagnostics.Add($"Outlook connections are disabled. Set valid values for {string.Join(", ", invalid)}.");
-                return;
-            }
-
-            var endpoint = $"{EntraHost}/{tenantId}/oauth2/v2.0";
-            enabled.Add(new(Graph, GraphAccountProvider.ProviderKind.Label, origin!, graphClientId.ToString("D"), secret!,
-                endpoint + "/authorize", endpoint + "/token", "https://graph.microsoft.com/oidc/userinfo",
-                [.. GraphAccountProvider.Scopes]));
-        }
-
-        void AddGoogle()
-        {
-            var clientId = read("GOOGLE_CLIENT_ID");
-            var secret = read("GOOGLE_CLIENT_SECRET");
-            if (clientId is null && secret is null)
-            {
-                return;
-            }
-
-            List<string> invalid = [];
-            if (!IsCredential(clientId) || !clientId!.EndsWith(".apps.googleusercontent.com", StringComparison.Ordinal))
-                invalid.Add("GOOGLE_CLIENT_ID");
-            if (!IsCredential(secret))
-                invalid.Add("GOOGLE_CLIENT_SECRET");
-            if (origin is null)
-                invalid.Add(OriginKey);
-            if (invalid.Count != 0)
-            {
-                diagnostics.Add($"Gmail connections are disabled. Set valid values for {string.Join(", ", invalid)}.");
-                return;
-            }
-
-            enabled.Add(new(Google, GoogleAccountProvider.ProviderKind.Label, origin!, clientId!, secret!,
-                "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
-                "https://openidconnect.googleapis.com/v1/userinfo",
-                [.. GoogleAccountProvider.Scopes]));
-        }
     }
 
     public ConnectedAccountRegistration? Find(string? provider) =>
-        Enabled.SingleOrDefault(registration => registration.Provider == provider);
+        Enabled.SingleOrDefault(registration => registration.ProviderId == provider);
 
     public static string Label(string provider) =>
         AccountProviderKinds.Find(provider)?.Label ?? throw new ArgumentOutOfRangeException(nameof(provider));
-
-    private static bool IsCredential(string? value) =>
-        !string.IsNullOrEmpty(value) && value.All(c => c is > ' ' and <= '~');
-
-    private static string? NormalizeTenant(string? value) => value switch
-    {
-        "common" or "organizations" or "consumers" => value,
-        _ => Guid.TryParseExact(value, "D", out var id) && id != Guid.Empty ? id.ToString("D") : null
-    };
 
     private static string? GetOrigin(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)

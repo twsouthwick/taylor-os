@@ -109,7 +109,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         Assert.Equal(discovery.Issuer, aliceUser.Issuer);
         Assert.Equal(AutheliaFixture.SharedEmail, aliceUser.Email);
         db.SetOwner(aliceUser.OwnerId);
-        db.MailboxAccounts.Add(new MailboxAccount
+        db.AccountConnections.Add(new AccountConnection
         {
             OwnerId = aliceUser.OwnerId, Alias = "alice-private", Provider = "test", IsSelected = true, CreatedAtUtc = DateTimeOffset.UtcNow
         });
@@ -131,7 +131,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         await using (var bobDb = new TayOsDbContext(options))
         {
             bobDb.SetOwner(bobUser.OwnerId);
-            Assert.Empty(await bobDb.MailboxAccounts.ToListAsync(cancellation));
+            Assert.Empty(await bobDb.AccountConnections.ToListAsync(cancellation));
         }
 
         using var rejected = AutheliaFixture.CreateClient(new CookieContainer());

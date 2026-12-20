@@ -48,7 +48,7 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
     public async Task<IReadOnlyList<CleanupAgentSender>> ListSendersAsync(string alias, SemanticCleanupOptions? semantic,
         int limit, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         // One row per sender, with its latest subject picked in PostgreSQL so only the overview rows are read.
         var senders = await CleanupEligibility.Eligible(db, alias, semantic)
             .GroupBy(m => m.SenderKey)
@@ -66,7 +66,7 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
     public async Task<CleanupAgentPage> ListGroupAsync(string alias, SemanticCleanupOptions? semantic,
         CleanupAgentFilter filter, int limit, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var messages = CleanupEligibility.Eligible(db, alias, semantic);
         if (filter.Sender?.Trim().ToLowerInvariant() is { Length: > 0 } sender)
@@ -92,7 +92,7 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
     public async Task<IReadOnlyList<CleanupAgentMessage>> FindSimilarAsync(string alias, SemanticCleanupOptions? semantic,
         string messageId, int limit, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var messages = db.InboxMessages;
         var source = await db.MessageEmbeddings.AsNoTracking()

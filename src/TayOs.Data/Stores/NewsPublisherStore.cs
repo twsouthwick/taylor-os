@@ -31,7 +31,7 @@ internal sealed class NewsPublisherStore(IUserDbContextFactory contexts, TimePro
     public Task<List<NewsPublisherEntry>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             var rows = await db.NewsPublishers.AsNoTracking().OrderBy(row => row.Name).ThenBy(row => row.PublisherId)
                 .ToListAsync(ct);
             return rows.Select(row => new NewsPublisherEntry(row.PublisherId, row.Name, row.Origin, row.SignInUrl,
@@ -125,7 +125,7 @@ internal sealed class NewsPublisherStore(IUserDbContextFactory contexts, TimePro
         CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);
             var result = await change(db);

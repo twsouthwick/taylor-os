@@ -2,7 +2,7 @@ using TayOs.Services;
 
 namespace TayOs.Data;
 
-internal sealed class ConnectedAccount
+internal sealed class ConnectedAccount : IOwnedEntity
 {
     public Guid OwnerId { get; init; }
     public string Provider { get; init; } = null!;
@@ -18,5 +18,5 @@ internal sealed class ConnectedAccount
     public ConnectedAccountCapabilities Capabilities { get; set; } = ConnectedAccountCapabilities.Mail;
     public string? ExcludedCalendarIds { get; set; }
     public DateTimeOffset? CalendarSyncedAt { get; set; }
-    public MailboxAccount Mailbox { get; init; } = null!;
+    public AccountConnection Mailbox { get; init; } = null!;
 }

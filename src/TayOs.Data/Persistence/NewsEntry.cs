@@ -2,7 +2,7 @@ using TayOs.Services;
 
 namespace TayOs.Data;
 
-internal sealed class NewsEntry
+internal sealed class NewsEntry : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public Guid SubscriptionId { get; set; }

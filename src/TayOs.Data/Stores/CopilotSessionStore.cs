@@ -60,7 +60,7 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
 
     public async Task<Guid> StartAsync(Guid jobId, int attempt, string agent, string? model, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         if (!await db.Jobs.AnyAsync(j => j.Id == jobId, ct))
         {
             throw new InvalidOperationException("The job isn't the owner's.");
@@ -83,7 +83,7 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
         var ownerId = currentUser.User.Id;
         ArgumentOutOfRangeException.ThrowIfLessThan(sequence, 1);
         var json = CopilotSessionPayloads.Sanitize(type, payload).ToJsonString();
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // The row lock serializes the append with the job finishing or retention ending the session.
         var running = await db.Database.SqlQuery<Guid>($"""
@@ -108,7 +108,7 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
 
     public async Task<IReadOnlyList<CopilotSessionView>> ListAsync(int limit, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         // Running sessions come first so the limit never hides one behind newer finished sessions.
         return await Views(db.CopilotSessions.AsNoTracking().OrderByDescending(s => s.Status == CopilotSessionStatus.Running)
                 .ThenByDescending(s => s.StartedAtUtc).ThenBy(s => s.Id))
@@ -117,7 +117,7 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
 
     public async Task<CopilotSessionView?> GetAsync(Guid sessionId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await Views(db.CopilotSessions.AsNoTracking().Where(s => s.Id == sessionId)).SingleOrDefaultAsync(ct);
     }
 
@@ -125,7 +125,7 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
         int limit, CancellationToken ct)
     {
         var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var rows = await db.CopilotSessionEvents.AsNoTracking()
             .Where(e => e.SessionId == sessionId && e.Sequence > afterSequence)
             .OrderBy(e => e.Sequence).Take(Math.Clamp(limit, 0, MaxPage)).ToListAsync(ct);

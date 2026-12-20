@@ -24,7 +24,7 @@ internal enum CleanupPlanSource
 /// version, and each destination. Only a confirmed plan can be applied, by the one ApplyCleanupPlan job that
 /// confirmed it, and it never returns to <see cref="CleanupPlanStatus.Prepared"/>, so it can't be replayed.
 /// </summary>
-internal sealed class CleanupPlan
+internal sealed class CleanupPlan : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
 
@@ -57,7 +57,7 @@ internal sealed class CleanupPlan
     public List<CleanupPlanItem> Items { get; set; } = [];
 }
 
-internal sealed class CleanupPlanItem
+internal sealed class CleanupPlanItem : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public Guid PlanId { get; set; }
@@ -96,7 +96,7 @@ internal sealed class CleanupPlanItem
 /// What the owner wants for one sender in one mailbox. <see cref="KeepAlways"/> is an explicit keep; repeated
 /// declines with no approvals become a learned keep. Both are Taylor OS state only and can be forgotten.
 /// </summary>
-internal sealed class InboxSenderPreference
+internal sealed class InboxSenderPreference : IOwnedEntity
 {
     public const int LearnAfterDeclines = 2;
 
@@ -120,7 +120,7 @@ internal sealed class InboxSenderPreference
 /// preference keeps the sender, mail close to any of these vectors is protected from cleanup too. Rows cascade with
 /// the preference, so forgetting a sender or resetting a mailbox removes its learned vectors.
 /// </summary>
-internal sealed class InboxKeepVector
+internal sealed class InboxKeepVector : IOwnedEntity
 {
     public const int MaxPerSender = 20;
 

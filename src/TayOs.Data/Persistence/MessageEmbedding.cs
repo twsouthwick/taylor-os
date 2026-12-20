@@ -2,7 +2,7 @@ using Pgvector;
 
 namespace TayOs.Data;
 
-internal sealed class MessageEmbedding
+internal sealed class MessageEmbedding : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public string MailboxAlias { get; set; } = null!;

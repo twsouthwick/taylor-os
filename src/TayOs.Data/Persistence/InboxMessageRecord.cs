@@ -6,7 +6,7 @@ namespace TayOs.Data;
 /// Local, owner-scoped copy of one Inbox message. Provider text is untrusted data. Classification
 /// and <see cref="HandledAtUtc"/> are Taylor OS state only and are never written to the provider.
 /// </summary>
-internal sealed class InboxMessageRecord
+internal sealed class InboxMessageRecord : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public string MailboxAlias { get; set; } = null!;
@@ -40,7 +40,7 @@ internal sealed class InboxMessageRecord
 internal enum InboxSyncStatus { NeverSynced, Succeeded, Failed, Reconnect, Cancelled }
 
 /// <summary>Per-mailbox sync cursor and freshness. A failed refresh never clears the last good snapshot.</summary>
-internal sealed class InboxSyncState
+internal sealed class InboxSyncState : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public string MailboxAlias { get; set; } = null!;

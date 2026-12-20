@@ -172,19 +172,21 @@ public sealed class ConnectedAccountFeatureTests
     }
 
     [Fact]
-    public void RequireTellsAnUnsupportedFeatureFromOneTheAccountDoesntAllow()
+    public void RequireTellsAnUnsupportedFeatureFromOneTheSourceDoesntAllow()
     {
         var source = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
         source.Set<IFeatureA>(new FeatureA());
-        source.Set(new AccountFeatureSupport([typeof(IFeatureA), typeof(IFeatureB)]));
-        var account = new Account(new ReadOnlyFeatureCollection(source));
+        source.Set(new FeatureSupport("Synthetic", [typeof(IFeatureA), typeof(IFeatureB)]));
+        IFeatureHost account = new Account(new ReadOnlyFeatureCollection(source));
 
         Assert.IsType<FeatureA>(account.Require<IFeatureA>());
-        Assert.Equal(AccountFeatureUnavailableReason.NotAllowed,
-            Assert.Throws<AccountFeatureUnavailableException>(() => account.Require<IFeatureB>()).Reason);
-        var unsupported = Assert.Throws<AccountFeatureUnavailableException>(() => account.Require<IFeatureC>());
-        Assert.Equal(AccountFeatureUnavailableReason.NotSupported, unsupported.Reason);
-        Assert.Equal("Synthetic accounts don't support IFeatureC.", unsupported.Message);
+        var notAllowed = Assert.Throws<FeatureUnavailableException>(() => account.Require<IFeatureB>());
+        Assert.Equal((FeatureUnavailableReason.NotAllowed, "This Synthetic source doesn't allow IFeatureB."),
+            (notAllowed.Reason, notAllowed.Message));
+        var unsupported = Assert.Throws<FeatureUnavailableException>(() => account.Require<IFeatureC>());
+        Assert.Equal(FeatureUnavailableReason.NotSupported, unsupported.Reason);
+        Assert.Equal("Synthetic sources don't support IFeatureC.", unsupported.Message);
+        Assert.Equal(("Synthetic", typeof(IFeatureC)), (unsupported.SourceKind, unsupported.Feature));
         Assert.Null(account.Get<IFeatureC>());
     }
 
