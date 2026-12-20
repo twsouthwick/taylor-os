@@ -41,8 +41,8 @@ public enum CopilotSessionEntryKind
 }
 
 /// <summary>
-/// One session event, already redacted when it was saved. <paramref name="Text"/> is untrusted: the pane renders it only
-/// as plain text.
+/// One session event, already redacted when it was saved. <paramref name="Text"/> is untrusted: even when parsed as
+/// tool JSON, the pane renders its content only as encoded text.
 /// </summary>
 /// <param name="Text">The message, tool arguments or result as JSON text, or an error or omission code.</param>
 /// <param name="Readable">False when the saved event can no longer be read.</param>
