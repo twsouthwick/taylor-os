@@ -93,7 +93,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddScoped<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
         services.AddConnectedAccountResolver();
         services.AddSingleton<ConnectedAccountScopes>();
-        services.AddSingleton(TestAccountProviders.Settings(name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
+        services.TryAddSingleton(TestAccountProviders.Settings(name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
         foreach (var provider in new[] { ConnectedAccountSettings.Google, ConnectedAccountSettings.Graph, "fake" })
         {
             services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider));
@@ -204,7 +204,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         }
         catch (JobFailureException failure)
         {
-            await leases.FinishAsync(job, WorkItemStatus.Failed,
+            await leases.FinishAsync(job, failure is JobReconnectException ? WorkItemStatus.Reconnect : WorkItemStatus.Failed,
                 failure.Message, failure.ErrorCode, null, TimeSpan.Zero, default);
             throw;
         }

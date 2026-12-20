@@ -105,6 +105,50 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task TheJobRunsForItsLeaseOwnerAndIgnoresATamperedPayload()
+    {
+        await using var host = await DigestHost.CreateAsync(postgres);
+        var other = Other();
+        host.Threads.Add(host.Test.OwnerId, Budget).Add(host.Test.OtherOwnerId, other);
+        host.Test.Agent = new FakeAIAgent(
+            """{"summaries":[{"thread":"t1","summary":"Budget needs approval."}],"topics":[{"title":"Budget","threads":["t1"]}],"actions":[]}""");
+        var queued = await host.Test.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "messages", "Refresh",
+            Kind: MailJobKinds.DigestMessages));
+        var job = await host.Test.ClaimAsync(Guid.Parse(queued.Id));
+        var tampered = JsonSerializer.Serialize(new
+        {
+            Source = "messages", Title = "Refresh", OwnerId = host.Test.OtherOwnerId, ConnectionAlias = other.Connection.Alias,
+            MessageId = other.Key, Thread = true, ThreadKeys = new[] { other.Key }
+        });
+
+        await host.Test.RunClaimedAsync(job with { Payload = tampered });
+
+        Assert.Equal(host.Test.OwnerId, Assert.Single(host.Threads.Reads));
+        var request = Assert.Single(host.Agents.Requests);
+        Assert.Equal((host.Test.OwnerId, "tayos-messages-digest"), (request.OwnerId, request.Request.Name));
+        Assert.Equal(Budget.Key, Assert.Single((await host.ReadAsync())!.Threads).Key);
+        Assert.Null(await host.Test.Bob.GetRequiredService<IMessageDigests>().ReadAsync(default));
+        Assert.DoesNotContain("Private.", Assert.Single(host.Prompts((FakeAIAgent)host.Test.Agent)));
+    }
+
+    [PostgresFact]
+    public async Task AToolUsingReplyFailsWithoutReplacingTheSavedDigest()
+    {
+        await using var host = await DigestHost.CreateAsync(postgres);
+        host.Threads.Add(host.Test.OwnerId, Budget, Dinner);
+        await host.RunAsync(new FakeAIAgent(TwoSummaries + "[]}"));
+        var saved = await host.ReadAsync();
+        host.Threads.Set(host.Test.OwnerId, Budget with { Subject = "Budget changed" }, Dinner);
+
+        var failure = await Assert.ThrowsAsync<JobFailedException>(() => host.RunAsync(new FakeAIAgent(new Microsoft.Agents.AI.AgentResponse(
+            new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.Assistant,
+                [new Microsoft.Extensions.AI.FunctionCallContent("call-1", "delete_mail")])))));
+
+        Assert.Equal("ai_tool_blocked", failure.ErrorCode);
+        Assert.Equal(JsonSerializer.Serialize(saved), JsonSerializer.Serialize(await host.ReadAsync()));
+    }
+
+    [PostgresFact]
     public async Task UnchangedThreadsKeepTheirSummaryAndActionItemsAndAnUnchangedDigestDoesNotCallCopilot()
     {
         await using var host = await DigestHost.CreateAsync(postgres);

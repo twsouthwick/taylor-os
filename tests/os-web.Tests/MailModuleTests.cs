@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
@@ -13,6 +14,22 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class MailModuleTests(PostgresFixture postgres)
 {
+    [PostgresFact]
+    public async Task IncompleteMailboxOperationsAreRejectedWithoutBeingPrepared()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var operations = test.Alice.GetRequiredService<IMailboxOperationStore>();
+
+        Assert.Equal("At least one messageId is required.", Read(await operations.PrepareBatchMoveAsync(alias, "Inbox", [], "archive"), "message"));
+        Assert.Equal("destinationFolderId is required.", Read(await operations.PrepareBatchMoveAsync(alias, "Inbox", ["m1"], " "), "message"));
+        Assert.Equal("At least one messageId is required.", Read(await operations.PrepareBatchDeleteAsync(alias, "Inbox", []), "message"));
+        Assert.Equal("folderId is required.", Read(await operations.PrepareFolderDeleteAsync(alias, "", "Old"), "message"));
+        Assert.Equal("operationId is required.", Read(await operations.ConfirmReviewAsync(" ", alias, dryRun: true), "message"));
+        await using var db = test.Factory.CreateDbContext();
+        Assert.Equal(0, Assert.Single(await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM mail.prepared_mailbox_operations""").ToListAsync()));
+    }
+
     [PostgresFact]
     public async Task MailboxSelectionAndPreparedOperationsStayWithTheirOwner()
     {
