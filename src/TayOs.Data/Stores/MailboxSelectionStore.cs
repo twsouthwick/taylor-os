@@ -17,8 +17,8 @@ internal sealed class MailboxSelectionStore(IUserDbContextFactory contexts) : IM
 {
     public async Task<MailboxSelectionState> LoadAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        var account = await db.MailboxAccounts.SingleOrDefaultAsync(a => a.IsSelected, ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
+        var account = await db.AccountConnections.SingleOrDefaultAsync(a => a.IsSelected, ct);
         if (account is null)
         {
             return new MailboxSelectionState();
@@ -38,20 +38,20 @@ internal sealed class MailboxSelectionStore(IUserDbContextFactory contexts) : IM
         var db = locked.Db;
 
         // Execute before SaveChanges: EF need not order tracked updates to satisfy the partial index.
-        await db.MailboxAccounts.Where(a => a.IsSelected && a.Alias != state.SelectedAlias)
+        await db.AccountConnections.Where(a => a.IsSelected && a.Alias != state.SelectedAlias)
             .ExecuteUpdateAsync(update => update.SetProperty(a => a.IsSelected, false), ct);
 
         if (!string.IsNullOrWhiteSpace(state.SelectedAlias))
         {
-            var account = await db.MailboxAccounts.SingleOrDefaultAsync(a => a.Alias == state.SelectedAlias, ct);
+            var account = await db.AccountConnections.SingleOrDefaultAsync(a => a.Alias == state.SelectedAlias, ct);
             if (account is null)
             {
-                account = new MailboxAccount
+                account = new AccountConnection
                 {
                     Alias = state.SelectedAlias,
                     CreatedAtUtc = state.UpdatedAtUtc
                 };
-                db.MailboxAccounts.Add(account);
+                db.AccountConnections.Add(account);
             }
 
             account.Provider = state.Provider;

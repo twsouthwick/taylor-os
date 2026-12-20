@@ -14,13 +14,12 @@ internal sealed class OwnerRecordConfiguration(TayOsDbContext context) : IEntity
     }
 }
 
-internal sealed class AppUserConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<AppUser>
+internal sealed class AppUserConfiguration : IEntityTypeConfiguration<AppUser>
 {
     public void Configure(EntityTypeBuilder<AppUser> entity)
     {
         entity.ToTable("app_users");
         entity.HasKey(user => user.OwnerId);
-        entity.HasQueryFilter(user => context.CurrentOwnerId == user.OwnerId);
         entity.Property(user => user.Issuer).HasMaxLength(512).UseCollation("C");
         entity.Property(user => user.Subject).HasMaxLength(255).UseCollation("C");
         entity.Property(user => user.Email).HasMaxLength(320);

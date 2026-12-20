@@ -24,7 +24,7 @@ public sealed class DataBoundaryTests
             .Where(name => name.StartsWith("TayOs", StringComparison.Ordinal)
                 || name.StartsWith("Aspire", StringComparison.Ordinal)
                 || name.Equals("os-web", StringComparison.OrdinalIgnoreCase));
-        Assert.All(productAndHostReferences, name => Assert.Contains(name, new[] { "TayOs.Data", "TayOs.Core" }));
+        Assert.All(productAndHostReferences, name => Assert.Contains(name, new[] { "TayOs.Data", "TayOs.Core", "TayOs.Plugins", "TayOs.Testing.Plugin" }));
     }
 
     [Fact]

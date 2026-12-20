@@ -3,14 +3,13 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace TayOs.Data;
 
-internal sealed class CopilotSessionConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<CopilotSession>
+internal sealed class CopilotSessionConfiguration : IEntityTypeConfiguration<CopilotSession>
 {
     public void Configure(EntityTypeBuilder<CopilotSession> entity)
     {
         entity.ToTable("copilot_sessions");
         entity.HasKey(s => s.Id);
         entity.HasAlternateKey(s => new { s.OwnerId, s.Id });
-        entity.HasQueryFilter(s => context.CurrentOwnerId == s.OwnerId);
         entity.Property(s => s.OwnerId).IsConcurrencyToken();
         entity.Property(s => s.Agent).HasMaxLength(128);
         entity.Property(s => s.Model).HasMaxLength(128);
@@ -25,13 +24,12 @@ internal sealed class CopilotSessionConfiguration(TayOsDbContext context) : IEnt
     }
 }
 
-internal sealed class CopilotSessionEventConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<CopilotSessionEvent>
+internal sealed class CopilotSessionEventConfiguration : IEntityTypeConfiguration<CopilotSessionEvent>
 {
     public void Configure(EntityTypeBuilder<CopilotSessionEvent> entity)
     {
         entity.ToTable("copilot_session_events");
         entity.HasKey(e => new { e.SessionId, e.Sequence });
-        entity.HasQueryFilter(e => context.CurrentOwnerId == e.OwnerId);
         entity.Property(e => e.OwnerId).IsConcurrencyToken();
         entity.Property(e => e.Type).HasConversion<string>().HasMaxLength(32);
         entity.ToTable(table => table.HasCheckConstraint("CK_copilot_session_events_Sequence", """ "Sequence" > 0 """));

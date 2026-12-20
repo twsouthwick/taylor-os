@@ -14,7 +14,7 @@ internal sealed class CalendarChangeSafety(IUserDbContextFactory contexts, TimeP
 {
     public async Task<CalendarConnection?> ReadAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await ReadAsync(db, alias, ct);
     }
 
@@ -32,7 +32,7 @@ internal sealed class CalendarChangeSafety(IUserDbContextFactory contexts, TimeP
 
     public async Task<IAsyncDisposable> GuardWriteAsync(JobLease lease, CalendarChangePlan plan, CancellationToken ct)
     {
-        var db = await contexts.CreateDbContextAsync(ct);
+        var db = await contexts.CreatePlatformDbContextAsync(ct);
         var held = false;
         try
         {

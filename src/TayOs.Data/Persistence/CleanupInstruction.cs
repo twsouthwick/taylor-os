@@ -5,7 +5,7 @@ namespace TayOs.Data;
 /// to every mailbox of the owner; otherwise only to that mailbox, and it cascades when the mailbox is removed. It's the
 /// owner's own text, never mail content.
 /// </summary>
-internal sealed class CleanupInstruction
+internal sealed class CleanupInstruction : IOwnedEntity
 {
     public const int MaxNameLength = 80;
     public const int MaxTextLength = 1000;

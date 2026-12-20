@@ -21,7 +21,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
     public Task<List<NewsCredentialView>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             return await db.NewsCredentials.Select(row => new NewsCredentialView(
                 row.SubscriptionId, row.Use, row.Origin, row.Status, row.AllowRemoteArticleText)).ToListAsync(ct);
         });
@@ -129,7 +129,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
     public async Task<NewsCredentialInput?> ReadForFetchAsync(Guid subscription, Guid revision,
         NewsCredentialUse use, string origin, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ciphertext = await Active(db, subscription, revision, use, origin)
             .Select(row => row.ProtectedCredential).SingleOrDefaultAsync(ct);
         if (ciphertext is null)
@@ -148,7 +148,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
 
     public async Task<bool> IsCurrentAsync(Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await Active(db, subscription, revision, use, origin).AnyAsync(ct);
     }
 
@@ -198,7 +198,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
     private Task<bool> ChangeAsync(Func<TayOsDbContext, Task<bool>> change, CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);
             if (!await change(db))

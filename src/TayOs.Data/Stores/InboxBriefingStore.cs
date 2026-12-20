@@ -20,13 +20,13 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
 {
     public async Task<IReadOnlyList<InboxMailboxView>> MailboxesAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await InboxQueries.ReadMailboxesAsync(db, ct, requireMail: true);
     }
 
     public async Task<BriefingSnapshot?> ReadInputsAsync(string alias, int limit, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var owner = db.RequiredOwnerId;
         await ReconcileLegacyCorrectionsAsync(db, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
@@ -81,7 +81,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
 
     public async Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await ReconcileLegacyCorrectionsAsync(db, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var briefing = await AutomaticStateAsync(db, alias, ct) is { } automatic
@@ -92,7 +92,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
 
     public async Task<InboxDigestSummary?> ReadDigestAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var messages = AutomaticMessages(db);
         var total = await InboxTriageStore.CurrentReports(db).Where(s => s.MailboxAlias == alias)
             .Select(s => (int?)messages.Count(m => m.MailboxAlias == s.MailboxAlias)).SingleOrDefaultAsync(ct);
@@ -111,7 +111,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
 
     public async Task<InboxBriefing?> ReadAutomaticPageAsync(string alias, int offset, int count, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var page = await AutomaticStateAsync(db, alias, ct) is { } automatic
             ? await ReadAutomaticAsync(db, cache, automatic, ct, offset, count) : null;
@@ -147,7 +147,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
     public async Task<bool> UpdateAsync(string alias, Guid revision,
         Func<InboxBriefing, InboxBriefing?> update, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var owner = db.RequiredOwnerId;
         await ReconcileLegacyCorrectionsAsync(db, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);

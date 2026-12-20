@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Testing.Plugin\TayOs.Testing.Plugin.csproj" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="xunit" Version="2.9.3" />

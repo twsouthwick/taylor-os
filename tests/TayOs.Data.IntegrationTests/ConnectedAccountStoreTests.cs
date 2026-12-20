@@ -85,7 +85,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var toRemove = await SeedPreviewAsync(alice, first.ConnectionId);
         Assert.Equal(provider, await store(alice).RemoveAsync(first.ConnectionId, default));
         Assert.False(await aliceDb.ConnectedAccounts.AnyAsync(a => a.ConnectionId == first.ConnectionId));
-        Assert.False(await aliceDb.MailboxAccounts.AnyAsync(a => a.Alias == first.ConnectionId));
+        Assert.False(await aliceDb.AccountConnections.AnyAsync(a => a.Alias == first.ConnectionId));
         await AssertPreviewAsync(alice, toRemove, exists: false);
         await AssertPreviewAsync(alice, secondPreview, exists: true);
         await AssertPreviewAsync(bob, bobsPreview, exists: true);

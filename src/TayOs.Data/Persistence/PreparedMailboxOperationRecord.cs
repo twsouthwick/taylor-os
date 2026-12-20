@@ -4,7 +4,7 @@ namespace TayOs.Data;
 /// Owner-scoped storage for a prepared mailbox operation. Persists the single-use preview
 /// and its expiration across app restarts.
 /// </summary>
-public sealed class PreparedMailboxOperationRecord
+public sealed class PreparedMailboxOperationRecord : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
 

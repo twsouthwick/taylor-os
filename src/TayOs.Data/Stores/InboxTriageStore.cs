@@ -21,7 +21,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 {
     public async Task<InboxTriageStatus?> StatusAsync(string alias, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(ct);
+        await using var db = await owners.CreatePlatformDbContextAsync(ct);
         var grant = await MailGrantAsync(db, alias, ct);
         if (grant is null) return null;
         var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias && s.GrantRevision == grant, ct);
@@ -44,7 +44,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 
     public async Task<bool> SetConsentAsync(string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(ct);
+        await using var db = await owners.CreatePlatformDbContextAsync(ct);
         var owner = db.RequiredOwnerId;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
@@ -88,7 +88,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 
     public async Task<Guid?> PendingBackfillConsentAsync(string alias, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(ct);
+        await using var db = await owners.CreatePlatformDbContextAsync(ct);
         var grant = await MailGrantAsync(db, alias, ct);
         return await db.InboxTriageStates.Where(s => s.MailboxAlias == alias && s.SyncId == null && s.GrantRevision == grant)
             .Select(s => s.ConsentId).SingleOrDefaultAsync(ct);
@@ -96,7 +96,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 
     public async Task<(Guid? Consent, bool NeedsSnapshot)> SyncConsentAsync(string alias, Guid grant, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(ct);
+        await using var db = await owners.CreatePlatformDbContextAsync(ct);
         var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
             && s.GrantRevision == grant && s.ConsentId != null, ct);
         return state is null ? (null, false) : (state.ConsentId, state.SyncId is null);
@@ -121,7 +121,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 
     public async Task<TriageAttempt?> BeginAsync(JobLease lease, string alias, Guid consent, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(ct);
+        await using var db = await owners.CreatePlatformDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var state = await CheckAsync(db, lease, alias, consent, ct);
@@ -134,7 +134,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 
     public async Task CheckAsync(JobLease lease, string alias, TriageAttempt attempt, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(ct);
+        await using var db = await owners.CreatePlatformDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         await CheckAsync(db, lease, alias, attempt.Consent, ct, attempt);
@@ -143,7 +143,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 
     public async Task<TriageThread?> ReadNextAsync(string alias, TriageAttempt attempt, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(ct);
+        await using var db = await owners.CreatePlatformDbContextAsync(ct);
         var owner = db.RequiredOwnerId;
         var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
             && s.ConsentId == attempt.Consent && s.SweepId == attempt.Sweep, ct) ?? throw new InboxTriageSupersededException();
@@ -163,7 +163,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
     public async Task SaveStepAsync(JobLease lease, string alias, TriageAttempt attempt, TriageThread? thread,
         IReadOnlyDictionary<string, SavedTriage>? results, string? error, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(ct);
+        await using var db = await owners.CreatePlatformDbContextAsync(ct);
         var owner = db.RequiredOwnerId;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);

@@ -9,7 +9,7 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261219235730_InitialCreate : Migration
+public partial class _20261220002508_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -40,6 +40,30 @@ public partial class _20261219235730_InitialCreate : Migration
             constraints: table =>
             {
                 table.PrimaryKey("PK_owners", x => x.Id);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "account_connections",
+            columns: table => new
+            {
+                OwnerId = table.Column<Guid>(type: "uuid", nullable: false),
+                Alias = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                Provider = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
+                DisplayName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
+                CreatedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                LastUsedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                IsSelected = table.Column<bool>(type: "boolean", nullable: false),
+                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("PK_account_connections", x => new { x.OwnerId, x.Alias });
+                table.ForeignKey(
+                    name: "FK_account_connections_owners_OwnerId",
+                    column: x => x.OwnerId,
+                    principalTable: "owners",
+                    principalColumn: "Id",
+                    onDelete: ReferentialAction.Cascade);
             });
 
         migrationBuilder.CreateTable(
@@ -75,30 +99,6 @@ public partial class _20261219235730_InitialCreate : Migration
                 table.PrimaryKey("PK_connection_cache_generations", x => new { x.OwnerId, x.ConnectionId });
                 table.ForeignKey(
                     name: "FK_connection_cache_generations_owners_OwnerId",
-                    column: x => x.OwnerId,
-                    principalTable: "owners",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Cascade);
-            });
-
-        migrationBuilder.CreateTable(
-            name: "mailbox_accounts",
-            columns: table => new
-            {
-                OwnerId = table.Column<Guid>(type: "uuid", nullable: false),
-                Alias = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
-                Provider = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
-                DisplayName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                CreatedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
-                LastUsedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                IsSelected = table.Column<bool>(type: "boolean", nullable: false),
-                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("PK_mailbox_accounts", x => new { x.OwnerId, x.Alias });
-                table.ForeignKey(
-                    name: "FK_mailbox_accounts_owners_OwnerId",
                     column: x => x.OwnerId,
                     principalTable: "owners",
                     principalColumn: "Id",
@@ -294,9 +294,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_cleanup_instructions", x => new { x.OwnerId, x.Id });
                 table.ForeignKey(
-                    name: "FK_cleanup_instructions_mailbox_accounts_OwnerId_MailboxAlias",
+                    name: "FK_cleanup_instructions_account_connections_OwnerId_MailboxAli~",
                     columns: x => new { x.OwnerId, x.MailboxAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
                 table.ForeignKey(
@@ -331,9 +331,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_cleanup_plans", x => new { x.OwnerId, x.Id });
                 table.ForeignKey(
-                    name: "FK_cleanup_plans_mailbox_accounts_OwnerId_MailboxAlias",
+                    name: "FK_cleanup_plans_account_connections_OwnerId_MailboxAlias",
                     columns: x => new { x.OwnerId, x.MailboxAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
@@ -357,9 +357,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_connected_accounts", x => new { x.OwnerId, x.Provider, x.ProviderAccountId });
                 table.ForeignKey(
-                    name: "FK_connected_accounts_mailbox_accounts_OwnerId_ConnectionId",
+                    name: "FK_connected_accounts_account_connections_OwnerId_ConnectionId",
                     columns: x => new { x.OwnerId, x.ConnectionId },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
@@ -394,9 +394,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_inbox_messages", x => new { x.OwnerId, x.MailboxAlias, x.ProviderMessageId });
                 table.ForeignKey(
-                    name: "FK_inbox_messages_mailbox_accounts_OwnerId_MailboxAlias",
+                    name: "FK_inbox_messages_account_connections_OwnerId_MailboxAlias",
                     columns: x => new { x.OwnerId, x.MailboxAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
@@ -417,9 +417,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_inbox_sender_preferences", x => new { x.OwnerId, x.MailboxAlias, x.SenderKey });
                 table.ForeignKey(
-                    name: "FK_inbox_sender_preferences_mailbox_accounts_OwnerId_MailboxAl~",
+                    name: "FK_inbox_sender_preferences_account_connections_OwnerId_Mailbo~",
                     columns: x => new { x.OwnerId, x.MailboxAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
@@ -442,9 +442,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_inbox_sync_states", x => new { x.OwnerId, x.MailboxAlias });
                 table.ForeignKey(
-                    name: "FK_inbox_sync_states_mailbox_accounts_OwnerId_MailboxAlias",
+                    name: "FK_inbox_sync_states_account_connections_OwnerId_MailboxAlias",
                     columns: x => new { x.OwnerId, x.MailboxAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
@@ -473,9 +473,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_inbox_triage_states", x => new { x.OwnerId, x.MailboxAlias });
                 table.ForeignKey(
-                    name: "FK_inbox_triage_states_mailbox_accounts_OwnerId_MailboxAlias",
+                    name: "FK_inbox_triage_states_account_connections_OwnerId_MailboxAlias",
                     columns: x => new { x.OwnerId, x.MailboxAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
@@ -516,9 +516,9 @@ public partial class _20261219235730_InitialCreate : Migration
                 table.PrimaryKey("PK_jobs", x => x.Id);
                 table.UniqueConstraint("AK_jobs_OwnerId_Id", x => new { x.OwnerId, x.Id });
                 table.ForeignKey(
-                    name: "FK_jobs_mailbox_accounts_OwnerId_ConnectionAlias",
+                    name: "FK_jobs_account_connections_OwnerId_ConnectionAlias",
                     columns: x => new { x.OwnerId, x.ConnectionAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
                 table.ForeignKey(
@@ -549,9 +549,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_message_digest_threads", x => new { x.OwnerId, x.ThreadKey });
                 table.ForeignKey(
-                    name: "FK_message_digest_threads_mailbox_accounts_OwnerId_ConnectionA~",
+                    name: "FK_message_digest_threads_account_connections_OwnerId_Connecti~",
                     columns: x => new { x.OwnerId, x.ConnectionAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
@@ -579,9 +579,9 @@ public partial class _20261219235730_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_prepared_mailbox_operations", x => new { x.OwnerId, x.OperationId });
                 table.ForeignKey(
-                    name: "FK_prepared_mailbox_operations_mailbox_accounts",
+                    name: "FK_prepared_mailbox_operations_account_connections",
                     columns: x => new { x.OwnerId, x.MailboxAlias },
-                    principalTable: "mailbox_accounts",
+                    principalTable: "account_connections",
                     principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
@@ -837,6 +837,13 @@ public partial class _20261219235730_InitialCreate : Migration
             });
 
         migrationBuilder.CreateIndex(
+            name: "IX_account_connections_OwnerId_IsSelected",
+            table: "account_connections",
+            columns: new[] { "OwnerId", "IsSelected" },
+            unique: true,
+            filter: "\"IsSelected\" = true");
+
+        migrationBuilder.CreateIndex(
             name: "IX_app_users_Issuer_Subject",
             table: "app_users",
             columns: new[] { "Issuer", "Subject" },
@@ -950,13 +957,6 @@ public partial class _20261219235730_InitialCreate : Migration
             table: "jobs",
             column: "Sequence",
             filter: " \"Status\" IN ('Queued', 'Running') ");
-
-        migrationBuilder.CreateIndex(
-            name: "IX_mailbox_accounts_OwnerId_IsSelected",
-            table: "mailbox_accounts",
-            columns: new[] { "OwnerId", "IsSelected" },
-            unique: true,
-            filter: "\"IsSelected\" = true");
 
         migrationBuilder.CreateIndex(
             name: "IX_message_action_items_OwnerId_ThreadKey",
@@ -1119,7 +1119,7 @@ public partial class _20261219235730_InitialCreate : Migration
             name: "news_opml_lists");
 
         migrationBuilder.DropTable(
-            name: "mailbox_accounts");
+            name: "account_connections");
 
         migrationBuilder.DropTable(
             name: "owners");

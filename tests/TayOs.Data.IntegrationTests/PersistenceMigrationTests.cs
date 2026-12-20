@@ -50,7 +50,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         await using (var ownerContext = await scopedFactory.CreateDbContextAsync(ownerA))
         {
-            Assert.Equal("owner-a", await ownerContext.MailboxAccounts
+            Assert.Equal("owner-a", await ownerContext.AccountConnections
                 .Where(account => account.Alias == "same-alias")
                 .Select(account => account.DisplayName)
                 .SingleAsync());
@@ -60,7 +60,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         await using (var ownerContext = await scopedFactory.CreateDbContextAsync(ownerB))
         {
-            Assert.Equal("owner-b", await ownerContext.MailboxAccounts.Select(account => account.DisplayName).SingleAsync());
+            Assert.Equal("owner-b", await ownerContext.AccountConnections.Select(account => account.DisplayName).SingleAsync());
             Assert.Equal(PreparedOperationStatus.Prepared,
                 await ownerContext.PreparedMailboxOperations.Select(operation => operation.Status).SingleAsync());
         }
@@ -102,15 +102,15 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         await using (var unscopedContext = dbFactory.CreateDbContext())
         {
-            Assert.Empty(await unscopedContext.MailboxAccounts.ToListAsync());
+            Assert.Empty(await unscopedContext.AccountConnections.ToListAsync());
             await Assert.ThrowsAsync<InvalidOperationException>(() => unscopedContext.SaveChangesAsync());
-            unscopedContext.MailboxAccounts.Add(new MailboxAccount { Alias = "unscoped" });
+            unscopedContext.AccountConnections.Add(new AccountConnection { Alias = "unscoped" });
             await Assert.ThrowsAsync<InvalidOperationException>(() => unscopedContext.SaveChangesAsync());
         }
 
         await using (var wrongOwnerContext = await scopedFactory.CreateDbContextAsync(ownerA))
         {
-            wrongOwnerContext.MailboxAccounts.Add(new MailboxAccount
+            wrongOwnerContext.AccountConnections.Add(new AccountConnection
             {
                 OwnerId = ownerB,
                 Alias = "cross-owner-write",
@@ -121,8 +121,8 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         await using var firstUpdate = await scopedFactory.CreateDbContextAsync(ownerA);
         await using var concurrentUpdate = await scopedFactory.CreateDbContextAsync(ownerA);
-        var firstAccount = await firstUpdate.MailboxAccounts.SingleAsync(account => account.Alias == "same-alias");
-        var concurrentAccount = await concurrentUpdate.MailboxAccounts.SingleAsync(account => account.Alias == "same-alias");
+        var firstAccount = await firstUpdate.AccountConnections.SingleAsync(account => account.Alias == "same-alias");
+        var concurrentAccount = await concurrentUpdate.AccountConnections.SingleAsync(account => account.Alias == "same-alias");
         firstAccount.Provider = "first";
         await firstUpdate.SaveChangesAsync();
         concurrentAccount.Provider = "stale";
@@ -132,7 +132,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         {
             ownerContext.Owners.Remove(await ownerContext.Owners.SingleAsync());
             await ownerContext.SaveChangesAsync();
-            Assert.Empty(await ownerContext.MailboxAccounts.ToListAsync());
+            Assert.Empty(await ownerContext.AccountConnections.ToListAsync());
             Assert.Empty(await ownerContext.PreparedMailboxOperations.ToListAsync());
         }
 
@@ -161,7 +161,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         await using (var db = await scopedFactory.CreateDbContextAsync(ownerA))
         {
-            Assert.Equal(1, await db.MailboxAccounts.Where(account => account.Alias == alias).ExecuteDeleteAsync());
+            Assert.Equal(1, await db.AccountConnections.Where(account => account.Alias == alias).ExecuteDeleteAsync());
             Assert.Empty(await db.PreparedMailboxOperations.ToListAsync());
         }
 
@@ -458,7 +458,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.Equal("current", (await db.PreparedMailboxOperations.SingleAsync()).OperationId);
             Assert.Equal(new[] { "queued", "recent", "running" }, await db.Jobs.OrderBy(j => j.IdempotencyKey)
                 .Select(j => j.IdempotencyKey).ToArrayAsync());
-            Assert.True((await db.MailboxAccounts.SingleAsync()).IsSelected);
+            Assert.True((await db.AccountConnections.SingleAsync()).IsSelected);
         }
     }
 
@@ -490,7 +490,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     {
         await using var db = await factory.CreateDbContextAsync(ownerId);
         db.Owners.Add(new OwnerRecord { Id = ownerId, CreatedAtUtc = DateTimeOffset.UtcNow });
-        db.MailboxAccounts.Add(new MailboxAccount
+        db.AccountConnections.Add(new AccountConnection
         {
             OwnerId = ownerId,
             Alias = alias,

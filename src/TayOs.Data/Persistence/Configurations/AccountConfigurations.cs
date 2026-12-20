@@ -5,13 +5,12 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace TayOs.Data;
 
-internal sealed class MailboxAccountConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<MailboxAccount>
+internal sealed class AccountConnectionConfiguration : IEntityTypeConfiguration<AccountConnection>
 {
-    public void Configure(EntityTypeBuilder<MailboxAccount> entity)
+    public void Configure(EntityTypeBuilder<AccountConnection> entity)
     {
-        entity.ToTable("mailbox_accounts");
+        entity.ToTable(PlatformTables.AccountConnections);
         entity.HasKey(a => new { a.OwnerId, a.Alias });
-        entity.HasQueryFilter(a => context.CurrentOwnerId == a.OwnerId);
         entity.Property(a => a.Alias).HasMaxLength(64);
         entity.Property(a => a.Provider).HasMaxLength(32).IsRequired();
         entity.Property(a => a.DisplayName).HasMaxLength(256);
@@ -30,13 +29,12 @@ internal sealed class MailboxAccountConfiguration(TayOsDbContext context) : IEnt
     }
 }
 
-internal sealed class PreparedMailboxOperationConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<PreparedMailboxOperationRecord>
+internal sealed class PreparedMailboxOperationConfiguration : IEntityTypeConfiguration<PreparedMailboxOperationRecord>
 {
     public void Configure(EntityTypeBuilder<PreparedMailboxOperationRecord> entity)
     {
         entity.ToTable("prepared_mailbox_operations");
         entity.HasKey(o => new { o.OwnerId, o.OperationId });
-        entity.HasQueryFilter(o => context.CurrentOwnerId == o.OwnerId);
         entity.Property(o => o.OperationId).HasMaxLength(64);
         entity.Property(o => o.Type).HasConversion<string>().HasMaxLength(32).IsRequired();
         entity.Property(o => o.MailboxAlias).HasMaxLength(64).IsRequired();
@@ -46,7 +44,7 @@ internal sealed class PreparedMailboxOperationConfiguration(TayOsDbContext conte
         entity.Property<uint>("xmin").IsRowVersion();
         entity.HasIndex(o => new { o.OwnerId, o.ExpiresAtUtc });
         entity.HasIndex(o => o.ExpiresAtUtc);
-        entity.HasOne<MailboxAccount>()
+        entity.HasOne<AccountConnection>()
             .WithMany()
             .HasForeignKey(o => new { o.OwnerId, o.MailboxAlias })
             .HasConstraintName(TayOsDbContext.PreparedOperationAccountForeignKey)
@@ -65,13 +63,12 @@ internal sealed class PreparedMailboxOperationConfiguration(TayOsDbContext conte
     }
 }
 
-internal sealed class ConnectedAccountConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<ConnectedAccount>
+internal sealed class ConnectedAccountConfiguration : IEntityTypeConfiguration<ConnectedAccount>
 {
     public void Configure(EntityTypeBuilder<ConnectedAccount> entity)
     {
         entity.ToTable("connected_accounts");
         entity.HasKey(a => new { a.OwnerId, a.Provider, a.ProviderAccountId });
-        entity.HasQueryFilter(a => context.CurrentOwnerId == a.OwnerId);
         entity.Property(a => a.Provider).HasMaxLength(32);
         entity.Property(a => a.ProviderAccountId).HasMaxLength(255).UseCollation("C");
         entity.Property(a => a.ConnectionId).HasMaxLength(64);
@@ -84,13 +81,12 @@ internal sealed class ConnectedAccountConfiguration(TayOsDbContext context) : IE
 }
 
 // Deliberately not tied to the connection, so a disconnect's bump survives the connection's deletion.
-internal sealed class ConnectionCacheGenerationConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<ConnectionCacheGeneration>
+internal sealed class ConnectionCacheGenerationConfiguration : IEntityTypeConfiguration<ConnectionCacheGeneration>
 {
     public void Configure(EntityTypeBuilder<ConnectionCacheGeneration> entity)
     {
         entity.ToTable("connection_cache_generations");
         entity.HasKey(g => new { g.OwnerId, g.ConnectionId });
-        entity.HasQueryFilter(g => context.CurrentOwnerId == g.OwnerId);
         entity.Property(g => g.ConnectionId).HasMaxLength(64);
         entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(g => g.OwnerId).OnDelete(DeleteBehavior.Cascade);
     }

@@ -13,6 +13,7 @@
     <Project Path="src/TayOs.Data/TayOs.Data.csproj" />
     <Project Path="src/TayOs.NewsBrowser/TayOs.NewsBrowser.csproj" />
     <Project Path="src/TayOs.Panes/TayOs.Panes.csproj" />
+    <Project Path="src/TayOs.Plugins/TayOs.Plugins.csproj" />
     <Project Path="src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -24,5 +25,6 @@
     <Project Path="tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj" />
     <Project Path="tests/TayOs.NewsBrowser.Tests/TayOs.NewsBrowser.Tests.csproj" />
     <Project Path="tests/TayOs.Testing.AppHost/TayOs.Testing.AppHost.csproj" />
+    <Project Path="tests/TayOs.Testing.Plugin/TayOs.Testing.Plugin.csproj" />
   </Folder>
 </Solution>

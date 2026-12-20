@@ -33,7 +33,7 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
 
     public async Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await db.NewsSubscriptions.Where(feed => feed.Id == id && !feed.IsPaused)
             .Select(feed => new NewsRefreshState(feed.FeedUrl, feed.ValidatorUrl, feed.ETag, feed.LastModified, feed.DocumentHash,
                 feed.LastRefreshExecutionId, feed.LastRefreshJobId, feed.LastRefreshChangedEntries, feed.RefreshError,
@@ -51,7 +51,7 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
         string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null,
         IReadOnlyCollection<PublisherSessionFence>? expiredSessions = null)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         LeaseOwner.Require(db, lease);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
@@ -160,7 +160,7 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
     public async Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
         IReadOnlyCollection<FeedItem>? items, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var entries = db.NewsEntries.Where(entry => entry.SubscriptionId == subscription);
         var now = time.GetUtcNow();
         var pending = await entries.Where(entry => entry.ArticleStatus == null || entry.ArticleRetryAtUtc <= now)

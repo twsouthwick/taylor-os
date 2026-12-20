@@ -1,6 +1,6 @@
 namespace TayOs.Data;
 
-internal sealed class InboxTriageState
+internal sealed class InboxTriageState : IOwnedEntity
 {
     public Guid OwnerId { get; init; }
     public string MailboxAlias { get; init; } = null!;

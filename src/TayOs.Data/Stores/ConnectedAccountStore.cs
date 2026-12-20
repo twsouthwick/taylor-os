@@ -49,7 +49,7 @@ internal sealed class ConnectedAccountStore(
 {
     public async Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName)
             .ThenBy(a => a.ConnectionId)
             .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.CleanupEnabled, a.Capabilities))
@@ -58,7 +58,7 @@ internal sealed class ConnectedAccountStore(
 
     public async Task<ReconnectTarget?> GetReconnectTargetAsync(string provider, string id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await db.ConnectedAccounts.Where(a => a.Provider == provider && a.ConnectionId == id)
             .Select(a => new ReconnectTarget(a.ConnectionId, a.Revision)).SingleOrDefaultAsync(ct);
     }
@@ -73,7 +73,7 @@ internal sealed class ConnectedAccountStore(
         ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail)
     {
         var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
 
@@ -103,7 +103,7 @@ internal sealed class ConnectedAccountStore(
             {
                 OwnerId = ownerId, Provider = provider, ProviderAccountId = profile.Id, ConnectionId = connectionId,
                 Revision = Guid.NewGuid(), ProtectedTokens = ciphertext, CleanupEnabled = cleanupEnabled, Capabilities = capabilities,
-                Mailbox = new MailboxAccount
+                Mailbox = new AccountConnection
                 {
                     OwnerId = ownerId, Provider = provider, Alias = connectionId, DisplayName = profile.DisplayName,
                     CreatedAtUtc = time.GetUtcNow()
@@ -150,7 +150,7 @@ internal sealed class ConnectedAccountStore(
     public async Task<string?> RemoveAsync(string id, CancellationToken ct)
     {
         var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var account = await db.ConnectedAccounts.Include(a => a.Mailbox).SingleOrDefaultAsync(a => a.ConnectionId == id, ct);
@@ -163,7 +163,7 @@ internal sealed class ConnectedAccountStore(
         await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
         // The connection's own jobs and their Copilot sessions cascade; cross-connection sessions may hold its mail too.
         await CopilotSessionStore.DeleteCrossConnectionAsync(db, ct);
-        db.MailboxAccounts.Remove(account.Mailbox);
+        db.AccountConnections.Remove(account.Mailbox);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(ownerId, ChangeTopic.Account(account.ConnectionId));
@@ -183,7 +183,7 @@ internal sealed class ConnectedAccountStore(
     public async Task<CacheScope?> GetCacheScopeAsync(string connectionId, CancellationToken ct)
     {
         var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         if (!await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == connectionId, ct))
         {
             return null;
@@ -197,7 +197,7 @@ internal sealed class ConnectedAccountStore(
     public async Task BumpCacheGenerationAsync(string connectionId, CancellationToken ct)
     {
         var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         await BumpCacheGenerationAsync(db, ownerId, connectionId, ct);
@@ -217,7 +217,7 @@ internal sealed class ConnectedAccountStore(
     public async Task<AccountGrant?> GetGrantAsync(string connectionId, CancellationToken ct)
     {
         var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var account = await db.ConnectedAccounts.AsNoTracking().Include(a => a.Mailbox)
             .SingleOrDefaultAsync(a => a.ConnectionId == connectionId, ct);
         if (account is null)
@@ -247,7 +247,7 @@ internal sealed class ConnectedAccountStore(
     public async Task<AccountGrant?> SaveRefreshedTokensAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
     {
         var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var ciphertext = TokenProtector(ownerId, grant.Provider, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));

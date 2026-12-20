@@ -22,7 +22,7 @@ internal sealed class OwnerContexts(IDbContextFactory<TayOsDbContext> factory)
         return db;
     }
 
-    public Task<TayOsDbContext> CreateDbContextAsync(Guid owner, CancellationToken ct = default) => For(owner).CreateDbContextAsync(ct);
+    public Task<TayOsDbContext> CreateDbContextAsync(Guid owner, CancellationToken ct = default) => For(owner).CreatePlatformDbContextAsync(ct);
 
     public Task<OwnerLockedDbContext> CreateOwnerLockedAsync(Guid owner, CancellationToken ct) =>
         OwnerLockedDbContext.OpenAsync(CreateDbContextAsync(owner, ct), ct);

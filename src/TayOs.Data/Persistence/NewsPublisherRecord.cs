@@ -1,7 +1,7 @@
 namespace TayOs.Data;
 
 /// <summary>A publisher an owner added to their supported sign-in list at runtime. Configured publishers aren't stored.</summary>
-internal sealed class NewsPublisherRecord
+internal sealed class NewsPublisherRecord : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public required string PublisherId { get; set; }

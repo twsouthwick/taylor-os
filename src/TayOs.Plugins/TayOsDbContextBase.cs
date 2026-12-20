@@ -1,0 +1,145 @@
+using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+
+namespace TayOs.Data;
+
+/// <summary>
+/// The shared, user-scoped database context. It owns the current owner, builds the platform model and then each registered
+/// <see cref="IDbModelBuilderPlugin"/>, adds the named <see cref="OwnerFilter"/> to every <see cref="IOwnedEntity"/>, sets the
+/// owner on new rows and rejects writes to other owners' rows. Plugins reach their entities through C# extension properties
+/// on this type, for example <c>extension(TayOsDbContextBase db) { public DbSet&lt;T&gt; Ts =&gt; db.Set&lt;T&gt;(); }</c>.
+/// </summary>
+public abstract class TayOsDbContextBase : DbContext
+{
+    /// <summary>The name of the query filter that limits every owned entity to the current owner.</summary>
+    public const string OwnerFilter = "owner";
+
+    private readonly IReadOnlyList<IDbModelBuilderPlugin> _plugins;
+
+    protected TayOsDbContextBase(DbContextOptions options)
+        : base(options)
+    {
+        _plugins = DbModelPlugins.From(options);
+    }
+
+    /// <summary>The owner this context reads and writes for, or null for a system context.</summary>
+    public Guid? CurrentOwnerId { get; private set; }
+
+    internal Guid RequiredOwnerId => CurrentOwnerId
+        ?? throw new UnauthorizedAccessException("A Taylor OS user context is required.");
+
+    internal void SetOwner(Guid ownerId)
+    {
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("An owner ID is required.", nameof(ownerId));
+        }
+
+        if (CurrentOwnerId is Guid currentOwnerId && currentOwnerId != ownerId)
+        {
+            throw new InvalidOperationException("A database context cannot be reused for a different owner.");
+        }
+
+        CurrentOwnerId = ownerId;
+    }
+
+    /// <summary>Configures the platform entities. Plugins run after it.</summary>
+    protected abstract void ConfigurePlatform(ModelBuilder modelBuilder);
+
+    protected sealed override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        ConfigurePlatform(modelBuilder);
+        foreach (var plugin in _plugins)
+        {
+            DbModelPlugins.Apply(modelBuilder, plugin);
+        }
+
+        foreach (var entityType in modelBuilder.Model.GetEntityTypes())
+        {
+            // Plugins migrate their own tables, so the platform migrations never include them.
+            if (entityType.PluginName() is not null && entityType.BaseType is null && !entityType.IsOwned())
+            {
+                entityType.SetIsTableExcludedFromMigrations(true);
+            }
+        }
+
+        DbModelPlugins.ValidateReferences(modelBuilder.Model);
+        AddOwnerFilters(modelBuilder);
+    }
+
+    private void AddOwnerFilters(ModelBuilder modelBuilder)
+    {
+        var ownerId = Expression.Property(Expression.Constant(this), nameof(CurrentOwnerId));
+        foreach (var entityType in modelBuilder.Model.GetEntityTypes()
+            .Where(type => type.BaseType is null && typeof(IOwnedEntity).IsAssignableFrom(type.ClrType)))
+        {
+            // The filter reads this context's owner; EF rebinds it to the context running each query.
+            var entity = Expression.Parameter(entityType.ClrType, "entity");
+            var filter = Expression.Lambda(
+                Expression.Equal(ownerId, Expression.Convert(Expression.Property(entity, nameof(IOwnedEntity.OwnerId)), typeof(Guid?))),
+                entity);
+            modelBuilder.Entity(entityType.ClrType).HasQueryFilter(OwnerFilter, filter);
+        }
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        StampAndValidateOwner();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampAndValidateOwner();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Checks a change to an entity that isn't an <see cref="IOwnedEntity"/>. Rejects it unless the platform allows it.
+    /// </summary>
+    protected virtual void ValidateUnownedChange(EntityEntry entry, Guid ownerId) =>
+        throw new InvalidOperationException($"{entry.Metadata.DisplayName()} isn't owner-scoped, so a user context can't change it.");
+
+    private void StampAndValidateOwner()
+    {
+        if (CurrentOwnerId is not Guid ownerId)
+        {
+            throw new InvalidOperationException("An owner-scoped database context is required to save application data.");
+        }
+
+        foreach (var entry in ChangeTracker.Entries().ToArray())
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+            {
+                continue;
+            }
+
+            if (entry.Entity is not IOwnedEntity)
+            {
+                ValidateUnownedChange(entry, ownerId);
+                continue;
+            }
+
+            var ownerProperty = entry.Property(nameof(IOwnedEntity.OwnerId));
+            var currentOwner = (Guid)ownerProperty.CurrentValue!;
+            // EF can generate a temporary owner ID when the owner foreign key is also part of a key.
+            if (entry.State == EntityState.Added && (currentOwner == Guid.Empty || ownerProperty.IsTemporary))
+            {
+                ownerProperty.CurrentValue = ownerId;
+                ownerProperty.IsTemporary = false;
+            }
+            else if (currentOwner != ownerId
+                || (entry.State != EntityState.Added && (Guid)ownerProperty.OriginalValue! != ownerId))
+            {
+                throw new InvalidOperationException("Application data can only be changed within its owner scope.");
+            }
+        }
+    }
+}
+
+public interface IUserDbContextFactory
+{
+    /// <summary>Opens a context for the current user. Dispose it when the operation completes.</summary>
+    Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken cancellationToken = default);
+}

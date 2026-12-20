@@ -127,7 +127,7 @@ internal sealed partial class InboxStore
 
     public async Task<InboxOverview> GetOverviewAsync(InboxQuery query, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, time, null, ct);
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, ct);
         var filtered = InboxQueries.Filter(db.InboxMessages.AsNoTracking(), query);
@@ -143,7 +143,7 @@ internal sealed partial class InboxStore
 
     public async Task<InboxToday> GetTodayAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, time, null, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, ct, requireMail: true);
@@ -193,7 +193,7 @@ internal sealed partial class InboxStore
     public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(string? connectionAlias, int maxMessages,
         CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await contexts.CreatePlatformDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         var messages = await db.InboxMessages.AsNoTracking()
             .Where(m => m.HandledAtUtc == null && (connectionAlias == null || m.MailboxAlias == connectionAlias))
@@ -208,7 +208,7 @@ internal sealed partial class InboxStore
     public async Task<MailContent?> ReadMessageAsync(string connectionAlias, string messageId,
         CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await contexts.CreatePlatformDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         var message = await db.InboxMessages.AsNoTracking()
             .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
@@ -228,7 +228,7 @@ internal sealed partial class InboxStore
     public async Task<IReadOnlyList<MailContent>?> ReadThreadAsync(string connectionAlias, string messageId,
         int maxMessages, CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await contexts.CreatePlatformDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         var selected = await db.InboxMessages.AsNoTracking()
             .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
@@ -254,8 +254,8 @@ internal sealed partial class InboxStore
 
     public async Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        return await db.MailboxAccounts.AsNoTracking()
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
+        return await db.AccountConnections.AsNoTracking()
             .OrderBy(a => a.Alias)
             .Select(a => new InboxThreadConnection(a.Alias,
                 db.ConnectedAccounts.Where(c => c.ConnectionId == a.Alias).Select(c => c.Provider).FirstOrDefault() ?? a.Provider,
@@ -269,7 +269,7 @@ internal sealed partial class InboxStore
     public async Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(string? connectionAlias,
         DateTimeOffset? activeSince, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var messages = db.InboxMessages.AsNoTracking()
             .Where(m => connectionAlias == null || m.MailboxAlias == connectionAlias);
         if (activeSince is { } since)
@@ -295,7 +295,7 @@ internal sealed partial class InboxStore
 
         var wanted = messages.ToHashSet();
         var ids = wanted.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).ToList();
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var stored = await db.InboxMessages.AsNoTracking()
             .Where(m => ids.Contains(m.ProviderMessageId))

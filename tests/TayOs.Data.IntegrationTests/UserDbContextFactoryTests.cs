@@ -28,19 +28,19 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         Bind(bobScope.ServiceProvider, bob);
 
         var id = Guid.NewGuid();
-        await using var first = await aliceFactory.CreateDbContextAsync();
+        await using var first = await aliceFactory.CreatePlatformDbContextAsync();
         var rule = new CleanupInstruction { Id = id, Name = "Alice's rule", Text = "Keep receipts." };
         first.CleanupInstructions.Add(rule);
         await first.SaveChangesAsync();
         Assert.Equal(alice, rule.OwnerId);
 
-        await using var other = await bobScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync();
+        await using var other = await bobScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
         Assert.Empty(await other.CleanupInstructions.ToListAsync());
         other.CleanupInstructions.Add(new CleanupInstruction { Id = id, Name = "Bob's rule", Text = "Keep statements." });
         other.SaveChanges();
         Assert.Equal(bob, (await other.CleanupInstructions.SingleAsync()).OwnerId);
 
-        await using var second = await aliceFactory.CreateDbContextAsync();
+        await using var second = await aliceFactory.CreatePlatformDbContextAsync();
         Assert.NotSame(first, second);
         Assert.Equal("Alice's rule", (await second.CleanupInstructions.SingleAsync()).Name);
         Assert.Equal(alice, (await second.AppUsers.SingleAsync()).OwnerId);
@@ -66,13 +66,13 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
             Lane = "dashboard", IdempotencyKey = "synthetic", Payload = "{}", Message = "Original.",
             CreatedAt = DateTimeOffset.UnixEpoch, UpdatedAt = DateTimeOffset.UnixEpoch, AvailableAt = DateTimeOffset.UnixEpoch
         };
-        await using (var bobDb = await bobFactory.CreateDbContextAsync())
+        await using (var bobDb = await bobFactory.CreatePlatformDbContextAsync())
         {
             bobDb.Jobs.Add(job);
             await bobDb.SaveChangesAsync();
         }
 
-        await using var aliceDb = await aliceScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync();
+        await using var aliceDb = await aliceScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
         var detached = new Job { Id = job.Id, OwnerId = alice };
         if (delete)
         {
@@ -85,7 +85,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         }
 
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => aliceDb.SaveChangesAsync());
-        await using var verify = await bobFactory.CreateDbContextAsync();
+        await using var verify = await bobFactory.CreatePlatformDbContextAsync();
         Assert.Equal("Original.", (await verify.Jobs.SingleAsync()).Message);
     }
 
@@ -110,7 +110,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
 
         await using var user = services.CreateAsyncScope();
         Bind(user.ServiceProvider, owner);
-        await using var db = await user.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync();
+        await using var db = await user.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
         Assert.Empty(await db.DataProtectionKeys.ToListAsync());
         Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IJobClaimStore>());
         Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>());

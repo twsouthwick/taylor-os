@@ -68,10 +68,14 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         }
     }
 
-    public IDbContextFactory<TayOsDbContext> CreateContextFactory(params IInterceptor[] interceptors)
+    public IDbContextFactory<TayOsDbContext> CreateContextFactory(params IInterceptor[] interceptors) =>
+        CreateContextFactory([], interceptors);
+
+    public IDbContextFactory<TayOsDbContext> CreateContextFactory(IEnumerable<IDbModelBuilderPlugin> plugins, params IInterceptor[] interceptors)
     {
         var builder = new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql(ConnectionString, npgsql => npgsql.UseVector());
+            .UseNpgsql(ConnectionString, npgsql => npgsql.UseVector())
+            .UseModelPlugins(plugins);
         if (interceptors.Length > 0)
         {
             builder.AddInterceptors(interceptors);

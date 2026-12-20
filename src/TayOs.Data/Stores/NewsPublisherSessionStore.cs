@@ -38,7 +38,7 @@ internal sealed class NewsPublisherSessionStore(IUserDbContextFactory contexts, 
     public Task<List<NewsPublisherSessionView>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             var now = time.GetUtcNow();
             var rows = await db.NewsPublisherSessions.AsNoTracking().OrderBy(row => row.PublisherId)
                 .Select(row => new { row.PublisherId, row.Origin, row.Status, row.AllowRemoteArticleText, row.ExpiresAtUtc })
@@ -115,7 +115,7 @@ internal sealed class NewsPublisherSessionStore(IUserDbContextFactory contexts, 
 
     public async Task<NewsPublisherFetchSession?> ReadForFetchAsync(string publisherId, string origin, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var row = await db.NewsPublisherSessions.AsNoTracking()
             .Where(row => row.PublisherId == publisherId && row.Origin == origin
                 && row.Status == NewsCredentialStatus.Connected && row.ProtectedState != null)
@@ -140,7 +140,7 @@ internal sealed class NewsPublisherSessionStore(IUserDbContextFactory contexts, 
 
     public async Task<bool> IsCurrentAsync(string publisherId, Guid revision, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var now = time.GetUtcNow();
         return await db.NewsPublisherSessions.AnyAsync(row => row.PublisherId == publisherId && row.Revision == revision
             && row.Status == NewsCredentialStatus.Connected && row.ProtectedState != null
@@ -203,7 +203,7 @@ internal sealed class NewsPublisherSessionStore(IUserDbContextFactory contexts, 
     private Task<bool> ChangeAsync(Func<TayOsDbContext, Task<bool>> change, CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);
             if (!await change(db))
