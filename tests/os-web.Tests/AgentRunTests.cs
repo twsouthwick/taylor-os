@@ -152,7 +152,7 @@ public sealed class AgentRunTests(PostgresFixture postgres)
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IAgentFactory>(agent);
         services.AddScoped<IAgentRunTool>(sp => new FeedTool(sp.GetRequiredService<ICurrentUser>(), access));
-        PostgresJobSystemStore.Register(services);
+        services.AddPostgresJobSystemStore();
         builder.AddSharedCache();
         builder.TayOs.AddJobs().AddAgentRuns();
         services.Configure<AgentRunOptions>(options => options.AllowHostedInference = allowHostedInference);
