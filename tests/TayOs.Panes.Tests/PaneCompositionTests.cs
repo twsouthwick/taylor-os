@@ -1,6 +1,5 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -34,7 +33,7 @@ public sealed class PaneCompositionTests
     }
 
     [Fact]
-    public async Task ComposedContentUsesTheRegisteredInputAndInvokesTheSuppliedJobCallback()
+    public async Task ComposedControlsUseTheRegisteredInputAndInvokeTheSuppliedJobCallback()
     {
         await using var ui = new BunitContext();
         ui.Services.AddPaneView<FirstPane>();
@@ -45,13 +44,20 @@ public sealed class PaneCompositionTests
             EventCallback.Factory.Create<WorkItemProgress>(this, item => selected = item), default);
 
         var tab = Assert.Single(ui.Services.GetRequiredService<PaneViewManager>().Compose(context));
-        var rendered = ui.Render(Assert.IsType<RenderFragment>(tab.Content));
+        var page = tab.ControlPage;
+        var rendered = ui.Render<DynamicComponent>(parameters => parameters
+            .Add(component => component.Type, page.ControllerType)
+            .Add(component => component.Parameters, new Dictionary<string, object>
+            {
+                [nameof(ControlPane.Title)] = tab.Title,
+                [nameof(ControlPane.Context)] = page.Context
+            }));
         Assert.Equal("Cancel Synthetic job", rendered.Find("button").TextContent);
         await rendered.Find("button").ClickAsync(new MouseEventArgs());
         Assert.Same(job, selected);
     }
 
-    public sealed class FirstPane : PaneView<FakePane>, IPaneView
+    public sealed class FirstPane : ControlPaneView<FakePane>, IPaneView
     {
         public override string Id => "first";
         public override string Title => "First";
@@ -59,7 +65,7 @@ public sealed class PaneCompositionTests
         public static void RegisterServices(IServiceCollection services) => services.TryAddSingleton(new PaneInput("Cancel"));
     }
 
-    public sealed class SecondPane : PaneView<FakePane>, IPaneView
+    public sealed class SecondPane : ControlPaneView<FakePane>, IPaneView
     {
         public override string Id => "second";
         public override string Title => "Second";
@@ -68,17 +74,14 @@ public sealed class PaneCompositionTests
 
     public sealed record PaneInput(string Label);
 
-    public sealed class FakePane : PaneComponent
+    public sealed class FakePane : ControlPane
     {
         [Inject] public PaneInput Input { get; set; } = default!;
 
-        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        protected override IEnumerable<PaneControl> DescribeControls()
         {
             var job = Assert.Single(Context.WorkItems);
-            builder.OpenElement(0, "button");
-            builder.AddAttribute(1, "onclick", EventCallback.Factory.Create(this, () => Context.Cancel.InvokeAsync(job)));
-            builder.AddContent(2, $"{Input.Label} {job.Title}");
-            builder.CloseElement();
+            yield return new PaneButtonControl("cancel", PaneRegion.Main, new($"{Input.Label} {job.Title}", Bind(job, Context.Cancel.InvokeAsync)));
         }
     }
 }

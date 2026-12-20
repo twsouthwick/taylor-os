@@ -3,7 +3,6 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
@@ -37,7 +36,8 @@ public sealed class TodayTabTests
         var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
         await using var context = CreateContext(calendars, inbox, orchestrator, features: features);
         context.Services.AddSingleton<IInboxBriefingInputs>(_ => mail ? new FakeBriefing() : throw new InvalidOperationException("Mail is disabled."));
-        context.Services.AddSingleton(new PaneViewManager(mail ? [new TodayPaneView(), new MailPaneView()] : [new TodayPaneView()]));
+        if (mail)
+            context.Services.AddPaneView<MailPaneView>();
         var tab = Render(context);
 
         Assert.Equal(calendar, tab.FindAll("#today-now-next-heading").Count > 0);
@@ -162,7 +162,7 @@ public sealed class TodayTabTests
     public async Task RendersTodayItemsRegisteredByEveryPaneInRegistrationOrder()
     {
         await using var context = CreateContext();
-        context.Services.AddSingleton(new PaneViewManager([new ContributingPane(), new TodayPaneView(), new SecondContributor()]));
+        context.Services.AddPaneView<ContributingPane>().AddPaneView<SecondContributor>();
 
         var tab = Render(context);
 
@@ -180,7 +180,7 @@ public sealed class TodayTabTests
         context.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         var inputs = new FakeBriefing();
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
-        context.Services.AddSingleton(new PaneViewManager([new TodayPaneView(), new MailPaneView()]));
+        context.Services.AddPaneView<MailPaneView>();
         PaneDestination? destination = null;
         context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
             new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
@@ -204,7 +204,7 @@ public sealed class TodayTabTests
     public async Task ATodayItemThatFailsToRenderDoesNotHideTheOthers()
     {
         await using var context = CreateContext();
-        context.Services.AddSingleton(new PaneViewManager([new FailingPane(), new TodayPaneView()]));
+        context.Services.AddPaneView<FailingPane>();
 
         var tab = Render(context);
 
@@ -535,7 +535,7 @@ public sealed class TodayTabTests
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddSingleton<TimeProvider>(new FixedTime());
         context.Services.AddLogging();
-        context.Services.TryAddSingleton(new PaneViewManager([new TodayPaneView()]));
+        context.Services.AddPaneView<TodayPaneView>();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
         context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult(zone);
         return context;
@@ -656,11 +656,11 @@ public sealed class TodayTabTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private sealed class ContributingPane : IPaneView
+    private sealed class ContributingPane : ControlPaneView<ContributionFixture>, IPaneView
     {
-        public string Id => "contributing";
-        public string Title => "Contributing";
-        public string Icon => "+";
+        public override string Id => "contributing";
+        public override string Title => "Contributing";
+        public override string Icon => "+";
         public IEnumerable<PaneControl> TodayControls =>
         [
             new PaneTextControl("first-contribution", PaneRegion.Side, "First contribution"),
@@ -668,20 +668,25 @@ public sealed class TodayTabTests
         ];
     }
 
-    private sealed class SecondContributor : IPaneView
+    private sealed class SecondContributor : ControlPaneView<ContributionFixture>, IPaneView
     {
-        public string Id => "second";
-        public string Title => "Second";
-        public string Icon => "+";
+        public override string Id => "second";
+        public override string Title => "Second";
+        public override string Icon => "+";
         public IEnumerable<PaneControl> TodayControls => [new PaneTextControl("third-contribution", PaneRegion.Side, "Third contribution")];
     }
 
-    private sealed class FailingPane : IPaneView
+    private sealed class FailingPane : ControlPaneView<ContributionFixture>, IPaneView
     {
-        public string Id => "failing";
-        public string Title => "Failing";
-        public string Icon => "!";
+        public override string Id => "failing";
+        public override string Title => "Failing";
+        public override string Icon => "!";
         public IEnumerable<PaneControl> TodayControls => [PaneControl.For<FailingItem>("failing", PaneRegion.Side)];
+    }
+
+    private sealed class ContributionFixture : ControlPane
+    {
+        protected override IEnumerable<PaneControl> DescribeControls() => [];
     }
 
     private sealed class FailingItem : PaneControlComponent

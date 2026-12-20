@@ -246,8 +246,7 @@ public sealed class TasksTabTests
 
         Assert.Equal(("workstreams", "Queue", "✓"), (tab.Id, tab.Title, tab.Icon));
         Assert.Equal("Queue", tab.SettingsSection);
-        Assert.Null(tab.Content);
-        Assert.Equal(typeof(TasksTab), Assert.IsType<PaneControlPage>(tab.ControlPage).ControllerType);
+        Assert.Equal(typeof(TasksTab), tab.ControlPage.ControllerType);
     }
 
     private static IRenderedComponent<TasksTab> Render(BunitContext ui, WorkItemProgress[] items) =>
