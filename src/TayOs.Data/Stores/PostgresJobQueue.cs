@@ -100,40 +100,20 @@ internal sealed partial class PostgresJobQueue(
             : await policy.AdmitAsync(request, db, ct);
         var alias = admission.ConnectionAlias;
         var key = registration?.IdempotencyKey?.Invoke(request) ?? JobAdmission.RequestKey(request.Id);
-        if (request.Kind == MailJobKinds.ApplyCleanupPlan)
-        {
-            var preview = await db.Jobs.SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
-                && (j.Kind == MailJobKinds.BuildCleanupPreview || j.Kind == MailJobKinds.AgenticCleanupTurn
-                    || j.Kind == MailJobKinds.PrepareBriefingCleanup) && j.Status == WorkItemStatus.Completed, ct)
-                ?? throw new InvalidOperationException("Confirm a completed cleanup preview before queueing cleanup.");
-            alias = preview.ConnectionAlias;
-            if (preview.Kind == MailJobKinds.PrepareBriefingCleanup && (alias != request.ConnectionAlias
-                || !await InboxBriefingStore.IsCurrentPreviewAsync(db, cache, preview, ct)))
-            {
-                throw new InvalidOperationException("The Inbox briefing changed. Prepare a new review.");
-            }
-        }
 
-        if ((request.Kind == MailJobKinds.PrepareBriefingCleanup) != (request.BriefingCleanup is not null)
-            || request.BriefingCleanup is { } briefingRequest && (alias is null || !Enum.IsDefined(briefingRequest.Scope)
-                || await InboxBriefingStore.ReadCurrentAsync(db, cache, alias, briefingRequest, ct) is null))
+        // A selected message, a cleanup chat or a briefing selection is only valid for a kind whose policy checks it.
+        if (policy is null && (request.MessageId is not null || request.CleanupChat is not null || request.BriefingCleanup is not null))
         {
-            throw new InvalidOperationException("Select cleanup from the current Inbox briefing.");
+            throw new InvalidOperationException(request.MessageId is not null
+                ? "Select a message from this owner's synced Inbox to summarize."
+                : "This kind of job doesn't take that request.");
         }
 
         JobAdmission.RequireConnectionRules(request, alias, Registration(request.Kind)?.Connection);
 
         if (alias is not null && !await db.AccountConnections.AnyAsync(a => a.Alias == alias, ct))
         {
-            if (request.Kind == MailJobKinds.TriageInbox) throw new InboxTriageNotDueException();
             throw new InvalidOperationException("The selected connection does not belong to this owner.");
-        }
-
-        if (request.MessageId is { } messageId && (request.Kind != MailJobKinds.SummarizeMessages
-            || messageId.Length is 0 or > JobAdmission.MaxMessageIdLength
-            || !await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId, ct)))
-        {
-            throw new InvalidOperationException("Select a message from this owner's synced Inbox to summarize.");
         }
 
         if (request.Thread && request.MessageId is null)
@@ -148,8 +128,7 @@ internal sealed partial class PostgresJobQueue(
             {
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
             }
-            policy?.ValidateExisting(request, existing.Payload);
-            await RequireConfirmedDigestAsync(db, request, existing, ct);
+            if (policy is not null) await policy.ValidateExistingAsync(request, existing.ToState(), db, ct);
             return existing;
         }
 
@@ -160,8 +139,7 @@ internal sealed partial class PostgresJobQueue(
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
             }
 
-            policy?.ValidateExisting(request, aliased.Payload);
-            await RequireConfirmedDigestAsync(db, request, aliased, ct);
+            if (policy is not null) await policy.ValidateExistingAsync(request, aliased.ToState(), db, ct);
             return aliased;
         }
 
@@ -170,12 +148,12 @@ internal sealed partial class PostgresJobQueue(
             return await AcknowledgeAsAsync(locked, key, active, ct);
         }
 
-        Guid? triageConsent = request.Kind != MailJobKinds.TriageInbox ? null
-            : await InboxTriageStore.Due(db).Where(s => s.MailboxAlias == alias).Select(s => s.ConsentId).SingleOrDefaultAsync(ct)
-                ?? throw new InboxTriageNotDueException();
-
         string payload;
-        if (registration?.CreatePayload(request) is { } modulePayload)
+        if (admission.Payload is { } admittedPayload)
+        {
+            payload = admittedPayload;
+        }
+        else if (registration?.CreatePayload(request) is { } modulePayload)
         {
             payload = modulePayload;
         }
@@ -192,17 +170,15 @@ internal sealed partial class PostgresJobQueue(
                 request.MessageId, request.Thread)
             {
                 CleanupChat = request.CleanupChat,
-                BriefingCleanup = request.BriefingCleanup,
-                InboxTriageConsentId = triageConsent
+                BriefingCleanup = request.BriefingCleanup
             });
         }
 
         var job = NewJob(request.Kind, Lane(request.Kind, alias), alias, key, replaySafe,
             payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
-        if (request.Kind == MailJobKinds.ApplyCleanupPlan)
+        if (policy is not null)
         {
-            // The owner confirms the exact, unexpired preview they reviewed; it binds this one apply job.
-            await CleanupPlanStore.ConfirmAsync(db, request.PreviewJobId!.Value, request.ConfirmationDigest, job.Id, _time.GetUtcNow(), ct);
+            await policy.OnQueuedAsync(request, job.Id, db, ct);
         }
         if (admission.InitialResult is { } result)
         {
@@ -232,16 +208,6 @@ internal sealed partial class PostgresJobQueue(
                 .ThenByDescending(job => job.Sequence).FirstOrDefaultAsync(ct),
             _ => Task.FromResult<Job?>(null)
         };
-    }
-
-    // A repeated confirmation returns the original apply job only for the exact preview it confirmed.
-    private static async Task RequireConfirmedDigestAsync(TayOsDbContext db, TabWorkRequest request, Job job, CancellationToken ct)
-    {
-        if (request.Kind == MailJobKinds.ApplyCleanupPlan && !await db.CleanupPlans.AnyAsync(p => p.Id == request.PreviewJobId
-                && p.ApplyJobId == job.Id && p.Digest == request.ConfirmationDigest, ct))
-        {
-            throw new InvalidOperationException("The preview changed after you reviewed it. Review it again before applying.");
-        }
     }
 
     public async Task<JobSnapshot?> RetryAsync(Guid id, CancellationToken ct)

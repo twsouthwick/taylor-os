@@ -19,47 +19,6 @@ internal sealed class AccountConnectionConfiguration : IEntityTypeConfiguration<
             .WithMany()
             .HasForeignKey(a => a.OwnerId)
             .OnDelete(DeleteBehavior.Cascade);
-
-        // Selection lives on the account row itself rather than a separate singleton
-        // "current selection" table - a partial unique index enforces at most one
-        // selection for each owner.
-        entity.HasIndex(a => new { a.OwnerId, a.IsSelected })
-            .IsUnique()
-            .HasFilter("\"IsSelected\" = true");
-    }
-}
-
-internal sealed class PreparedMailboxOperationConfiguration : IEntityTypeConfiguration<PreparedMailboxOperationRecord>
-{
-    public void Configure(EntityTypeBuilder<PreparedMailboxOperationRecord> entity)
-    {
-        entity.ToTable("prepared_mailbox_operations");
-        entity.HasKey(o => new { o.OwnerId, o.OperationId });
-        entity.Property(o => o.OperationId).HasMaxLength(64);
-        entity.Property(o => o.Type).HasConversion<string>().HasMaxLength(32).IsRequired();
-        entity.Property(o => o.MailboxAlias).HasMaxLength(64).IsRequired();
-        entity.Property(o => o.Folder).HasMaxLength(256).IsRequired();
-        entity.Property(o => o.Summary).HasMaxLength(1024).IsRequired();
-        entity.Property(o => o.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
-        entity.Property<uint>("xmin").IsRowVersion();
-        entity.HasIndex(o => new { o.OwnerId, o.ExpiresAtUtc });
-        entity.HasIndex(o => o.ExpiresAtUtc);
-        entity.HasOne<AccountConnection>()
-            .WithMany()
-            .HasForeignKey(o => new { o.OwnerId, o.MailboxAlias })
-            .HasConstraintName(TayOsDbContext.PreparedOperationAccountForeignKey)
-            .OnDelete(DeleteBehavior.Cascade);
-
-        // Message IDs are an opaque, order-preserving list with no relational value of their
-        // own, so they are stored as a single JSON column rather than a child table.
-        var messageIdsProperty = entity.Property(o => o.MessageIds)
-            .HasConversion(
-                v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
-                v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
-        messageIdsProperty.Metadata.SetValueComparer(new ValueComparer<List<string>>(
-            (left, right) => (left ?? new List<string>()).SequenceEqual(right ?? new List<string>()),
-            value => value.Aggregate(0, (hash, id) => HashCode.Combine(hash, id.GetHashCode())),
-            value => value.ToList()));
     }
 }
 

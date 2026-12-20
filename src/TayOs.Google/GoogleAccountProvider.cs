@@ -54,8 +54,7 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
             binding.Services.GetService<IHttpClientFactory>() is { } http
                 ? new GoogleCalendarReadFeature(binding, http.CreateClient(GoogleExtensions.CalendarClientName)) : null);
         Bind<IMailMoveFeature>(binding, features, () =>
-            binding.Grant.CleanupEnabled
-            && binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google) is { } writer
+            binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google) is { } writer
                 ? new MailMoveFeature(binding, writer) : null);
     }
 

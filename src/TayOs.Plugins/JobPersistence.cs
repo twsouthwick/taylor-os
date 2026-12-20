@@ -12,14 +12,66 @@ public interface IJobAdmissionPolicy
 
     /// <summary>Checks a repeated request before the queue acknowledges it as the existing job.</summary>
     void ValidateExisting(TabWorkRequest request, string payload) { }
+
+    /// <summary>
+    /// Checks a repeated request against the job it repeats, in the queue's owner transaction, before the queue
+    /// acknowledges it. The default calls <see cref="ValidateExisting"/>.
+    /// </summary>
+    Task ValidateExistingAsync(TabWorkRequest request, JobState existing, TayOsDbContextBase db, CancellationToken ct)
+    {
+        ValidateExisting(request, existing.Payload);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Runs after the queue adds the new job <paramref name="jobId"/>, in the same owner transaction, so a module can bind
+    /// its own rows to it. Throwing rejects the request and nothing is queued.
+    /// </summary>
+    Task OnQueuedAsync(TabWorkRequest request, Guid jobId, TayOsDbContextBase db, CancellationToken ct) => Task.CompletedTask;
 }
 
-/// <summary>The admitted connection and optional progress to display before the job starts.</summary>
-public sealed record JobAdmissionDecision(string? ConnectionAlias, JobResult? InitialResult = null);
+/// <summary>
+/// The admitted connection, optional progress to display before the job starts, and optionally the JSON payload to save
+/// instead of the kind's registered one.
+/// </summary>
+public sealed record JobAdmissionDecision(string? ConnectionAlias, JobResult? InitialResult = null)
+{
+    /// <summary>The JSON payload to save for the job, or null for the kind's registered payload.</summary>
+    public string? Payload { get; init; }
+}
+
+/// <summary>One job as a module sees it: its identity, kind, connection, status and its protected result.</summary>
+public sealed class JobState
+{
+    public Guid Id { get; init; }
+    public Guid OwnerId { get; init; }
+    public Guid ExecutionId { get; init; }
+    public long Sequence { get; init; }
+    public JobKind Kind { get; init; }
+    public string? ConnectionAlias { get; init; }
+    public WorkItemStatus Status { get; init; }
+    public string Payload { get; init; } = "";
+    public string Message { get; init; } = "";
+
+    /// <summary>The protected result. Read it with <see cref="IJobStateStore.TryReadResult"/>.</summary>
+    public string? Result { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset UpdatedAt { get; init; }
+    public DateTimeOffset? CompletedAt { get; init; }
+}
+
+/// <summary>Whether a running attempt still holds its lease, and whether its owner asked to cancel it.</summary>
+public enum JobLeaseState { Lost, Held, CancelRequested }
 
 /// <summary>Owner-scoped job state available to modules within their own database operation.</summary>
 public interface IJobStateStore
 {
+    /// <summary>
+    /// Locks the attempt's job row in the caller's transaction, so the caller's writes commit only while the attempt holds
+    /// its lease. A newer attempt can't claim the job until they commit.
+    /// </summary>
+    Task<JobLeaseState> LockLeaseAsync(TayOsDbContextBase db, JobLease lease, CancellationToken ct);
+
     Task<bool> IsCompletedAsync(TayOsDbContextBase db, Guid id, JobKind kind, string alias, CancellationToken ct);
 
     /// <summary>
@@ -29,6 +81,36 @@ public interface IJobStateStore
     Task<bool> HoldsLeaseAsync(TayOsDbContextBase db, JobLease lease, bool lockForCommit, CancellationToken ct);
 
     Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContextBase db, CancellationToken ct);
+
+    /// <summary>
+    /// The jobs visible on <paramref name="db"/>: the owner's jobs, or every owner's on a system context. The query joins
+    /// the caller's transaction and composes with other queries on the same context.
+    /// </summary>
+    IQueryable<JobState> Query(TayOsDbContextBase db);
+
+    /// <summary>Reads a job's protected result. Returns false when it can't be read, for example after a key change.</summary>
+    bool TryReadResult(JobState job, out JobResult? result);
+
+    /// <summary>Replaces the owner's job's result in the caller's transaction. Returns false when there's no such job.</summary>
+    Task<bool> SetResultAsync(TayOsDbContextBase db, Guid jobId, JobResult result, CancellationToken ct);
+}
+
+/// <summary>
+/// Told when the platform records an owner's account reconnect, inside the same owner transaction, so a module can drop
+/// state tied to the old grant. Register with <c>TryAddEnumerable</c>.
+/// </summary>
+public interface IAccountReconnectObserver
+{
+    Task OnReconnectedAsync(TayOsDbContextBase db, string alias, CancellationToken ct);
+}
+
+/// <summary>
+/// Told after the platform commits a completed job, so a module can wake its own schedulers. Runs on the worker; keep it
+/// short and don't throw. Register with <c>TryAddEnumerable</c>.
+/// </summary>
+public interface IJobCompletionObserver
+{
+    void OnCompleted(Guid ownerId, JobKind kind, string? connectionAlias);
 }
 
 /// <summary>Declares a kind whose running attempt may record a provider write receipt after cancellation.</summary>

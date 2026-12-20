@@ -20,7 +20,7 @@ internal static class TestJobRegistrations
         Rule(NewsJobKinds.RefreshNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue, Connection = JobConnection.None },
         Rule(MailJobKinds.ApplyCleanupPlan) with
         {
-            IdempotencyKey = request => request.PreviewJobId is { } preview ? JobAdmission.CleanupConfirmKey(preview) : null
+            IdempotencyKey = request => request.PreviewJobId is { } preview ? $"confirm:{preview:N}" : null
         },
     ];
 

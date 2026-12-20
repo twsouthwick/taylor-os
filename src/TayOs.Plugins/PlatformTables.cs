@@ -5,6 +5,7 @@ namespace TayOs.Data;
 /// <summary>The platform tables plugin entities may reference, and the keys their foreign keys point at.</summary>
 public static class PlatformTables
 {
+    public const string Owners = "owners";
     public const string AccountConnections = "account_connections";
     public const string NewsSubscriptions = "news_subscriptions";
     public const string NewsOpmlLists = "news_opml_lists";
@@ -24,6 +25,10 @@ public static class PlatformTables
     internal static void MapForPluginMigrations(ModelBuilder modelBuilder)
     {
         Map(modelBuilder);
+        var owners = modelBuilder.SharedTypeEntity<Dictionary<string, object>>(Owners);
+        owners.ToTable(Owners, mapping => mapping.ExcludeFromMigrations());
+        owners.IndexerProperty<Guid>("Id");
+        owners.HasKey("Id");
         MapOwnerKey(NewsSubscriptions);
         MapOwnerKey(NewsOpmlLists);
 

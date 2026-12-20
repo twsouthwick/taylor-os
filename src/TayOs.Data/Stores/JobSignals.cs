@@ -26,5 +26,4 @@ internal sealed class JobSignal
 internal sealed class JobSignals
 {
     public JobSignal Worker { get; } = new();
-    public JobSignal InboxSchedule { get; } = new();
 }

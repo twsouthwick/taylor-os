@@ -38,33 +38,34 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
         var outlookMessage = Assert.Single(savedToday.NeedsYou.Messages, message => message.MailboxAlias == outlook);
         var queue = test.Alice.GetRequiredService<PostgresJobQueue>();
-        var grant = await test.Services.For<ConnectedAccountStore>(test.OwnerId).GetGrantAsync(outlook, default);
+        var grant = await test.Alice.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(outlook, default);
         await queue.EnqueueAsync(new("briefing", "mail", "Refresh briefing", Kind: MailJobKinds.DigestInboxBriefing,
             ConnectionAlias: outlook), replaySafe: true, default);
-        await using var system = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
-        var digestJob = Assert.IsType<JobSnapshot>(await system.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
+        var digestJob = await test.ClaimAsync();
         var briefing = new InboxBriefing(digestJob.Id, Guid.NewGuid(), grant!.Revision, outlookMessage.ReceivedAtUtc,
             [new("shared", outlookMessage.ContentVersion, outlookMessage.Sender, outlookMessage.Subject, BriefingSection.NeedsYou,
                 BriefingSection.NeedsYou, "A deadline is approaching.", "You need to approve the change.", [], false)], [], 0);
-        Assert.True(await system.ServiceProvider.GetRequiredService<IJobLeaseStore>().FinishAsync(digestJob, WorkItemStatus.Completed, "Done.", null,
+        Assert.True(await test.System.GetRequiredService<IJobLeaseStore>().FinishAsync(digestJob, WorkItemStatus.Completed, "Done.", null,
             new JobResult([], [], 1, 0) { InboxBriefing = briefing }, TimeSpan.Zero, default));
-        Assert.True(await test.WithSyntheticLeaseAsync(test.OwnerId, gmail, fence =>
-            test.Inbox.RecordFailureAsync(gmail, InboxSyncStatus.Failed, "Inbox refresh failed.", fence, default)));
+        test.Provider.SetFailure(test.Mailbox(test.OwnerId, gmail), AccountProviderFailure.Transient);
+        await Assert.ThrowsAnyAsync<JobFailureException>(() => test.SyncAsync(test.OwnerId, gmail));
+        test.Provider.SetFailure(test.Mailbox(test.OwnerId, gmail), null);
+        test.Provider.InboxReads.Clear();
         await test.Bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new TabWorkRequest("bob-refresh", "mail", "Private job",
             Kind: MailJobKinds.SyncInbox, ConnectionAlias: other));
 
         await using var ui = new BunitContext();
         ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
-        ui.Services.AddSingleton<IMailContentSource>(test.Inbox);
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<IMailContentSource>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         ui.Services.AddSingleton(TestAccountProviders.Settings());
         ui.Services.AddTestUserFeatures(test.OwnerId);
         ui.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
-        ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxTriageStore>());
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxBriefingStore>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<IInboxTriage>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<IInboxBriefings>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<TayOs.Mail.ICleanupPlans>());
         var agenda = Substitute.For<ICalendarAgenda>();
         agenda.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { new CalendarAccount(outlook, "alice-outlook", null, [], null) });
         ui.Services.AddSingleton(agenda);
@@ -114,7 +115,8 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await gmailAccount.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
         Assert.Equal(1, refreshCount);
         var jobs = await test.Orchestrator.GetAllAsync();
-        var refresh = Assert.Single(jobs, job => job.Kind == MailJobKinds.SyncInbox);
+        // Earlier syncs that seeded the Inbox have finished; only the refresh is queued.
+        var refresh = Assert.Single(jobs, job => job.Kind == MailJobKinds.SyncInbox && job.Status == WorkItemStatus.Queued);
         Assert.Equal((MailJobKinds.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
         paneContext = paneContext with { WorkItems = jobs };
         tab.Render(parameters => parameters
@@ -131,7 +133,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
             message => message.MessageId == "shared");
         Assert.NotNull(handled.HandledAtUtc);
         Assert.False(handled.IsRead);
-        Assert.Single((await test.Bob.GetRequiredService<InboxStore>().GetTodayAsync(default)).NeedsYou.Messages);
+        Assert.Single((await test.Bob.GetRequiredService<IMailInbox>().GetTodayAsync(default)).NeedsYou.Messages);
         Assert.Empty(test.Provider.InboxReads);
         Assert.Empty(test.Provider.AttemptedWrites);
     }

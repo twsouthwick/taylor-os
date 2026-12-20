@@ -44,7 +44,7 @@ public sealed class CopilotJobHandlerTests
         Assert.Equal("Take action: Invoice due Friday.", recommendation.Description);
         Assert.Equal(1, recommendation.Priority);
         Assert.Equal("Classified 2 messages: 1 take action, 1 no action.", outcome.Message);
-        Assert.Equal((Owner, "personal", MailAgentRunner.MaxMessages), Assert.Single(test.Mail.Reads));
+        Assert.Equal((Owner, "personal", MessageThreadLimits.MaxMessages), Assert.Single(test.Mail.Reads));
         var saved = Assert.Single(test.Saved.Saves);
         Assert.Equal((Owner, "personal"), (saved.OwnerId, saved.Alias));
         Assert.Equal([("provider-id-1", MailSuggestion.Keep), ("provider-id-2", MailSuggestion.Archive)],
@@ -197,7 +197,7 @@ public sealed class CopilotJobHandlerTests
 
     [Theory]
     [MemberData(nameof(StalledStartups))]
-    public async Task RunTimeoutCoversAgentStartupBeforeAnyMailIsRead(string stall)
+    public async Task RunTimeoutCoversAgentStartup(string stall)
     {
         var neverCompletes = new TaskCompletionSource();
         Func<CancellationToken, Task> onCreate = stall == "observes-token"
@@ -213,7 +213,7 @@ public sealed class CopilotJobHandlerTests
         var failure = await Assert.ThrowsAsync<TransientJobException>(() => run);
 
         Assert.Equal("copilot_timeout", failure.ErrorCode);
-        Assert.Empty(test.Mail.Reads);
+        Assert.Empty(((FakeAIAgent)test.Agent).Runs);
     }
 
     [Fact]
@@ -353,13 +353,13 @@ public sealed class CopilotJobHandlerTests
     [Fact]
     public async Task WithoutAConfiguredGitHubTokenJobsFailWithoutStartingCopilot()
     {
-        await using var services = new ServiceCollection()
-            .AddLogging()
+        await using var services = MailJobHost.Create(services => services
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(Owner))
-            .AddTayOsCopilotJobs()
-            .AddTayOsAiProviders()
-            .BuildServiceProvider(validateScopes: true);
+            .AddSingleton<IMailContentSource>(new FakeMailContentSource(Owner).Add(Owner, Invoice))
+            .AddSingleton<IMailClassificationStore>(new RecordingClassificationStore())
+            .AddTayOsCopilot()
+            .AddTayOsAiProviders());
 
         var factory = services.GetRequiredService<IAgentFactory>();
         Assert.IsType<CopilotAgentFactory>(factory);
@@ -412,19 +412,26 @@ public sealed class CopilotJobHandlerTests
         public Harness(FakeAIAgent agent, FakeMailContentSource mail, TimeSpan? runTimeout = null,
             Func<CancellationToken, Task>? onCreate = null)
         {
+            Agent = agent;
             Agents = new FakeAgentFactory(agent, onCreate);
             Mail = mail;
-            var runner = new MailAgentRunner(Agents, mail, new TayOs.Tests.Infrastructure.TestCurrentUser(Owner),
-                Options.Create(new CopilotOptions { RunTimeout = runTimeout ?? TimeSpan.FromSeconds(30) }), Time);
-            Classify = new ClassifyMessagesJobHandler(runner, Saved);
-            Summarize = new SummarizeMessagesJobHandler(runner);
+            var services = MailJobHost.Create(services => services
+                .AddSingleton<IAgentFactory>(Agents)
+                .AddSingleton<IMailContentSource>(mail)
+                .AddSingleton<IMailClassificationStore>(Saved)
+                .AddSingleton<TimeProvider>(Time)
+                .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(Owner))
+                .AddSingleton(Options.Create(new CopilotOptions { RunTimeout = runTimeout ?? TimeSpan.FromSeconds(30) })));
+            Classify = new(services, MailJobKinds.ClassifyMessages);
+            Summarize = new(services, MailJobKinds.SummarizeMessages);
         }
 
+        public AIAgent Agent { get; }
         public FakeAgentFactory Agents { get; }
         public FakeTimeProvider Time { get; } = new();
         public RecordingClassificationStore Saved { get; } = new();
         public FakeMailContentSource Mail { get; }
-        public ClassifyMessagesJobHandler Classify { get; }
-        public SummarizeMessagesJobHandler Summarize { get; }
+        public MailJobHost.Job Classify { get; }
+        public MailJobHost.Job Summarize { get; }
     }
 }

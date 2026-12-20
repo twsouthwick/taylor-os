@@ -1,0 +1,478 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+using static TayOs.Tests.Infrastructure.InboxDatabaseTest;
+
+namespace TayOs.Tests;
+
+/// <summary>
+/// The owner's saved Inbox through <c>AddMail()</c>: owner isolation, Today and dismissals, overview paging, how synced
+/// changes keep Taylor OS state, threads, classifications, protected storage and the account sync schedule.
+/// </summary>
+[Collection(AppHostCollection.Name)]
+public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
+{
+    private static readonly DateTimeOffset Received = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
+    [PostgresFact]
+    public async Task OwnersNeverSeeEachOthersMessagesCursorsOrClassifications()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (aliceAlias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "same-provider-subject");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "same-provider-subject");
+        await test.SeedAsync(test.OwnerId, aliceAlias, Message("shared-id", "Alice's message"));
+        await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("shared-id", "Bob's message"), Message("bob-only", "Bob only"));
+        var aliceContent = test.Alice.GetRequiredService<IMailContentSource>();
+        var bobContent = test.Bob.GetRequiredService<IMailContentSource>();
+
+        var alice = await test.Inbox.GetOverviewAsync(new InboxQuery(), default);
+        Assert.Equal(aliceAlias, Assert.Single(alice.Mailboxes).Alias);
+        Assert.Equal("Alice's message", Assert.Single(alice.Messages).Subject);
+        Assert.False(await test.Inbox.SetHandledAsync(bobAlias, "bob-only", true, default));
+        Assert.Empty(await aliceContent.ReadMessagesAsync(bobAlias, 10, default));
+        Assert.Null(await aliceContent.ReadMessageAsync(bobAlias, "bob-only", default));
+        Assert.Null(await aliceContent.ReadThreadAsync(bobAlias, "bob-only", 10, default));
+        Assert.Equal(["Alice's message"], (await aliceContent.ReadMessagesAsync(null, 10, default)).Select(m => m.Subject));
+
+        // Alice's scope can't save classifications for Bob's messages, even with their exact IDs.
+        var bobMessages = await bobContent.ReadMessagesAsync(bobAlias, 10, default);
+        await test.Alice.GetRequiredService<IMailClassificationStore>().SaveAsync(null,
+            bobMessages.Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "x", MailSuggestion.Delete)).ToList(), default);
+        Assert.All((await test.Bob.GetRequiredService<IMailInbox>().GetOverviewAsync(new InboxQuery(), default)).Messages, m =>
+        {
+            Assert.Null(m.Attention);
+            Assert.Null(m.HandledAtUtc);
+        });
+
+        // A sync queued by one owner can't target another owner's connection, so Bob's cursor is never read for Alice.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest("steal", "mail", "Sync",
+            Kind: MailJobKinds.SyncInbox, ConnectionAlias: bobAlias)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest("thread", "mail",
+            "Summarize thread", Kind: MailJobKinds.SummarizeMessages, ConnectionAlias: bobAlias, Thread: true)));
+    }
+
+    [PostgresFact]
+    public async Task TodayOnlyTracksSourcesThatHaveMailAccess()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (mailbox, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "mail");
+        Assert.Equal("connected", await test.Alice.GetRequiredService<ConnectedAccountStore>().SaveAsync(ConnectedAccountSettings.Graph, null,
+            new ProviderAccount("calendar", "Calendar only"),
+            new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId),
+            default, capabilities: ConnectedAccountCapabilities.Calendar));
+
+        Assert.Equal(mailbox, Assert.Single((await test.Inbox.GetTodayAsync(default)).Mailboxes).Alias);
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DismissalAndUndoAreScopedToTheOwnersCurrentSavedMessage(bool notForMe)
+    {
+        var disposition = notForMe ? InboxDisposition.NotForMe : InboxDisposition.Handled;
+        await using var test = await CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
+        var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob-gmail");
+        var bobInbox = test.Bob.GetRequiredService<IMailInbox>();
+        var message = Message("same", "Please verify");
+        await test.SeedAsync(test.OwnerId, alias, message);
+        await test.SeedAsync(test.OtherOwnerId, otherAlias, message);
+        await test.ClassifyAsync(test.OwnerId, alias, ("same", MailCategory.Verify, MailSuggestion.Archive));
+        await test.ClassifyAsync(test.OtherOwnerId, otherAlias, ("same", MailCategory.Verify, MailSuggestion.Keep));
+        var saved = Assert.Single((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages);
+        Assert.Null(await bobInbox.DismissAsync(alias, "same", saved.ContentVersion, disposition, default));
+
+        var undo = Assert.IsType<InboxAttentionUndo>(await test.Inbox.DismissAsync(alias, "same", saved.ContentVersion, disposition, default));
+        var dismissed = await test.Inbox.GetOverviewAsync(new InboxQuery(), default);
+        Assert.Equal(0, dismissed.NeedsYouTotal);
+        Assert.Empty(dismissed.Group(InboxGroup.SuggestedCleanup).Messages);
+        // Dismissing is Taylor OS state only; the message stays unread.
+        Assert.False(Assert.Single(dismissed.Group(InboxGroup.LeftAlone).Messages).IsRead);
+        Assert.Empty(test.Provider.AttemptedWrites);
+        if (notForMe)
+        {
+            // A later classification doesn't bring back mail the owner marked as not for them.
+            await test.ClassifyAsync(test.OwnerId, alias, ("same", MailCategory.Reply, MailSuggestion.Delete));
+            Assert.Equal(0, (await test.Inbox.GetTodayAsync(default)).NeedsYou.Total);
+        }
+        Assert.False(await bobInbox.UndoDismissalAsync(undo, default));
+        Assert.True(await test.Inbox.UndoDismissalAsync(undo, default));
+        Assert.Equal(MailCategory.Verify, Assert.Single((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages).Attention);
+        Assert.Single((await bobInbox.GetTodayAsync(default)).NeedsYou.Messages);
+
+        // Once the message changes, neither an undo nor a dismissal of the old content applies.
+        var stale = Assert.IsType<InboxAttentionUndo>(await test.Inbox.DismissAsync(alias, "same", saved.ContentVersion, disposition, default));
+        await test.SeedAsync(test.OwnerId, alias, message with { Preview = "A new request." });
+        Assert.False(await test.Inbox.UndoDismissalAsync(stale, default));
+        Assert.Null(await test.Inbox.DismissAsync(alias, "same", saved.ContentVersion, disposition, default));
+    }
+
+    [PostgresFact]
+    public async Task OverviewFiltersAndSortsBeforeLimitingAndPagesThroughOlderMessages()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
+        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        static InboxMessage At(string id, string subject, int minutes, bool isRead = false) =>
+            Message(id, subject, isRead) with { ReceivedAt = Received.AddMinutes(minutes) };
+        await test.SeedAsync(test.OwnerId, gmail, At("old", "Old invoice", 1), At("n1", "Newer 1", 10), At("n2", "Newer 2", 11),
+            At("n3", "Newer 3", 12, isRead: true), At("pct", "100% off_today", 13));
+        await test.SeedAsync(test.OwnerId, outlook, At("o1", "Outlook note", 0));
+        await test.ClassifyAsync(test.OwnerId, gmail, ("old", MailCategory.Reply, MailSuggestion.Keep));
+
+        var page = await test.Inbox.GetOverviewAsync(new InboxQuery(Limits: Limit(InboxGroup.LeftAlone, 2)), default);
+        var leftAlone = page.Group(InboxGroup.LeftAlone);
+        Assert.Equal((5, true), (leftAlone.Total, leftAlone.HasMore));
+        Assert.Equal(["pct", "n3"], leftAlone.Messages.Select(m => m.MessageId));
+        // The oldest message still reaches Needs you, and the other mailbox isn't crowded out by newer mail.
+        Assert.Equal(["old"], page.Group(InboxGroup.NeedsYou).Messages.Select(m => m.MessageId));
+        Assert.Equal(1, page.NeedsYouTotal);
+        Assert.Equal(["o1"], (await test.Inbox.GetOverviewAsync(new InboxQuery(Mailbox: outlook, Limits: Limit(InboxGroup.LeftAlone, 1)), default))
+            .Messages.Select(m => m.MessageId));
+
+        var next = await test.Inbox.GetOverviewAsync(new InboxQuery(Limits: Limit(InboxGroup.LeftAlone, 4)), default);
+        Assert.Equal(["pct", "n3", "n2", "n1"], next.Group(InboxGroup.LeftAlone).Messages.Select(m => m.MessageId));
+        Assert.Equal(["o1"], (await test.Inbox.GetOverviewAsync(new InboxQuery(Sort: InboxSort.Oldest, Limits: Limit(InboxGroup.LeftAlone, 1)),
+            default)).Group(InboxGroup.LeftAlone).Messages.Select(m => m.MessageId));
+
+        // Search runs in the database and treats % and _ literally.
+        Assert.Equal(["pct"], (await test.Inbox.GetOverviewAsync(new InboxQuery(Search: "0% OFF_"), default)).Messages.Select(m => m.MessageId));
+        Assert.Empty((await test.Inbox.GetOverviewAsync(new InboxQuery(Search: "1_0"), default)).Messages);
+        Assert.DoesNotContain("n3", (await test.Inbox.GetOverviewAsync(new InboxQuery(UnreadOnly: true), default)).Messages.Select(m => m.MessageId));
+    }
+
+    [PostgresFact]
+    public async Task SyncedChangesKeepTaylorOsStateUntilTheContentChanges()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "Invoice"), Message("b", "Lunch?"), Message("c", "Newsletter"),
+            Message("s", "Sender changes"), Message("p", "Preview removed"), Message("k", "Unchanged"));
+        Assert.True(await test.Inbox.SetHandledAsync(alias, "a", true, default));
+        await test.ClassifyAsync(test.OwnerId, alias, ("b", MailCategory.Reply, MailSuggestion.Keep), ("c", MailCategory.None, MailSuggestion.Archive),
+            ("s", MailCategory.Reply, MailSuggestion.Keep), ("p", MailCategory.Reply, MailSuggestion.Keep), ("k", MailCategory.Verify, MailSuggestion.Keep));
+        var before = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.ToDictionary(m => m.MessageId);
+
+        test.Provider.Deliver(mailbox, Message("d", "New request"), Message("b", "Lunch moved"),
+            Message("s", "Sender changes") with { Sender = "Someone else <else@example.test>" },
+            Message("p", "Preview removed") with { Preview = null }, Message("k", "Unchanged"), Message("a", "Invoice"));
+        test.Provider.RemoveFromInbox(mailbox, "c");
+        Assert.Equal("1 new, 3 updated, 1 removed", Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
+
+        var messages = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.ToDictionary(m => m.MessageId);
+        Assert.Equal(["a", "b", "d", "k", "p", "s"], messages.Keys.Order(StringComparer.Ordinal));
+        Assert.NotNull(messages["a"].HandledAtUtc);
+        // Changed content is classified again; unchanged content keeps its classification and version.
+        Assert.All(new[] { "b", "s", "p" }, id =>
+        {
+            Assert.Null(messages[id].Attention);
+            Assert.True(messages[id].ContentVersion > before[id].ContentVersion);
+        });
+        Assert.Equal("Lunch moved", messages["b"].Subject);
+        Assert.Equal((MailCategory.Verify, before["k"].ContentVersion), (messages["k"].Attention, messages["k"].ContentVersion));
+
+        // A full snapshot removes the messages it doesn't list.
+        test.Provider.RemoveFromInbox(mailbox, "b");
+        test.Provider.ExpireCursors(mailbox);
+        Assert.Equal("0 new, 0 updated, 1 removed after a full refresh",
+            Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
+        Assert.Equal(["a", "d", "k", "p", "s"], (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages
+            .Select(m => m.MessageId).Order(StringComparer.Ordinal));
+    }
+
+    [PostgresFact]
+    public async Task AThreadIsReadOwnerScopedNewestCappedAndOldestFirstAndAMovedMessageChangesBothConversations()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Graph, "bob-outlook");
+        static InboxMessage At(string id, string subject, int minutes, string? thread) =>
+            Message(id, subject) with { ReceivedAt = Received.AddMinutes(minutes), ConversationId = thread };
+        await test.SeedAsync(test.OwnerId, alias, At("t1", "Plan", 1, "conv"), At("t2", "Re: Plan", 2, "conv"),
+            At("t3", "Re: Plan", 3, "conv"), At("solo", "Solo", 4, null), At("other", "Other", 5, "other-conv"));
+        await test.SeedAsync(test.OtherOwnerId, bobAlias, At("b1", "Bob's reply", 6, "conv"));
+        var content = test.Alice.GetRequiredService<IMailContentSource>();
+
+        var thread = Assert.IsAssignableFrom<IReadOnlyList<MailContent>>(await content.ReadThreadAsync(alias, "t1", 2, default));
+        Assert.Equal(["Re: Plan", "Re: Plan"], thread.Select(m => m.Subject));
+        Assert.EndsWith(":t3", thread[1].Id, StringComparison.Ordinal);
+        Assert.Equal(["Solo"], (await content.ReadThreadAsync(alias, "solo", 20, default))!.Select(m => m.Subject));
+        Assert.Null(await content.ReadThreadAsync(bobAlias, "b1", 20, default));
+        Assert.Equal((3, 1, 1), await ThreadCountsAsync(test, "t2", "solo", "other"));
+
+        // A message that moves to another conversation leaves its old one.
+        test.Provider.Deliver(mailbox, At("t3", "Re: Plan", 3, "other-conv"));
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal((2, 2, 2), await ThreadCountsAsync(test, "t2", "t3", "other"));
+        Assert.Equal(["Plan", "Re: Plan"], (await content.ReadThreadAsync(alias, "t1", 20, default))!.Select(m => m.Subject));
+    }
+
+    [PostgresFact]
+    public async Task RecentThreadsAreOwnerScopedNeedsYouFirstWithTheirConnectionState()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var (gmail, gmailMailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
+        var (orphan, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-old");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Graph, "bob-outlook");
+        var now = DateTimeOffset.UtcNow;
+        InboxMessage At(string id, string subject, double hoursAgo, string? thread, string? sender = null) =>
+            Message(id, subject) with { ReceivedAt = now.AddHours(-hoursAgo), ConversationId = thread, Sender = sender ?? $"Sender {id} <{id}@example.test>" };
+        await test.SeedAsync(test.OwnerId, outlook, At("old", "Plan", 10 * 24, "conv", "Ana Smith <ana@example.test>"),
+            At("new", "Re: Plan", 1, "conv", "bob@corp.example"), At("stale", "Stale", 9 * 24, "stale-conv"), At("solo", "Solo", 2, null));
+        await test.SeedAsync(test.OwnerId, gmail, At("g1", "Gmail", 3, "conv", "\"support@example.test\" <bounce@mailer.test>"));
+        await test.SeedAsync(test.OwnerId, orphan, At("x1", "Saved before disconnecting", 4, "x"));
+        await test.SeedAsync(test.OtherOwnerId, bobAlias, At("b1", "Bob's", 1, "conv"));
+        await test.ClassifyAsync(test.OwnerId, gmail, ("g1", MailCategory.Reply, MailSuggestion.Keep));
+        var lastSync = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Mailboxes.Single(m => m.Alias == orphan).LastSuccessAtUtc;
+        test.Provider.SetFailure(gmailMailbox, AccountProviderFailure.ReconnectRequired);
+        await Assert.ThrowsAsync<JobReconnectException>(() => test.SyncAsync(test.OwnerId, gmail));
+        await using (var db = test.Factory.CreateDbContext())
+        {
+            await db.ConnectedAccounts.IgnoreQueryFilters().Where(a => a.ConnectionId == orphan).ExecuteDeleteAsync();
+        }
+        var source = test.Alice.GetRequiredService<IMessageThreadSource>();
+        var bobSource = test.Bob.GetRequiredService<IMessageThreadSource>();
+
+        var list = await source.ListRecentThreadsAsync(new MessageThreadQuery(), default);
+
+        Assert.Equal([("Gmail", true, MessageConnectionState.NeedsReconnect, 1), ("Re: Plan", false, MessageConnectionState.Connected, 2),
+                ("Solo", false, MessageConnectionState.Connected, 1), ("Saved before disconnecting", false, MessageConnectionState.Disconnected, 1)],
+            list.Threads.Select(t => (t.Subject, t.NeedsYou, t.Connection.State, t.Messages.Count)));
+        Assert.Equal(new[] { gmail, orphan, outlook }.Order(), list.Connections.Select(c => c.Alias).Order());
+        var saved = Assert.Single(list.Connections, c => c.Alias == orphan);
+        Assert.Equal(("alice-old@example.test", MessageSourceKind.Gmail, lastSync), (saved.DisplayName, saved.Source, saved.LastSyncedAtUtc));
+        // Participants are minimized to names or domains.
+        var plan = list.Threads[1];
+        Assert.Equal(["Ana Smith", "corp.example"], plan.Participants);
+        Assert.Equal(["mailer.test"], list.Threads[0].Participants);
+        Assert.DoesNotContain(list.Threads.SelectMany(t => t.Messages), m => m.Sender.Contains('@', StringComparison.Ordinal));
+        Assert.All(list.Threads.Select(t => t.Key), key => Assert.DoesNotContain("conv", key, StringComparison.Ordinal));
+
+        var reread = Assert.IsType<MessageThread>(await source.ReadThreadAsync(plan.Key, default));
+        Assert.Equal(["Preview of Plan", "Preview of Re: Plan"], reread.Messages.Select(m => m.Text));
+        Assert.Equal(MessageConnectionState.NeedsReconnect, (await source.ReadThreadAsync(list.Threads[0].Key, default))!.Connection.State);
+
+        var bob = Assert.Single((await bobSource.ListRecentThreadsAsync(new MessageThreadQuery(), default)).Threads);
+        Assert.NotEqual(plan.Key, bob.Key);
+        Assert.Null(await source.ReadThreadAsync(bob.Key, default));
+        Assert.Null(await bobSource.ReadThreadAsync(plan.Key, default));
+        Assert.Null(await source.ReadThreadAsync("conv", default));
+        Assert.Equal(outlook, Assert.Single((await test.Inbox.GetTodayAsync(default)).Mailboxes, m => m.Alias != gmail).Alias);
+    }
+
+    [PostgresFact]
+    public async Task ALongThreadKeepsItsLatestMessagesOldestFirstWithBoundedText()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var now = DateTimeOffset.UtcNow;
+        await test.SeedAsync(test.OwnerId, alias, [.. Enumerable.Range(1, 25).Select(i => Message($"m{i:00}", new string('s', 300)) with
+        {
+            ReceivedAt = now.AddHours(i - 30), ConversationId = "conv", Preview = $"#{i:00} " + new string('b', 5000)
+        })]);
+
+        var thread = Assert.Single((await test.Alice.GetRequiredService<IMessageThreadSource>()
+            .ListRecentThreadsAsync(new MessageThreadQuery(), default)).Threads);
+
+        Assert.Equal(MessageThreadLimits.MaxMessages, thread.Messages.Count);
+        Assert.StartsWith("#06 ", thread.Messages[0].Text, StringComparison.Ordinal);
+        Assert.StartsWith("#25 ", thread.Messages[^1].Text, StringComparison.Ordinal);
+        Assert.Equal(thread.Messages.Select(m => m.SentAt).Order(), thread.Messages.Select(m => m.SentAt));
+        Assert.All(thread.Messages, m => Assert.Equal(MessageThreadLimits.MaxTextLength, m.Text.Length));
+        Assert.Equal(MessageThreadLimits.MaxSubjectLength, thread.Subject.Length);
+    }
+
+    [PostgresFact]
+    public async Task AReconnectSupersedesAnInFlightSyncAndNeverLosesACacheGeneration()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
+        var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
+
+        // A failure read with the replaced grant is discarded.
+        test.Provider.BeforeInboxRead = async (_, _) =>
+        {
+            test.Provider.BeforeInboxRead = null;
+            await InboxSyncScenarioTests.ReconnectAsync(test, alias, "alice", "synthetic-access-alice", DateTimeOffset.UtcNow.AddHours(1));
+            throw new AccountProviderException(AccountProviderFailure.Transient);
+        };
+        await Assert.ThrowsAsync<TransientJobException>(() => test.SyncAsync(test.OwnerId, alias));
+        var mailboxView = Assert.Single((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Mailboxes);
+        Assert.Equal((InboxSyncStatus.Succeeded, null), (mailboxView.Status, mailboxView.LastError));
+
+        // Changes read with the replaced grant are discarded, and the next sync saves them with the current one.
+        test.Provider.Deliver(mailbox, Message("b", "Second"));
+        test.Provider.BeforeInboxRead = async (_, _) =>
+        {
+            test.Provider.BeforeInboxRead = null;
+            await InboxSyncScenarioTests.ReconnectAsync(test, alias, "alice", "synthetic-access-alice", DateTimeOffset.UtcNow.AddHours(1));
+        };
+        Assert.Equal("connection_changed", (await Assert.ThrowsAsync<TransientJobException>(() => test.SyncAsync(test.OwnerId, alias))).ErrorCode);
+        Assert.Equal(["a"], (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Select(m => m.MessageId));
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal(["a", "b"], (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Select(m => m.MessageId).Order());
+
+        // A reconnect racing revocations never loses an increment, so no earlier generation is reused.
+        var before = await InboxSyncScenarioTests.GenerationAsync(test, alias);
+        await Task.WhenAll(Enumerable.Range(0, 20)
+            .Select(async _ =>
+            {
+                await using var scope = test.Services.CreateUserScope(test.OwnerId);
+                await scope.ServiceProvider.GetRequiredService<ConnectedAccountStore>().BumpCacheGenerationAsync(alias, default);
+            })
+            .Append(InboxSyncScenarioTests.ReconnectAsync(test, alias, "alice", "synthetic-access-alice", DateTimeOffset.UtcNow.AddHours(1))));
+        Assert.Equal(before + 21, await InboxSyncScenarioTests.GenerationAsync(test, alias));
+
+        // Disconnecting bumps the generation too, and the bump outlives the deleted connection and its Inbox.
+        Assert.Equal(ConnectedAccountSettings.Google, await accounts.RemoveAsync(alias, default));
+        Assert.Null(await accounts.GetCacheScopeAsync(alias, default));
+        Assert.Empty((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages);
+        await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId);
+        Assert.Equal(before + 22, (await db.ConnectionCacheGenerations.SingleAsync(g => g.ConnectionId == alias)).Generation);
+        Assert.Equal(0, Assert.Single(await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM mail.inbox_sync_states""").ToListAsync()));
+    }
+
+    [PostgresFact]
+    public async Task ClassificationsAreSavedProtectedAndOnlyForTheContentThatWasRead()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "Old note"), Message("b", "Contract to sign"), Message("c", "Sale today only"));
+        Assert.True(await test.Inbox.SetHandledAsync(alias, "a", true, default));
+        var content = test.Alice.GetRequiredService<IMailContentSource>();
+        var classifications = test.Alice.GetRequiredService<IMailClassificationStore>();
+
+        // Newest unhandled first; handled messages are never read for classification.
+        var read = await content.ReadMessagesAsync(alias, 10, default);
+        Assert.Equal(["Sale today only", "Contract to sign"], read.Select(m => m.Subject));
+        Assert.Equal("Preview of Contract to sign", read[1].Body);
+        // PostgreSQL rejects half a surrogate pair, so rationales are cut and repaired by code point.
+        await classifications.SaveAsync(alias, [
+            new(read[0].Id, read[0].Subject, MailCategory.None, new string('a', 299) + "\U0001F600", MailSuggestion.Delete),
+            new(read[1].Id, read[1].Subject, MailCategory.TakeAction, "Check this\uD83D", MailSuggestion.Keep)], default);
+        // Another mailbox's scope can't save these IDs.
+        await classifications.SaveAsync("other-alias", [new(read[1].Id, read[1].Subject, MailCategory.Reply, "Wrong mailbox.")], default);
+
+        var messages = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.ToDictionary(m => m.MessageId);
+        Assert.Equal((InboxGroup.NeedsYou, "Take action", "Check this\uFFFD"), (messages["b"].Group, messages["b"].StatusLabel, messages["b"].Rationale));
+        Assert.Equal((InboxGroup.SuggestedCleanup, MailSuggestion.Delete, new string('a', 299)),
+            (messages["c"].Group, messages["c"].Suggestion, messages["c"].Rationale));
+        Assert.Null(messages["a"].Attention);
+        // Message content, rationales and cursors are saved protected.
+        await using (var db = test.Factory.CreateDbContext())
+        {
+            Assert.DoesNotContain("Contract to sign", await Column(db, """SELECT "Preview" AS "Value" FROM mail.inbox_messages WHERE "ProviderMessageId" = 'b'"""));
+            Assert.DoesNotContain("Check this", await Column(db, """SELECT "ClassificationRationale" AS "Value" FROM mail.inbox_messages WHERE "ProviderMessageId" = 'b'"""));
+            Assert.DoesNotContain("fake:", await Column(db, """SELECT "Cursor" AS "Value" FROM mail.inbox_sync_states"""));
+        }
+
+        // A result for content that changed after it was read is not saved, and the changed message is read first again.
+        var stale = (await content.ReadMessagesAsync(alias, 10, default)).Single(m => m.Id.EndsWith(":b", StringComparison.Ordinal));
+        test.Provider.Deliver(mailbox, Message("b", "Contract withdrawn"));
+        await test.SyncAsync(test.OwnerId, alias);
+        await classifications.SaveAsync(alias, [new(stale.Id, stale.Subject, MailCategory.Reply, "Stale.")], default);
+        Assert.Null((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Single(m => m.MessageId == "b").Attention);
+        Assert.Equal("Contract withdrawn", (await content.ReadMessagesAsync(alias, 10, default))[0].Subject);
+    }
+
+    [PostgresFact]
+    public async Task AClassificationWriteFailureRollsBackTheWholeBatch()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
+        var messages = await test.Alice.GetRequiredService<IMailContentSource>().ReadMessagesAsync(alias, 2, default);
+        Assert.Equal(2, messages.Count);
+        var writes = 0;
+        test.Faults.Arm(sql => sql.Contains("UPDATE mail.inbox_messages", StringComparison.Ordinal) && ++writes == 2);
+
+        var error = await Record.ExceptionAsync(() => test.Alice.GetRequiredService<IMailClassificationStore>().SaveAsync(alias, messages
+            .Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "Synthetic reason.")).ToArray(), default));
+
+        Assert.NotNull(error);
+        Assert.Equal(2, writes);
+        Assert.All((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages, message => Assert.Null(message.Attention));
+    }
+
+    [PostgresFact]
+    public async Task UnreadableSavedPayloadsDegradePerMessageAndAFullRefreshReplacesThem()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
+        await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.Reply, MailSuggestion.Keep), ("b", MailCategory.Reply, MailSuggestion.Keep));
+        var content = test.Alice.GetRequiredService<IMailContentSource>();
+        await using var db = test.Factory.CreateDbContext();
+        // Simulates values the current key ring can no longer decrypt.
+        await db.Database.ExecuteSqlAsync($"""UPDATE mail.inbox_messages SET "ClassificationRationale" = 'not-ciphertext' WHERE "ProviderMessageId" = 'a'""");
+
+        var messages = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.ToDictionary(m => m.MessageId);
+        Assert.Equal((MailCategory.Reply, "Explanation unavailable."), (messages["a"].Attention, messages["a"].Rationale));
+        Assert.Equal("Reason.", messages["b"].Rationale);
+
+        await db.Database.ExecuteSqlAsync($"""UPDATE mail.inbox_messages SET "Preview" = 'not-ciphertext' WHERE "ProviderMessageId" = 'b'""");
+        await db.Database.ExecuteSqlAsync($"""UPDATE mail.inbox_sync_states SET "Cursor" = 'not-ciphertext'""");
+        Assert.Equal("", (await content.ReadMessageAsync(alias, "b", default))!.Body);
+
+        // The unreadable cursor is replaced by a full snapshot.
+        await test.SyncAsync(test.OwnerId, alias);
+
+        Assert.Null(Assert.Single(test.Provider.InboxReads).Cursor);
+        Assert.Equal("Preview of Second", (await content.ReadMessageAsync(alias, "b", default))!.Body);
+        messages = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.ToDictionary(m => m.MessageId);
+        // The unreadable preview couldn't prove "b" was unchanged, so it awaits a new classification; "a" keeps its own.
+        Assert.Null(messages["b"].Attention);
+        Assert.Equal(MailCategory.Reply, messages["a"].Attention);
+        test.Provider.InboxReads.Clear();
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.StartsWith("fake:", Assert.Single(test.Provider.InboxReads).Cursor, StringComparison.Ordinal);
+    }
+
+    [PostgresFact]
+    public async Task AnInboxSyncIsDueForEveryOwnersAccountWithoutAnActiveRecentOrReconnectSync()
+    {
+        await using var test = await CreateAsync(postgres);
+        var (aliceAlias, aliceMailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Graph, "bob-outlook");
+        var schedule = test.System.GetRequiredService<IAccountSyncScheduleStore>();
+        var recent = DateTimeOffset.UtcNow.AddMinutes(-15);
+        (Guid, string)[] Both() => [.. new[] { (test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias) }.OrderBy(d => d.Item2)];
+        async Task<(Guid, string)[]> DueAsync(JobKind kind, DateTimeOffset dueBefore) =>
+            [.. (await schedule.ListDueAsync(kind, dueBefore, default)).Select(d => (d.User.Id, d.Alias)).OrderBy(d => d.Alias)];
+
+        Assert.Equal(Both(), await DueAsync(MailJobKinds.SyncInbox, recent));
+
+        // A queued sync isn't due again; another kind on the same account still is.
+        var alice = await test.Orchestrator.QueueAsync(new TabWorkRequest("alice-sync", "mail", "Sync", Kind: MailJobKinds.SyncInbox,
+            ConnectionAlias: aliceAlias));
+        Assert.Equal([(test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, recent));
+        Assert.Equal(Both(), await DueAsync(CalendarJobKinds.SyncCalendar, recent));
+
+        // One that asked for a reconnect isn't due until the owner reconnects.
+        test.Provider.SetFailure(aliceMailbox, AccountProviderFailure.ReconnectRequired);
+        await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync(Guid.Parse(alice.Id)));
+        Assert.Equal([(test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, DateTimeOffset.UtcNow.AddMinutes(1)));
+
+        // A sync queued within the interval isn't due until the interval passes.
+        await test.SyncAsync(test.OtherOwnerId, bobAlias);
+        Assert.Empty(await DueAsync(MailJobKinds.SyncInbox, recent));
+        Assert.Equal([(test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, DateTimeOffset.UtcNow.AddMinutes(1)));
+    }
+
+    private static Dictionary<InboxGroup, int> Limit(InboxGroup group, int limit) => new() { [group] = limit };
+
+    private static async Task<(int, int, int)> ThreadCountsAsync(InboxDatabaseTest test, string first, string second, string third)
+    {
+        var counts = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.ToDictionary(m => m.MessageId, m => m.ThreadCount);
+        return (counts[first], counts[second], counts[third]);
+    }
+
+    private static async Task<string> Column(TayOsDbContext db, string sql) =>
+        Assert.Single(await db.Database.SqlQueryRaw<string>(sql).ToListAsync());
+}

@@ -1,3 +1,4 @@
+using TayOs.Services;
 using TayOs.Models;
 
 namespace TayOs.Data;
@@ -29,6 +30,13 @@ internal sealed class Job : IOwnedEntity
     public DateTimeOffset? LeaseUntil { get; set; }
     public Guid? LeaseToken { get; set; }
     public bool CancelRequested { get; set; }
+
+    internal JobState ToState() => new()
+    {
+        Id = Id, OwnerId = OwnerId, ExecutionId = ExecutionId, Sequence = Sequence, Kind = Kind, ConnectionAlias = ConnectionAlias,
+        Status = Status, Payload = Payload, Message = Message, Result = Result, CreatedAt = CreatedAt, UpdatedAt = UpdatedAt,
+        CompletedAt = CompletedAt
+    };
 
     internal JobSnapshot ToSnapshot() => new()
     {

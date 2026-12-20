@@ -27,22 +27,22 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         Bind(aliceScope.ServiceProvider, alice);
         Bind(bobScope.ServiceProvider, bob);
 
-        var id = Guid.NewGuid();
+        var id = Guid.NewGuid().ToString("N");
         await using var first = await aliceFactory.CreatePlatformDbContextAsync();
-        var rule = new CleanupInstruction { Id = id, Name = "Alice's rule", Text = "Keep receipts." };
-        first.CleanupInstructions.Add(rule);
+        var connection = new AccountConnection { Alias = id, DisplayName = "Alice's account", CreatedAtUtc = DateTimeOffset.UnixEpoch };
+        first.AccountConnections.Add(connection);
         await first.SaveChangesAsync();
-        Assert.Equal(alice, rule.OwnerId);
+        Assert.Equal(alice, connection.OwnerId);
 
         await using var other = await bobScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
-        Assert.Empty(await other.CleanupInstructions.ToListAsync());
-        other.CleanupInstructions.Add(new CleanupInstruction { Id = id, Name = "Bob's rule", Text = "Keep statements." });
+        Assert.Empty(await other.AccountConnections.ToListAsync());
+        other.AccountConnections.Add(new AccountConnection { Alias = id, DisplayName = "Bob's account", CreatedAtUtc = DateTimeOffset.UnixEpoch });
         other.SaveChanges();
-        Assert.Equal(bob, (await other.CleanupInstructions.SingleAsync()).OwnerId);
+        Assert.Equal(bob, (await other.AccountConnections.SingleAsync()).OwnerId);
 
         await using var second = await aliceFactory.CreatePlatformDbContextAsync();
         Assert.NotSame(first, second);
-        Assert.Equal("Alice's rule", (await second.CleanupInstructions.SingleAsync()).Name);
+        Assert.Equal("Alice's account", (await second.AccountConnections.SingleAsync()).DisplayName);
         Assert.Equal(alice, (await second.AppUsers.SingleAsync()).OwnerId);
     }
 

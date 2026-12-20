@@ -1,0 +1,72 @@
+using Xunit;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+
+namespace TayOs.Tests.Fakes;
+
+/// <summary>
+/// The mail module's job registrations from <c>AddMail()</c>, with the host's Copilot chat client and whatever public
+/// fakes a test registers first. No database is configured, so only jobs whose inputs the fakes provide can run.
+/// </summary>
+internal static class MailJobHost
+{
+    public static ServiceProvider Create(Action<IServiceCollection> configure)
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Services.AddLogging();
+        configure(builder.Services);
+        builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.TryAddScoped<IChatClient, CopilotChatClient>();
+        builder.TayOs.AddMail();
+        return builder.Services.BuildServiceProvider();
+    }
+
+    /// <summary>The module's jobs for <paramref name="owner"/>, answered by <paramref name="agent"/>.</summary>
+    public static ServiceProvider ForAgent(Guid owner, Microsoft.Agents.AI.AIAgent agent, IMailContentSource mail,
+        IMailClassificationStore? classifications = null) => Create(services => services
+        .AddSingleton<IAgentFactory>(new FakeAgentFactory(agent))
+        .AddSingleton(mail)
+        .AddSingleton(classifications ?? new RecordingClassifications())
+        .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(owner))
+        .AddSingleton(Microsoft.Extensions.Options.Options.Create(new CopilotOptions())));
+
+    public static JobExecution Execution(Guid owner, JobKind kind, string alias = "personal") =>
+        new WorkerJobExecution(new JobSnapshot
+        {
+            Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TayOs.Tests.Infrastructure.TestUsers.Identity(owner), Kind = kind,
+            ConnectionAlias = alias
+        }, leases: null!);
+
+    public static async Task<JobOutcome> RunJobAsync(this IServiceProvider services, JobKind kind, DashboardJobPayload payload,
+        JobExecution execution, CancellationToken ct)
+    {
+        var registration = Assert.Single(services.GetServices<JobRegistration>(), registration => registration.Kind == kind);
+        await using var scope = services.CreateAsyncScope();
+        return await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(payload), execution, ct);
+    }
+
+    /// <summary>Runs one job kind, as a handler would be called.</summary>
+    public sealed class Job(IServiceProvider services, JobKind kind)
+    {
+        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct) =>
+            services.RunJobAsync(kind, payload, execution, ct);
+    }
+
+    /// <summary>Keeps every saved classification batch, in order.</summary>
+    public sealed class RecordingClassifications : IMailClassificationStore
+    {
+        public List<(string? Alias, IReadOnlyList<MailClassification> Results)> Saves { get; } = [];
+
+        public Task SaveAsync(string? connectionAlias, IReadOnlyList<MailClassification> classifications, CancellationToken ct)
+        {
+            Saves.Add((connectionAlias, classifications));
+            return Task.CompletedTask;
+        }
+    }
+}

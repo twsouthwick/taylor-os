@@ -12,7 +12,6 @@ namespace TayOs.Data;
 /// </summary>
 public sealed class TayOsDbContext : TayOsDbContextBase
 {
-    internal const string PreparedOperationAccountForeignKey = "FK_prepared_mailbox_operations_account_connections";
     internal const string AppUserIdentityIndex = "IX_app_users_Issuer_Subject";
 
     public TayOsDbContext(DbContextOptions<TayOsDbContext> options)
@@ -35,8 +34,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     internal DbSet<ConnectionCacheGeneration> ConnectionCacheGenerations => Set<ConnectionCacheGeneration>();
 
-    public DbSet<PreparedMailboxOperationRecord> PreparedMailboxOperations => Set<PreparedMailboxOperationRecord>();
-
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
 
     internal DbSet<Job> Jobs => Set<Job>();
@@ -46,32 +43,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
     internal DbSet<CopilotSession> CopilotSessions => Set<CopilotSession>();
 
     internal DbSet<CopilotSessionEvent> CopilotSessionEvents => Set<CopilotSessionEvent>();
-
-    internal DbSet<InboxMessageRecord> InboxMessages => Set<InboxMessageRecord>();
-
-    internal DbSet<InboxSyncState> InboxSyncStates => Set<InboxSyncState>();
-
-    internal DbSet<InboxTriageState> InboxTriageStates => Set<InboxTriageState>();
-
-    internal DbSet<MessageEmbedding> MessageEmbeddings => Set<MessageEmbedding>();
-
-    internal DbSet<CleanupPlan> CleanupPlans => Set<CleanupPlan>();
-
-    internal DbSet<CleanupPlanItem> CleanupPlanItems => Set<CleanupPlanItem>();
-
-    internal DbSet<InboxSenderPreference> InboxSenderPreferences => Set<InboxSenderPreference>();
-
-    internal DbSet<MessageDigestRecord> MessageDigests => Set<MessageDigestRecord>();
-
-    internal DbSet<MessageDigestThreadRecord> MessageDigestThreads => Set<MessageDigestThreadRecord>();
-
-    internal DbSet<MessageActionItemRecord> MessageActionItems => Set<MessageActionItemRecord>();
-
-    internal DbSet<MessageActionItemStateRecord> MessageActionItemStates => Set<MessageActionItemStateRecord>();
-
-    internal DbSet<InboxKeepVector> InboxKeepVectors => Set<InboxKeepVector>();
-
-    internal DbSet<CleanupInstruction> CleanupInstructions => Set<CleanupInstruction>();
 
     internal DbSet<NewsSubscription> NewsSubscriptions => Set<NewsSubscription>();
 
@@ -106,7 +77,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     protected override void ConfigurePlatform(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasPostgresExtension("vector");
         MapPlatformTables(modelBuilder);
 
         // Applied in a fixed order. The base context adds the owner filter to every owned entity afterwards; the owner
@@ -115,7 +85,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new AppUserConfiguration());
 
         modelBuilder.ApplyConfiguration(new AccountConnectionConfiguration());
-        modelBuilder.ApplyConfiguration(new PreparedMailboxOperationConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectedAccountConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());
 
@@ -123,21 +92,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new JobRequestAliasConfiguration());
         modelBuilder.ApplyConfiguration(new CopilotSessionConfiguration());
         modelBuilder.ApplyConfiguration(new CopilotSessionEventConfiguration());
-
-        modelBuilder.ApplyConfiguration(new InboxSyncStateConfiguration());
-        modelBuilder.ApplyConfiguration(new InboxTriageStateConfiguration());
-        modelBuilder.ApplyConfiguration(new InboxMessageConfiguration());
-        modelBuilder.ApplyConfiguration(new MessageEmbeddingConfiguration());
-        modelBuilder.ApplyConfiguration(new InboxSenderPreferenceConfiguration());
-        modelBuilder.ApplyConfiguration(new InboxKeepVectorConfiguration());
-        modelBuilder.ApplyConfiguration(new CleanupPlanConfiguration());
-        modelBuilder.ApplyConfiguration(new CleanupPlanItemConfiguration());
-        modelBuilder.ApplyConfiguration(new CleanupInstructionConfiguration());
-
-        modelBuilder.ApplyConfiguration(new MessageDigestConfiguration());
-        modelBuilder.ApplyConfiguration(new MessageDigestThreadConfiguration());
-        modelBuilder.ApplyConfiguration(new MessageActionItemConfiguration());
-        modelBuilder.ApplyConfiguration(new MessageActionItemStateConfiguration());
 
         modelBuilder.ApplyConfiguration(new NewsOpmlListConfiguration());
         modelBuilder.ApplyConfiguration(new NewsSubscriptionConfiguration());

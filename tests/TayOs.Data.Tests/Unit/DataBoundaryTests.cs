@@ -36,13 +36,13 @@ public sealed class DataBoundaryTests
     }
 
     [Fact]
-    public void InitialCreateAddsTheEmbeddingIndexTheModelCantExpress()
+    public void TheFrozenInitialCreateStillAddsTheEmbeddingIndexTheModelCantExpress()
     {
         using var context = new TayOsDbContextDesignFactory().CreateDbContext([]);
         var assembly = context.GetService<IMigrationsAssembly>();
         var baseline = Assert.Contains("20261220020320_InitialCreate", assembly.Migrations);
         var migration = assembly.CreateMigration(baseline, "Npgsql.EntityFrameworkCore.PostgreSQL");
         Assert.Contains(migration.UpOperations.OfType<SqlOperation>(),
-            operation => operation.Sql == MessageEmbeddingIndexes.CreateHnsw1536);
+            operation => operation.Sql.Contains("\"IX_message_embeddings_vector_1536_hnsw\"", StringComparison.Ordinal));
     }
 }

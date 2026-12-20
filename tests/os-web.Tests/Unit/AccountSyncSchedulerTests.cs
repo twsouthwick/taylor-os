@@ -125,8 +125,13 @@ public sealed class AccountSyncSchedulerTests : IDisposable
     [Fact]
     public void InboxSyncRegistersItsScheduleOnlyWhenEnabledAndRejectsIntervalsUnderAMinute()
     {
-        static IServiceCollection Add(params (string, string?)[] settings) => new ServiceCollection().AddInboxSync(
-            new ConfigurationBuilder().AddInMemoryCollection(settings.Select(s => KeyValuePair.Create(s.Item1, s.Item2))).Build());
+        static IServiceCollection Add(params (string, string?)[] settings)
+        {
+            var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(null);
+            builder.Configuration.AddInMemoryCollection(settings.Select(s => KeyValuePair.Create(s.Item1, s.Item2)));
+            builder.TayOs.AddMail();
+            return builder.Services;
+        }
 
         var schedule = Assert.Single(Add().Select(d => d.ImplementationInstance).OfType<AccountSyncSchedule>());
         Assert.Equal((MailJobKinds.SyncInbox, typeof(IInboxChangesFeature)), (schedule.Kind, schedule.Feature));

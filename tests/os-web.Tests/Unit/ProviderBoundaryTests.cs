@@ -27,7 +27,7 @@ public sealed class ProviderBoundaryTests
     private static readonly Type[] ProviderEntryPoints = [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions)];
     private static readonly Assembly[] Platform =
     [
-        typeof(TayOsUser).Assembly, typeof(ITayOsBuilder).Assembly, Assembly.Load("TayOs.Application"),
+        typeof(TayOsUser).Assembly, typeof(ITayOsBuilder).Assembly,
         typeof(TayOsDbContext).Assembly, typeof(PaneComponent).Assembly
     ];
 

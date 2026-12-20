@@ -16,7 +16,6 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `TayOs.Rss.Tests` | RSS, Atom and OPML parsing. The host's `RssFeedStateTests` cover the provider's migrations, credential fencing and atomic state writes. | None for parser tests. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
-| `TayOs.Application.Tests` | Messages digest workflow with fake thread reads, model replies and time; tests prompt minimization, validation, reuse and ranking independently of the job host. | Nothing. |
 | `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`, matching the pane folders in `src/TayOs.Panes/`. | Nothing. |
 
 ## Conventions
@@ -59,7 +58,6 @@ Run the unit tests without a container runtime, credentials or a local database:
 ```powershell
 dotnet test taylor-os.slnx --filter 'Category!=Integration'
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~PaneViewRegistrationTests'
-dotnet test tests/TayOs.Application.Tests/TayOs.Application.Tests.csproj
 dotnet test tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj
 dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
 dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj
@@ -86,8 +84,8 @@ runtime use the shared PostgreSQL fixture:
   [`NewsRefreshSchedulingTests`](NewsRefreshSchedulingTests.cs), and [`NewsRefreshPaneTests`](NewsRefreshPaneTests.cs).
 - **Two-user rollout smoke path:** [`TwoUserSmokeTests`](TwoUserSmokeTests.cs) gives two owners
   synthetic Gmail connections with colliding message ids, then runs Copilot classification (a
-  scripted `FakeAIAgent`), a cleanup preview and a confirmed apply through `JobWorker`, with a
-  recording cleanup writer in place of the provider. It checks owner isolation, typed output and
+  scripted `FakeAIAgent`), a cleanup preview and a confirmed apply through `JobWorker`, and checks the
+  moves `FakeMailProvider` records instead of writing to a provider. It checks owner isolation, typed output and
   the preview/apply safeguards. See the [rollout gates](../../deploy/OPERATIONS.md#rollout-gates).
 - **Shared cache:** [`SharedCacheRedisTests`](SharedCacheRedisTests.cs) checks the AppHost's Redis
   wiring against the real container. It awaits `SetAsync` before inspecting the Redis key;
@@ -164,7 +162,7 @@ Tests must not contact real providers or use real accounts.
 | Enable automatic triage for one mailbox; connection alone, another owner and a replaced grant do not authorize it | `InboxTriageDatabaseTests`, `MailTabTests` |
 | Backfill the Inbox, then process changes; a crashed attempt resumes without redoing saved inference, and unchanged threads reuse their results | `InboxTriageDatabaseTests` |
 | Retrieve entire Outlook and Gmail conversations, including earlier sent or archived messages, without loading attachments or resources | `InboxReaderTests` |
-| Keep a request at the end of a long message through reduction; reject invented model references and stop before dispatch if consent changed | `InboxTriageInferenceTests` |
+| Keep a request at the end of a long message through reduction; reject invented model references and stop before dispatch if consent changed | `InboxTriageDatabaseTests`, `InboxTriageInferenceTests` |
 | Report incomplete coverage and keep the last good result and action completion; display it on Today after a background update without a refresh click | `InboxTriageDatabaseTests`, `MailTabTests` |
 
 - **News extraction:** substitute `IArticleReader` in refresh-job tests to supply extraction
@@ -208,22 +206,22 @@ Tests must not contact real providers or use real accounts.
   messages per owner and account, simulates connection failures, and records write attempts. Its
   accounts get Inbox reads and cleanup moves through the real `InboxChangesFeature` base and
   `MailMoveFeature`, so the account's token source runs as it does in production.
-  `TestAccountResolver` binds a real resolver whose accounts get the features a test sets.
-  `SyncInboxJobHandlerTests` call the handler directly with its deterministic Inbox change log
-  (paging, cursor expiry and mid-sync failures), NSubstitute doubles of `IInboxStore` and `IConnectedAccountStore`,
-  `Fakes/FakeTokenEndpoint` and a `FakeTimeProvider`. `EmbedMessagesJobHandlerTests` drive the real
-  `EndpointEmbeddingGenerator` against `Fakes/FakeEmbeddingEndpoint`. The Inbox and embedding
-  stores' owner isolation, paging, write fences and rollback run against PostgreSQL in
-  `TayOs.Data.IntegrationTests`; dashboard tests seed saved Inbox state with
-  `Infrastructure/InboxDatabaseTest`. Neither the OAuth unit tests nor the hosted flow access live
+  Mail module types are internal to `TayOs.Mail`, so its tests compose `AddMail()` in
+  `Infrastructure/InboxDatabaseTest` and go through the public mail interfaces and real jobs
+  against PostgreSQL. `InboxSyncScenarioTests` drive syncs over the fake's Inbox change log
+  (paging, cursor expiry, mid-sync failures, token refresh and reconnects),
+  `InboxStoreScenarioTests` cover owner isolation, paging, write fences and rollback,
+  `MessageEmbeddingScenarioTests` cover indexing and vector invalidation, and
+  `CleanupScenarioTests`, `CleanupAgentScenarioTests` and `InboxBriefingScenarioTests` cover
+  previews, confirmation and apply. `MailModuleTests` covers mailbox selection, prepared
+  operations and reconnects. `EndpointEmbeddingGenerator` tests use `Fakes/FakeEmbeddingEndpoint`. Neither the OAuth unit tests nor the hosted flow access live
   mailboxes or require provider credentials. The fake is not registered by the web app or AppHost.
 - **Messages digest:** `MessagesPaneSourceTests` uses the real pane inputs and digest job with a
   test-only `IMessageThreadSource` that returns both mail and a synthetic chat source.
-  `DigestMessagesJobHandlerTests` checks that the claimed job owner controls reads and writes even
-  when the payload is tampered with, and that untrusted subjects, previews and participant names
-  cannot add output fields, references or tool calls. `MessageDigestStoreTests` uses PostgreSQL
-  for owner-scoped digest and action-item persistence, including colliding keys and foreign
-  connection aliases. The synthetic source's saved threads use the existing owner/connection
+  `MessageDigestTests` run the digest through `AddMail()` against PostgreSQL: the claimed job
+  owner controls reads and writes even when the payload is tampered with; untrusted subjects,
+  previews and participant names cannot add output fields, references or tool calls; and digests
+  and action items stay with their owner, including colliding keys and foreign connection aliases. The synthetic source's saved threads use the existing owner/connection
   registry; no provider registration or Inbox sync is needed.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 - **Cache:** `SharedCacheTests` use `Fakes/InMemoryDistributedCache` as the Redis layer (HybridCache

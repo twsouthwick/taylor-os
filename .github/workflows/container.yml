@@ -9,7 +9,6 @@ on:
       - nuget.config
       - Directory.Build.*
       - src/os-web/**
-      - src/TayOs.Application/**
       - src/TayOs.Core/**
       - src/TayOs.Data/**
       - src/TayOs.Google/**
@@ -17,6 +16,7 @@ on:
       - src/TayOs.Panes/**
       - src/TayOs.Rss/**
       - src/TayOs.Calendar/**
+      - src/TayOs.Mail/**
       - src/TayOs.ServiceDefaults/**
       - .github/workflows/container.yml
   push:

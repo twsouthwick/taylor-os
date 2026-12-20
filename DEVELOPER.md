@@ -25,8 +25,8 @@ For self-hosting, see [README.md](README.md).
 | Path | What it is |
 |---|---|
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
-| `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core, `TayOs.Plugins` and the .NET base framework. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
+| `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox tools and the `mail` schema. Only references Core, `TayOs.Plugins` and the packages it needs (such as Pgvector); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. |
@@ -38,7 +38,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.Data`'s owner-scoped session store. |
 | `src/TayOs.Panes/Accounts` | The Accounts pane (components, descriptor and scoped styles) in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. |
-| `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in the host and `TayOs.Data`. |
+| `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. |
@@ -46,7 +46,6 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, and passes resource references and connection settings to the host. |
 | `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web`. |
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
-| `tests/TayOs.Application.Tests` | Workflow unit tests with fake model replies, owner-scoped thread sources, and time. Does not reference the web host, Data, Panes or Aspire. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
@@ -81,22 +80,22 @@ For self-hosting, see [README.md](README.md).
 
 ### Application workflows
 
-`os-web` composes `TayOs.Application`, `TayOs.Data`, and `TayOs.Panes`. Each of those three
-projects points inward to `TayOs.Core`, not to the host or to each other. The Aspire AppHost
-owns runtime resources and supplies their configuration to `os-web`.
+`os-web` composes `TayOs.Data`, `TayOs.Panes` and the modules (`TayOs.Mail`, `TayOs.Calendar`).
+Each of them points inward to `TayOs.Core` and `TayOs.Plugins`, not to the host or to each other.
+The Aspire AppHost owns runtime resources and supplies their configuration to `os-web`.
 
-Under `os-web/Services`, keep worker activation and job registration, owner/session and OAuth
-checks, deadlines and job failure mapping in the host. Keep provider API code behind the account features. Keep database stores,
-queue leases and encrypted persistence in Data. For example, the Messages job handler loads the
-current user's last digest, invokes the application workflow with a tool-free Copilot callback,
-and saves the validated digest using the original lease. Use-case and prompt policy stay out of
-Core; only shared contracts cross layers.
+Under `os-web/Services`, keep worker activation, owner/session and OAuth checks, deadlines and job
+failure mapping in the host. Keep provider API code behind the account features. Keep the
+platform's stores, queue leases and encrypted persistence in Data, and each module's use cases,
+prompts, stores and jobs in the module. For example, the Messages digest job in `TayOs.Mail` reads
+the current user's threads, asks the host's tool-free `IChatClient`, validates the reply and saves
+the digest under the job's lease. Only shared contracts cross layers.
 
 ### Service registration
 
 [`Program.cs`](src/os-web/Program.cs) only composes the host: `AddServiceDefaults()`,
 `AddDashboard()`, `builder.TayOs.AddPlatform()`, the providers, `AddConnectedAccounts()`, then
-`AddNews()`, followed by `UseDashboard()` and `MapDashboard()`. Each `Add…` lives with the class
+`AddNews().AddCalendar().AddMail()`, followed by `UseDashboard()` and `MapDashboard()`. Each `Add…` lives with the class
 it registers, as a C# extension block in that class's file:
 
 - Extend the narrowest builder the registration needs: `IServiceCollection` when it only adds
@@ -110,8 +109,7 @@ it registers, as a C# extension block in that class's file:
   when its own registration is already present. `HostRegistrationTests` checks the composites.
 - Bind and validate options in the area's `Add…`, and log startup notices from the component,
   not from `Program.cs`. An `Add…` returns its builder, never a value for the caller to act on.
-- Don't add registrations, options binding or log calls to `Program.cs`. The mail and calendar
-  registrations still there move into `TayOs.Mail` and `TayOs.Calendar` (#333–#335).
+- Don't add registrations, options binding or log calls to `Program.cs`.
 
 `AddConnectedAccounts()` reads the registered account providers to enable their OAuth schemes,
 so it follows the providers. The database migrator inserts itself ahead of every hosted service,
@@ -353,7 +351,7 @@ logs the missing setting names or invalid setting, never the key. Sync jobs enqu
 owner-scoped embedding jobs only when configured. Provider timeouts, transport failures,
 and temporary HTTP errors use the durable job retry policy; cancelling a job does not retry it.
 The PostgreSQL image must include pgvector;
-the migration creates its extension and an HNSW index for 1536-dimensional embeddings.
+the `TayOs.Mail` migration creates its extension and an HNSW index for 1536-dimensional embeddings.
 Other dimensions are supported with exact nearest-neighbor search.
 
 ### Health, telemetry, and HTTP policy
@@ -412,9 +410,9 @@ The EF model and migrations live in `src/TayOs.Data/Persistence`. See the
 
 ### Adding migrations
 
-The platform's `InitialCreate` is frozen, including its hand-written
-`migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);` for the pgvector index EF cannot
-express. Keep it and all shipped migrations unchanged. Add a named migration for each platform
+The platform's `InitialCreate` is frozen, including its hand-written SQL for the pgvector index EF
+cannot express (later platform migrations remove that table when mail moves to `TayOs.Mail`).
+Keep it and all shipped migrations unchanged. Add a named migration for each platform
 schema change. From the repository root:
 
 ```powershell
@@ -460,6 +458,16 @@ the model plugins the platform migration is generated with.
 `TayOs.Calendar` owns `calendar.settings` and the encrypted `calendar.change_plans`, with its
 own `calendar.__ef_migrations_calendar` history. The platform migration removing the old
 calendar columns does not copy their data. Calendar events still live only in the shared cache.
+
+`TayOs.Mail` owns the Inbox, triage, cleanup, digest, embedding, mail settings and mailbox tool
+tables in the `mail` schema, with its own `mail.__ef_migrations_mail` history. Its `InitialCreate`
+creates the pgvector extension and the 1536-dimension HNSW index. The platform migration
+`MoveMailToModule` drops the old platform mail tables and `connected_accounts.CleanupEnabled`
+without copying their data: mail state starts empty, and the next sync rebuilds the Inbox. Raw SQL in the
+module names its tables with the `mail.` schema. The platform reaches mail only through generic
+hooks: job registrations (lanes, coalescing and admission policies), `IAccountReconnectObserver`
+for a replaced grant, `IJobCompletionObserver` and `IAccountFeaturePolicy`; no platform query
+reads a mail table.
 
 ### Feed sources and RSS state
 
@@ -517,7 +525,7 @@ feature is a bug. Where it's expected, check for null and explain the failure fr
 decides it. For example, `CalendarChangeJobHandler` asks for a reconnect when a component
 registered calendar write scopes that the grant doesn't allow, and otherwise reports that the
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
-check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
+check: keep the commit-time checks, such as the Mail module's check of the grant revision and the mailbox's cleanup setting before a move.
 
 Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
 while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label and

@@ -22,10 +22,10 @@ public sealed record DelegatedTokens(string AccessToken, string RefreshToken, Da
 /// <summary>The signed-in provider account: its stable subject and a display name. Untrusted provider text.</summary>
 public sealed record ProviderAccount(string Id, string DisplayName);
 
-/// <summary>A connected account's stored grant: its provider identity, tokens, granted capabilities and settings.</summary>
+/// <summary>A connected account's stored grant: its provider identity, tokens and granted capabilities.</summary>
 public sealed record AccountGrant(
     string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
-    bool CleanupEnabled = false, ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail,
+    ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail,
     string? DisplayName = null)
 {
     public override string ToString() => $"{nameof(AccountGrant)} {{ {Provider} }}";

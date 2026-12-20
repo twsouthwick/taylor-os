@@ -9,7 +9,6 @@ internal static class MessagesPaneInputs
     internal static IServiceCollection AddMessagesPaneInputs(this IServiceCollection services)
     {
         services.TryAddScoped<IMessagesPaneSource, MessagesPaneSource>();
-        services.TryAddScoped<IMessageDigestStore, MessageDigestStore>();
         services.TryAddScoped<IMessagesPaneDigest, MessagesPaneDigest>();
         return services;
     }
@@ -46,7 +45,7 @@ internal static class MessagesPaneInputs
             thread.LatestActivity, thread.NeedsYou);
     }
 
-    private sealed class MessagesPaneDigest(IMessageDigestStore store, TimeProvider clock) : IMessagesPaneDigest
+    private sealed class MessagesPaneDigest(IMessageDigests store, TimeProvider clock) : IMessagesPaneDigest
     {
         public async Task<PaneMessageDigest?> ReadAsync(CancellationToken ct)
         {

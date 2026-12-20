@@ -70,8 +70,7 @@ internal sealed class GraphAccountProvider : AccountProviderBase
                 ? new GraphCalendarWriteFeature(binding, new GraphCalendarChanges(http.CreateClient(MicrosoftExtensions.CalendarWriteClientName)))
                 : null);
         Bind<IMailMoveFeature>(binding, features, () =>
-            binding.Grant.CleanupEnabled
-            && binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph) is { } writer
+            binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph) is { } writer
                 ? new MailMoveFeature(binding, writer) : null);
     }
 

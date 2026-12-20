@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace TayOs.Data;
 
@@ -163,4 +164,15 @@ public interface IUserDbContextFactory
 public interface ISystemDbContextFactory
 {
     Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken ct);
+}
+
+/// <summary>
+/// Opens service scopes for module background work: a system scope to find owners across the database, then a scope bound
+/// to one owner. Only the owner's ID crosses scopes; the work rechecks everything in the owner's scope.
+/// </summary>
+public interface IOwnerScopeFactory
+{
+    ValueTask<AsyncServiceScope> CreateSystemScopeAsync();
+
+    ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId);
 }

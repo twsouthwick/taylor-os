@@ -1,10 +1,8 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using TayOs.Components.Panes.Mail;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -22,7 +20,6 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
         var scopedFactory = new OwnerContexts(dbFactory);
-        MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory.Factory));
 
         var users = new AppUserStore(dbFactory, TimeProvider.System);
         const string issuer = "https://login.example.test/first-tenant";
@@ -35,7 +32,6 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         var differentIssuer = await users.ResolveAsync("https://login.example.test/other-tenant", subject, email, CancellationToken.None);
         Assert.Equal(3, new[] { ownerA, ownerB, differentIssuer }.Distinct().Count());
         Assert.Equal(ownerA, await users.ResolveAsync(issuer, subject, "changed@example.test", CancellationToken.None));
-        Assert.Null((await Selections(ownerA).LoadAsync(default)).SelectedAlias);
 
         await using var owned = scopedFactory.CreateDbContext(ownerA);
         Assert.Equal(ownerA, (await owned.AppUsers.SingleAsync()).OwnerId);
@@ -43,7 +39,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task MailboxOperationsAndJobsRejectGuessedIdsAcrossOwners()
+    public async Task JobsRejectGuessedIdsAcrossOwners()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
@@ -54,26 +50,6 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         var ownerA = await users.ResolveAsync(issuer, "alice", email, CancellationToken.None);
         var ownerB = await users.ResolveAsync(issuer, "bob", email, CancellationToken.None);
         var scopedFactory = new OwnerContexts(dbFactory);
-        MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory.Factory));
-        const string alias = "workiq";
-        await Selections(ownerA).SaveAsync(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
-        Assert.Null((await Selections(ownerB).LoadAsync(default)).SelectedAlias);
-        await Selections(ownerB).SaveAsync(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
-        MailboxOperationService operations(Guid owner) => new(scopedFactory.For(owner), CurrentUserScope.ForTest(owner), TimeProvider.System);
-        using var prepared = JsonDocument.Parse(await operations(ownerA).PrepareReviewAsync(alias, "Inbox", 0));
-        var operationId = prepared.RootElement.GetProperty("operationId").GetString()!;
-        var unrelatedId = $"mail-{Guid.NewGuid():N}";
-        Assert.Equal(
-            WithRedactedOperationId(await operations(ownerB).CancelOperationAsync(unrelatedId), unrelatedId),
-            WithRedactedOperationId(await operations(ownerB).CancelOperationAsync(operationId), operationId));
-        Assert.Equal(
-            WithRedactedOperationId(await operations(ownerB).ConfirmReviewAsync(unrelatedId, alias, true), unrelatedId),
-            WithRedactedOperationId(await operations(ownerB).ConfirmReviewAsync(operationId, alias, true), operationId));
-        await using (var db = scopedFactory.CreateDbContext(ownerA))
-        {
-            Assert.Equal(PreparedOperationStatus.Prepared, (await db.PreparedMailboxOperations.SingleAsync()).Status);
-        }
-
         var options = Options.Create(new JobRunnerOptions());
         var changes = new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance);
         var signals = new JobSignals();
@@ -104,7 +80,4 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         Assert.Null(await otherJobs.RetryAsync(alicesJob.Id));
         Assert.NotNull(await jobs.RetryAsync(alicesJob.Id));
     }
-
-    private static string WithRedactedOperationId(string response, string operationId) =>
-        response.Replace(operationId, "(operation)", StringComparison.Ordinal);
 }

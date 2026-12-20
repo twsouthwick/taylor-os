@@ -11,15 +11,9 @@ internal static class MailPaneInputs
     internal static IServiceCollection AddMailPaneInputs(this IServiceCollection services)
     {
         services.TryAddScoped<IMailPaneInbox, MailPaneInbox>();
-        services.TryAddScoped<CleanupPlanStore>();
-        services.TryAddScoped<CleanupInstructionStore>();
         services.TryAddScoped<IMailPaneCleanup, MailPaneCleanup>();
         services.TryAddScoped<IMailboxSelection, MailboxSelectionInput>();
-        services.TryAddScoped<IMailboxOperationStore, MailboxOperationService>();
-        services.TryAddScoped<IMailboxSelectionStore, MailboxSelectionStore>();
         services.TryAddScoped<MailboxToolsFactory>();
-        services.TryAddScoped<InboxBriefingStore>();
-        services.TryAddScoped<IInboxBriefingSource>(services => services.GetRequiredService<InboxBriefingStore>());
         services.TryAddScoped<IInboxBriefingInputs, InboxBriefingPaneInputs>();
         return services;
     }
@@ -39,19 +33,18 @@ internal static class MailPaneInputs
         private MailboxSelection Describe(string alias) => new(alias, factory.Create(alias).MailboxStatus());
     }
 
-    private sealed class MailPaneInbox(IInboxStore store, ConnectedAccountSettings accounts,
-        IMessageEmbeddingStore? embeddings = null, EmbeddingSettings? settings = null)
+    private sealed class MailPaneInbox(IMailInbox store, ConnectedAccountSettings accounts, IMessageSimilarity? similarity = null)
         : IMailPaneInbox
     {
         private const int SimilarLimit = 10;
 
         public int PageSize => InboxQuery.PageSize;
 
-        public bool SimilarityEnabled => embeddings is not null && settings is not null;
+        public bool SimilarityEnabled => similarity?.Enabled == true;
 
         public async Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(string alias, string messageId, CancellationToken ct) =>
             !SimilarityEnabled ? []
-            : (await embeddings!.FindSimilarMessagesAsync(alias, messageId, SimilarLimit, ct))
+            : (await similarity!.FindSimilarMessagesAsync(alias, messageId, SimilarLimit, ct))
                 .Select(m => new PaneSimilarMessage(m.MessageId, m.Sender, m.Subject, m.ReceivedAtUtc, m.Similarity)).ToArray();
 
         public async Task<PaneInboxOverview> GetOverviewAsync(PaneInboxQuery query, CancellationToken ct)
@@ -88,7 +81,7 @@ internal static class MailPaneInputs
         };
     }
 
-    private sealed class MailPaneCleanup(CleanupPlanStore store, CleanupInstructionStore instructions) : IMailPaneCleanup
+    private sealed class MailPaneCleanup(ICleanupPlans store, ICleanupInstructions instructions) : IMailPaneCleanup
     {
         public async Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(string alias, CancellationToken ct) =>
             (await instructions.ListAsync(alias, ct)).Select(i => new PaneCleanupInstruction(i.Id, i.MailboxAlias, i.Name, i.Text)).ToArray();
@@ -132,12 +125,12 @@ internal static class MailPaneInputs
                 CleanupPlanStatus.Applied => PaneCleanupStatus.Applied,
                 _ => PaneCleanupStatus.Expired
             }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
-                group.Subject, CleanupGrouping.DestinationLabel(group.DestinationId), group.Count, group.Excluded, group.Moved,
+                group.Subject, CleanupDestinations.Label(group.DestinationId), group.Count, group.Excluded, group.Moved,
                 group.Skipped, group.Failed, group.Unknown, group.MatchReason)).ToArray(), plan.Source == CleanupPlanSource.Agent);
     }
 
-    private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
-        CleanupPlanStore plans, InboxTriageStore triage, ITayOsUser user, ConnectedAccountSettings settings,
+    private sealed class InboxBriefingPaneInputs(IInboxBriefings briefings, IMailContentSource mail,
+        ICleanupPlans plans, IInboxTriage triage, ITayOsUser user, ConnectedAccountSettings settings,
         IAgentOrchestratorService jobs) : IInboxBriefingInputs
     {
         public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct) =>
@@ -180,7 +173,7 @@ internal static class MailPaneInputs
         public async Task<BriefingOriginal?> ReadOriginalAsync(string alias, BriefingMessage message, CancellationToken ct)
         {
             var cached = await mail.ReadMessageAsync(alias, message.Id, ct);
-            if (cached?.Id != InboxStore.ContentId(alias, message.ContentVersion, message.Id))
+            if (cached?.Id != InboxContent.Id(alias, message.ContentVersion, message.Id))
             {
                 return null;
             }

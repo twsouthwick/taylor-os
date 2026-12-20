@@ -6,17 +6,23 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed record ConnectedAccountInfo(string Id, string Provider, string DisplayName, bool CleanupEnabled = false,
+internal sealed record ConnectedAccountInfo(string Id, string Provider, string DisplayName,
     ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail);
 
 internal sealed record ReconnectTarget(string Id, Guid Revision);
+
+/// <summary>The outcome of saving a grant, and the saved grant's revision when one was saved.</summary>
+internal sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null);
 
 internal interface IConnectedAccountStore
 {
     Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct);
     Task<ReconnectTarget?> GetReconnectTargetAsync(string provider, string id, CancellationToken ct);
     Task<string> SaveAsync(string provider, ReconnectTarget? target,
-        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false,
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
+        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail);
+    Task<ConnectedAccountSave> SaveGrantAsync(string provider, ReconnectTarget? target,
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
         ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail);
     Task<string?> RemoveAsync(string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(string connectionId, CancellationToken ct);
@@ -26,14 +32,15 @@ internal interface IConnectedAccountStore
 }
 
 internal sealed class ConnectedAccountStore(
-    IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes) : IConnectedAccountStore
+    IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes,
+    IEnumerable<JobRegistration>? jobs = null, IEnumerable<IAccountReconnectObserver>? reconnectObservers = null) : IConnectedAccountStore
 {
     public async Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName)
             .ThenBy(a => a.ConnectionId)
-            .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.CleanupEnabled, a.Capabilities))
+            .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.Capabilities))
             .ToArrayAsync(ct);
     }
 
@@ -45,12 +52,18 @@ internal sealed class ConnectedAccountStore(
     }
 
     /// <summary>
-    /// Saves a new or renewed grant. <paramref name="cleanupEnabled"/> records whether this grant includes the extra
-    /// scope for confirmed cleanup; a reconnect without it turns cleanup off again. <paramref name="capabilities"/>
-    /// records what the grant can read, replacing what an earlier grant allowed.
+    /// Saves a new or renewed grant. <paramref name="capabilities"/> records what the grant can read, replacing what an
+    /// earlier grant allowed. A reconnect drops the connection's jobs as their registrations ask and lets each
+    /// <see cref="IAccountReconnectObserver"/> reset its own state in the same transaction.
     /// </summary>
     public async Task<string> SaveAsync(string provider, ReconnectTarget? target,
-        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false,
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
+        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail) =>
+        (await SaveGrantAsync(provider, target, profile, tokens, ct, capabilities)).Outcome;
+
+    /// <inheritdoc cref="SaveAsync"/>
+    public async Task<ConnectedAccountSave> SaveGrantAsync(string provider, ReconnectTarget? target,
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
         ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail)
     {
         var ownerId = currentUser.User.Id;
@@ -65,25 +78,26 @@ internal sealed class ConnectedAccountStore(
 
         if (target is null && account is not null)
         {
-            return "already-connected";
+            return new("already-connected");
         }
         if (target is not null && (account is null || account.Revision != target.Revision))
         {
-            return "connection-changed";
+            return new("connection-changed");
         }
         if (account is not null && !string.Equals(account.ProviderAccountId, profile.Id, StringComparison.Ordinal))
         {
-            return "account-mismatch";
+            return new("account-mismatch");
         }
 
         var ciphertext = TokenProtector(ownerId, provider, profile.Id).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
         var connectionId = account?.ConnectionId ?? Guid.NewGuid().ToString("N");
+        var revision = Guid.NewGuid();
         if (account is null)
         {
             db.ConnectedAccounts.Add(new ConnectedAccount
             {
                 OwnerId = ownerId, Provider = provider, ProviderAccountId = profile.Id, ConnectionId = connectionId,
-                Revision = Guid.NewGuid(), ProtectedTokens = ciphertext, CleanupEnabled = cleanupEnabled, Capabilities = capabilities,
+                Revision = revision, ProtectedTokens = ciphertext, Capabilities = capabilities,
                 Mailbox = new AccountConnection
                 {
                     OwnerId = ownerId, Provider = provider, Alias = connectionId, DisplayName = profile.DisplayName,
@@ -93,28 +107,28 @@ internal sealed class ConnectedAccountStore(
         }
         else
         {
-            account.Revision = Guid.NewGuid();
+            account.Revision = revision;
             account.ProtectedTokens = ciphertext;
-            account.CleanupEnabled = cleanupEnabled;
             account.Capabilities = capabilities;
             await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
             account.Mailbox.DisplayName = profile.DisplayName;
 
-            // Confirmation and retry share this owner lock with the job queue. Old previews (including in-flight
-            // previews) and confirmed cleanup that hasn't started cannot be reused. A running or finished apply stays
-            // in Activity; it stops before its next write because the grant revision changed.
-            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId
-                && (j.Kind == MailJobKinds.BuildCleanupPreview || j.Kind == MailJobKinds.AgenticCleanupTurn
-                || (j.Kind == MailJobKinds.ApplyCleanupPlan && j.Status == WorkItemStatus.Queued))).ExecuteDeleteAsync(ct);
-            await db.CleanupPlans.Where(p => p.MailboxAlias == account.ConnectionId
-                    && (p.Status == CleanupPlanStatus.Prepared || p.Status == CleanupPlanStatus.Confirmed))
-                .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, CleanupPlanStatus.Expired), ct);
-            await db.PreparedMailboxOperations.Where(o => o.MailboxAlias == account.ConnectionId
-                && o.Status == PreparedOperationStatus.Prepared).ExecuteDeleteAsync(ct);
-            // Let scheduled Inbox sync resume; the last good snapshot and cursor stay.
-            await db.InboxSyncStates.Where(s => s.MailboxAlias == account.ConnectionId && s.Status == InboxSyncStatus.Reconnect)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, InboxSyncStatus.Failed)
-                    .SetProperty(x => x.LastError, "Reconnected. Waiting for the next sync."), ct);
+            // Confirmation and retry share this owner lock with the job queue. Work that must not outlive the old grant
+            // is dropped; a running job stops before its next write because the grant revision changed.
+            jobs ??= [];
+            var deleteAll = jobs.Where(j => j.Reconnect == JobReconnect.DeleteAll).Select(j => j.Kind).Distinct().ToArray();
+            var deleteQueued = jobs.Where(j => j.Reconnect == JobReconnect.DeleteQueued).Select(j => j.Kind).Distinct().ToArray();
+            if (deleteAll.Length + deleteQueued.Length > 0)
+            {
+                await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && (deleteAll.Contains(j.Kind)
+                    || (deleteQueued.Contains(j.Kind) && j.Status == WorkItemStatus.Queued))).ExecuteDeleteAsync(ct);
+            }
+
+            foreach (var observer in reconnectObservers ?? [])
+            {
+                await observer.OnReconnectedAsync(db, account.ConnectionId, ct);
+            }
+
             // The old grant's Reconnect outcomes no longer apply, so scheduled syncs and Today's agenda refresh resume.
             await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && j.Status == WorkItemStatus.Reconnect)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, WorkItemStatus.Failed)
@@ -124,7 +138,7 @@ internal sealed class ConnectedAccountStore(
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(ownerId, ChangeTopic.Account(connectionId));
-        return target is null ? "connected" : "reconnected";
+        return new(target is null ? "connected" : "reconnected", revision);
     }
 
     public async Task<string?> RemoveAsync(string id, CancellationToken ct)
@@ -211,7 +225,7 @@ internal sealed class ConnectedAccountStore(
                 TokenProtector(ownerId, account.Provider, account.ProviderAccountId).Unprotect(account.ProtectedTokens));
             return tokens is null ? null
                 : new AccountGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
-                    account.ProtectedTokens, account.CleanupEnabled, account.Capabilities, account.Mailbox.DisplayName);
+                    account.ProtectedTokens, account.Capabilities, account.Mailbox.DisplayName);
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {

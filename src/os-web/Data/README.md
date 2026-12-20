@@ -18,8 +18,14 @@ shared data protection key ring, system job operations, and system retention.
 `IJobQueue` uses the current-user scope for admission, listing, cancellation, and retry.
 Claim, scheduling, lease renewal, checkpointing, and finalization use an explicit system scope.
 The worker opens a separate user scope bound to `JobExecution.User` for the handler.
-User stores, including prepared mailbox operations, take `IUserDbContextFactory` (and `ICurrentUser`
-when they need the owner ID) rather than an owner ID.
+User stores take `IUserDbContextFactory` (and `ICurrentUser` when they need the owner ID) rather
+than an owner ID. Plugin stores, such as the `TayOs.Mail` module's, use the same owner scope
+through their own context.
+
+Mail data (the synced Inbox, triage, briefings, cleanup plans, prepared mailbox operations,
+digests and embeddings) lives in the `TayOs.Mail` module's `mail` schema, with its own
+migrations. Platform tables never reference it; the module removes its rows through the
+platform's account and job hooks. Raw SQL in the module names its tables with the `mail.` prefix.
 
 `DatabaseMigrator`, an `IHostedLifecycleService` registered ahead of every other hosted service,
 brings the schema up to date in `StartingAsync`, so the job worker, schedulers, retention and
@@ -39,8 +45,9 @@ Accounts tab: hosted connections never import old device-code or MSAL caches. A 
 explicitly saved in the web app is restored for that owner on the next sign-in.
 
 The schema requires PostgreSQL with pgvector installed (the AppHost and
-self-hosted Compose use `pgvector/pgvector:pg18`). It creates the `vector` extension,
-owner/connection/message-keyed rows that cascade with Inbox messages, and a partial HNSW
+self-hosted Compose use `pgvector/pgvector:pg18`). The platform creates the `vector` extension;
+the Mail module's `mail.message_embeddings` holds owner/connection/message-keyed rows that
+cascade with Inbox messages, with a partial HNSW
 cosine index for 1536-dimensional vectors. Other dimensions use exact search. A configured
 embedding model and its dimensions are stored with each row; changing either triggers
 regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messages are also
@@ -48,7 +55,7 @@ regenerated so a provider-side dimension change cannot leave stale vectors. See
 [embedding configuration](../../../DEVELOPER.md#configure-optional-integrations).
 
 Automatic Inbox triage stores consent and sweep progress per owner, mailbox and grant in
-`inbox_triage_states`. The durable job payload contains the consent generation, not mail
+`mail.inbox_triage_states`. The durable job payload contains the consent generation, not mail
 text. Protected results live on the corresponding `inbox_messages` rows; protected user
 corrections live with the mailbox's triage state. A worker commits a thread's results and
 its sweep cursor together under the owner and job lease locks. No retrieved full bodies
@@ -511,7 +518,7 @@ or `Disconnected`), an opaque key, the latest subject and activity, whether it n
 participant names (display name, else the sender's domain; never an address) and up to 20 of its
 latest messages, oldest first, with previews bounded to 1,000 characters.
 
-The first adapter, `InboxMessageThreadSource` (`TayOs.Data`), reads the owner's synced Outlook and
+The first adapter, `InboxMessageThreadSource` (`TayOs.Mail`), reads the owner's synced Outlook and
 Gmail Inbox copy. Messages that share a `ConversationId` form a thread, and a message without one is
 its own thread. Each thread keeps the thread summary's shape and limit (the latest 20 synced messages
 of the thread, oldest first), and one owner-scoped query reads the previews for every listed thread.

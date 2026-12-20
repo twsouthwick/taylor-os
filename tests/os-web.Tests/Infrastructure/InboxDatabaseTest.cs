@@ -1,36 +1,48 @@
+using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
-using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests.Infrastructure;
 
 /// <summary>
-/// A migrated PostgreSQL database with two synthetic owners, the real Inbox and connected-account stores and the
-/// durable orchestrator, for dashboard tests that render saved Inbox state. No job worker runs.
+/// A migrated PostgreSQL database with two synthetic owners and the mail module from <c>AddMail()</c>, with the platform
+/// job queue and connected accounts. Every mail account is bound by <see cref="Provider"/>, and the Inbox is filled by
+/// running the module's own sync job against it. No job worker runs unless a test starts one.
 /// </summary>
 internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncDisposable
 {
     private static readonly DateTimeOffset Received = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
     internal const string GoogleClientId = "synthetic-client.apps.googleusercontent.com";
 
+    private readonly Dictionary<(Guid, string), ProviderAccountKey> _mailboxes = [];
+    private AsyncServiceScope _alice;
+    private AsyncServiceScope _bob;
+    private AsyncServiceScope _system;
+
     public ServiceProvider Services { get; private set; } = null!;
     public Guid OwnerId { get; private set; }
     public Guid OtherOwnerId { get; private set; }
     public FakeMailProvider Provider { get; } = new();
     public FaultInterceptor Faults { get; } = new();
-    private IDbContextFactory<TayOsDbContext>? _factory;
-    public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
+    public IDbContextFactory<TayOsDbContext> Factory { get; private set; } = null!;
     public IServiceProvider Alice => _alice.ServiceProvider;
     public IServiceProvider Bob => _bob.ServiceProvider;
-    public InboxStore Inbox => Alice.GetRequiredService<InboxStore>();
+    public IServiceProvider System => _system.ServiceProvider;
+    /// <summary>Answers Copilot runs, unless the test registered its own agent factory.</summary>
+    public AIAgent? Agent { get; set; }
+
+    /// <summary>Runs while the default agent factory starts an agent, before the prompt is sent.</summary>
+    public Func<CancellationToken, Task>? OnAgentStart { get; set; }
+    public IMailInbox Inbox => Alice.GetRequiredService<IMailInbox>();
     public IAgentOrchestratorService Orchestrator => Alice.GetRequiredService<IAgentOrchestratorService>();
-    private AsyncServiceScope _alice;
-    private AsyncServiceScope _bob;
 
     public IServiceProvider For(Guid ownerId) => ownerId == OwnerId ? Alice
         : ownerId == OtherOwnerId ? Bob
@@ -39,18 +51,13 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public static InboxMessage Message(string id, string subject, bool isRead = false) =>
         new(id, $"Sender {id} <{id}@example.test>", subject, Received.AddMinutes(id[0]), isRead, $"Preview of {subject}");
 
-    public static async Task<InboxDatabaseTest> CreateAsync(PostgresFixture postgres)
+    /// <param name="configure">Registers test doubles, such as the Copilot agent factory, before the module.</param>
+    public static async Task<InboxDatabaseTest> CreateAsync(PostgresFixture postgres, Action<IServiceCollection>? configure = null)
     {
-        var test = new InboxDatabaseTest(await postgres.CreateAppMigratedAsync());
+        var test = new InboxDatabaseTest(await postgres.CreateEmptyAsync());
         try
         {
-            var users = new AppUserStore(test.Factory, TimeProvider.System);
-            test.OwnerId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-            test.OtherOwnerId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-            test.Services = test.BuildServices();
-            var scopes = test.Services.GetRequiredService<IServiceScopeFactory>();
-            test._alice = await scopes.CreateUserScopeAsync(new TestCurrentUser(test.OwnerId).User);
-            test._bob = await scopes.CreateUserScopeAsync(new TestCurrentUser(test.OtherOwnerId).User);
+            await test.InitializeAsync(configure);
             return test;
         }
         catch
@@ -60,105 +67,172 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         }
     }
 
-    private ServiceProvider BuildServices()
+    private async Task InitializeAsync(Action<IServiceCollection>? configure)
     {
-        var services = new ServiceCollection();
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        var services = builder.Services;
         services.AddLogging();
-        services.Configure<JobRunnerOptions>(_ => { });
+        configure?.Invoke(services);
+        services.TryAddSingleton<IAgentFactory>(new Agents(this));
+        services.TryAddScoped<IChatClient, CopilotChatClient>();
+        builder.TayOs.AddMail().AddJobs().AddUserFeatures()
+            .AddSystemDbContextFactory().AddJobStateStore().AddConnectedAccountState();
+        await using (var model = services.BuildServiceProvider())
+        {
+            Factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>(), Faults);
+        }
+
         services.AddSingleton(Factory);
         services.AddSingleton<OwnerContexts>();
-        services.AddTaylorOsExecutionScopes();
-        PostgresJobSystemStore.Register(services);
-        services.AddSingleton<JobSignals>();
-        services.AddOwnerChanges();
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
-        services.AddScoped<PostgresJobQueue>();
-        services.AddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
-        services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
-        services.AddSingleton(TimeProvider.System);
+        services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton<ProtectedCache>();
+        services.AddHybridCache();
+        services.AddSingleton<ISharedCache, SharedCache>();
+        services.AddTaylorOsExecutionScopes();
+        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
+        PostgresJobSystemStore.Register(services);
         services.AddScoped<ConnectedAccountStore>();
-        services.AddScoped<InboxStore>();
-        services.AddScoped<InboxTriageStore>();
-        services.AddScoped<InboxBriefingStore>();
-        // Jobs can be queued for display; no worker runs them.
-        services.AddSingleton(JobRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(MailJobKinds.SyncInbox, replaySafe: true)
-            with { Coalescing = JobCoalescing.SameKindAndConnection });
-        services.AddPlatformJobRules();
-        return services.BuildServiceProvider(validateScopes: true);
+        services.AddScoped<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
+        services.AddConnectedAccountResolver();
+        services.AddSingleton<ConnectedAccountScopes>();
+        services.TryAddSingleton(TestAccountProviders.Settings(name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
+        foreach (var provider in new[] { ConnectedAccountSettings.Google, ConnectedAccountSettings.Graph, "fake" })
+        {
+            services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider));
+        }
+        services.AddHttpClient();
+        var migrations = new ServiceCollection();
+        foreach (var descriptor in services)
+        {
+            migrations.Add(descriptor);
+        }
+        await PostgresTestDatabase.ApplyMigrationsAsync(Factory, migrations);
+        Services = services.BuildServiceProvider(validateScopes: true);
+
+        var users = new AppUserStore(Factory, TimeProvider.System);
+        OwnerId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+        OtherOwnerId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        var scopes = Services.GetRequiredService<IServiceScopeFactory>();
+        _alice = await scopes.CreateUserScopeAsync(TestUsers.Identity(OwnerId));
+        _bob = await scopes.CreateUserScopeAsync(TestUsers.Identity(OtherOwnerId));
+        _system = await scopes.CreateSystemScopeAsync();
     }
 
+    /// <summary>Connects a synthetic mailbox for <paramref name="ownerId"/>, with cleanup moves enabled when asked.</summary>
     public async Task<(string Alias, ProviderAccountKey Mailbox)> ConnectAsync(Guid ownerId, string provider, string subject,
         bool cleanup = false)
     {
-        var store = For(ownerId).GetRequiredService<ConnectedAccountStore>();
+        var owner = For(ownerId);
+        var store = owner.GetRequiredService<ConnectedAccountStore>();
         Assert.Equal("connected", await store.SaveAsync(provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
             new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
-            cleanupEnabled: cleanup,
             capabilities: provider == ConnectedAccountSettings.Graph
                 ? ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar : ConnectedAccountCapabilities.Mail));
         var account = (await store.ListAsync(default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
-        return (account.Id, Provider.Seed(ownerId, subject, $"{subject}@example.test"));
+        if (cleanup)
+        {
+            await owner.GetRequiredService<IMailSettings>().SetCleanupEnabledAsync(account.Id, true, null, default);
+        }
+        var mailbox = Provider.Seed(ownerId, subject, $"{subject}@example.test");
+        _mailboxes[(ownerId, account.Id)] = mailbox;
+        return (account.Id, mailbox);
     }
 
-    /// <summary>Runs <paramref name="write"/> under a running synthetic job's lease and the connection's current grant.</summary>
-    public async Task<T> WithSyntheticLeaseAsync<T>(Guid ownerId, string alias, Func<InboxWriteFence, Task<T>> write)
-    {
-        var id = Guid.NewGuid();
-        var token = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
-        await using var db = Factory.CreateDbContext();
-        db.SetOwner(ownerId);
-        db.Jobs.Add(new Job
-        {
-            OwnerId = ownerId, Id = id, ExecutionId = id, Kind = MailJobKinds.SyncInbox, ConnectionAlias = alias,
-            Lane = $"fixture:{id:N}", IdempotencyKey = $"fixture:{id:N}", Payload = "{}",
-            CreatedAt = now, UpdatedAt = now, AvailableAt = now, Status = WorkItemStatus.Running,
-            LeaseToken = token, LeaseUntil = now.AddMinutes(2)
-        });
-        await db.SaveChangesAsync();
-        try
-        {
-            var grant = await For(ownerId).GetRequiredService<ConnectedAccountStore>().GetGrantAsync(alias, default);
-            return await write(new InboxWriteFence(grant!.Revision, new JobLease(ownerId, id, token)));
-        }
-        finally
-        {
-            await db.Jobs.Where(job => job.Id == id).ExecuteDeleteAsync();
-        }
-    }
+    public ProviderAccountKey Mailbox(Guid ownerId, string alias) => _mailboxes[(ownerId, alias)];
 
+    /// <summary>Delivers <paramref name="messages"/> to the synthetic mailbox and syncs them into the Inbox, then forgets the reads.</summary>
     public async Task SeedAsync(Guid ownerId, string alias, params InboxMessage[] messages)
     {
-        var batch = new InboxSyncBatch(messages, [], true, "cursor", false);
-        var inbox = For(ownerId).GetRequiredService<InboxStore>();
-        var result = await WithSyntheticLeaseAsync(ownerId, alias, fence => inbox.ApplyAsync(alias, batch, fence, default));
-        Assert.Equal(InboxWriteResult.Saved, result.Result);
+        Provider.Deliver(Mailbox(ownerId, alias), messages);
+        var outcome = await SyncAsync(ownerId, alias);
+        Assert.Equal(0, outcome.Result.FailedSteps);
+        Provider.InboxReads.Clear();
     }
 
+    /// <summary>Queues and runs one Inbox sync for the account.</summary>
+    public async Task<JobOutcome> SyncAsync(Guid ownerId, string alias)
+    {
+        var job = await For(ownerId).GetRequiredService<IAgentOrchestratorService>().QueueAsync(
+            new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias));
+        return await RunAsync(Guid.Parse(job.Id));
+    }
+
+    /// <summary>Saves classifications for the owner's synced messages, by provider message id.</summary>
     public async Task ClassifyAsync(Guid ownerId, string alias, params (string Id, MailCategory Category, MailSuggestion Suggestion)[] results)
     {
-        var inbox = For(ownerId).GetRequiredService<InboxStore>();
-        var read = await inbox.ReadMessagesAsync(alias, 50, default);
-        await inbox.SaveAsync(alias, results.Select(result =>
+        var owner = For(ownerId);
+        var read = await owner.GetRequiredService<IMailContentSource>().ReadMessagesAsync(alias, 50, default);
+        await owner.GetRequiredService<IMailClassificationStore>().SaveAsync(alias, results.Select(result =>
         {
             var message = read.Single(m => m.Id.EndsWith(":" + result.Id, StringComparison.Ordinal));
             return new MailClassification(message.Id, message.Subject, result.Category, "Reason.", result.Suggestion);
         }).ToList(), default);
     }
 
+    /// <summary>Claims the next available job, which must be <paramref name="expected"/>.</summary>
+    public async Task<JobSnapshot> ClaimAsync(Guid? expected = null)
+    {
+        var job = Assert.IsType<JobSnapshot>(await System.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
+        if (expected is { } id)
+        {
+            Assert.Equal(id, job.Id);
+        }
+        return job;
+    }
+
+    /// <summary>Claims and runs <paramref name="expected"/> as the worker would, then records its outcome.</summary>
+    public async Task<JobOutcome> RunAsync(Guid expected, CancellationToken ct = default) =>
+        await RunClaimedAsync(await ClaimAsync(expected), ct);
+
+    /// <summary>Runs a claimed job in its owner's scope without recording an outcome, so its lease stays held.</summary>
+    public async Task<JobOutcome> ExecuteAsync(JobSnapshot job, CancellationToken ct = default)
+    {
+        var entry = Assert.Single(Services.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
+        await using var scope = Services.CreateUserScope(job.OwnerId);
+        return await entry.RunAsync(scope.ServiceProvider, job.Payload,
+            new WorkerJobExecution(job, System.GetRequiredService<IJobLeaseStore>()), ct);
+    }
+
+    /// <summary>Runs a claimed job and records the outcome; a failure is recorded, then rethrown.</summary>
+    public async Task<JobOutcome> RunClaimedAsync(JobSnapshot job, CancellationToken ct = default)
+    {
+        var leases = System.GetRequiredService<IJobLeaseStore>();
+        try
+        {
+            var outcome = await ExecuteAsync(job, ct);
+            Assert.True(await leases.FinishAsync(job, outcome.Result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed,
+                outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
+            return outcome;
+        }
+        catch (JobFailureException failure)
+        {
+            await leases.FinishAsync(job, failure is JobReconnectException ? WorkItemStatus.Reconnect : WorkItemStatus.Failed,
+                failure.Message, failure.ErrorCode, null, TimeSpan.Zero, default);
+            throw;
+        }
+    }
+
+    private sealed class Agents(InboxDatabaseTest test) : IAgentFactory
+    {
+        public async ValueTask<AIAgent> CreateAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
+        {
+            var agent = test.Agent ?? throw new InvalidOperationException("The test didn't set an agent.");
+            if (test.OnAgentStart is { } onStart) await onStart(cancellationToken);
+            return agent;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Services is not null)
         {
-            if (_bob.ServiceProvider is not null)
+            foreach (var scope in new[] { _system, _bob, _alice })
             {
-                await _bob.DisposeAsync();
-            }
-            if (_alice.ServiceProvider is not null)
-            {
-                await _alice.DisposeAsync();
+                if (scope.ServiceProvider is not null)
+                {
+                    await scope.DisposeAsync();
+                }
             }
             await Services.DisposeAsync();
         }

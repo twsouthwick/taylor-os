@@ -15,14 +15,9 @@ public sealed class JobAdmissionTests
     public static TheoryData<JobKind, string?, string?> ConnectionRules => new()
     {
         { NewsJobKinds.RefreshNews, "personal", "News refresh does not use a mailbox connection." },
-        { MailJobKinds.DigestMessages, "personal", "The Messages digest covers every connection; don't select one." },
         { NewsJobKinds.DigestNews, "personal", "The News digest does not use a mailbox connection." },
-        { MailJobKinds.SyncInbox, null, "Select a connection before queueing this job." },
-        { MailJobKinds.AgenticCleanupTurn, "personal", "Ask for cleanup in at most 1000 characters, with at most 5 earlier requests." },
         { NewsJobKinds.RefreshNews, null, null },
-        { MailJobKinds.DigestMessages, null, null },
         { JobKind.AnalyzeDashboard, null, null },
-        { MailJobKinds.SyncInbox, "personal", null },
     };
 
     [Theory]
@@ -48,22 +43,6 @@ public sealed class JobAdmissionTests
         var thrown = Record.Exception(() => JobAdmission.RequireConnectionRules(request, alias, connection));
 
         Assert.Equal(error, thrown is null ? null : Assert.IsType<InvalidOperationException>(thrown).Message);
-    }
-
-    [Fact]
-    public void ACleanupChatIsOnlyForAgenticCleanupAndWithinItsLimits()
-    {
-        var valid = new CleanupChatTurn("Archive old receipts");
-        var request = new TabWorkRequest("r", "mail", "Cleanup", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: "personal")
-        {
-            CleanupChat = valid
-        };
-
-        JobAdmission.RequireConnectionRules(request, "personal");
-        Assert.Throws<InvalidOperationException>(() => JobAdmission.RequireConnectionRules(
-            request with { CleanupChat = new CleanupChatTurn(new string('a', CleanupChatTurn.MaxMessageLength + 1)) }, "personal"));
-        Assert.Throws<InvalidOperationException>(() => JobAdmission.RequireConnectionRules(
-            request with { Kind = MailJobKinds.SyncInbox }, "personal"));
     }
 
     [Fact]

@@ -2,8 +2,7 @@ using System.Net.Http;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using NSubstitute;
-using TayOs.Models;
+using Microsoft.Extensions.Hosting;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
 using Xunit;
@@ -35,7 +34,7 @@ public sealed class EmbeddingRegistrationTests
 
         Assert.Contains(reason, diagnostic);
         Assert.DoesNotContain(Key, diagnostic);
-        Assert.Empty(services);
+        Assert.Equal(typeof(IHostedService), Assert.Single(services).ServiceType);
     }
 
     [Fact]
@@ -46,7 +45,7 @@ public sealed class EmbeddingRegistrationTests
         var diagnostic = services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_MODEL", new string('m', 257))));
 
         Assert.Contains("EMBEDDINGS_MODEL exceeds 256 characters", diagnostic);
-        Assert.Empty(services);
+        Assert.Equal(typeof(IHostedService), Assert.Single(services).ServiceType);
     }
 
     [Fact]
@@ -60,6 +59,9 @@ public sealed class EmbeddingRegistrationTests
         Assert.Equal(new EmbeddingSettings("http://127.0.0.1:5005/v1/embeddings", "synthetic", Key, null),
             provider.GetRequiredService<EmbeddingSettings>());
         Assert.DoesNotContain(Key, provider.GetRequiredService<EmbeddingSettings>().ToString());
+        // The mail module reads the model and dimensions from the generator's metadata.
+        var metadata = provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().GetService<EmbeddingGeneratorMetadata>();
+        Assert.Equal(("synthetic", null), (metadata?.DefaultModelId, metadata?.DefaultModelDimensions));
     }
 
     [Fact]
@@ -70,7 +72,7 @@ public sealed class EmbeddingRegistrationTests
         Assert.Null(services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_SIMILARITY_THRESHOLD", "0.9"))));
         using var provider = services.BuildServiceProvider();
 
-        Assert.Equal(new SemanticCleanupOptions("synthetic", 0.9), provider.GetRequiredService<EmbeddingSettings>().Cleanup);
+        Assert.Equal(0.9, provider.GetRequiredService<EmbeddingSettings>().SimilarityThreshold);
         Assert.Equal(EmbeddingSettings.DefaultSimilarityThreshold,
             new EmbeddingSettings("https://embeddings.example.test", "synthetic", Key, null).SimilarityThreshold);
     }
@@ -95,17 +97,12 @@ public sealed class EmbeddingRegistrationTests
     {
         var fake = new DeterministicEmbeddingGenerator();
         var services = new ServiceCollection()
-            .AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(fake)
-            .AddSingleton(Substitute.For<IMessageEmbeddingStore>());
+            .AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(fake);
 
         Assert.Null(services.AddTayOsEmbeddings(Configuration()));
         using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
 
         Assert.Same(fake, provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<EmbedMessagesJobHandler>());
-        var registration = Assert.Single(provider.GetServices<JobRegistration>());
-        Assert.Equal(MailJobKinds.EmbedMessages, registration.Kind);
     }
 
     private static IConfiguration Configuration(params (string Name, string Value)[] overrides)

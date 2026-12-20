@@ -33,11 +33,6 @@ internal interface IAccountSyncScheduleStore
     Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListDueAsync(JobKind kind, DateTimeOffset dueBefore, CancellationToken ct);
 }
 
-internal interface IInboxTriageScheduleStore
-{
-    Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListPendingTriageAsync(CancellationToken ct);
-}
-
 internal interface INewsRefreshScheduleStore
 {
     Task<IReadOnlyList<TayOsUser>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
@@ -48,8 +43,9 @@ internal interface INewsRefreshScheduleStore
 /// Schedulers only list candidates; admission rechecks eligibility under the owner lock.
 /// </summary>
 internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> contexts, IOptions<JobRunnerOptions> options,
-    IOwnerChangePublisher changes, JobSignals signals, ProtectedCache cache, IEnumerable<IJobWriteReceiptPolicy>? receiptPolicies = null)
-    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, IInboxTriageScheduleStore, INewsRefreshScheduleStore
+    IOwnerChangePublisher changes, JobSignals signals, ProtectedCache cache, IEnumerable<IJobWriteReceiptPolicy>? receiptPolicies = null,
+    IEnumerable<IJobCompletionObserver>? completionObservers = null)
+    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, INewsRefreshScheduleStore
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly HashSet<JobKind> _receiptKinds = (receiptPolicies ?? []).Select(policy => policy.Kind).ToHashSet();
@@ -64,7 +60,6 @@ internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbCo
         services.TryAddScoped<IJobClaimStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
         services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
         services.TryAddScoped<IAccountSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
-        services.TryAddScoped<IInboxTriageScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
         services.TryAddScoped<INewsRefreshScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
     }
 
@@ -143,16 +138,6 @@ internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbCo
                 .OrderByDescending(j => j.Sequence).Select(j => (WorkItemStatus?)j.Status).FirstOrDefault() != WorkItemStatus.Reconnect)
             .Select(a => new { a.OwnerId, a.ConnectionId }).ToListAsync(ct);
         return due.Select(a => (TayOsUser.FromDatabaseOwner(a.OwnerId), a.ConnectionId)).ToList();
-    }
-
-    public async Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListPendingTriageAsync(CancellationToken ct)
-    {
-        // Only schedule identifiers cross scopes; admission rechecks consent under the owner lock.
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        var candidates = await InboxTriageStore.Due(db.InboxTriageStates.IgnoreQueryFilters(), db.InboxSyncStates.IgnoreQueryFilters(),
-                db.ConnectedAccounts.IgnoreQueryFilters(), db.Jobs.IgnoreQueryFilters())
-            .Select(s => new { s.OwnerId, s.MailboxAlias }).ToArrayAsync(ct);
-        return candidates.Select(s => (TayOsUser.FromDatabaseOwner(s.OwnerId), s.MailboxAlias)).ToArray();
     }
 
     public async Task<IReadOnlyList<TayOsUser>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct)

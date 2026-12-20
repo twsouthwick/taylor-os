@@ -20,9 +20,13 @@ internal sealed class ConnectedAccountResolver(
     IOwnerChanges changes,
     ILogger<ConnectedAccountResolver> logger) : IUserAccounts, IConnectedAccountBinder
 {
+    /// <summary>The client a bound account's features use to call the provider.</summary>
+    internal const string HttpClientName = "TaylorOS.InboxSync";
+    internal const long MaxResponseBytes = 16 * 1024 * 1024;
+
     public async Task<IReadOnlyList<ConnectedAccountSummary>> ListAsync(CancellationToken ct) =>
         (await accounts.ListAsync(ct)).Select(account => new ConnectedAccountSummary(
-            account.Id, account.Provider, account.DisplayName, account.CleanupEnabled, account.Capabilities)).ToArray();
+            account.Id, account.Provider, account.DisplayName, account.Capabilities)).ToArray();
 
     public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct) =>
         (await ResolveAsync(alias, ct)).Account;
@@ -50,7 +54,7 @@ internal sealed class ConnectedAccountResolver(
             return null;
         }
 
-        var client = http.CreateClient(SyncInboxJobHandler.HttpClientName);
+        var client = http.CreateClient(HttpClientName);
         var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, grant, client);
         var features = new FeatureCollection();
         var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
@@ -108,6 +112,12 @@ internal static class ConnectedAccountResolverExtensions
             services.TryAddScoped<ConnectedAccountResolver>();
             services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
             services.TryAddScoped<IUserAccounts>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
+            services.AddHttpClient(ConnectedAccountResolver.HttpClientName, client =>
+                {
+                    client.Timeout = TimeSpan.FromSeconds(30);
+                    client.MaxResponseContentBufferSize = ConnectedAccountResolver.MaxResponseBytes;
+                })
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
             return services;
         }
     }

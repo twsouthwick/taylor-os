@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -42,7 +41,7 @@ public sealed class SummarizeMessagesJobHandlerTests
 
         var outcome = await Handler(agent, mail).RunAsync(Payload with { MessageId = "b", Thread = true }, Execution(), default);
 
-        Assert.Equal((Owner, "personal", "b", MailAgentRunner.MaxMessages), Assert.Single(mail.ThreadReads));
+        Assert.Equal((Owner, "personal", "b", MessageThreadLimits.MaxMessages), Assert.Single(mail.ThreadReads));
         Assert.Equal("Summarized a thread of 2 messages.", outcome.Message);
     }
 
@@ -58,9 +57,8 @@ public sealed class SummarizeMessagesJobHandlerTests
         Assert.Empty(agent.Runs);
     }
 
-    private static SummarizeMessagesJobHandler Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
-        new(new MailAgentRunner(new FakeAgentFactory(agent), mail, new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options.Create(new CopilotOptions()), TimeProvider.System));
+    private static MailJobHost.Job Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
+        new(MailJobHost.ForAgent(Owner, agent, mail), MailJobKinds.SummarizeMessages);
 
-    private static JobExecution Execution() =>
-        new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = MailJobKinds.SummarizeMessages, ConnectionAlias = "personal" }, leases: null!);
+    private static JobExecution Execution() => MailJobHost.Execution(Owner, MailJobKinds.SummarizeMessages);
 }
