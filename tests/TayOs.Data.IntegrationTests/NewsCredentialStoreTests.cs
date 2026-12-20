@@ -69,7 +69,8 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         Assert.Null((await db.NewsCredentials.AsNoTracking().SingleAsync()).ProtectedCredential);
         Assert.Null(await credentials(alice).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, origin, default));
         var article = await db.NewsEntries.AsNoTracking().SingleAsync(row => row.Key == "article");
-        Assert.Equal(ArticleAvailability.SignInRequired, article.ArticleStatus);
+        Assert.Equal((ArticleAvailability.FeedExcerptOnly, NewsCredentialStore.RevokedExcerptReason),
+            (article.ArticleStatus, article.ArticleReason));
         Assert.Null(article.ArticleText);
         Assert.Equal(excerpt, article.Excerpt);
 

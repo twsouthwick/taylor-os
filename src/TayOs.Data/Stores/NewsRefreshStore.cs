@@ -24,12 +24,13 @@ internal interface INewsRefreshStore
         IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
         string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null);
     Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
-        IReadOnlyCollection<FeedItem>? items, CancellationToken ct);
+        IReadOnlyCollection<FeedItem>? items, Func<string?, bool> usesPublisherExcerpt, CancellationToken ct);
 }
 
 internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvider time, IOwnerChangePublisher changes) : INewsRefreshStore
 {
     internal const int RetainedArticlesPerOwner = 100;
+    internal const string PublisherExcerptReason = "Taylor OS doesn't sign in to this publisher, so News shows the feed excerpt.";
     private const int ArticlesPerFeedRefresh = 12;
 
     public async Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct)
@@ -114,16 +115,36 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
     }
 
     public async Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
-        IReadOnlyCollection<FeedItem>? items, CancellationToken ct)
+        IReadOnlyCollection<FeedItem>? items, Func<string?, bool> usesPublisherExcerpt, CancellationToken ct)
     {
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         var entries = db.NewsEntries.Where(entry => entry.SubscriptionId == subscription);
         var now = time.GetUtcNow();
+        var candidates = new Dictionary<string, ArticleCandidate>();
+        // Recheck cached full text and publisher-policy excerpts even if the feed itself is unchanged.
+        var cached = entries.Where(entry => entry.ArticleText != null || entry.ArticleReason == PublisherExcerptReason)
+            .OrderBy(entry => entry.ArticleText == null).ThenBy(entry => entry.FirstSeenAtUtc).ThenBy(entry => entry.Key)
+            .Select(entry => new { entry.Key, entry.Url, entry.Excerpt, UsesPublisherExcerpt = entry.ArticleReason == PublisherExcerptReason });
+        await foreach (var entry in cached.AsAsyncEnumerable().WithCancellation(ct))
+        {
+            if (usesPublisherExcerpt(entry.Url) != entry.UsesPublisherExcerpt)
+            {
+                candidates.Add(entry.Key, new(entry.Key, entry.Url, entry.Excerpt));
+                if (candidates.Count == ArticlesPerFeedRefresh)
+                {
+                    break;
+                }
+            }
+        }
+
         var pending = await entries.Where(entry => entry.ArticleStatus == null || entry.ArticleRetryAtUtc <= now)
             .OrderBy(entry => entry.ArticleStatus != null).ThenBy(entry => entry.FirstSeenAtUtc).ThenBy(entry => entry.Key)
             .Select(entry => new ArticleCandidate(entry.Key, entry.Url, entry.Excerpt))
-            .Take(ArticlesPerFeedRefresh).ToListAsync(ct);
-        var candidates = pending.ToDictionary(entry => entry.Key);
+            .Take(ArticlesPerFeedRefresh - candidates.Count).ToListAsync(ct);
+        foreach (var candidate in pending)
+        {
+            candidates.TryAdd(candidate.Key, candidate);
+        }
         if (items is { Count: > 0 })
         {
             var keys = items.Select(item => item.Key).ToArray();

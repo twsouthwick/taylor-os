@@ -21,7 +21,6 @@ public static class NewsLabels
     public static StatusTone ArticleTone(NewsDigestEntry entry) => entry.ArticleStatus switch
     {
         ArticleAvailability.FullArticle => StatusTone.Success,
-        ArticleAvailability.SignInRequired => StatusTone.Warning,
         _ => StatusTone.Neutral,
     };
 

@@ -14,7 +14,7 @@ public sealed record NewsCredentialInput(NewsCredentialScheme Scheme, string? Us
     public override string ToString() => nameof(NewsCredentialInput);
 }
 
-/// <summary>A publisher on the supported list. Its subscriber-only articles use the feed excerpt unless the feed has article credentials.</summary>
+/// <summary>A publisher on the supported list. The digest uses feed excerpts for its articles unless the feed has article credentials.</summary>
 /// <param name="AuthorizedApiUrl">Set when the publisher offers an authorized API; use its token as article credentials.</param>
 public sealed record NewsPublisherView(string Id, string Name, string Origin, string? AuthorizedApiUrl)
 {
@@ -50,7 +50,6 @@ public sealed record NewsDigestEntry(Guid SubscriptionId, string Key, string Tit
     public string StatusLabel => ArticleStatus switch
     {
         ArticleAvailability.FullArticle => "Full article",
-        ArticleAvailability.SignInRequired => "Sign-in required",
         ArticleAvailability.FeedExcerptOnly => "Feed excerpt only",
         ArticleAvailability.Unavailable => "Unavailable",
         _ => Excerpt is null ? "Unavailable" : "Feed excerpt only"

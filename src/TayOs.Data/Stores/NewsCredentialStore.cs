@@ -19,6 +19,8 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
 {
     internal const string SignInReason = "Sign-in required. Reconnect this source to resume fetching.";
     internal const string RevokedReason = "Access revoked. Reconnect this source to resume fetching.";
+    internal const string ExpiredExcerptReason = "The saved credentials for this source stopped working, so News shows the feed excerpt.";
+    internal const string RevokedExcerptReason = "The saved credentials for this source were revoked, so News shows the feed excerpt.";
 
     public Task<List<NewsCredentialView>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
@@ -107,7 +109,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
                 feed.RefreshErrorIsTransient = false;
             }
             await ResetArticlesAsync(db, subscription, use == NewsCredentialUse.Feed ? null : credential.Origin,
-                RevokedReason, ct);
+                RevokedExcerptReason, ct);
             return true;
         }, ct);
 
@@ -165,9 +167,12 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
                 .SetProperty(row => row.Status, NewsCredentialStatus.SignInRequired)
                 .SetProperty(row => row.ProtectedCredential, (byte[]?)null)
                 .SetProperty(row => row.AllowRemoteArticleText, false), ct);
-        await ResetArticlesAsync(db, subscription, use == NewsCredentialUse.Feed ? null : origin, SignInReason, ct);
+        await ResetArticlesAsync(db, subscription, use == NewsCredentialUse.Feed ? null : origin, ExpiredExcerptReason, ct);
     }
 
+    /// <summary>
+    /// Clears read articles so they are read again, or, with a reason, returns them to the feed excerpt.
+    /// </summary>
     internal static Task<int> ResetArticlesAsync(TayOsDbContext db, Guid subscription, string? origin,
         string? reason, CancellationToken ct)
     {
@@ -177,7 +182,8 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
             entries = entries.Where(row => row.ArticleCredentialOrigin == origin || row.Url!.StartsWith(origin + "/"));
         }
         return entries.ExecuteUpdateAsync(setters => setters
-            .SetProperty(row => row.ArticleStatus, reason == null ? (ArticleAvailability?)null : ArticleAvailability.SignInRequired)
+            .SetProperty(row => row.ArticleStatus, row => reason == null ? null
+                : row.Excerpt != null ? ArticleAvailability.FeedExcerptOnly : ArticleAvailability.Unavailable)
             .SetProperty(row => row.ArticleReason, reason)
             .SetProperty(row => row.ArticleText, (string?)null)
             .SetProperty(row => row.ArticleTitle, (string?)null)

@@ -74,6 +74,47 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         Assert.Equal("Previously fetched text", await otherDb.NewsEntries.Select(entry => entry.ArticleText).SingleAsync());
     }
 
+    [PostgresFact]
+    public async Task UnchangedFeedReconsidersOnlyCachedArticlesAffectedByPublisherPolicy()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var contexts = new OwnerContexts(factory);
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero));
+        var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "reader", null, default);
+        var subscriptions = new NewsSubscriptionStore(contexts.For(owner));
+        var feed = new ValidatedFeed("https://reader.example/feed", new("Fixture feed", null));
+        Assert.Equal(1, await subscriptions.InsertAsync([(feed, null)], default));
+        var subscription = Assert.Single(await subscriptions.ListAsync()).Id;
+        const string added = "https://added.example/story";
+        const string unchanged = "https://unchanged.example/story";
+        var now = time.GetUtcNow();
+        var newlySupported = StoredEntry(owner, subscription, "new-policy", now);
+        newlySupported.Url = added;
+        var removed = StoredEntry(owner, subscription, "old-policy", now);
+        removed.Url = "https://removed.example/story";
+        removed.ArticleText = null;
+        removed.ArticleStatus = ArticleAvailability.FeedExcerptOnly;
+        removed.ArticleReason = NewsRefreshStore.PublisherExcerptReason;
+        var stillSupported = StoredEntry(owner, subscription, "same-policy", now);
+        stillSupported.Url = unchanged;
+        stillSupported.ArticleText = null;
+        stillSupported.ArticleStatus = ArticleAvailability.FeedExcerptOnly;
+        stillSupported.ArticleReason = NewsRefreshStore.PublisherExcerptReason;
+        var credentialed = StoredEntry(owner, subscription, "credentialed", now);
+        credentialed.Url = "https://authorized.example/story";
+        credentialed.ArticleCredentialOrigin = "https://authorized.example";
+        await using var db = contexts.CreateDbContext(owner);
+        db.NewsEntries.AddRange(newlySupported, removed, stillSupported, credentialed);
+        await db.SaveChangesAsync();
+        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        var store = new NewsRefreshStore(contexts.For(owner), time, changes);
+
+        var candidates = await store.ReadCandidatesAsync(subscription, null, url => url is added or unchanged, default);
+
+        Assert.Equal(["new-policy", "old-policy"], candidates.Select(candidate => candidate.Key));
+    }
+
     private static NewsEntry StoredEntry(Guid owner, Guid subscription, string key, DateTimeOffset firstSeen) => new()
     {
         OwnerId = owner, SubscriptionId = subscription, Key = key, ContentHash = "existing",

@@ -4,6 +4,6 @@ public enum ArticleAvailability
 {
     FullArticle = 1,
     FeedExcerptOnly,
-    SignInRequired,
-    Unavailable
+    // 3 was SignInRequired. Stored values keep their numbers.
+    Unavailable = 4
 }

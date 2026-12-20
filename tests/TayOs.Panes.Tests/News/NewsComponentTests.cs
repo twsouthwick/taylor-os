@@ -14,7 +14,7 @@ public sealed class NewsComponentTests
         "https://publisher.example/", "Reading", false, null, null, 3);
     private static readonly NewsSubscriptionView Other = Daily with { Id = Guid.NewGuid(), Title = "Other feed" };
     private static readonly NewsDigestEntry Story = new(Daily.Id, "a", "Story", Daily.Title, "https://publisher.example/a",
-        "Excerpt", ArticleAvailability.SignInRequired, "Sign in.");
+        "Excerpt", ArticleAvailability.FeedExcerptOnly, "The publisher requires sign-in or a subscription.");
 
     [Fact]
     public async Task RailCountsStoriesPerFeedAndHidesEmptyFeedsAndPublishers()
@@ -48,7 +48,7 @@ public sealed class NewsComponentTests
 
         Assert.Equal("true", row.Find("button.story-row").GetAttribute("aria-current"));
         Assert.Equal(("Daily feed", "Story"), (row.Find(".story-row__feed").TextContent, row.Find(".story-row__title").TextContent));
-        Assert.Contains("status-chip--warning", row.Find(".status-chip").ClassList);
+        Assert.Contains("status-chip--neutral", row.Find(".status-chip").ClassList);
         await row.InvokeAsync(() => row.Find("button").Click());
         Assert.Equal(1, selected);
     }
@@ -70,20 +70,15 @@ public sealed class NewsComponentTests
     }
 
     [Fact]
-    public async Task StoryDetailOffersArticleReconnect()
+    public async Task StoryDetailShowsTheFeedExcerptWithoutSignInActions()
     {
         await using var ui = new BunitContext();
-        NewsSubscriptionView? reconnect = null;
 
-        var detail = ui.Render<StoryDetail>(parameters => parameters
-            .Add(d => d.Entry, Story).Add(d => d.Access, new StoryAccess(false, Daily))
-            .Add(d => d.OnReconnectArticle, value => reconnect = value));
+        var detail = ui.Render<StoryDetail>(parameters => parameters.Add(d => d.Entry, Story));
 
         Assert.Equal("Story", detail.Find("h3").TextContent);
-        Assert.Equal(["Open article", "Reconnect article access"],
-            detail.FindAll("[role=toolbar] a, [role=toolbar] button").Select(action => action.TextContent.Trim()));
-        await detail.InvokeAsync(() => detail.Find("[role=toolbar] button").Click());
-        Assert.Same(Daily, reconnect);
+        Assert.Contains("Feed excerpt only", detail.Markup);
+        Assert.Equal(["Open article"], detail.FindAll("[role=toolbar] a, [role=toolbar] button").Select(action => action.TextContent.Trim()));
 
         detail.Render(parameters => parameters.Add(d => d.Entry, null));
         Assert.Contains("Select a story to read it.", detail.Markup);
@@ -191,7 +186,7 @@ public sealed class NewsComponentTests
         var card = ui.Render<PublisherCard>(parameters => parameters.Add(c => c.Publisher, publisher)
             .Add(c => c.OnStartRemove, () => removing++));
 
-        Assert.Contains("Public Fixture News articles are read normally.", card.Markup);
+        Assert.Contains("The digest uses feed excerpts for Fixture News articles.", card.Markup);
         Assert.Equal(["Edit Fixture News", "Remove Fixture News"], card.FindAll("button").Select(button => button.TextContent));
         await card.InvokeAsync(() => card.FindAll("button")[1].Click());
         Assert.Equal(1, removing);
