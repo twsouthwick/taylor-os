@@ -4,21 +4,20 @@ using System.Text.Json;
 using Google.Apis.Calendar.v3.Data;
 using Google.Apis.Requests;
 
-namespace TayOs.Services;
+namespace TayOs.Google;
 
 /// <summary>
 /// Reads Google Calendar with the official Calendar v3 client and the read-only <c>calendar.readonly</c> grant, to the same
 /// contract as the Outlook reader: GET requests only, every calendar in the user's calendar list, expanded instances within the window, in UTC.
 /// </summary>
-internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccountSettings settings) : IProviderCalendarReader
+internal sealed class GoogleCalendarProvider(HttpClient client, bool isCurrentClient)
 {
-    internal const string ReadScope = "https://www.googleapis.com/auth/calendar.readonly";
     private const int MaxPages = 50;
 
-    public async Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
+    public async Task<ProviderCalendar[]> ReadCalendarsAsync(string accessToken, DateTimeOffset from, DateTimeOffset until,
         CancellationToken ct)
     {
-        if (settings.Find(ConnectedAccountSettings.Google) is not { } registration || registration.Provider.ClientId != grant.ClientId)
+        if (!isCurrentClient)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
@@ -33,7 +32,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
             list.Fields = "items(id,summary,summaryOverride,primary),nextPageToken";
             list.PageToken = pageToken;
             return list;
-        }, page => (page.Items, page.NextPageToken), grant, ct))
+        }, page => (page.Items, page.NextPageToken), accessToken, ct))
         {
             var id = Required(calendar.Id, "id");
             listed.Add((id, calendar.SummaryOverride is { Length: > 0 } custom ? custom : Required(calendar.Summary, "summary")));
@@ -60,7 +59,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
                 list.Fields = "items(id,iCalUID,summary,status,transparency,start,end,attendees(email,responseStatus)),nextPageToken";
                 list.PageToken = pageToken;
                 return list;
-            }, page => (page.Items, page.NextPageToken), grant, ct))
+            }, page => (page.Items, page.NextPageToken), accessToken, ct))
             {
                 events.Add(ParseEvent(item, self));
             }
@@ -70,7 +69,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
     }
 
     private async IAsyncEnumerable<TItem> ReadPagesAsync<TPage, TItem>(Func<string?, IClientServiceRequest<TPage>> request,
-        Func<TPage, (IList<TItem>? Items, string? NextPageToken)> read, DelegatedTokens grant,
+        Func<TPage, (IList<TItem>? Items, string? NextPageToken)> read, string accessToken,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) where TPage : class
     {
         var tokens = new HashSet<string>(StringComparer.Ordinal);
@@ -81,7 +80,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
             {
                 throw new JsonException("Google Calendar returned too many pages.");
             }
-            var (items, next) = read(await GetAsync(request(pageToken), grant, ct));
+            var (items, next) = read(await GetAsync(request(pageToken), accessToken, ct));
             foreach (var item in items ?? [])
             {
                 yield return item ?? throw new JsonException("Google Calendar returned an invalid item.");
@@ -109,9 +108,9 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
     }
 
     // GooglePayloadException is a JsonException, so an unreadable page fails the sync like any other bad payload.
-    private async Task<T> GetAsync<T>(IClientServiceRequest<T> request, DelegatedTokens grant, CancellationToken ct) where T : class
+    private async Task<T> GetAsync<T>(IClientServiceRequest<T> request, string accessToken, CancellationToken ct) where T : class
     {
-        var (status, body, error) = await GoogleSdkSession.GetAsync(client, request, grant.AccessToken, ct, ValidateItems);
+        var (status, body, error) = await GoogleSdkSession.GetAsync(client, request, accessToken, ct, ValidateItems);
         if (body is not null)
         {
             return body;

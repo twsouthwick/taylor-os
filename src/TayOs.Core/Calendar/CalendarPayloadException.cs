@@ -1,7 +1,7 @@
-namespace TayOs.Services;
+namespace TayOs.Calendar;
 
 // Stage and path are parser-owned metadata. Detail, when present, may include the rejected provider URL for diagnosis.
-internal sealed class CalendarPayloadException(string stage, string jsonPath, string? detail = null)
+public sealed class CalendarPayloadException(string stage, string jsonPath, string? detail = null)
     : Exception("The provider returned unreadable calendar or authorization data.")
 {
     public string Stage { get; } = stage;

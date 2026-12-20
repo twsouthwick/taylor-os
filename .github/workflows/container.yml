@@ -12,6 +12,7 @@ on:
       - src/TayOs.Application/**
       - src/TayOs.Core/**
       - src/TayOs.Data/**
+      - src/TayOs.Google/**
       - src/TayOs.Panes/**
       - src/TayOs.ServiceDefaults/**
       - .github/workflows/container.yml

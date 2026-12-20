@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Google;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -59,7 +60,9 @@ public sealed class ConnectedAccountResolverTests
         Assert.Equal(calendarWrite, account.Has<ICalendarWriteFeature>());
         Assert.Equal(move, account.Has<IMailMoveFeature>());
         Assert.Equal(inbox, account.Has<IConversationFeature>());
-        Assert.Equal(inbox && provider == ConnectedAccountProviders.Graph, account.Has<IMessageLinkFeature>());
+        Assert.Equal(inbox, account.Has<IMessageLinkFeature>());
+        if (inbox && provider == ConnectedAccountProviders.Google)
+            Assert.Equal("https://mail.google.com/mail/#all/id%2F1", account.Require<IMessageLinkFeature>().WebLink("id/1"));
     }
 
     [Fact]
@@ -358,13 +361,15 @@ public sealed class ConnectedAccountResolverTests
         var services = new ServiceCollection().AddSingleton<TimeProvider>(_time).AddOptions();
         services.AddSingleton<ConnectedAccountScopes>();
         services.AddKeyedSingleton<IAccountProvider, GraphAccountProvider>(ConnectedAccountProviders.Graph);
-        services.AddKeyedSingleton<IAccountProvider, GoogleAccountProvider>(ConnectedAccountProviders.Google);
+        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google, (_, _) => new GoogleAccountProvider(
+            _ => registerCalendar ? googleCalendar ?? new HttpClient() : null,
+            provider => provider.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google),
+            InboxConversationReader.HtmlText));
         SyncInboxJobHandler.AddConnectedAccountScopes(services);
         if (registerCalendar)
         {
             SyncCalendarJobHandler.AddConnectedAccountScopes(services);
             services.AddSingleton(new GraphCalendarProvider(new HttpClient(), settings));
-            services.AddSingleton(new GoogleCalendarProvider(googleCalendar ?? new HttpClient(), settings));
             if (registerCalendarChanges)
             {
                 CalendarChangeJobHandler.AddConnectedAccountScopes(services);

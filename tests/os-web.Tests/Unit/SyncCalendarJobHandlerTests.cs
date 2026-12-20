@@ -19,7 +19,7 @@ public sealed class SyncCalendarJobHandlerTests
 {
     [Theory]
     [InlineData(nameof(GraphCalendarProvider), "GET", HttpStatusCode.ServiceUnavailable, 2)]
-    [InlineData(nameof(GoogleCalendarProvider), "GET", HttpStatusCode.ServiceUnavailable, 2)]
+    [InlineData(GoogleRegistration.CalendarClientName, "GET", HttpStatusCode.ServiceUnavailable, 2)]
     [InlineData(nameof(GraphCalendarProvider), "GET", HttpStatusCode.TooManyRequests, 1)]
     [InlineData(nameof(GraphCalendarProvider), "POST", HttpStatusCode.ServiceUnavailable, 1)]
     [InlineData(nameof(GraphCalendarChanges), "GET", HttpStatusCode.ServiceUnavailable, 1)]
@@ -30,7 +30,15 @@ public sealed class SyncCalendarJobHandlerTests
         var services = new ServiceCollection();
         SyncCalendarJobHandler.Register(services);
         CalendarChangeJobHandler.Register(services);
-        services.AddSingleton(new ConnectedAccountSettings(_ => null));
+        var settings = new ConnectedAccountSettings(key => key switch
+        {
+            "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
+            "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
+            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
+            _ => null
+        });
+        services.AddSingleton(settings);
+        services.AddTayOsGoogle(settings);
         services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => new ScriptedTransport(
             () => Interlocked.Increment(ref calls) == 1 ? status : HttpStatusCode.OK));
         services.PostConfigureAll<HttpStandardResilienceOptions>(options =>
@@ -41,7 +49,6 @@ public sealed class SyncCalendarJobHandlerTests
         using var provider = services.BuildServiceProvider(validateScopes: true);
         using var scope = provider.CreateScope();
         _ = scope.ServiceProvider.GetRequiredService<GraphCalendarProvider>();
-        _ = scope.ServiceProvider.GetRequiredService<GoogleCalendarProvider>();
         _ = scope.ServiceProvider.GetRequiredService<GraphCalendarChanges>();
         using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(name);
         using var request = new HttpRequestMessage(new HttpMethod(method), "https://calendar.example.test/");
@@ -351,7 +358,7 @@ public sealed class SyncCalendarJobHandlerTests
         public Harness(string provider = ConnectedAccountSettings.Graph, HttpClient? graphClient = null,
             ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar)
         {
-            _kind = provider == ConnectedAccountSettings.Google ? GoogleAccountProvider.ProviderKind : GraphAccountProvider.ProviderKind;
+            _kind = AccountProviderKinds.Find(provider)!;
             Execution = new(Job, Queue);
             var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddHours(1),
                 graphClient is null ? "synthetic-client" : GraphClientId);

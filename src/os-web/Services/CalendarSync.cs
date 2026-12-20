@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Polly;
+using TayOs.Google;
 using TayOs.Models;
 
 namespace TayOs.Services;
@@ -15,7 +16,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
             ConnectedAccountScopeUse.Optional, "Calendars.Read")
         .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, GoogleCalendarProvider.ReadScope);
+            ConnectedAccountScopeUse.Optional, GoogleAccountProvider.CalendarReadScope);
 
     public static void Register(IServiceCollection services)
     {
@@ -24,12 +25,11 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddSingleton<CalendarAgendaCache>();
         AddReadResilience(services.AddHttpClient<GraphCalendarProvider>());
-        AddReadResilience(services.AddHttpClient<GoogleCalendarProvider>());
         services.AddScoped<SyncCalendarJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
     }
 
-    private static void AddReadResilience(IHttpClientBuilder client)
+    internal static void AddReadResilience(IHttpClientBuilder client)
     {
         // Token exchanges use a different transport. Let the job handle provider throttling, as before.
         client.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
