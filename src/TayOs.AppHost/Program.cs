@@ -2,6 +2,7 @@ using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Dotnet;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using TayOs.AppHost;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -56,11 +57,15 @@ if (!isSignInTest)
 
     if (isRunMode)
     {
-        // PgWeb's lock-session setting overrides the integration's multi-session default.
-        postgres.WithPgWeb(pgweb => pgweb
-            .WaitFor(db)
-            .WithEnvironment("PGWEB_LOCK_SESSION", "1")
-            .WithArgs($"--bookmark={db.Resource.Name}", "--readonly"));
+        // Local schema viewer only; the Testing environment used by Aspire tests skips it.
+        if (!builder.Environment.IsEnvironment("Testing"))
+        {
+            // PgWeb's lock-session setting overrides the integration's multi-session default.
+            postgres.WithPgWeb(pgweb => pgweb
+                .WaitFor(db)
+                .WithEnvironment("PGWEB_LOCK_SESSION", "1")
+                .WithArgs($"--bookmark={db.Resource.Name}", "--readonly"));
+        }
 
         var key = builder.AddParameter("news-browser-key", new GenerateParameterDefault { MinLength = 32, Special = false },
             secret: true, persist: true);
