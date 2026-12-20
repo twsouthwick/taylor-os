@@ -198,8 +198,55 @@ public sealed class AgentRunsTabTests
         Assert.DoesNotContain("Run private agent", tab.Markup);
     }
 
+    [Fact]
+    public async Task SchedulesShowTimesAndErrorsAndEnableOnlyAfterApproval()
+    {
+        var owner = Guid.NewGuid();
+        var current = Run(WorkItemStatus.Queued);
+        var history = Substitute.For<IAgentRunsPaneSource>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([current], null));
+        history.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(current, null, null));
+        var id = Guid.NewGuid();
+        var draft = new AgentScheduleDraft(id, 3, "private:agent", "0 9 * * 1-5", "America/Los_Angeles", new Dictionary<string, string>());
+        var card = new AgentScheduleCard(draft, "Morning summary", false, ["Mon 2026-12-21 09:00 (UTC-08:00)", "Tue 2026-12-22 09:00 (UTC-08:00)"],
+            "Fri 2026-12-18 09:00 (UTC-08:00)", current.Id, "Paused because hosted inference approval changed.");
+        var schedules = Substitute.For<IAgentSchedulesPaneSource>();
+        schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new AgentSchedulesPage([card],
+            [new("private:agent", "Morning summary", [])], ["America/Los_Angeles", "UTC"], null));
+        schedules.EnableAsync(id, 3, true, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            card = card with { Enabled = true, Error = null, Draft = draft with { Revision = 4 } };
+            return Task.CompletedTask;
+        });
+        schedules.PreviewAsync("bad", "UTC", Arg.Any<CancellationToken>()).Returns(new AgentSchedulePreview([], "Enter five fields."));
+        await using var ui = CreateContext(history, owner, out _, schedules: schedules);
+        var tab = Render(ui, owner);
+        var section = () => tab.Find("section[aria-label='Schedules']");
+
+        Assert.Contains("Mon 2026-12-21 09:00 (UTC-08:00)", section().TextContent);
+        Assert.Contains("Paused because hosted inference approval changed.", section().QuerySelector("[role=alert]")!.TextContent);
+        Button("Show run").Click();
+        await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
+
+        Button("Review and enable").Click();
+        Assert.Contains("Tue 2026-12-22 09:00 (UTC-08:00)", section().QuerySelector("ul[aria-label='Upcoming times']")!.TextContent);
+        Assert.True(Button("Enable schedule").HasAttribute("disabled"));
+        section().QuerySelector(".schedule-enable input[type=checkbox]")!.Change(true);
+        Button("Enable schedule").Click();
+        await schedules.Received(1).EnableAsync(id, 3, true, Arg.Any<CancellationToken>());
+        tab.WaitForAssertion(() => Assert.Contains("Pause schedule", section().TextContent));
+
+        Button("New schedule").Click();
+        section().QuerySelector("input[maxlength='120']")!.Change("bad");
+        Button("Preview times").Click();
+        tab.WaitForAssertion(() => Assert.Contains("Enter five fields.", section().TextContent));
+        await schedules.DidNotReceive().SaveAsync(Arg.Any<AgentScheduleDraft>(), Arg.Any<CancellationToken>());
+
+        AngleSharp.Dom.IElement Button(string text) => section().QuerySelectorAll("button").Single(button => button.TextContent.Trim() == text);
+    }
+
     private static BunitContext CreateContext(IAgentRunsPaneSource source, Guid owner, out FakeOwnerChanges changes,
-        IBuiltInAgentsPaneSource? catalog = null, IPrivateAgentsPaneSource? agents = null)
+        IBuiltInAgentsPaneSource? catalog = null, IPrivateAgentsPaneSource? agents = null, IAgentSchedulesPaneSource? schedules = null)
     {
         var ui = new BunitContext();
         changes = new FakeOwnerChanges(owner);
@@ -217,6 +264,12 @@ public sealed class AgentRunsTabTests
             agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
         }
         ui.Services.AddSingleton(agents);
+        if (schedules is null)
+        {
+            schedules = Substitute.For<IAgentSchedulesPaneSource>();
+            schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
+        }
+        ui.Services.AddSingleton(schedules);
         ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         return ui;
     }

@@ -80,9 +80,14 @@ internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataPro
             throw Stale();
         }
         definition.Archived = true;
+        var paused = await AgentScheduleStore.DisableForAgentAsync(locked.Db, SavedPrivateAgent.IdPrefix + id.ToString("N"), ct);
         await locked.Db.SaveChangesAsync(ct);
         await locked.CommitAsync(ct);
         changes.Publish(definition.OwnerId, ChangeTopic.AgentDefinitions);
+        if (paused)
+        {
+            changes.Publish(definition.OwnerId, ChangeTopic.AgentSchedules);
+        }
     }
 
     public async Task<AgentDefinitionSnapshot> ReadForStartAsync(Guid id, CancellationToken ct)

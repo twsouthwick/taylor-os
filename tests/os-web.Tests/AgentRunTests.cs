@@ -25,7 +25,7 @@ using AIAgent = Microsoft.Agents.AI.AIAgent;
 namespace TayOs.Tests;
 
 [Collection(AppHostCollection.Name)]
-public sealed class AgentRunTests(PostgresFixture postgres)
+public sealed partial class AgentRunTests(PostgresFixture postgres)
 {
     [PostgresFact]
     public async Task ReplayAndLeaseRecoveryKeepTheFirstSnapshotAndPublishOnlyTheCurrentAttempt()
@@ -615,11 +615,11 @@ public sealed class AgentRunTests(PostgresFixture postgres)
 
         var scheduled = definition with { Revision = "v2" };
         var approval = await runs.AuthorizeAsync(scheduled, default);
-        var failed = await runs.StartAsync("failed", scheduled, AgentRunTrigger.Cron, true, default, approval);
+        var failed = await runs.StartAsync("failed", scheduled, AgentRunTrigger.Manual, true, default, approval);
         access.Revision = null;
         Assert.True(await worker.ClaimAndRunAsync(default));
         var failure = (await history.ReadAsync(failed, default))!;
-        Assert.Equal(("v2", "Scheduled", WorkItemStatus.Failed), (failure.Run.Revision, failure.Run.Trigger, failure.Run.Status));
+        Assert.Equal(("v2", "Manual", WorkItemStatus.Failed), (failure.Run.Revision, failure.Run.Trigger, failure.Run.Status));
         Assert.Contains("Check the source and its permissions", failure.Run.Message);
         Assert.Null(failure.Result);
         Assert.Equal(("v1", "The good result."), (failure.LastSuccessful!.Revision, failure.LastSuccessful.Text));
@@ -701,7 +701,7 @@ public sealed class AgentRunTests(PostgresFixture postgres)
 
         var otherRuns = bobScope.ServiceProvider.GetRequiredService<AgentRunService>();
         var approval = await otherRuns.AuthorizeAsync(definition, default);
-        var other = await otherRuns.StartAsync("queued", definition, AgentRunTrigger.Cron, true, default, approval);
+        var other = await otherRuns.StartAsync("queued", definition, AgentRunTrigger.Manual, true, default, approval);
         clock.Advance(TimeSpan.FromSeconds(1));
         await retention.PruneAsync(default);
         Assert.Null(await history.ReadAsync(completed, default));
@@ -740,7 +740,7 @@ public sealed class AgentRunTests(PostgresFixture postgres)
         services.AddAgentRunsPaneInputs();
         services.AddPostgresJobSystemStore();
         builder.AddSharedCache();
-        builder.TayOs.AddJobs().AddAgentRuns().AddAgentSourceChoices().AddPrivateAgentsPaneInputs();
+        builder.TayOs.AddJobs().AddAgentRuns().AddAgentSourceChoices().AddPrivateAgentsPaneInputs().AddAgentSchedulesPaneInputs();
         services.Configure<AgentRunOptions>(options => options.AllowHostedInference = allowHostedInference);
         configure?.Invoke(builder);
         return services.BuildServiceProvider();

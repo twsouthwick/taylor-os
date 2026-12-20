@@ -839,6 +839,9 @@ and backups for the entire database.
   The queue payload contains only a snapshot reference. Agent runs write neither an application
   transcript nor a Copilot runtime session journal. The dashboard displays generated text
   literally (no HTML or Markdown) and links only safe HTTP(S) source URLs from bound tools.
+- Agent schedules keep their cron expression, time zone and agent reference in plain columns, and their
+  sources, definition snapshot and saved approval encrypted. They remain until removed and are deleted with
+  their owner. Removing a schedule doesn't delete the runs it started.
 - Copilot sessions and their events are deleted `CopilotSessions:Retention` (default 30 days) after
   they ended. Hourly maintenance first ends sessions whose job attempt is no longer running, for
   example after a restart: `Cancelled` when the job was cancelled, otherwise `Failed`. Sessions are

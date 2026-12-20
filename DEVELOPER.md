@@ -38,7 +38,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
 | `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.Data`'s owner-scoped session store. |
-| `src/TayOs.Panes/AgentRuns` | The Agent runs pane lists built-in and private agents, lets the owner configure private definitions and start runs, and shows owner-scoped history, results and cancellation. |
+| `src/TayOs.Panes/AgentRuns` | The Agent runs pane lists built-in and private agents, lets the owner configure private definitions, start runs and schedule them with cron, and shows owner-scoped history, results and cancellation. |
 | `src/TayOs.Panes/Accounts` | The Accounts pane (components, descriptor and scoped styles) in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. |
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
@@ -216,8 +216,8 @@ Copying preserves the declarative definition, not any built-in entry point or it
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
 from every trigger, including cron and explicit retry, but leaves queued runs and history intact. The worker still checks
-current grants and inference consent for each run and read. When persisted schedules are added, disable
-them in the same owner-locked archive transaction instead of leaving them active to retry rejected starts.
+current grants and inference consent for each run and read. Archiving also pauses the agent's schedules in the
+same owner-locked transaction instead of leaving them active to retry rejected starts.
 
 Daily Briefing reads up to five saved records each from the selected Inbox, public feed and included
 calendar. Select at least one source. Taylor OS supplies the source status and original links independently
@@ -230,6 +230,29 @@ separately. Only successfully used, host-bound sources are attributed; labels an
 credential-free links come from the tool binding, never the model. Cancellation uses the job queue's
 existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.
 See [retention and deletion](src/os-web/Data/README.md#retention-and-deletion).
+
+#### Scheduled runs
+
+In **Agent runs → Schedules**, owners schedule a built-in agent (with its sources) or a private agent using
+standard five-field cron (minute, hour, day of month, month, day of week) and an explicit time zone.
+`CronSchedule` validates the expression and previews upcoming local times with their offsets. Lists, ranges,
+steps and month and day names are supported; when both day fields are restricted a day matches either, as in
+Vixie cron. A local time skipped when clocks move forward doesn't run, and a repeated local time runs once, at
+its first instant.
+
+A new or edited schedule is saved paused. Enabling it captures the current definition snapshot and
+`AgentRunService.AuthorizeAsync` approval, encrypted with the `agent_schedules` row. Every edit, pause,
+enable, archive or failure changes the row's revision under the owner lock that queue admission also takes.
+
+`AgentScheduleScheduler` lists due schedule IDs across owners every 30 seconds and calls
+`AgentScheduleDispatcher` in each owner's scope. The dispatcher queues only the latest due tick, so missed
+ticks after downtime coalesce into one run, through `AgentRunService` with the `Cron` trigger and a schedule
+slot (schedule, revision, due instant). Admission rejects a slot for an earlier revision, a paused or removed
+schedule, or a tick already handled, and skips a tick while the schedule's previous run is still queued or
+running. The run and the schedule's next due tick commit in one transaction, so several schedulers, restarts
+and replays queue each tick at most once. A rejected approval, source, definition or inference setting pauses
+the schedule with an actionable error; the owner re-approves by enabling it again. Pausing, editing or removing
+a schedule doesn't cancel runs it already started; cancel them in run history.
 
 #### Moving an existing AI job to an agent run
 

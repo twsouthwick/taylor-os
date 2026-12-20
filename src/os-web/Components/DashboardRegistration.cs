@@ -22,7 +22,7 @@ internal static class DashboardRegistration
             builder.Services.AddRazorComponents()
                 .AddInteractiveServerComponents();
             builder.AddSignIn();
-            builder.TayOs.AddAgentSourceChoices().AddPrivateAgentsPaneInputs();
+            builder.TayOs.AddAgentSourceChoices().AddPrivateAgentsPaneInputs().AddAgentSchedulesPaneInputs();
             builder.Services
                 .AddCircuitCurrentUser()
                 .AddOwnerCircuitFilter()

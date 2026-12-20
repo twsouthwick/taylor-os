@@ -15,6 +15,7 @@
     <ChildContent>
         <BuiltInAgents OnStarted="FollowStartedAsync" OnCopy="CopyBuiltInAsync" />
         <PrivateAgents @ref="_privateAgents" Context="Context" OnStarted="FollowStartedAsync" />
+        <AgentSchedules Context="Context" OnShowRun="FollowStartedAsync" />
         <h3>Run history</h3>
         @if (_listFailed)
         {
