@@ -6,9 +6,9 @@ using TayOs.AppHost;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-var db = builder.AddPostgres("postgres")
-    .WithImage("pgvector/pgvector", "pg18")
-    .AddDatabase("taylordb");
+var postgres = builder.AddPostgres("postgres")
+    .WithImage("pgvector/pgvector", "pg18");
+var db = postgres.AddDatabase("taylordb");
 
 var cache = builder.AddRedis("cache");
 
@@ -56,6 +56,12 @@ if (!isSignInTest)
 
     if (isRunMode)
     {
+        // PgWeb's lock-session setting overrides the integration's multi-session default.
+        postgres.WithPgWeb(pgweb => pgweb
+            .WaitFor(db)
+            .WithEnvironment("PGWEB_LOCK_SESSION", "1")
+            .WithArgs($"--bookmark={db.Resource.Name}", "--readonly"));
+
         var key = builder.AddParameter("news-browser-key", new GenerateParameterDefault { MinLength = 32, Special = false },
             secret: true, persist: true);
         var browser = builder.AddDotnetProject("news-browser", "../TayOs.NewsBrowser/TayOs.NewsBrowser.csproj")
