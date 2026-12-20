@@ -8,91 +8,140 @@
 @inject IPaneFailures Failures
 @inject ILogger<AgentRunsTab> Logger
 
-<PaneLayout Label="Agent runs">
+<PaneLayout Label="Agent runs" Detail="@(_view == View.History ? RunDetail : null)">
     <CommandBar>
         <PaneCommandBar Title="Agent runs" />
     </CommandBar>
+    <Rail>
+        <PaneRail Label="Agent runs navigation">
+            <PaneRailSection Title="Activity">
+                <PaneRailItem Text="Run history" Selected="@(_view == View.History)" OnSelected="() => Show(View.History)" />
+            </PaneRailSection>
+            <PaneRailSection Title="Manage">
+                <PaneRailItem Text="Built-in agents" Selected="@(_view == View.BuiltIn)" OnSelected="() => Show(View.BuiltIn)" />
+                <PaneRailItem Text="My agents" Selected="@(_view == View.Private)" OnSelected="() => Show(View.Private)" />
+                <PaneRailItem Text="Schedules" Selected="@(_view == View.Schedules)" OnSelected="() => Show(View.Schedules)" />
+            </PaneRailSection>
+        </PaneRail>
+    </Rail>
     <ChildContent>
-        <BuiltInAgents OnStarted="FollowStartedAsync" OnCopy="CopyBuiltInAsync" />
-        <PrivateAgents @ref="_privateAgents" Context="Context" OnStarted="FollowStartedAsync" />
-        <AgentSchedules Context="Context" OnShowRun="FollowStartedAsync" />
-        <h3>Run history</h3>
+        @if (_view == View.History)
+        {
+            @History
+        }
+        @* Keep opened editors mounted so switching views doesn't discard drafts or cancel pending actions. *@
+        @if (_visited.Contains(View.BuiltIn))
+        {
+            <div class="agent-runs-view" hidden="@(_view != View.BuiltIn)">
+                <BuiltInAgents OnStarted="FollowStartedAsync" OnCopy="CopyBuiltIn" />
+            </div>
+        }
+        @if (_visited.Contains(View.Private))
+        {
+            <div class="agent-runs-view" hidden="@(_view != View.Private)" role="region" aria-label="My agents"
+                 tabindex="-1" @ref="_privateView">
+                <PrivateAgents Context="Context" OnStarted="FollowStartedAsync" CopyRequest="_copyRequest" />
+            </div>
+        }
+        @if (_visited.Contains(View.Schedules))
+        {
+            <div class="agent-runs-view" hidden="@(_view != View.Schedules)">
+                <AgentSchedules Context="Context" OnShowRun="ShowScheduledRunAsync" />
+            </div>
+        }
+    </ChildContent>
+</PaneLayout>
+
+@code {
+    private RenderFragment History => @<text>
+        <h3 class="history-heading" tabindex="-1" @ref="_historyHeading">Run history</h3>
+        @if (_runQueued)
+        {
+            <PaneState Kind="PaneStateKind.Notice">Agent run queued.</PaneState>
+        }
         @if (_listFailed)
         {
-            <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="LoadListAsync">Agent history is temporarily unavailable.</PaneState>
+            <PaneState Kind="PaneStateKind.Error" State="history-load-failed" ActionText="Try again" OnAction="LoadListAsync">
+                @(_page is null ? "Agent history is temporarily unavailable." : "Couldn't refresh run history. Showing the last loaded runs.")
+            </PaneState>
         }
         else if (_page is null)
         {
-            <PaneState Kind="PaneStateKind.Loading">Loading agent runs…</PaneState>
+            <PaneState Kind="PaneStateKind.Loading" State="history-loading">Loading agent runs…</PaneState>
         }
-        else
+        @if (_page is { } page)
         {
-            @if (_page.Runs.Count == 0)
+            @if (page.Runs.Count == 0)
             {
-                <PaneState>@(_cursor is null ? "No agent runs yet." : "No older runs are still retained.")</PaneState>
+                <PaneState State="@(_cursor is null ? "no-runs" : "no-older-runs")">
+                    @(_cursor is null ? "No agent runs yet. Start one from Built-in agents or My agents." : "No older runs are still retained.")
+                </PaneState>
             }
             else
             {
                 <ul class="run-list" aria-label="Run history">
-                    @foreach (var run in _page.Runs)
+                    @foreach (var run in page.Runs)
                     {
                         <li @key="run.Id">
-                            <button type="button" data-run-id="@run.Id" aria-current="@(run.Id == _selected ? "true" : null)"
+                            <button type="button" @ref="_rows[run.Id]" data-run-id="@run.Id" aria-controls="agent-run-detail"
+                                    aria-current="@(run.Id == _selected ? "true" : null)"
                                     @onclick="() => SelectAsync(run.Id)">
                                 <strong>@(run.Definition ?? "Unknown definition")</strong>
                                 <StatusChip Tone="@StatusTones.For(run.Status)">@Status(run)</StatusChip>
                                 <span class="run-facts">
-                                    @(run.Revision ?? "Unknown revision") · @(run.Trigger ?? "Unknown trigger") · @Timestamp(run.CreatedAt)
+                                    Revision @(run.Revision ?? "unavailable") · @(run.Trigger ?? "Unknown trigger") · @Timestamp(run.CreatedAt)
                                 </span>
                             </button>
                         </li>
                     }
                 </ul>
             }
-            @if (_cursor is not null || _page.NextCursor is not null)
-            {
-                <div class="run-paging">
-                    @if (_cursor is not null)
-                    {
-                        <button type="button" @onclick="() => PageAsync(null)">Newest runs</button>
-                    }
-                    @if (_page.NextCursor is { } next)
-                    {
-                        <button type="button" @onclick="() => PageAsync(next)">Older runs</button>
-                    }
-                </div>
-            }
         }
-    </ChildContent>
-    <Detail>
+        @if (_cursor is not null || _page?.NextCursor is not null)
+        {
+            <div class="run-actions" role="group" aria-label="Run history pages">
+                @if (_cursor is not null)
+                {
+                    <button type="button" @onclick="() => PageAsync(null)">Newest runs</button>
+                }
+                @if (_page?.NextCursor is { } next)
+                {
+                    <button type="button" @onclick="() => PageAsync(next)">Older runs</button>
+                }
+            </div>
+        }
+    </text>;
+
+    private RenderFragment RunDetail => @<div id="agent-run-detail" class="run-detail" tabindex="-1" @ref="_runDetail"
+                                             role="region" aria-label="Run details">
+        @if (_selected is not null)
+        {
+            <div class="run-actions">
+                <button type="button" @onclick="BackToHistory">Back to run history</button>
+            </div>
+        }
         @if (_selected is null)
         {
             <PaneDetail EmptyText="Select a run to see its status and result." />
         }
-        else if (_detailFailed)
+        @if (_detailFailed)
         {
-            <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="LoadDetailAsync">The run is temporarily unavailable.</PaneState>
+            <PaneState Kind="PaneStateKind.Error" State="run-load-failed" ActionText="Try again" OnAction="RetryDetailAsync">
+                @(_detail is null ? "The run is temporarily unavailable." : "Couldn't refresh the run. Showing the last loaded details.")
+            </PaneState>
         }
         else if (_detailLoading)
         {
-            <PaneState Kind="PaneStateKind.Loading">Loading run details…</PaneState>
+            <PaneState Kind="PaneStateKind.Loading" State="run-loading">Loading run details…</PaneState>
         }
-        else if (_detail is { Run: var run } detail)
+        @if (_detail is { Run: var run } detail)
         {
-            <PaneDetail Title="@(run.Definition ?? "Unknown definition")" Meta="@RunMeta(run)">
-                <Actions>
-                    @if (run.CanCancel)
-                    {
-                        <button type="button" disabled="@_cancelling" @onclick="() => CancelAsync(run.Id)">
-                            Cancel run
-                        </button>
-                    }
-                </Actions>
+            <PaneDetail Title="@(run.Definition ?? "Unknown definition")" Meta="@RunMeta(run)"
+                        Actions="@(run.CanCancel ? CancelAction(run.Id) : null)">
                 <ChildContent>
-                    <p role="status">@run.Message</p>
-                    @if (_cancelNotice is not null)
+                    @if (_cancelNotice is { } notice)
                     {
-                        <PaneState Kind="PaneStateKind.Notice">@_cancelNotice</PaneState>
+                        <PaneState Kind="@_cancelNoticeKind">@notice</PaneState>
                     }
                     <dl class="run-times">
                         <dt>Queued</dt><dd>@Timestamp(run.CreatedAt)</dd>
@@ -100,9 +149,11 @@
                         <dt>Updated</dt><dd>@Timestamp(run.UpdatedAt)</dd>
                         <dt>Finished</dt><dd>@Timestamp(run.CompletedAt)</dd>
                     </dl>
+                    <h4>Current outcome</h4>
+                    <p role="status">@run.Message</p>
                     @if (detail.Result is { } result)
                     {
-                        @Output("Result", result)
+                        @Output("Current result", result)
                     }
                     @if (detail.LastSuccessful is { } previous)
                     {
@@ -111,16 +162,28 @@
                 </ChildContent>
             </PaneDetail>
         }
-        else
+        else if (_selected is not null && !_detailLoading && !_detailFailed)
         {
-            <PaneState>The run is no longer available.</PaneState>
+            <PaneState State="run-unavailable">This run is no longer available. It may have expired from history.</PaneState>
         }
-    </Detail>
-</PaneLayout>
+    </div>;
 
-@code {
+    private RenderFragment CancelAction(Guid id) => @<button type="button" disabled="@_cancelling" @onclick="() => CancelAsync(id)">
+        @(_cancelling ? "Cancelling…" : "Cancel run")
+    </button>;
+
+    private enum View { History, BuiltIn, Private, Schedules }
+    private enum FocusTarget { None, History, Detail, Private }
+
     private readonly CancellationTokenSource _lifetime = new();
-    private PrivateAgents? _privateAgents;
+    private readonly HashSet<View> _visited = [];
+    private readonly Dictionary<Guid, ElementReference> _rows = [];
+    private View _view;
+    private FocusTarget _focus;
+    private ElementReference _historyHeading;
+    private ElementReference _runDetail;
+    private ElementReference _privateView;
+    private BuiltInAgentCopy? _copyRequest;
     private AgentRunPage? _page;
     private AgentRunDetail? _detail;
     private long? _cursor;
@@ -130,8 +193,10 @@
     private bool _listFailed;
     private bool _detailFailed;
     private bool _detailLoading;
+    private bool _runQueued;
     private bool _cancelling;
     private string? _cancelNotice;
+    private PaneStateKind _cancelNoticeKind;
 
     protected override Task OnInitializedAsync()
     {
@@ -139,31 +204,87 @@
         return LoadListAsync();
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        foreach (var id in _rows.Keys.Where(id => _page?.Runs.Any(run => run.Id == id) != true).ToArray())
+        {
+            _rows.Remove(id);
+        }
+
+        var focus = _focus;
+        _focus = FocusTarget.None;
+        ElementReference? target = focus switch
+        {
+            FocusTarget.History => _selected is { } id && _rows.TryGetValue(id, out var row) ? row : _historyHeading,
+            FocusTarget.Detail => _runDetail,
+            FocusTarget.Private => _privateView,
+            _ => null
+        };
+        if (target is { } element)
+        {
+            await element.FocusAsync();
+        }
+    }
+
     private Task ReloadAsync() => Task.WhenAll(LoadListAsync(), LoadDetailAsync());
 
-    private Task CopyBuiltInAsync(BuiltInAgentCopy copy) => _privateAgents?.CopyAsync(copy) ?? Task.CompletedTask;
+    private void Show(View view)
+    {
+        if (_view == View.History && view != View.History)
+        {
+            _rows.Clear();
+        }
+        _view = view;
+        _visited.Add(view);
+        _focus = FocusTarget.None;
+    }
+
+    private void CopyBuiltIn(BuiltInAgentCopy copy)
+    {
+        _copyRequest = copy;
+        Show(View.Private);
+        _focus = FocusTarget.Private;
+    }
+
+    private void BackToHistory() => _focus = FocusTarget.History;
 
     private Task PageAsync(long? cursor)
     {
         _cursor = cursor;
         _page = null;
+        _listFailed = false;
+        _runQueued = false;
         return LoadListAsync();
     }
 
     private Task SelectAsync(Guid id)
     {
+        _runQueued = false;
         _selected = id;
         _detail = null;
-        _detailLoading = true;
-        _detailFailed = false;
         _cancelNotice = null;
+        _focus = FocusTarget.Detail;
+        return RetryDetailAsync();
+    }
+
+    private Task RetryDetailAsync()
+    {
+        _detailLoading = _detail is null;
+        _detailFailed = false;
         return LoadDetailAsync();
     }
 
-    private async Task FollowStartedAsync(Guid id)
+    private Task FollowStartedAsync(Guid id) => FollowRunAsync(id, queued: true);
+
+    private Task ShowScheduledRunAsync(Guid id) => FollowRunAsync(id, queued: false);
+
+    private Task FollowRunAsync(Guid id, bool queued)
     {
-        _cursor = null;
-        await Task.WhenAll(LoadListAsync(), SelectAsync(id));
+        Show(View.History);
+        var list = _cursor is not null ? PageAsync(null) : LoadListAsync();
+        var detail = SelectAsync(id);
+        _runQueued = queued;
+        return Task.WhenAll(list, detail);
     }
 
     private async Task LoadListAsync()
@@ -229,9 +350,11 @@
         _cancelNotice = null;
         try
         {
-            if (!await Runs.CancelAsync(id, _lifetime.Token) && _selected == id)
+            var requested = await Runs.CancelAsync(id, _lifetime.Token);
+            if (_selected == id)
             {
-                _cancelNotice = "The run already ended or cancellation was already requested.";
+                _cancelNoticeKind = PaneStateKind.Notice;
+                _cancelNotice = requested ? "Cancellation requested." : "The run already ended or cancellation was already requested.";
             }
             await ReloadAsync();
         }
@@ -241,7 +364,11 @@
         catch (Exception exception) when (Failures.IsTransient(exception))
         {
             Logger.LogWarning("Could not confirm cancellation for agent run {RunId} ({ExceptionType}).", id, exception.GetType().Name);
-            if (_selected == id) _cancelNotice = "Couldn't confirm cancellation. Check the run status and try again if it is still active.";
+            if (_selected == id)
+            {
+                _cancelNoticeKind = PaneStateKind.Error;
+                _cancelNotice = "Couldn't confirm cancellation. Check the run status and try again if it is still active.";
+            }
         }
         finally
         {
@@ -251,7 +378,7 @@
 
     private static string Status(AgentRunSummary run) => run.Status switch
     {
-        WorkItemStatus.Running when run.CancelRequested => "Cancelling",
+        WorkItemStatus.Queued or WorkItemStatus.Running when run.CancelRequested => "Cancelling",
         WorkItemStatus.Reconnect => "Reconnect required",
         _ => run.Status.ToString()
     };
