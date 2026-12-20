@@ -391,7 +391,7 @@ public static class CopilotServiceCollectionExtensions
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IAgentFactory, CopilotAgentFactory>();
-        CopilotChatClient.Register(services);
+        services.AddCopilotChatClient();
         return services;
     }
 

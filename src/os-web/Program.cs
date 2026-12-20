@@ -22,10 +22,9 @@ internal static class DashboardHost
     {
         builder.AddServiceDefaults();
         builder.AddDashboard();
+        builder.AddConnectedAccounts(readAccountSetting);
         builder.TayOs.AddPlatform();
         registerProviders(builder.TayOs);
-        // Enables the OAuth schemes of the account providers registered above.
-        builder.AddConnectedAccounts(readAccountSetting);
         builder.TayOs.AddNews().AddCalendar().AddMail();
 
         var app = builder.Build();

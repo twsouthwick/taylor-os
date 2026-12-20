@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
+using TayOs.Accounts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TayOs.Data;
@@ -20,12 +22,66 @@ public sealed class HostRegistrationTests
     {
         var builder = NewBuilder();
         builder.AddDashboard();
+        builder.AddConnectedAccounts(_ => null);
         builder.TayOs.AddPlatform().AddNews().AddCalendar();
         var registered = Describe(builder.Services);
         builder.AddDashboard();
+        builder.AddConnectedAccounts(_ => null);
         builder.TayOs.AddCalendar().AddNews().AddPlatform();
 
         Assert.Equal(registered, Describe(builder.Services));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectedAccountsDontDependOnWhenProvidersAreRegistered(bool configured)
+    {
+        Func<string, string?> read = name => configured ? name switch
+        {
+            "GRAPH_CLIENT_ID" => "5fbae74a-af4a-4a65-a481-941aaf461bf8",
+            "GRAPH_TENANT_ID" => "common",
+            "GRAPH_CLIENT_SECRET" or "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
+            "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
+            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
+            _ => null
+        } : null;
+        var before = NewBuilder();
+        DashboardHost.RegisterProviders(before.TayOs);
+        before.AddConnectedAccounts(read);
+        var after = NewBuilder();
+        after.AddConnectedAccounts(read);
+        DashboardHost.RegisterProviders(after.TayOs);
+
+        Assert.Equal(Describe(before.Services).Order(), Describe(after.Services).Order());
+        await using var first = before.Services.BuildServiceProvider();
+        await using var second = after.Services.BuildServiceProvider();
+        string[] schemes = configured ? ["ConnectedAccount-graph", "ConnectedAccount-google"] : [];
+        Assert.Equal(schemes, (await first.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync()).Select(s => s.Name));
+        Assert.Equal(schemes, (await second.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync()).Select(s => s.Name));
+        foreach (var provider in new[] { ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google })
+        {
+            Assert.Equal(configured, first.GetKeyedService<IAccountProvider>(provider) is not null);
+            Assert.Equal(configured, second.GetKeyedService<IAccountProvider>(provider) is not null);
+        }
+    }
+
+    [Fact]
+    public void ConnectedAccountSettingsMatchTheRegisteredSchemes()
+    {
+        var reads = 0;
+        var builder = NewBuilder();
+        DashboardHost.RegisterProviders(builder.TayOs);
+        builder.AddConnectedAccounts(name => name switch
+        {
+            "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
+            "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
+            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => Interlocked.Increment(ref reads) == 1 ? "https://accounts.example.test" : null,
+            _ => null
+        });
+        using var services = builder.Services.BuildServiceProvider();
+
+        Assert.Equal(ConnectedAccountProviders.Google, Assert.Single(services.GetRequiredService<ConnectedAccountSettings>().Enabled).ProviderId);
     }
 
     [Fact]
