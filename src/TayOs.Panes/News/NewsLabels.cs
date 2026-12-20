@@ -32,19 +32,4 @@ public static class NewsLabels
         ? use == NewsCredentialUse.Feed ? "Feed: no credentials saved." : "Articles: excerpts only."
         : $"{(use == NewsCredentialUse.Feed ? "Feed" : "Article")} access to {access.Origin}: "
             + (access.Status == NewsCredentialStatus.SignInRequired ? "Sign-in required" : access.Status.ToString());
-
-    public static string PublisherStatus(NewsPublisherView publisher) => publisher.Status switch
-    {
-        NewsCredentialStatus.Connected => "Signed in. Full articles are read with your session.",
-        NewsCredentialStatus.SignInRequired => "Sign-in required. Your session expired or no longer has access; the digest uses excerpts.",
-        NewsCredentialStatus.Revoked => "Signed out. The digest uses excerpts.",
-        _ => "Not signed in. The digest uses excerpts."
-    };
-
-    public static string SignInLabel(NewsPublisherView publisher) => publisher.Status switch
-    {
-        NewsCredentialStatus.SignInRequired => $"Reconnect {publisher.Name}",
-        NewsCredentialStatus.Connected => "Sign in again",
-        _ => $"Sign in to {publisher.Name}"
-    };
 }

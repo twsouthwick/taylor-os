@@ -50,7 +50,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
         try
         {
             await WaitAsync(orchestrator, initial.Id, item => item.Status == WorkItemStatus.Completed);
-            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner), TimeProvider.System),
+            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner)),
                 ownerScope.ServiceProvider.GetRequiredService<FeedSourceBinder>(),
                 new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
             var savedAt = Assert.Single(await subscriptions.ListAsync()).LastSuccessfulRefreshAtUtc;

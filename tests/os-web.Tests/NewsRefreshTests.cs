@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
@@ -62,7 +63,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var logger = new RecordingWorkerLogger();
         await using var services = JobServices(factory, fetcher).AddSingleton<ILogger<JobWorker>>(logger).BuildServiceProvider();
         var settings = services.For<NewsCredentialStore>(owner);
-        var subscriptions = new NewsSubscriptionStore(new OwnerContexts(factory).For(owner), TimeProvider.System);
+        var subscriptions = new NewsSubscriptionStore(new OwnerContexts(factory).For(owner));
         Assert.True(await settings.SaveAsync(null, new Uri(feedOrigin + "/feed"), NewsCredentialUse.Feed,
             feedOrigin, new(NewsCredentialScheme.Bearer, null, feedToken), default));
         var subscription = Assert.Single(await subscriptions.ListAsync()).Id;
@@ -173,7 +174,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             .CreateUserScopeAsync(new TestCurrentUser(owner).User);
         var resolver = ownerScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
         var source = Assert.IsAssignableFrom<IFeedSource>(await resolver.GetAsync(subscription, default));
-        var read = await source.Require<IFeedEntriesFeature>().ReadAsync(default);
+        var read = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
             await db.ApplyFeedStateAsync(read.StateUpdate, complete: true, default);
@@ -193,7 +194,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Equal(ArticleAvailability.FullArticle, pending.ArticleStatus);
             Assert.Equal(articleText, pending.ReadArticle().SummaryInput(pending.Excerpt));
             Assert.Equal("Publisher title", pending.ArticleTitle);
-            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System),
+            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(owner)),
                 ownerScope.ServiceProvider.GetRequiredService<FeedSourceBinder>(),
                 new NewsOpmlListStore(contexts.For(owner), TimeProvider.System), TestUsers.User(owner)).ReadDigestAsync(default);
             Assert.Equal("Full article", digest[0].StatusLabel);

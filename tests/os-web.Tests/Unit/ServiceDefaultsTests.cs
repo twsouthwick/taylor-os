@@ -94,7 +94,7 @@ public sealed class ServiceDefaultsTests
         var redisSpan = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
         ConfigureSyntheticTelemetry(builder, trace, redisSpan);
         builder.Configuration["ConnectionStrings:cache"] = "127.0.0.1:1";
-        Assert.True(builder.AddTayOsSharedCache());
+        builder.AddSharedCache();
         var cache = Substitute.For<IConnectionMultiplexer>();
         cache.GetEndPoints(configuredOnly: true).Returns(_ =>
             throw new RedisConnectionException(ConnectionFailureType.UnableToConnect, "Synthetic Redis outage."));
@@ -111,33 +111,6 @@ public sealed class ServiceDefaultsTests
         var parent = new ActivityContext(trace, ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
         using (redis.StartActivity("synthetic Redis operation", ActivityKind.Client, parent)) { }
         Assert.False(redisSpan.Task.IsCompleted);
-    }
-
-    [Fact]
-    public async Task NewsBrowserResolvesTheAspireReferenceWithoutReplayingTheWrite()
-    {
-        var builder = CreateBuilder();
-        builder.Configuration["NewsBrowser:Url"] = "http://news-browser";
-        builder.Configuration["NewsBrowser:Key"] = "synthetic";
-        builder.Configuration["services:news-browser:http:0"] = "http://127.0.0.1:12456";
-        builder.AddServiceDefaults();
-        NewsPublisherCatalog.AddNewsPublishers(builder.Services);
-        NewsBrowserClient.AddNewsBrowser(builder.Services);
-        var requests = 0;
-        builder.Services.AddHttpClient(NewsBrowserClient.HttpClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new StubTransport(request =>
-            {
-                requests++;
-                Assert.Equal(HttpMethod.Post, request.Method);
-                Assert.Equal("http://127.0.0.1:12456/sign-in", request.RequestUri!.AbsoluteUri);
-                return new(HttpStatusCode.ServiceUnavailable);
-            }));
-        await using var app = builder.Build();
-        var worker = app.Services.GetRequiredService<INewsBrowserWorker>();
-
-        await Assert.ThrowsAsync<FeedInputException>(() => worker.StartAsync(
-            new("https://publisher.example.test/sign-in", ["https://publisher.example.test"], "publisher.example.test"), default));
-        Assert.Equal(1, requests);
     }
 
     [Fact]

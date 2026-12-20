@@ -42,9 +42,8 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. Outlook and Inbox sync, persistence and job execution stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues import and clear jobs, for accounts whose provider supports calendar changes (Outlook today), through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
-| `src/TayOs.NewsBrowser` | The separate publisher sign-in worker. It opens isolated Playwright browser windows, routes every request through `BrowserRequestPolicy` and its own hardened HTTP client, and returns the publisher's cookies to the web host, which encrypts and stores them. A build check allows only Core and ServiceDefaults project references. See [its README](src/TayOs.NewsBrowser/README.md). |
-| `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
-| `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web` and `news-browser`. |
+| `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, and passes resource references and connection settings to the host. |
+| `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web`. |
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
 | `tests/TayOs.Application.Tests` | Workflow unit tests with fake model replies, owner-scoped thread sources, and time. Does not reference the web host, Data, Panes or Aspire. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
@@ -61,7 +60,6 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Panes.Tests/Messages` | bUnit tests for the thread list and its order, sync freshness, and the no-account, reconnect-needed, no-recent-conversations and load-failure states using fake pane inputs and `FakeTimeProvider`. No Aspire, database, credentials or mailbox account. |
 | `tests/TayOs.Panes.Tests/Today` | bUnit tests for the agenda, conflicts and free time, calendar inclusion, Needs you and mark handled, refresh queueing, Refresh all with its stale highlighting and active jobs using fake pane inputs. No Aspire, database, Outlook or mailbox account, or network requests. |
 | `tests/TayOs.Panes.Tests/Calendar` | bUnit tests using fake calendar inputs to verify that only calendars that support changes are offered, and that Refresh calendars queues calendar syncs, shows the last sync and is disabled while one runs. No Aspire, database or credentials. |
-| `tests/TayOs.NewsBrowser.Tests` | Unit tests for the sign-in worker's request policy, upstream client, windows and keyed endpoints, plus one `Integration` test that drives headless Chromium against a synthetic publisher (needs `playwright.ps1 install chromium`). |
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
@@ -92,6 +90,31 @@ queue leases and encrypted persistence in Data. For example, the Messages job ha
 current user's last digest, invokes the application workflow with a tool-free Copilot callback,
 and saves the validated digest using the original lease. Use-case and prompt policy stay out of
 Core; only shared contracts cross layers.
+
+### Service registration
+
+[`Program.cs`](src/os-web/Program.cs) only composes the host: `AddServiceDefaults()`,
+`AddDashboard()`, `builder.TayOs.AddPlatform()`, the providers, `AddConnectedAccounts()`, then
+`AddNews()`, followed by `UseDashboard()` and `MapDashboard()`. Each `Add…` lives with the class
+it registers, as a C# extension block in that class's file:
+
+- Extend the narrowest builder the registration needs: `IServiceCollection` when it only adds
+  services, `IHostApplicationBuilder` or `WebApplicationBuilder` when it reads configuration or
+  the environment, and `ITayOsBuilder` for features that use the plugin APIs. Middleware and
+  endpoints use `IApplicationBuilder`, `IEndpointRouteBuilder` or `WebApplication`.
+- Use a separate `<Area>Registration.cs` only when the registration spans several classes and none
+  of them owns it, as `DashboardRegistration` and `PlatformRegistration` do.
+- Register dependencies with `TryAdd…` and `TryAddEnumerable`, so an `Add…` can be called in any
+  order or more than once. If it calls framework methods that aren't safe to repeat, return early
+  when its own registration is already present. `HostRegistrationTests` checks the composites.
+- Bind and validate options in the area's `Add…`, and log startup notices from the component,
+  not from `Program.cs`. An `Add…` returns its builder, never a value for the caller to act on.
+- Don't add registrations, options binding or log calls to `Program.cs`. The mail and calendar
+  registrations still there move into `TayOs.Mail` and `TayOs.Calendar` (#333–#335).
+
+`AddConnectedAccounts()` reads the registered account providers to enable their OAuth schemes,
+so it follows the providers. The database migrator inserts itself ahead of every hosted service,
+wherever it's registered.
 
 ### Durable jobs
 
@@ -222,7 +245,7 @@ unconfigured, also leave its explicit token environment variable and secret para
 For Visual Studio debugging, select `TayOs.AppHost` and its `https` launch profile. It loads
 the AppHost's Development user secrets and opens the Aspire dashboard at `https://localhost:17097`.
 
-Aspire starts PostgreSQL, Redis (`cache`), Authelia, the News browser worker and the web app,
+Aspire starts PostgreSQL, Redis (`cache`), Authelia and the web app,
 and prints the dashboard URL. In Aspire's dashboard, open the **HTTPS** `os-web` endpoint
 and sign in as `developer`. To set a known local password for either start mode, supply
 `Parameters__authelia-password` in the AppHost environment before starting. Otherwise Aspire
@@ -232,6 +255,13 @@ To replace the default account, configure `Authelia:Users` entries with `Usernam
 `DisplayName`, and `Email`. These local accounts share the `authelia-password` parameter.
 The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
+
+Once `os-web` is healthy, open **Manage (pgweb)** on the `postgres` resource in the Aspire
+dashboard to browse schemas, tables, and columns. PgWeb connects to `taylordb` automatically with
+the local PostgreSQL administrator login. Its `--readonly` flag only limits queries sent through
+PgWeb's own interface; it doesn't reduce the login's database privileges. Its loopback port is
+assigned by Aspire, and the viewer runs only in local development: it isn't included in published
+deployments, the disposable sign-in test, or the `Testing` environment used by Aspire tests.
 
 [`Program.cs`](src/TayOs.AppHost/Program.cs) declares the dashboard and its dependencies.
 Local runs add Authelia with `AddAuthelia()` and connect the dashboard with `WithReference(authelia)`.
@@ -261,9 +291,8 @@ hardcoding URLs or connection strings in the app.
   `COPILOT_GITHUB_TOKEN`. It's one server credential with Copilot access, not the dashboard
   user's OIDC identity or connected-account grant. Unconfigured Copilot jobs fail with an
   actionable message. See the [SDK and token policy](src/os-web/Data/README.md#copilot-job-handlers).
-- **News:** Public RSS and Atom feeds don't require a provider token. For private feeds or
-  the local browser worker, see [News data sources](src/os-web/Data/README.md#news-subscriptions)
-  and [publisher sign-in](src/TayOs.NewsBrowser/README.md).
+- **News:** Public RSS and Atom feeds don't require a provider token. For private feeds, see
+  [News data sources](src/os-web/Data/README.md#news-subscriptions).
 
 The Inbox semantic index is off by default. To enable it, supply `EMBEDDINGS_ENDPOINT`
 (the complete HTTPS OpenAI-compatible embeddings API URL, or loopback HTTP for local
@@ -282,12 +311,10 @@ Other dimensions are supported with exact nearest-neighbor search.
 
 ### Health, telemetry, and HTTP policy
 
-Both executables expose anonymous, status-only `/alive` and `/health` endpoints. `/alive` only
+The web host exposes anonymous, status-only `/alive` and `/health` endpoints. `/alive` only
 checks the process. `/health` checks that the web host can connect to PostgreSQL (after startup
-migrations) or, for `news-browser`, that the worker has its shared key and valid options. It doesn't
-launch Chromium, call identity or data providers, or depend on the optional Redis cache. The AppHost
-uses `/health` for resource readiness; it supplies the News worker's endpoint through service
-discovery. The worker remains optional for web startup.
+migrations). It doesn't call identity or data providers or depend on the optional Redis cache. The
+AppHost uses `/health` for resource readiness.
 
 The Aspire dashboard receives inbound HTTP traces and HTTP-duration and .NET runtime metrics when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Request telemetry includes only the method, static route
@@ -309,8 +336,7 @@ and its sockets recycle after two minutes. Configured internal feeds instead kee
 handler and socket pool per owner and exact allowlisted URL, pinned to its configured LAN address
 without DNS or redirects. Neither feed transport uses standard resilience: the fetcher owns
 redirect validation, per-origin pacing and Retry-After, its end-to-end deadline, and deciding
-when to attach credentials. The separate News browser client uses service discovery but no
-standard resilience, so publisher sign-in requests aren't replayed.
+when to attach credentials.
 
 ## Build and test
 
@@ -417,8 +443,9 @@ its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
 `Microsoft.Extensions.Features` package for the collection (its types are in the
 `Microsoft.AspNetCore.Http.Features` namespace) and doesn't reference the ASP.NET Core framework.
 
-`IConnectedAccount` derives from `IFeatureHost` (`Features` and `ChangeToken`), which has the
-`Get<T>`, `Has<T>` and `Require<T>` extensions. The public feature contracts live in Core:
+`IConnectedAccount` derives from `IFeatureHost` (`Features` and `ChangeToken`). Use the standard
+collection API: `Features.Get<T>()` returns the bound implementation or null, and
+`Features.GetRequiredFeature<T>()` throws `InvalidOperationException` when it's missing. The public feature contracts live in Core:
 `TayOs.Mail` (`IInboxChangesFeature`, `IConversationFeature`, `IMessageLinkFeature`, `IMailMoveFeature`
 and the records they use) and `TayOs.Calendar` (`ICalendarReadFeature`, `ICalendarWriteFeature`). The
 provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProviderBase`, `AccountBinding`,
@@ -431,19 +458,19 @@ from the current user's stored grant, capabilities and settings, with a token so
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
 internal `IConnectedAccountBinder.Bind(grant)` instead of reading it again. Read a feature with
-`account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar` or
-`account.CalendarWrites`; `account.CanCleanUp` checks for the move feature. Use `Get<T>()` and
-`Has<T>()` for other features. `account.Require<T>()` throws
-`FeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
-feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. Its
-message names only the feature and the source kind (from the `FeatureSupport` the resolver sets). The
-job worker maps these to the Reconnect status and a permanent `feature_not_supported` failure
-(`AccountFeatureFailures.ToJobFailure`). A feature's presence is a snapshot, not an authorization
+`account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar`,
+`account.CalendarWrites` or `account.Cleanup`, which return null when the account doesn't have it,
+and `account.Features.Get<T>()` for others. Use `GetRequiredFeature<T>()` only where a missing
+feature is a bug. Where it's expected, check for null and explain the failure from the state that
+decides it. For example, `CalendarChangeJobHandler` asks for a reconnect when a component
+registered calendar write scopes that the grant doesn't allow, and otherwise reports that the
+provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
 
 Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
-while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label, its `SupportedFeatures`
-and `BindFeatures`, which adds the features one account has. Its static `ReadConfiguration` builds an
+while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label and
+`BindFeatures`, which adds the features one account has. The bound collection is the only record of
+what an account can do; there's no separate list of supported features. Its static `ReadConfiguration` builds an
 `AccountProviderRegistration` (client, authorization, token and user info endpoints, sign-in scopes and
 extra authorization parameters) from its environment variables. Providers never run OAuth: the host's
 `ConnectedAccountOAuthHandler` maps the registration onto `OAuthOptions` and runs the PKCE code
@@ -475,7 +502,7 @@ once and reads again, and reports an unreadable token response as `CalendarPaylo
 `ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
 (`GraphCalendarWriteFeature`), when the account has the Calendar capability and `AddMicrosoft`
 registered `Calendars.ReadWrite` as part of it; the Calendar
-pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
+pane offers changes for accounts that have it bound. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
 Mail code uses four features. Both providers bind `IInboxChangesFeature` (Graph
@@ -503,7 +530,7 @@ Provider extensions compose at three levels:
    `ListAsync` and lookup by alias) and feed sources (`user.Feeds`) as read-only features. The user's
    one-shot change token observes both account and feed changes.
 3. **Account:** Implement `IAccountProvider` (usually deriving from `AccountProviderBase`) with its
-   `SupportedFeatures` and `BindFeatures`. Bind against the stored grant and the public services
+   `BindFeatures`. Bind against the stored grant and the public services
    available from `AccountBinding`, such as `IHtmlToText` for message bodies. Keep implementation
    types internal and test through the builder, provider contract and bound features.
 
@@ -513,9 +540,9 @@ To add a feature:
    take no `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
 2. Register the feature's consent requirements with `AddAccountScopes(..., typeof(TFeature), ...)`.
 3. In each provider that supports it, set it in `BindFeatures` only when `binding.Allows(typeof(TFeature))`
-   (or use `AccountProviderBase.Bind`), and add it to `SupportedFeatures`.
+   (or use `AccountProviderBase.Bind`).
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an
-   allowed grant and a missing scope or setting; don't treat `SupportedFeatures` as permission.
+   allowed grant and a missing scope or setting; don't treat a bound feature as permission.
 
 ## Outlook requests
 
@@ -598,8 +625,8 @@ visibility in the package settings on GitHub.
 ### Hosted container platforms
 
 The AppHost describes how the web project references PostgreSQL (`taylordb`) and Redis (`cache`).
-Development Authelia and the News browser worker are run-mode resources, not production
-dependencies provisioned by the image. The repository ships a Compose stack, not a ready-made
+Development Authelia is a run-mode resource, not a production dependency
+provisioned by the image. The repository ships a Compose stack, not a ready-made
 Kubernetes or managed-cloud deployment. For an existing container platform, run the published web
 image and supply the equivalent runtime configuration:
 
@@ -613,9 +640,8 @@ image and supply the equivalent runtime configuration:
 - Supply optional credentials only for integrations you enable. Follow the
   [operations guide](deploy/OPERATIONS.md) for configuration, migration and backup procedures.
 
-Hosted publisher sign-in ([#240](https://github.com/twsouthwick/taylor-os/issues/240)) and
 DKIM verification for one-click unsubscribe ([#260](https://github.com/twsouthwick/taylor-os/issues/260))
-are not implemented.
+is not implemented. Taylor OS doesn't sign in to News publishers.
 
 ### Self-hosting stack
 

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
@@ -14,6 +15,8 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class CalendarChangeJobHandlerTests
 {
+    private const ConnectedAccountCapabilities MailAndCalendar = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar;
+
     [Fact]
     public async Task PreviewReadsOnlyAndBindsBothConnectionsAndTheUtcWindow()
     {
@@ -45,7 +48,7 @@ public sealed class CalendarChangeJobHandlerTests
         var failure = new CalendarChangeFailureException("calendar_read_only", "The destination Outlook calendar is not writable.", kind);
         calendar.PreviewAsync(test.Request, test.SourceCalendar, default)
             .Returns(Task.FromException<CalendarChangeSet>(failure));
-        test.Bind(test.Destination, TestAccountProviders.GraphKind, [typeof(ICalendarWriteFeature)], calendar);
+        test.Bind(test.Destination, TestAccountProviders.GraphKind, calendar);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
             new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Leases), default));
@@ -134,9 +137,9 @@ public sealed class CalendarChangeJobHandlerTests
     public async Task ADestinationWithoutCalendarWritesIsNeverReadOrWritten(bool providerSupportsWrites)
     {
         var test = new Harness();
-        // An Outlook grant that doesn't allow writes needs a reconnect; Google accounts can't be changed at all.
+        // An Outlook grant without calendar access needs a reconnect; Google accounts can't be changed at all.
         test.Bind(test.Destination, TestAccountProviders.Settings().Kind(providerSupportsWrites ? ConnectedAccountProviders.Graph : ConnectedAccountProviders.Google)!,
-            providerSupportsWrites ? [typeof(ICalendarWriteFeature)] : [], feature: null);
+            feature: null, providerSupportsWrites ? ConnectedAccountCapabilities.Mail : MailAndCalendar);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
             new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Leases), default));
@@ -183,24 +186,21 @@ public sealed class CalendarChangeJobHandlerTests
         public ICalendarWriteFeature SourceCalendar { get; } = Substitute.For<ICalendarWriteFeature>();
         public IConnectedAccountBinder Binder { get; } = Substitute.For<IConnectedAccountBinder>();
         private readonly Dictionary<string, AccountGrant> _grants = [];
+        private readonly IConnectedAccountStore _accounts;
         public CalendarChangeJobHandler Handler { get; }
         public string[] LastReceipt { get; private set; } = [];
 
         public Harness()
         {
             var accounts = Substitute.For<IConnectedAccountStore>();
+            _accounts = accounts;
             foreach (var connection in new[] { Source, Destination })
             {
-                var grant = new AccountGrant(connection.Alias, "graph", $"test-{connection.Alias}", connection.Revision,
-                    new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), "test-client"), [],
-                    Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
-                _grants[connection.Alias] = grant;
-                accounts.GetGrantAsync(connection.Alias, Arg.Any<CancellationToken>()).Returns(grant);
                 Safety.ReadAsync(connection.Alias, Arg.Any<CancellationToken>()).Returns(connection);
             }
             Binder.Bind(default!).ReturnsForAnyArgs((IConnectedAccount?)null);
-            Bind(Destination, TestAccountProviders.GraphKind, [typeof(ICalendarWriteFeature)], Outlook);
-            Bind(Source, TestAccountProviders.GraphKind, [typeof(ICalendarWriteFeature)], SourceCalendar);
+            Bind(Destination, TestAccountProviders.GraphKind, Outlook);
+            Bind(Source, TestAccountProviders.GraphKind, SourceCalendar);
             accounts.ListAsync(Arg.Any<CancellationToken>()).Returns(
                 [new("source", "graph", "Source account"), new("destination", "graph", "Destination account")]);
             Plan = new(Preview.OwnerId, Preview.Id, Clock.GetUtcNow().AddMinutes(15), Request, Destination, Source, Outlook.Changes);
@@ -215,14 +215,27 @@ public sealed class CalendarChangeJobHandlerTests
                     return true;
                 });
             Safety.GuardWriteAsync(Arg.Any<JobLease>(), Plan, Arg.Any<CancellationToken>()).Returns(Outlook.Guard);
-            Handler = new(Queue, Safety, accounts, Binder, Clock, NullLogger<CalendarChangeJobHandler>.Instance);
+            var services = new ServiceCollection().AddOptions().AddSingleton<ConnectedAccountScopes>();
+            services.AddTestMicrosoft();
+            services.AddTestGoogle();
+            using var provider = services.BuildServiceProvider();
+            Handler = new(Queue, Safety, accounts, Binder, provider.GetRequiredService<ConnectedAccountScopes>(), Clock,
+                NullLogger<CalendarChangeJobHandler>.Instance);
         }
 
-        /// <summary>Binds <paramref name="connection"/>'s account with <paramref name="feature"/> as its calendar writes, if any.</summary>
-        public void Bind(CalendarConnection connection, AccountProviderKind kind, Type[] supported, ICalendarWriteFeature? feature)
+        /// <summary>
+        /// Grants <paramref name="connection"/> <paramref name="capabilities"/> from <paramref name="kind"/>'s provider and
+        /// binds its account with <paramref name="feature"/> as its calendar writes, if any.
+        /// </summary>
+        public void Bind(CalendarConnection connection, AccountProviderKind kind, ICalendarWriteFeature? feature,
+            ConnectedAccountCapabilities capabilities = MailAndCalendar)
         {
+            var grant = new AccountGrant(connection.Alias, kind.Id, $"test-{connection.Alias}", connection.Revision,
+                new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), "test-client"), [],
+                Capabilities: capabilities);
+            _grants[connection.Alias] = grant;
+            _accounts.GetGrantAsync(connection.Alias, Arg.Any<CancellationToken>()).Returns(grant);
             var features = new FeatureCollection();
-            features.Set(new FeatureSupport(kind.Label, supported));
             if (feature is not null)
             {
                 features.Set(feature);

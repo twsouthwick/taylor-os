@@ -109,7 +109,7 @@ Add that exact URL in News or import it via OPML. The app connects directly to t
 private IPv4 address using the URL's port and hostname; the app must be able to reach it, and
 HTTPS still requires a trusted certificate for that hostname. Use the final feed URL, without
 credentials or a query string. The opt-in fetches only that URL, without following redirects
-or requesting `robots.txt`. Article downloads and publisher sign-in still require public
+or requesting `robots.txt`. Article downloads still require public
 destinations. Remove the entry and restart the app to revoke future private fetches.
 
 Manual and scheduled `RefreshNews` jobs snapshot only the owner's active subscription IDs.

@@ -15,12 +15,8 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
     internal const string MailCleanupScope = "https://www.googleapis.com/auth/gmail.modify";
     internal const string CalendarReadScope = "https://www.googleapis.com/auth/calendar.readonly";
     private static readonly string[] Scopes = ["openid", "profile", "email"];
-    private static readonly Type[] GoogleFeatures =
-        [typeof(IInboxChangesFeature), typeof(IConversationFeature), typeof(ICalendarReadFeature),
-            typeof(IMailMoveFeature), typeof(IMessageLinkFeature)];
 
     public override AccountProviderKind Kind => ProviderKind;
-    public override IReadOnlyCollection<Type> SupportedFeatures => GoogleFeatures;
 
     /// <summary>Reads the <c>GOOGLE_*</c> settings. Not configured when neither is set.</summary>
     public static AccountProviderConfiguration ReadConfiguration(Func<string, string?> read)

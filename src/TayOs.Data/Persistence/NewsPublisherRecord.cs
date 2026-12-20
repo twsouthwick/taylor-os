@@ -8,7 +8,7 @@ internal sealed class NewsPublisherRecord : IOwnedEntity
     public required string Name { get; set; }
     public required string Origin { get; set; }
     public required string SignInUrl { get; set; }
-    /// <summary>Other HTTPS origins the sign-in window may navigate to, excluding <see cref="Origin"/>.</summary>
+    /// <summary>Other HTTPS sign-in origins, such as an identity provider, excluding <see cref="Origin"/>.</summary>
     public string[] NavigationOrigins { get; set; } = [];
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }

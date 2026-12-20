@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.SignalR;
 
 namespace TayOs.Services;
@@ -123,5 +125,35 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
         }
 
         await next(context);
+    }
+}
+
+internal static class OwnerCircuitFilterExtensions
+{
+    extension(IServiceCollection services)
+    {
+        /// <summary>Registers SignalR with the hub filter that keeps each circuit to its owner.</summary>
+        public IServiceCollection AddOwnerCircuitFilter()
+        {
+            if (services.Any(d => d.ImplementationType == typeof(OwnerCircuitHubOptions)))
+            {
+                return services;
+            }
+
+            services.AddSignalR();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<HubOptions>, OwnerCircuitHubOptions>());
+            return services;
+        }
+    }
+
+    extension(IApplicationBuilder app)
+    {
+        /// <summary>Authorizes circuit disconnect requests for the signed-in owner.</summary>
+        public IApplicationBuilder UseOwnerCircuitDisconnect() => app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);
+    }
+
+    private sealed class OwnerCircuitHubOptions : IConfigureOptions<HubOptions>
+    {
+        public void Configure(HubOptions options) => options.AddFilter<OwnerCircuitFilter>();
     }
 }

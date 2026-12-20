@@ -79,7 +79,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
     internal DbSet<NewsCredential> NewsCredentials => Set<NewsCredential>();
-    internal DbSet<NewsPublisherSession> NewsPublisherSessions => Set<NewsPublisherSession>();
     internal DbSet<NewsPublisherRecord> NewsPublishers => Set<NewsPublisherRecord>();
     internal DbSet<NewsPreferenceRecord> NewsPreferences => Set<NewsPreferenceRecord>();
 
@@ -142,7 +141,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new NewsSubscriptionConfiguration());
         modelBuilder.ApplyConfiguration(new NewsEntryConfiguration());
         modelBuilder.ApplyConfiguration(new NewsCredentialConfiguration());
-        modelBuilder.ApplyConfiguration(new NewsPublisherSessionConfiguration());
         modelBuilder.ApplyConfiguration(new NewsPublisherConfiguration());
         modelBuilder.ApplyConfiguration(new NewsPreferenceConfiguration());
 

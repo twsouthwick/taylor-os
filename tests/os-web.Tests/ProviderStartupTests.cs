@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Aspire.Hosting;
@@ -100,10 +101,7 @@ public sealed class ProviderStartupTests
         Assert.Equal(expectedAccountProviders.Select(id => $"/auth/accounts/{id}/connect"),
             services.GetRequiredService<IAccountsPaneSource>().EnabledProviders.Select(account => account.ConnectAction));
         var feed = services.GetRequiredService<FeedSourceBinder>().Bind(FeedSourceKind.Feed, new Uri("https://feed.example.test/rss"));
-        Assert.Equal(provider == "rss", feed.Has<IFeedEntriesFeature>());
-        if (provider != "rss")
-            Assert.Equal(FeatureUnavailableReason.NotSupported, Assert.Throws<FeatureUnavailableException>(
-                () => feed.Require<IFeedEntriesFeature>()).Reason);
+        Assert.Equal(provider == "rss", feed.Features.Get<IFeedEntriesFeature>() is not null);
 
         var jobs = services.GetRequiredService<IAgentOrchestratorService>();
         var queued = await jobs.QueueAsync(new("startup-probe", "dashboard", "Provider startup test"), ct);

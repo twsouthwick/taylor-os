@@ -7,8 +7,8 @@ namespace TayOs.Services;
 public sealed class DestinationBlockedException(string message) : IOException(message);
 
 /// <summary>
-/// The outbound destination rules shared by the News fetcher and the publisher sign-in browser worker:
-/// resolve, check and dial the same public address, and never let the socket resolve the name again.
+/// The outbound destination rules for the News fetcher: resolve, check and dial the same public address, and never
+/// let the socket resolve the name again.
 /// </summary>
 public static class PublicDestinationPolicy
 {

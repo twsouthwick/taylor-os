@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace TayOs.Services;
 
 /// <summary>
@@ -65,5 +66,25 @@ internal sealed class DashboardOrigins
         }
 
         return uri.GetLeftPart(UriPartial.Authority);
+    }
+}
+
+internal static class DashboardOriginsExtensions
+{
+    extension(IServiceCollection services)
+    {
+        /// <summary>Registers the trusted dashboard origins read from the environment.</summary>
+        public IServiceCollection AddDashboardOrigins()
+        {
+            services.TryAddSingleton(DashboardOrigins.FromEnvironment());
+            return services;
+        }
+    }
+
+    extension(IApplicationBuilder app)
+    {
+        /// <summary>Rejects requests from origins the dashboard doesn't trust.</summary>
+        public IApplicationBuilder UseDashboardOrigins() =>
+            app.Use(app.ApplicationServices.GetRequiredService<DashboardOrigins>().RejectUntrustedAsync);
     }
 }

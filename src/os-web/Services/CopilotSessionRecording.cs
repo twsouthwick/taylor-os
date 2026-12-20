@@ -306,12 +306,26 @@ internal sealed class CopilotSessionRecorder(CopilotSessionAttempt attempt, stri
 
 public static class CopilotSessionServiceCollectionExtensions
 {
+    extension(IServiceCollection services)
+    {
+        /// <summary>
+        /// Registers the Copilot agent factory, falling back to the fail-closed factory, and records each job attempt's
+        /// session. Agent factories registered earlier, such as test fakes, take precedence.
+        /// </summary>
+        public IServiceCollection AddCopilotAgents() => services.AddTayOsCopilot().AddTayOsAiProviders().AddTayOsCopilotSessions();
+    }
+
     /// <summary>
     /// Registers the Copilot session store and retention options, and decorates the registered <see cref="IAgentFactory"/>
     /// so job attempts journal their sessions. Call after the agent factory is registered.
     /// </summary>
     public static IServiceCollection AddTayOsCopilotSessions(this IServiceCollection services)
     {
+        if (services.Any(d => d.ServiceType == typeof(CopilotSessionJournal)))
+        {
+            return services;
+        }
+
         services.AddOptions<CopilotSessionOptions>()
             .BindConfiguration("CopilotSessions")
             .Validate(options => options.Retention > TimeSpan.Zero, "CopilotSessions:Retention must be positive.")

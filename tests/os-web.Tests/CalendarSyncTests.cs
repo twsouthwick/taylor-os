@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -73,11 +74,18 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddSingleton(refresher);
         services.AddHttpClient();
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph,
-            (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Graph)!, fake,
-                TestAccountProviders.GraphFeatures()));
+            (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Graph)!, fake, writes: true));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Google,
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Google)!, fake));
-        ConnectedAccountResolver.Register(services);
+        services.AddConnectedAccountResolver();
+        services.AddScoped<ITayOsUser>(sp =>
+        {
+            var features = new FeatureCollection();
+            features.Set<IUserAccounts>(sp.GetRequiredService<ConnectedAccountResolver>());
+            var user = Substitute.For<ITayOsUser>();
+            user.Features.Returns(features);
+            return user;
+        });
         await using var provider = services.BuildServiceProvider();
         ICalendarPaneSource calendars(Guid owner) => provider.For<ICalendarPaneSource>(owner);
         var owner = await CreateOwnerAsync();

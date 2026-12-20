@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -68,7 +69,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         using var previewServices = TestFeedSources.Services();
         var contexts = new OwnerContexts(factory);
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System),
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(contexts.For(owner)),
             TestFeedSources.Binder(owner, fetcher, previewServices),
             new NewsOpmlListStore(contexts.For(owner), TimeProvider.System, services.GetRequiredService<IOwnerChangePublisher>()),
             TestUsers.User(owner));
@@ -145,8 +146,8 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
 
             var source = Assert.IsAssignableFrom<IFeedSource>(
                 await ownerScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>().GetAsync(list.Id, default));
-            Assert.True(source.Has<IFeedListFeature>());
-            Assert.False(source.Has<IFeedEntriesFeature>());
+            Assert.NotNull(source.Features.Get<IFeedListFeature>());
+            Assert.Null(source.Features.Get<IFeedEntriesFeature>());
             Assert.True(await subscriptions(owner).UnfollowOpmlAsync(list.Id));
             Assert.True(source.ChangeToken.HasChanged);
             Assert.Equal(direct, Assert.Single(await subscriptions(owner).ListAsync()).FeedUrl);
