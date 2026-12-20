@@ -33,7 +33,8 @@ internal sealed class NewsRefreshJobHandler(
         services.TryAddScoped<INewsOpmlSyncStore>(sp => sp.GetRequiredService<NewsOpmlListStore>());
         services.TryAddScoped<NewsOpmlSync>();
         services.TryAddScoped<FeedSourceBinder>();
-        services.TryAddScoped<IFeedSourceResolver, FeedSourceResolver>();
+        services.TryAddScoped<IUserFeeds, FeedSourceResolver>();
+        services.TryAddScoped<IFeedSourceResolver>(sp => sp.GetRequiredService<IUserFeeds>());
         services.TryAddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
     }
 

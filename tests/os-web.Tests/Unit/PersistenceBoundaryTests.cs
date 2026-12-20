@@ -14,6 +14,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -33,7 +34,7 @@ public sealed class PersistenceBoundaryTests
         var ct = lifetime.Token;
         var store = Substitute.For<IInboxSyncScheduleStore>();
         store.ListDueAsync(time.GetUtcNow() - interval, ct)
-            .Returns((IReadOnlyList<(TayOsUser, string)>)[(TayOsUser.ForTest(alice), alias), (TayOsUser.ForTest(bob), alias)]);
+            .Returns((IReadOnlyList<(TayOsUser, string)>)[(TestUsers.Identity(alice), alias), (TestUsers.Identity(bob), alias)]);
         var orchestrators = new Dictionary<Guid, IAgentOrchestratorService>
         {
             [alice] = Substitute.For<IAgentOrchestratorService>(),

@@ -7,12 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
     <PackageReference Include="Google.Apis.Calendar.v3" Version="1.79.0.4358" />
     <PackageReference Include="Google.Apis.Gmail.v1" Version="1.79.0.4352" />
-    <InternalsVisibleTo Include="TayOs" />
-    <InternalsVisibleTo Include="TayOs.Google.Tests" />
-    <InternalsVisibleTo Include="os-web.Tests" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Calendar" />
     <Using Include="TayOs.Mail" />

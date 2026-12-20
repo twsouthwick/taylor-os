@@ -2,8 +2,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Services.News;
@@ -112,18 +110,5 @@ internal sealed class RssFeedProvider(FeedSourceKind kind, IUserDbContextFactory
             var (title, entries) = FeedXml.ReadOpmlDocument(response.Body, response.Charset);
             return new(response.CanonicalUrl, entries, title, update, response.FromInternalFeed);
         }
-    }
-}
-
-public static class RssRegistration
-{
-    public static IServiceCollection AddTayOsRss(this IServiceCollection services)
-    {
-        Register(FeedSourceKind.Feed);
-        Register(FeedSourceKind.Opml);
-        return services.AddDbModelPlugin<RssFeedStateModel>();
-
-        void Register(FeedSourceKind kind) => services.TryAddKeyedScoped<IFeedProvider>(kind.Id,
-            (sp, _) => new RssFeedProvider(kind, sp.GetRequiredService<IUserDbContextFactory>()));
     }
 }

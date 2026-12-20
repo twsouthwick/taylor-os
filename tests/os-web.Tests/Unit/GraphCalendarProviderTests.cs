@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Kiota.Serialization.Json;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -300,7 +301,7 @@ public sealed class GraphCalendarProviderTests
             Start, Start.AddDays(7), default);
     }
 
-    private static ConnectedAccountSettings Settings() => new(key => key switch
+    private static ConnectedAccountSettings Settings() => TestAccountProviders.Settings(key => key switch
     {
         "GRAPH_CLIENT_ID" => ClientId,
         "GRAPH_CLIENT_SECRET" => "synthetic-secret",

@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
-using TayOs.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace TayOs.Google.Tests;
@@ -13,6 +13,7 @@ public sealed class GmailReaderTests
     public async Task GmailConversationReadsAllFoldersAndOnlyFetchesExtraPartsThatAreBodyText()
     {
         const string end = "Reply to the archived discussion!";
+        const string html = "<p>HTML note</p>";
         var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
         {
             "/gmail/v1/users/me/threads/one" => Json(new
@@ -20,6 +21,7 @@ public sealed class GmailReaderTests
                 id = "one",
                 messages = new[]
                 {
+                    new { id = "html", threadId = "one", internalDate = "3000", labelIds = new[] { "INBOX" }, payload = (object)new { mimeType = "text/html", body = Data(html) } },
                     new { id = "inbox", threadId = "one", internalDate = "2000", labelIds = new[] { "INBOX" }, payload = Plain("Inbox note") },
                     new { id = "sent", threadId = "one", internalDate = "1000", labelIds = new[] { "SENT" }, payload = (object)new
                     {
@@ -36,13 +38,21 @@ public sealed class GmailReaderTests
             _ => new HttpResponseMessage(HttpStatusCode.NotFound)
         });
         using var client = new HttpClient(transport);
+        var builder = GoogleTestServices.CreateBuilder();
+        builder.Services.AddSingleton<IHtmlToText>(new HtmlToText(value =>
+        {
+            Assert.Equal(html, value);
+            return "HTML note";
+        }));
+        using var host = builder.Build();
+        var feature = GoogleTestServices.Bind<IConversationFeature>(host.Services, client);
         var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
-        var result = await new GmailConversationFeature(Binding(client), _ => throw new InvalidOperationException("Unexpected HTML body."))
-            .ReadAsync(thread, _ => Task.CompletedTask, default);
+        var result = await feature.ReadAsync(thread, _ => Task.CompletedTask, default);
 
-        Assert.Equal(["sent", "inbox"], result.Select(m => m.Id));
+        Assert.Equal(["sent", "inbox", "html"], result.Select(m => m.Id));
         Assert.Equal(end, result[0].Body.Trim());
         Assert.Equal("Inbox note", result[1].Body);
+        Assert.Equal("HTML note", result[2].Body);
         var query = QueryHelpers.ParseQuery(transport.Requests[0].RequestUri!.Query);
         Assert.True(!query.TryGetValue("format", out var format) || format == "full"); // Gmail's default is full.
         Assert.Equal(2, transport.Requests.Count);
@@ -80,8 +90,10 @@ public sealed class GmailReaderTests
             };
         });
         using var client = new HttpClient(transport);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var feature = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, client);
 
-        var snapshot = await GmailInboxReader.ReadAsync(client, new InboxReadRequest("token", null), default);
+        var snapshot = await feature.ReadChangesAsync(null, entireInbox: false, default);
         var message = Assert.Single(snapshot.Upserts);
         Assert.Equal(("g1", "Ann <ann@example.test>", "Tom & Jerry", false, "Hi & bye", "thread-g1"),
             (message.Id, message.Sender, message.Subject, message.IsRead, message.Preview, message.ConversationId));
@@ -91,13 +103,14 @@ public sealed class GmailReaderTests
         var archived = new Transport(request => request.RequestUri!.AbsolutePath.EndsWith("/messages/g1", StringComparison.Ordinal)
             ? Json(Metadata("g1", "ARCHIVE")) : transport.Respond(request));
         using var historyClient = new HttpClient(archived);
-        var history = await GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest("token", "100"), default);
+        var historyFeature = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, historyClient);
+        var history = await historyFeature.ReadChangesAsync("100", entireInbox: false, default);
         Assert.Equal(["g2"], history.Upserts.Select(m => m.Id));
         Assert.Equal(["g1", "g3"], history.Removed.Order());
         Assert.Equal(("120", false, false), (history.NextCursor, history.HasMore, history.IsFullSnapshot));
 
         var expired = await Assert.ThrowsAsync<AccountProviderException>(() =>
-            GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest("token", "5"), default));
+            historyFeature.ReadChangesAsync("5", entireInbox: false, default));
         Assert.Equal(AccountProviderFailure.CursorExpired, expired.Failure);
         Assert.All(transport.Requests.Concat(archived.Requests), r => Assert.Equal(HttpMethod.Get, r.Method));
     }
@@ -111,8 +124,10 @@ public sealed class GmailReaderTests
             _ => Json(Metadata("g1", "INBOX"))
         });
         using var client = new HttpClient(transport);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var feature = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, client);
 
-        await GmailInboxReader.ReadAsync(client, new InboxReadRequest("token", "history:100:page-2"), default);
+        await feature.ReadChangesAsync("history:100:page-2", entireInbox: false, default);
 
         var history = QueryHelpers.ParseQuery(transport.Requests[0].RequestUri!.Query);
         // The SDK omits maxResults=100 because it is Gmail's default page size.
@@ -135,8 +150,9 @@ public sealed class GmailReaderTests
             _ => throw new InvalidOperationException("Unexpected provider request.")
         });
         using var client = new HttpClient(transport);
-        var snapshot = await GmailInboxReader.ReadAsync(client,
-            new InboxReadRequest("token", "full:100:500:page6", EntireInbox: true), default);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var feature = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, client);
+        var snapshot = await feature.ReadChangesAsync("full:100:500:page6", entireInbox: true, default);
 
         Assert.Equal(("full:100:501:more", true, true), (snapshot.NextCursor, snapshot.HasMore, snapshot.IsFullSnapshot));
         Assert.Equal("old", Assert.Single(snapshot.Upserts).Id);
@@ -154,18 +170,14 @@ public sealed class GmailReaderTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
         using var client = new HttpClient(transport);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var feature = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, client);
 
         var error = await Assert.ThrowsAsync<AccountProviderException>(() =>
-            GmailInboxReader.ReadAsync(client, new InboxReadRequest("token", null), default));
+            feature.ReadChangesAsync(null, entireInbox: false, default));
 
         Assert.Equal(Enum.Parse<AccountProviderFailure>(failure), error.Failure);
         Assert.Single(transport.Requests);
-    }
-
-    [Fact]
-    public async Task TheGoogleSdkTransportNeverSends()
-    {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => GoogleSdkSession.Gmail.Users.GetProfile("me").ExecuteAsync());
     }
 
     private static object Metadata(string id, params string[] labels) => new
@@ -179,7 +191,7 @@ public sealed class GmailReaderTests
 
     private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
-        public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; set; } = respond;
+        public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; } = respond;
         public List<HttpRequestMessage> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -189,20 +201,8 @@ public sealed class GmailReaderTests
         }
     }
 
-    private static AccountBinding Binding(HttpClient client) => new(
-        new("alias", ConnectedAccountProviders.Google, "subject", Guid.Empty,
-            new("token", "refresh", DateTimeOffset.UnixEpoch, "client"), []),
-        new Tokens(), client, _ => true, new EmptyServices(), isCurrentClient: true);
-
-    private sealed class EmptyServices : IServiceProvider
+    private sealed class HtmlToText(Func<string, string> convert) : IHtmlToText
     {
-        public object? GetService(Type serviceType) => null;
-    }
-
-    private sealed class Tokens : IAccessTokenSource
-    {
-        public bool CanRetryRejected => false;
-        public Task<string> GetAsync(CancellationToken ct) => Task.FromResult("token");
-        public Task<string> RefreshAsync(CancellationToken ct) => throw new InvalidOperationException("Unexpected refresh.");
+        public string Convert(string html) => convert(html);
     }
 }

@@ -4,11 +4,12 @@ using System.Text;
 using Google.Apis.Gmail.v1;
 using Google.Apis.Gmail.v1.Data;
 using Google.Apis.Requests;
+using Microsoft.Extensions.DependencyInjection;
 using static TayOs.Mail.ConversationContent;
 
 namespace TayOs.Google;
 
-internal sealed class GmailConversationFeature(AccountBinding binding, Func<string, string> htmlText) : IConversationFeature
+internal sealed class GmailConversationFeature(AccountBinding binding) : IConversationFeature
 {
     public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, ProviderRequestCheck authorize, CancellationToken ct)
     {
@@ -145,7 +146,7 @@ internal sealed class GmailConversationFeature(AccountBinding binding, Func<stri
                 : Base64Url.DecodeFromChars(data);
             if (body.Size is > 0 && bytes.Length != body.Size) throw Incomplete();
             var text = encoding.GetString(bytes);
-            return mediaType == "text/html" ? htmlText(text) : CheckedText(text);
+            return mediaType == "text/html" ? binding.Services.GetRequiredService<IHtmlToText>().Convert(text) : CheckedText(text);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or NotSupportedException)
         {

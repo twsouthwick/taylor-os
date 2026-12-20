@@ -1,7 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Graph.Me.MailFolders.Item.Messages.Item.Move;
-using TayOs.Google;
 
 namespace TayOs.Services;
 
@@ -32,13 +31,11 @@ internal static class MailboxCleanupWriter
 {
     /// <summary>
     /// Moving mail needs write access, requested only when the owner enables cleanup for a connection. Mail.ReadWrite never
-    /// sends (Mail.Send); gmail.modify changes labels and moves mail to Trash, but can't send or permanently delete.
+    /// sends (Mail.Send).
     /// </summary>
     public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
         .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
-            ConnectedAccountScopeUse.Cleanup, "Mail.ReadWrite")
-        .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
-            ConnectedAccountScopeUse.Cleanup, GoogleAccountProvider.MailCleanupScope);
+            ConnectedAccountScopeUse.Cleanup, "Mail.ReadWrite");
 
     /// <summary>Registers the Outlook cleanup writer under its provider ID.</summary>
     public static IServiceCollection AddMailboxCleanupWriters(IServiceCollection services)

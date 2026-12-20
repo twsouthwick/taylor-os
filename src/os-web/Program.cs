@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
+using TayOs.Google;
 using TayOs.Models;
 using TayOs.Rss;
 using TayOs.ServiceDefaults;
@@ -23,7 +24,13 @@ builder.Services.AddTaylorOsExecutionScopes();
 builder.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
 builder.Services.AddScoped<CircuitHandler, CircuitCurrentUser>();
 OidcSignIn.AddTaylorOsSignIn(builder);
+builder.TayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind, GraphAccountProvider.ReadConfiguration);
+builder.TayOs.AddGoogle().AddRss();
 builder.AddConnectedAccounts();
+// Graph still binds existing grants without sign-in configuration until its provider moves in #319.
+builder.Services.TryAddKeyedSingleton<IAccountProvider, GraphAccountProvider>(ConnectedAccountProviders.Graph);
+TayOsUserFeatures.Register(builder.TayOs);
+builder.Services.AddSingleton<IHtmlToText>(MailHtmlToText.Instance);
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
 builder.Services.AddSignalR(options => options.AddFilter<OwnerCircuitFilter>());
 builder.Services.AddOptions<JobRunnerOptions>()
@@ -108,7 +115,6 @@ builder.Services.AddTayOsCopilotSessions();
 var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
 // Also registers DatabaseMigrator ahead of every hosted service, so the schema is current before any of them start.
-builder.Services.AddTayOsRss();
 builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHealthChecks().AddCheck<TaylorOsDatabaseHealthCheck>("postgres", timeout: TimeSpan.FromSeconds(3));
 builder.Services.AddSingleton<DatabaseRetentionStore>();

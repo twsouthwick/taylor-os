@@ -10,6 +10,7 @@ using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -78,7 +79,7 @@ public sealed class CurrentUserTests
         await using var ui = new BunitContext();
         ui.Services.AddTaylorOsExecutionScopes();
         ui.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
-        var user = TayOsUser.ForTest(Guid.NewGuid());
+        var user = TestUsers.Identity(Guid.NewGuid());
         ui.Services.GetRequiredService<CurrentUserScope>().Bind(user);
 
         var pane = ui.Render<UserPane>(p => p.Add(c => c.Context, new PaneViewContext([], null, default, default)));
@@ -93,7 +94,7 @@ public sealed class CurrentUserTests
             constructor => Assert.True(constructor.IsPrivate));
         Assert.DoesNotContain(typeof(TayOsUser).GetMethods(BindingFlags.Public | BindingFlags.Static),
             method => method.ReturnType == typeof(TayOsUser) && method.GetParameters().Any(p => p.ParameterType == typeof(Guid)));
-        Assert.Equal(["os-web.Tests", "TayOs.Data"], typeof(TayOsUser).Assembly
+        Assert.Equal(["TayOs.Data"], typeof(TayOsUser).Assembly
             .GetCustomAttributes<InternalsVisibleToAttribute>().Select(friend => friend.AssemblyName)
             .Order(StringComparer.OrdinalIgnoreCase));
     }

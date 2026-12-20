@@ -154,9 +154,6 @@ internal static class DbModelPlugins
         }
     }
 
-    /// <summary>The plugin that added <paramref name="entityType"/>, or null for a platform entity.</summary>
-    public static string? PluginName(this IReadOnlyEntityType entityType) => entityType.FindAnnotation(PluginAnnotation)?.Value as string;
-
     /// <summary>Rejects platform entities that reference plugin entities and plugins that reference each other.</summary>
     internal static void ValidateReferences(IMutableModel model)
     {
@@ -172,4 +169,11 @@ internal static class DbModelPlugins
             }
         }
     }
+}
+
+public static class PluginEntityExtensions
+{
+    /// <summary>The plugin that added <paramref name="entityType"/>, or null for a platform entity.</summary>
+    public static string? PluginName(this IReadOnlyEntityType entityType) =>
+        entityType.FindAnnotation(DbModelPlugins.PluginAnnotation)?.Value as string;
 }

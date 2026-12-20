@@ -9,16 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="TayOs.Data" />
-    <InternalsVisibleTo Include="TayOs.Data.Tests" />
-    <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
-    <InternalsVisibleTo Include="TayOs.Testing.AppHost" />
-    <InternalsVisibleTo Include="os-web.Tests" />
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
   </ItemGroup>
 
-  <!-- Plugin assemblies build against Core and this project, so it holds only EF Core contracts, never a database provider. -->
+  <!-- The SDK holds provider and model contracts, never a database provider. -->
   <Target Name="CheckPluginsReferences" BeforeTargets="PrepareForBuild">
     <ItemGroup>
       <_DisallowedPluginsFramework Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />

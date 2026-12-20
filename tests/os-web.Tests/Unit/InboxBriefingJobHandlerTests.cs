@@ -3,6 +3,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -74,7 +75,7 @@ public sealed class InboxBriefingJobHandlerTests
     private static Task<JobOutcome> RunAsync(FakeAIAgent agent, Source source) =>
         new DigestInboxBriefingJobHandler(new FakeAgentFactory(agent), source, Options.Create(new CopilotOptions()), TimeProvider.System)
             .RunAsync(new("mail", "Refresh Inbox briefing", null),
-                new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TayOsUser.ForTest(Owner), Kind = JobKind.DigestInboxBriefing,
+                new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = JobKind.DigestInboxBriefing,
                     ConnectionAlias = Alias }, null!), default);
 
     private sealed class Source(IReadOnlyDictionary<string, BriefingCorrection>? corrections = null) : IInboxBriefingSource

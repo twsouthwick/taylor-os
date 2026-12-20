@@ -14,7 +14,8 @@ internal static class TodayPaneInputs
         return services;
     }
 
-    private sealed class TodayPaneInbox(InboxStore store, InboxBriefingStore briefings, ILogger<TodayPaneInbox> logger) : ITodayPaneInbox
+    private sealed class TodayPaneInbox(InboxStore store, InboxBriefingStore briefings, ILogger<TodayPaneInbox> logger,
+        ConnectedAccountSettings accounts) : ITodayPaneInbox
     {
         public async Task<PaneInboxToday> GetTodayAsync(CancellationToken ct)
         {
@@ -42,7 +43,7 @@ internal static class TodayPaneInputs
                     logger.LogWarning("Could not load optional Today briefing details ({FailureType}).", ex.GetType().Name);
                 }
             }
-            return new(result.Mailboxes.Select(ToPaneMailbox).ToArray(), page with { Messages = messages });
+            return new(result.Mailboxes.Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray(), page with { Messages = messages });
         }
 
         public async Task<Func<CancellationToken, Task<bool>>?> DismissAsync(PaneInboxMessage message,

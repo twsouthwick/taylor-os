@@ -444,7 +444,7 @@ public sealed class SyncInboxJobHandlerTests
                 .BuildServiceProvider();
             var http = Substitute.For<IHttpClientFactory>();
             http.CreateClient(SyncInboxJobHandler.HttpClientName).Returns(_ => new HttpClient(TokenEndpoint, disposeHandler: false));
-            var settings = new ConnectedAccountSettings(key => key switch
+            var settings = TestAccountProviders.Settings(key => key switch
             {
                 "GOOGLE_CLIENT_ID" => GoogleClientId,
                 "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
@@ -460,7 +460,7 @@ public sealed class SyncInboxJobHandlerTests
             Handler = new SyncInboxJobHandler(Accounts, binder, Inbox, Orchestrator, handlers, NullLogger<SyncInboxJobHandler>.Instance);
             Execution = new JobExecution(new JobSnapshot
             {
-                Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TayOsUser.ForTest(Owner), Kind = JobKind.SyncInbox, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
+                Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = JobKind.SyncInbox, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
             }, leases: null!);
         }
 

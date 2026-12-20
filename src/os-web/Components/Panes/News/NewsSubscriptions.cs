@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using TayOs.Rss;
 using TayOs.Services;
 using TayOs.Services.News;
 
@@ -37,10 +36,11 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
     internal async Task<IReadOnlyList<ImportRow>> PreviewRowsAsync(byte[] document,
         Func<string[], CancellationToken, Task<HashSet<string>>> existingUrls, CancellationToken ct)
     {
-        var entries = FeedXml.ReadOpml(document);
-        var rows = new ImportRow?[entries.Count];
-        var urls = new string?[entries.Count];
-        for (var index = 0; index < entries.Count; index++)
+        var read = await binder.ReadUploadedOpmlAsync(document, ct);
+        var entries = read.Entries?.ToArray() ?? throw new FeedInputException("The OPML file returned no entries.");
+        var rows = new ImportRow?[entries.Length];
+        var urls = new string?[entries.Length];
+        for (var index = 0; index < entries.Length; index++)
         {
             var entry = entries[index];
             try
@@ -85,7 +85,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
         }
 
         var firstEntryByFeed = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var index = 0; index < entries.Count; index++)
+        for (var index = 0; index < entries.Length; index++)
         {
             if (urls[index] is not string url)
             {

@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -320,10 +321,11 @@ internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountP
 /// A provider with <paramref name="real"/>'s kind and supported features whose accounts read their calendars from
 /// <paramref name="fake"/> through the real <see cref="CalendarReadFeature"/>.
 /// </summary>
-internal sealed class FakeCalendarAccountProvider(IAccountProvider real, FakeMailProvider fake) : IAccountProvider
+internal sealed class FakeCalendarAccountProvider(AccountProviderKind kind, FakeMailProvider fake,
+    IReadOnlyCollection<Type>? supportedFeatures = null) : IAccountProvider
 {
-    public AccountProviderKind Kind => real.Kind;
-    public IReadOnlyCollection<Type> SupportedFeatures => real.SupportedFeatures;
+    public AccountProviderKind Kind => kind;
+    public IReadOnlyCollection<Type> SupportedFeatures => supportedFeatures ?? [typeof(ICalendarReadFeature)];
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
@@ -365,7 +367,7 @@ internal static class TestAccountResolver
         var built = services.BuildServiceProvider();
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
-        return new ConnectedAccountResolver(accounts, new ConnectedAccountSettings(_ => null), built.GetRequiredService<ConnectedAccountScopes>(),
+        return new ConnectedAccountResolver(accounts, TestAccountProviders.Settings(), built.GetRequiredService<ConnectedAccountScopes>(),
             Substitute.For<IDelegatedTokenRefresher>(), http, built, TimeProvider.System, Substitute.For<IOwnerChanges>(),
             NullLogger<ConnectedAccountResolver>.Instance);
     }

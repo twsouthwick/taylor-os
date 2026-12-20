@@ -54,7 +54,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddCalendarPaneInputs();
         services.AddOptions().AddSingleton<ConnectedAccountScopes>();
         // Tokens that expire during the test are renewed through the account binding, as in production.
-        services.AddSingleton(new ConnectedAccountSettings(key => key switch
+        var settings = TestAccountProviders.Settings(key => key switch
         {
             "GRAPH_CLIENT_ID" => "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a",
             "GRAPH_CLIENT_SECRET" => "synthetic-secret",
@@ -63,16 +63,19 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
             "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
             _ => null
-        }));
+        });
+        services.AddSingleton(settings);
+        services.AddTestGoogle();
         var refresher = Substitute.For<IDelegatedTokenRefresher>();
         refresher.RefreshAsync(default!, default!, default!, default, default).ReturnsForAnyArgs(call =>
             call.Arg<DelegatedTokens>() with { AccessToken = "synthetic-refreshed-access", ExpiresAtUtc = clock.GetUtcNow().AddHours(1) });
         services.AddSingleton(refresher);
         services.AddHttpClient();
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph,
-            (_, _) => new FakeCalendarAccountProvider(new GraphAccountProvider(clock), fake));
+            (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Graph)!, fake,
+                new GraphAccountProvider(clock).SupportedFeatures));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Google,
-            (_, _) => new FakeCalendarAccountProvider(GoogleRegistration.CreateProvider(), fake));
+            (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Google)!, fake));
         ConnectedAccountResolver.Register(services);
         await using var provider = services.BuildServiceProvider();
         ICalendarPaneSource calendars(Guid owner) => provider.For<ICalendarPaneSource>(owner);
@@ -101,11 +104,10 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
         // A first refresh for an outdated grant revision is rejected, and refreshes of one connection share a job.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => orchestrator.QueueAsync(new("stale-first-sync", "Today",
-            "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = Guid.NewGuid() }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orchestrator.QueueAsync(JobAdmission.FirstCalendarSync(graphAlias, Guid.NewGuid())));
         var due = Assert.Single(await systemJobs.ListFirstCalendarSyncsAsync(default), due => due.User.Id == owner && due.Alias == graphAlias);
-        var firstRefresh = await orchestrator.QueueAsync(new(JobAdmission.FirstCalendarSyncRequestId(due.Alias, due.Revision),
-            "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = due.Revision });
+        var firstRefresh = await orchestrator.QueueAsync(JobAdmission.FirstCalendarSync(due.Alias, due.Revision));
         Assert.Equal(firstRefresh.Id, (await QueueAsync(owner, graphAlias)).Id);
         await RunNextAsync();
         await QueueAsync(owner, secondAlias);
@@ -131,6 +133,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         {
             ui.Services.AddSingleton(calendars(owner));
             ui.Services.AddSingleton<IOwnerChanges>(new CurrentUserChanges(changes, currentUser));
+            ui.Services.AddSingleton(settings);
             ui.Services.AddSharedPaneInputs().AddCalendarPaneInputs().AddTodayPaneInputs().AddPaneView<TodayPaneView>();
             ui.Services.AddSingleton(new InboxStore(currentContexts, clock, cache, changes, currentUser));
             ui.Services.AddSingleton(new InboxBriefingStore(currentContexts, cache, clock));

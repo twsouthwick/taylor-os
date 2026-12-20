@@ -10,7 +10,6 @@ using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Rss;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -139,10 +138,6 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var feedUrl = "https://reader.example/feed?synthetic=only";
 
         await using var db = contexts.CreateDbContext(owner);
-        db.RssFeedStates.Add(new RssFeedState
-        {
-            SubscriptionId = subscription, ValidatorUrl = feedUrl, DocumentHash = "previous-feed", ETag = "\"v1\""
-        });
         db.NewsEntries.Add(new NewsEntry
         {
             OwnerId = owner, SubscriptionId = subscription, Key = "pending", ContentHash = "existing",
@@ -152,6 +147,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         await db.SaveChangesAsync();
 
         var articleRequests = 0;
+        var feedRequests = 0;
         using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
         {
             if (request.RequestUri!.AbsoluteUri == articleLink)
@@ -164,12 +160,26 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
                 });
             }
             Assert.Equal(feedUrl, request.RequestUri.AbsoluteUri);
+            if (++feedRequests == 1)
+            {
+                Assert.Empty(request.Headers.IfNoneMatch);
+                return Task.FromResult(RssResponse("Pending article", "Feed teaser"));
+            }
             Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
             .CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        var resolver = ownerScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
+        var source = Assert.IsAssignableFrom<IFeedSource>(await resolver.GetAsync(subscription, default));
+        var read = await source.Require<IFeedEntriesFeature>().ReadAsync(default);
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await db.ApplyFeedStateAsync(read.StateUpdate, complete: true, default);
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
         var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
@@ -178,6 +188,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             var job = await orchestrator.QueueAsync(Request("backfill"));
             Assert.Equal(WorkItemStatus.Completed, (await WaitAsync(orchestrator, job.Id, item => item.IsTerminal)).Status);
             Assert.Equal(1, articleRequests);
+            Assert.Equal(2, feedRequests);
             var pending = await db.NewsEntries.AsNoTracking().SingleAsync(entry => entry.Key == "pending");
             Assert.Equal(ArticleAvailability.FullArticle, pending.ArticleStatus);
             Assert.Equal(articleText, pending.ReadArticle().SummaryInput(pending.Excerpt));
@@ -287,7 +298,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddSingleton<JobSignals>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddOwnerChanges();
-        services.AddTayOsRss();
+        TestFeedSources.Register(services);
         services.AddTaylorOsExecutionScopes();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddScoped<PostgresJobQueue>();
@@ -324,11 +335,27 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
     internal static async Task<IDbContextFactory<TayOsDbContext>> CreateRssContextFactoryAsync(PostgresTestDatabase database)
     {
-        var options = new DbContextOptionsBuilder<PluginMigrationsDbContext<RssFeedStateModel>>()
-            .UseNpgsql(database.ConnectionString).Options;
-        await using var rss = new PluginMigrationsDbContext<RssFeedStateModel>(options);
-        await rss.Database.MigrateAsync();
-        return database.CreateContextFactory([new RssFeedStateModel()]);
+        var registrations = new ServiceCollection();
+        TestFeedSources.Register(registrations);
+        registrations.AddLogging().AddSingleton<IDatabaseProvider>(new TestDatabaseProvider(database.ConnectionString));
+        await using var services = registrations.BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        await Assert.Single(scope.ServiceProvider.GetServices<IDatabaseMigration>()).MigrateAsync(default);
+        return database.CreateContextFactory(services.GetServices<IDbModelBuilderPlugin>().ToArray());
+    }
+
+    internal static Task<List<RssStateRow>> ReadRssStatesAsync(TayOsDbContext db) =>
+        db.Database.SqlQuery<RssStateRow>($"""
+            SELECT "OwnerId", "SubscriptionId", "OpmlListId", "ETag", "ValidatorUrl", "CredentialRevision"
+            FROM rss.rss_feed_state WHERE "OwnerId" = {db.CurrentOwnerId}
+            """).ToListAsync();
+
+    internal sealed record RssStateRow(Guid OwnerId, Guid? SubscriptionId, Guid? OpmlListId, string? ETag,
+        string ValidatorUrl, Guid CredentialRevision);
+
+    private sealed class TestDatabaseProvider(string connectionString) : IDatabaseProvider
+    {
+        public void Configure(DbContextOptionsBuilder options) => options.UseNpgsql(connectionString);
     }
 
     internal static async Task<Guid> SeedAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner, string name, bool paused = false)

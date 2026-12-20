@@ -27,10 +27,8 @@ public abstract class TayOsDbContextBase : DbContext
     /// <summary>The owner this context reads and writes for, or null for a system context.</summary>
     public Guid? CurrentOwnerId { get; private set; }
 
-    internal Guid RequiredOwnerId => CurrentOwnerId
-        ?? throw new UnauthorizedAccessException("A Taylor OS user context is required.");
-
-    internal void SetOwner(Guid ownerId)
+    /// <summary>Binds a new context to an owner. A context cannot be rebound to a different owner.</summary>
+    protected void BindOwner(Guid ownerId)
     {
         if (ownerId == Guid.Empty)
         {
@@ -47,6 +45,9 @@ public abstract class TayOsDbContextBase : DbContext
 
     /// <summary>Configures the platform entities. Plugins run after it.</summary>
     protected abstract void ConfigurePlatform(ModelBuilder modelBuilder);
+
+    /// <summary>Maps the platform tables that both this context and plugin migrations reference.</summary>
+    protected static void MapPlatformTables(ModelBuilder modelBuilder) => PlatformTables.Map(modelBuilder);
 
     protected sealed override void OnModelCreating(ModelBuilder modelBuilder)
     {

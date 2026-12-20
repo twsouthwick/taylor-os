@@ -6,6 +6,7 @@ using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -109,7 +110,7 @@ public sealed class CalendarChangeJobHandlerTests
     {
         var test = new Harness();
         // An Outlook grant that doesn't allow writes needs a reconnect; Google accounts can't be changed at all.
-        test.Bind(test.Destination, AccountProviderKinds.Find(providerSupportsWrites ? ConnectedAccountProviders.Graph : ConnectedAccountProviders.Google)!,
+        test.Bind(test.Destination, TestAccountProviders.Settings().Kind(providerSupportsWrites ? ConnectedAccountProviders.Graph : ConnectedAccountProviders.Google)!,
             providerSupportsWrites ? [typeof(ICalendarWriteFeature)] : [], feature: null);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(

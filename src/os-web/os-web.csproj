@@ -36,12 +36,14 @@
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Google\TayOs.Google.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
+    <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
     <ProjectReference Include="..\TayOs.Rss\TayOs.Rss.csproj" />
     <ProjectReference Include="..\TayOs.ServiceDefaults\TayOs.ServiceDefaults.csproj" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Calendar" />
     <Using Include="TayOs.Feeds" />
     <Using Include="TayOs.Mail" />
+    <Using Include="TayOs.Plugins" />
   </ItemGroup>
 
 </Project>

@@ -36,6 +36,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
 
         await using var context = new BunitContext();
         context.Services.AddSharedPaneInputs().AddMailPaneInputs();
+        context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(contexts, user, TimeProvider.System)));
         context.Services.AddSingleton(scopedFactory);
@@ -94,6 +95,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         var scoped = test.Services.GetRequiredService<OwnerContexts>();
         await using var context = new BunitContext();
         context.Services.AddSharedPaneInputs().AddMailPaneInputs();
+        context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped.For(test.OwnerId), TestUsers.User(test.OwnerId), TimeProvider.System)));
         context.Services.AddSingleton(scoped);
@@ -152,6 +154,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         var scoped = test.Services.GetRequiredService<OwnerContexts>();
         await using var context = new BunitContext();
         context.Services.AddSharedPaneInputs().AddMailPaneInputs();
+        context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped.For(test.OwnerId), TestUsers.User(test.OwnerId), TimeProvider.System)));
         context.Services.AddSingleton(scoped);
