@@ -622,6 +622,31 @@ public sealed class MessagesTabTests
         Assert.Equal(digests + 1, digest.RequestedOwners.Count);
     }
 
+    [Fact]
+    public async Task AccountChangesDiscardPreviouslyVisibleDigestEvenIfTheReloadFails()
+    {
+        var source = new FakeSource(OneThread);
+        var digest = new FakeDigest(DigestWithActions);
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(source, digest);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        await Navigate(tab, "Action items");
+        Assert.NotEmpty(tab.FindAll(".action-item"));
+
+        var pending = new TaskCompletionSource<PaneMessageDigest?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        digest.PendingRead = pending.Task;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("work")));
+
+        Assert.Empty(tab.FindAll(".action-item"));
+        Assert.Equal(2, source.RequestedOwners.Count);
+        Assert.Equal(2, digest.RequestedOwners.Count);
+        pending.SetException(new TimeoutException());
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-state=digest-load-failed]")));
+        Assert.Empty(tab.FindAll(".action-item"));
+    }
+
     private static BunitContext CreateContext(FakeSource source, FakeDigest? digest = null, FakeOrchestrator? orchestrator = null)
     {
         var context = new BunitContext();
@@ -669,6 +694,7 @@ public sealed class MessagesTabTests
     {
         public PaneMessageDigest? Result { get; set; } = result;
         public Exception? Failure { get; set; }
+        public Task<PaneMessageDigest?>? PendingRead { get; set; }
         public List<Guid> RequestedOwners { get; } = [];
 
         public List<(Guid Owner, string Key, PaneActionItemState State)> Marks { get; } = [];
@@ -678,7 +704,7 @@ public sealed class MessagesTabTests
         public Task<PaneMessageDigest?> ReadAsync(CancellationToken ct)
         {
             RequestedOwners.Add(OwnerId);
-            return Failure is not null ? Task.FromException<PaneMessageDigest?>(Failure) : Task.FromResult(Result);
+            return PendingRead ?? (Failure is not null ? Task.FromException<PaneMessageDigest?>(Failure) : Task.FromResult(Result));
         }
 
         public Task<bool> SetActionItemStateAsync(string itemKey, PaneActionItemState state, CancellationToken ct)

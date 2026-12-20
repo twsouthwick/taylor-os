@@ -24,6 +24,8 @@ namespace TayOs.Tests;
 public sealed class CalendarSyncTests(PostgresFixture postgres)
 {
     private const ConnectedAccountAccess MailAndCalendar = ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead;
+    private const ConnectedAccountAccess GraphMailAndCalendar = MailAndCalendar | ConnectedAccountAccess.CalendarWrite;
+
     [PostgresFact]
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
     {
@@ -207,7 +209,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var target = await connections(owner).GetReconnectTargetAsync(ConnectedAccountSettings.Graph, graphAlias, default);
         Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, target, new("outlook", "outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            access: MailAndCalendar));
+            access: GraphMailAndCalendar));
         var reconnected = await ReadCalendarAccountAsync(graphAlias);
         Assert.Null(reconnected.Snapshot);
         Assert.Equal(now, reconnected.SyncedAt);
@@ -225,7 +227,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, secondTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            access: MailAndCalendar));
+            access: GraphMailAndCalendar));
         var calendarJobs = (await orchestrator.GetAllAsync(default))
             .Where(job => job.Kind == CalendarJobKinds.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
         Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
@@ -257,7 +259,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         {
             Assert.Equal("connected", await connections(id).SaveAsync(providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            access: capabilities ?? (providerName == ConnectedAccountSettings.Graph ? MailAndCalendar : ConnectedAccountAccess.MailRead)));
+                access: capabilities ?? (providerName == ConnectedAccountSettings.Graph ? GraphMailAndCalendar : ConnectedAccountAccess.MailRead)));
             return Assert.Single(await connections(id).ListAsync(default),
                 a => a.Provider == providerName && a.DisplayName == subject).Id;
         }

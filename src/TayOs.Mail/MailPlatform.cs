@@ -15,6 +15,9 @@ internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState a
     public IQueryable<ConnectedAccountState> Mailboxes(TayOsDbContextBase db) =>
         accounts.Query(db).Where(a => (a.Access & ConnectedAccountAccess.MailRead) != 0);
 
+    public IQueryable<ConnectedAccountState> AccountsWithoutMailRead(TayOsDbContextBase db) =>
+        accounts.Query(db).Where(a => (a.Access & ConnectedAccountAccess.MailRead) == 0);
+
     public IQueryable<MailGrant> Grants(TayOsDbContextBase db) =>
         accounts.Query(db).Select(account => new MailGrant
         {

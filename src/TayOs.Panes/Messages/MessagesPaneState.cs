@@ -109,6 +109,20 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
     /// <summary>Reloads the saved conversations after the Inbox changes.</summary>
     public Task ReloadAsync() => LoadAsync();
 
+    internal Task ReloadAccountAccessAsync()
+    {
+        // Unlike an Inbox refresh, an access change must not keep stale content if the reload fails.
+        Messages = null;
+        Failed = false;
+        Digest = null;
+        DigestLoaded = false;
+        DigestFailed = false;
+        DigestCards = [];
+        _digestCardKeys = new HashSet<string>();
+        _digestCardsVersion++;
+        return Task.WhenAll(LoadAsync(), LoadDigestAsync());
+    }
+
     /// <summary>Retries a digest load that failed, which otherwise waits for the next completed digest job.</summary>
     public Task RetryFailedDigestAsync() => _retryDigest ? LoadDigestAsync() : Task.CompletedTask;
 

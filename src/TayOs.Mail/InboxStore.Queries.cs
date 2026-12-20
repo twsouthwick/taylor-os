@@ -160,7 +160,7 @@ internal sealed partial class InboxStore
         }
 
         var conversationId = selected.ConversationId;
-        var messages = await db.InboxMessages.AsNoTracking()
+        var messages = await InboxQueries.ReadableMessages(db, platform)
             .Where(m => m.MailboxAlias == connectionAlias && (conversationId == null
                 ? m.ProviderMessageId == messageId : m.ConversationId == conversationId))
             .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
@@ -175,9 +175,11 @@ internal sealed partial class InboxStore
     public async Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        var accounts = platform.Mailboxes(db);
+        var accounts = platform.Accounts(db);
+        var unreadable = platform.AccountsWithoutMailRead(db);
         var syncs = db.InboxSyncStates;
         return await db.AccountConnections.AsNoTracking()
+            .Where(a => !unreadable.Any(c => c.Alias == a.Alias))
             .OrderBy(a => a.Alias)
             .Select(a => new InboxThreadConnection(a.Alias,
                 accounts.Where(c => c.Alias == a.Alias).Select(c => c.Provider).FirstOrDefault() ?? a.Provider,
@@ -193,7 +195,7 @@ internal sealed partial class InboxStore
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         var all = db.InboxMessages;
-        var messages = InboxQueries.ReadableMessages(db, platform)
+        var messages = ReadableThreadMessages(db)
             .Where(m => connectionAlias == null || m.MailboxAlias == connectionAlias);
         if (activeSince is { } since)
         {
@@ -220,7 +222,7 @@ internal sealed partial class InboxStore
         var ids = wanted.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).ToList();
         await using var db = await contexts.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
-        var stored = await InboxQueries.ReadableMessages(db, platform)
+        var stored = await ReadableThreadMessages(db)
             .Where(m => ids.Contains(m.ProviderMessageId))
             .Select(m => new { m.MailboxAlias, m.ProviderMessageId, m.Preview })
             .ToListAsync(ct);
@@ -229,6 +231,13 @@ internal sealed partial class InboxStore
             .Select(m => new InboxThreadPreview(m.MailboxAlias, m.ProviderMessageId,
                 ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview)))
             .ToList();
+    }
+
+    private IQueryable<InboxMessageRecord> ReadableThreadMessages(TayOsDbContextBase db)
+    {
+        // Preserve saved conversations for disconnected sources. A grant that explicitly lacks mail read is different.
+        var unreadable = platform.AccountsWithoutMailRead(db);
+        return db.InboxMessages.AsNoTracking().Where(message => !unreadable.Any(account => account.Alias == message.MailboxAlias));
     }
 
     /// <summary>

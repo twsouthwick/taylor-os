@@ -64,6 +64,9 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await test.SeedAsync(test.OwnerId, mailbox, Message("a", "Keep visible"));
         await test.SeedAsync(test.OwnerId, calendarOnly, Message("b", "Hide after narrowing"));
         Assert.Equal(2, (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Count);
+        var threadSource = test.Alice.GetRequiredService<IMessageThreadSource>();
+        var before = await threadSource.ListRecentThreadsAsync(new(), default);
+        var hiddenThread = Assert.Single(before.Threads, thread => thread.Connection.Alias == calendarOnly);
 
         var store = test.Alice.GetRequiredService<ConnectedAccountStore>();
         var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountSettings.Google, calendarOnly, default));
@@ -79,6 +82,10 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var content = test.Alice.GetRequiredService<IMailContentSource>();
         Assert.Empty(await content.ReadMessagesAsync(calendarOnly, 10, default));
         Assert.Null(await content.ReadMessageAsync(calendarOnly, "b", default));
+        var threads = await threadSource.ListRecentThreadsAsync(new(), default);
+        Assert.Equal(mailbox, Assert.Single(threads.Connections).Alias);
+        Assert.Equal(mailbox, Assert.Single(threads.Threads).Connection.Alias);
+        Assert.Null(await threadSource.ReadThreadAsync(hiddenThread.Key, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest("narrow", "mail",
             "Summarize message", Kind: MailJobKinds.SummarizeMessages, ConnectionAlias: calendarOnly, MessageId: "b")));
         Assert.Empty(test.Provider.AttemptedWrites);
