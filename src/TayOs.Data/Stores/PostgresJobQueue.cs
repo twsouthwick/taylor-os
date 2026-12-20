@@ -232,6 +232,12 @@ internal sealed partial class PostgresJobQueue(
             return existing.ToSnapshot();
         }
 
+        if (_admissionPolicies.GetValueOrDefault(original.Kind) is IJobRetryPolicy retryPolicy
+            && !await retryPolicy.CanRetryAsync(original.Id, db, ct))
+        {
+            return null;
+        }
+
         // As in EnqueueAsync, retrying an owner-wide refresh or digest while one is active is acknowledged as that job.
         var coalescing = Coalescing(original.Kind);
         if (coalescing is JobCoalescing.SameKindOrFinishedSinceDue or JobCoalescing.SameKind

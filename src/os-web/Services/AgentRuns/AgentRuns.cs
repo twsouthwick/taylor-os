@@ -110,9 +110,18 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
 }
 
 internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgentCatalog definitions,
-    PrivateAgentStore privateAgents) : IJobAdmissionPolicy
+    PrivateAgentStore privateAgents, ProtectedCache protection) : IJobAdmissionPolicy, IJobRetryPolicy
 {
     public JobKind Kind => AgentRunService.Kind;
+
+    public async Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct)
+    {
+        var platform = (TayOsDbContext)db;
+        var original = await platform.Jobs.AsNoTracking().SingleAsync(job => job.Id == originalJobId, ct);
+        return AgentRunStore.ReadInput(original, protection) is { Definition: var definition }
+            && (!definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal)
+                || await PrivateAgentStore.IsActiveAsync(platform, definition.Id, ct));
+    }
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {

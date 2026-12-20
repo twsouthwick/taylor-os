@@ -277,6 +277,18 @@ public sealed class AgentRunTests(PostgresFixture postgres)
         var tampered = await Assert.ThrowsAsync<JobFailedException>(() => queue.StartAsync(
             "tampered", current with { Instructions = "Unapproved instructions." }, AgentRunTrigger.Manual, true, default));
         Assert.Equal("agent_definition_stale", tampered.ErrorCode);
+        await using (var withoutOptionalTool = BuildServices(factory, agent, access, configure: builder =>
+        {
+            builder.Services.AddSingleton(services.GetRequiredService<IDataProtectionProvider>());
+            builder.Services.Remove(builder.Services.Single(service =>
+                service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, TestAgentTools.Mail)));
+        }))
+        {
+            await using var missingScope = withoutOptionalTool.CreateUserScope(alice);
+            var missingTool = await missingScope.ServiceProvider.GetRequiredService<IPrivateAgentsPaneSource>().LoadAsync(default);
+            Assert.DoesNotContain(missingTool.Tools, tool => tool.Id == TestAgentTools.Mail);
+            Assert.Empty(Assert.Single(missingTool.Agents).UnavailableTools);
+        }
         var second = await agents.StartAsync(id, 2, true, default);
         var revoked = await agents.StartAsync(id, 2, true, default);
         var approved = await queue.AuthorizeAsync(current, default);
@@ -306,6 +318,9 @@ public sealed class AgentRunTests(PostgresFixture postgres)
         Assert.True(await worker.ClaimAndRunAsync(default));
         Assert.Equal("agent_target_access", (await queue.GetAsync(revoked, default))!.Error);
         Assert.Equal(2, agent.Requests.Count);
+        access.Revision = approved.Sources[0].Revision.Grant;
+        Assert.Null(await owner.GetRequiredService<IAgentOrchestratorService>().RetryAsync(revoked.ToString(), default));
+        Assert.False(await worker.ClaimAndRunAsync(default));
 
         static (string?, string?) Summary(AgentRunSummary run) => (run.Definition, run.Revision);
     }

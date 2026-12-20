@@ -34,8 +34,8 @@ internal sealed class PrivateAgentsPaneSource(PrivateAgentStore store, AgentRunT
             {
                 foreach (var savedTool in agent.Configuration.Tools)
                 {
-                    if (!byId.TryGetValue(savedTool.Id, out var tool)
-                        || savedTool.Target is { } target && !await AvailableAsync(tool, target, ct))
+                    if (savedTool.Target is { } target && (!byId.TryGetValue(savedTool.Id, out var tool)
+                        || !await AvailableAsync(tool, target, ct)))
                     {
                         unavailable.Add(savedTool.Id);
                     }

@@ -214,7 +214,7 @@ to the model. Instructions are plain text, and a saved source is a typed referen
 
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
-from every trigger, including cron, but leaves queued runs and history intact. The worker still checks
+from every trigger, including cron and explicit retry, but leaves queued runs and history intact. The worker still checks
 current grants and inference consent for each run and read. When persisted schedules are added, disable
 them in the same owner-locked archive transaction instead of leaving them active to retry rejected starts.
 

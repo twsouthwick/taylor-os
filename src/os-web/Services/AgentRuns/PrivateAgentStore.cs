@@ -94,8 +94,7 @@ internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataPro
     // Admission already holds the owner lock, also used by saves and archives. Workers only read the queued snapshot.
     public async Task RequireCurrentAsync(AgentDefinitionSnapshot requested, TayOsDbContextBase admissionDb, CancellationToken ct)
     {
-        if (requested.BuiltInTitle is not null || requested.PrivateTitle is null
-            || !Guid.TryParseExact(requested.Id.AsSpan(SavedPrivateAgent.IdPrefix.Length), "N", out var id))
+        if (requested.BuiltInTitle is not null || requested.PrivateTitle is null || !TryParseId(requested.Id, out var id))
         {
             throw Unavailable();
         }
@@ -105,6 +104,18 @@ internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataPro
         {
             throw Stale();
         }
+    }
+
+    public static Task<bool> IsActiveAsync(TayOsDbContext db, string snapshotId, CancellationToken ct) =>
+        TryParseId(snapshotId, out var id)
+            ? db.PrivateAgentDefinitions.AnyAsync(definition => definition.Id == id && !definition.Archived, ct)
+            : Task.FromResult(false);
+
+    private static bool TryParseId(string value, out Guid id)
+    {
+        id = default;
+        return value.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal)
+            && Guid.TryParseExact(value.AsSpan(SavedPrivateAgent.IdPrefix.Length), "N", out id);
     }
 
     private async Task<AgentDefinitionSnapshot> ReadActiveSnapshotAsync(TayOsDbContext db, Guid id, CancellationToken ct)
