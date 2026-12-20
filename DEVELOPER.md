@@ -211,6 +211,7 @@ In **Agent runs → My agents**, owners can create a private definition or copy 
 tool requirements and selected sources into an editable draft. The picker uses the host's registered tools;
 custom plugin scopes use an owner-authorized source key. An optional tool without a source isn't exposed
 to the model. Instructions are plain text, and a saved source is a typed reference, not a credential or endpoint.
+Copying preserves the declarative definition, not any built-in entry point or its implicit source selection.
 
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
@@ -229,6 +230,22 @@ separately. Only successfully used, host-bound sources are attributed; labels an
 credential-free links come from the tool binding, never the model. Cancellation uses the job queue's
 existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.
 See [retention and deletion](src/os-web/Data/README.md#retention-and-deletion).
+
+#### Moving an existing AI job to an agent run
+
+Move an AI job when it needs owner-visible run history and can snapshot a versioned definition and
+explicit authorization without changing what it reads or publishes. Keep deterministic feed refresh,
+Inbox and calendar sync, and maintenance on the job infrastructure. Leave the Inbox triage trigger
+on its existing event-driven path.
+
+The News digest keeps its existing dashboard action, job kind, owner-wide queue lane and coalescing
+key. The new action uses shared agent admission and a protected versioned snapshot. The News entry
+point discloses its fixed, owner-scoped public-article policy; it doesn't expose other tools or let the
+model choose sources. Recheck that policy and inference consent before sending data and before
+returning the result. Keep the existing structured result and publish only at the worker's fenced
+finish so failures and cancellations cannot replace the last good digest. Do not infer schedule
+consent from the existing action. For a cutover that reuses a job kind, document how workers hand off
+legacy payloads and test both payloads against the same queue.
 
 ### Adding a module
 

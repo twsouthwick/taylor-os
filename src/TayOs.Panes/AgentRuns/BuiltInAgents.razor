@@ -35,9 +35,12 @@
             </select>
         </label>
         <button type="button" @onclick="LoadAsync" disabled="@_starting">Refresh available sources</button>
-        @if (Selected is { } card)
+        @if (Selected is { } selected)
         {
-            <p>@card.Description</p>
+            <p>@selected.Description</p>
+        }
+        @if (Selected is { StartsOutsideCatalog: false } card)
+        {
             <fieldset disabled="@_starting">
                 <legend>Sources for this run</legend>
                 @if (card.MinimumSources > 0)
@@ -81,8 +84,11 @@
             </label>
             <div>
                 <button type="button" @onclick="StartAsync" disabled="@(!CanStart(card))">Run agent</button>
-                <button type="button" disabled="@_starting" @onclick="() => CopyAsync(card)">Copy to my agents</button>
             </div>
+        }
+        @if (Selected is { } copyable)
+        {
+            <button type="button" disabled="@_starting" @onclick="() => CopyAsync(copyable)">Copy to my agents</button>
         }
     }
     @if (_notice is not null)
@@ -154,7 +160,7 @@
     }
 
     private bool CanStart(BuiltInAgentCard card) => !_starting && _approved && _page?.RunBlocked is null
-        && _selections.Count >= card.MinimumSources
+        && !card.StartsOutsideCatalog && _selections.Count >= card.MinimumSources
         && card.Sources.All(source => !source.Required || _selections.ContainsKey(source.Id));
 
     private Task CopyAsync(BuiltInAgentCard card) => OnCopy.InvokeAsync(

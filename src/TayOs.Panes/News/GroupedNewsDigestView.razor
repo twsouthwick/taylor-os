@@ -10,6 +10,8 @@
     <h2>What matters</h2>
     <p>Related coverage from the previous 24 hours, ranked by your boosted topics and sources, then by publisher count,
         then by recency.</p>
+    <p>Refreshing sends eligible public article text and feed excerpts to hosted GitHub Copilot for this run.
+        Review <a href="settings/agent-data">Agent data settings</a> to manage consent.</p>
     <button type="button" class="button-primary" disabled="@(Busy || LatestJob is { IsTerminal: false })"
             @onclick="OnRefresh">Refresh digest</button>
     @if (LatestJob is { } job)

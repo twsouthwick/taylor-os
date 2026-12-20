@@ -10,6 +10,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 using static TayOs.Tests.NewsRefreshTests;
@@ -57,6 +58,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
             context.Services.AddSharedPaneInputs().AddNewsPaneInputs();
+            context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
             context.Services.AddSingleton(factory);
             context.Services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             context.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());

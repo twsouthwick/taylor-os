@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.AgentRuns;
 using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
@@ -23,9 +25,27 @@ internal static class NewsPaneInputs
         services.TryAddScoped<INewsPublisherSettings, NewsPublisherSettings>();
         services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
         services.TryAddScoped<INewsGroupedDigestReader, NewsGroupedDigestReader>();
+        services.TryAddScoped<INewsDigestRuns, NewsDigestRuns>();
         services.TryAddScoped<INewsPreferenceSettings, NewsPreferenceSettings>();
         services.TryAddScoped<INewsCredentialSettings, NewsCredentialSettings>();
         return services;
+    }
+}
+
+internal sealed class NewsDigestRuns(AgentRunService runs, BuiltInAgentCatalog catalog) : INewsDigestRuns
+{
+    public async Task<NewsDigestStart> StartAsync(CancellationToken ct)
+    {
+        try
+        {
+            var definition = catalog.Snapshot(NewsDigestAgent.Id, NewsDigestAgent.Version, []);
+            return new(await runs.QueueAsync(Guid.NewGuid().ToString("N"), definition, AgentRunTrigger.EntryPoint,
+                allowHostedInference: true, ct), null);
+        }
+        catch (JobFailedException error)
+        {
+            return new(null, error.UserMessage);
+        }
     }
 }
 

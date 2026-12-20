@@ -108,17 +108,17 @@ public sealed class NewsTabTests
     [Fact]
     public async Task GroupedDigestShowsRankReasonsCitationsAndReloadsAfterCompletion()
     {
-        var orchestrator = new FakeOrchestrator();
         var reader = new FakeGroupedDigest();
-        await using var context = CreateContext(new FakeSubscriptions([Daily], []), orchestrator);
+        var digestRuns = new FakeDigestRuns();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), digestRuns: digestRuns);
         context.Services.AddSingleton<INewsGroupedDigestReader>(reader);
         var tab = Render(context);
         await Navigate(tab, "Grouped digest");
         Assert.Contains("Refresh the digest", Text(tab));
 
         await tab.InvokeAsync(() => Button(tab, "Refresh digest").Click());
-        var (owner, request) = Assert.Single(orchestrator.Requests);
-        Assert.Equal((OwnerId, NewsJobKinds.DigestNews, null), (owner, request.Kind, request.ConnectionAlias));
+        Assert.Equal(1, digestRuns.Starts);
+        Assert.Contains("See Agent runs for details.", Text(tab));
         var running = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Running, 0,
             "Generating digest.", Now, [], [], NewsJobKinds.DigestNews);
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running)));
@@ -250,8 +250,8 @@ public sealed class NewsTabTests
     [Fact]
     public async Task GroupedDigestQueueFailureShowsRetryableError()
     {
-        var orchestrator = new FakeOrchestrator { QueueError = new UnavailableException() };
-        await using var context = CreateContext(new FakeSubscriptions([Daily], []), orchestrator);
+        var digestRuns = new FakeDigestRuns { QueueError = new UnavailableException() };
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), digestRuns: digestRuns);
         context.Services.AddSingleton<INewsGroupedDigestReader>(new FakeGroupedDigest());
         var tab = Render(context);
         await Navigate(tab, "Grouped digest");
@@ -618,13 +618,15 @@ public sealed class NewsTabTests
     }
 
     private static BunitContext CreateContext(FakeSubscriptions store, FakeOrchestrator? orchestrator = null,
-        bool owner = true, FakeCredentials? credentials = null, FakePublishers? publishers = null)
+        bool owner = true, FakeCredentials? credentials = null, FakePublishers? publishers = null,
+        FakeDigestRuns? digestRuns = null)
     {
         var context = new BunitContext();
         context.Services.AddSingleton<INewsSubscriptionStore>(store);
         context.Services.AddSingleton<INewsCredentialSettings>(credentials ?? new FakeCredentials());
         context.Services.AddSingleton<INewsPublisherSettings>(publishers ?? new FakePublishers());
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
+        context.Services.AddSingleton<INewsDigestRuns>(digestRuns ?? new FakeDigestRuns());
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddSingleton<INewsPreferenceSettings>(new FakePreferences());
         context.Services.AddLogging();
@@ -634,6 +636,20 @@ public sealed class NewsTabTests
             auth.SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
         }
         return context;
+    }
+
+    private sealed class FakeDigestRuns : INewsDigestRuns
+    {
+        public int Starts { get; private set; }
+        public Exception? QueueError { get; init; }
+
+        public Task<NewsDigestStart> StartAsync(CancellationToken ct)
+        {
+            Starts++;
+            return QueueError is { } error ? Task.FromException<NewsDigestStart>(error)
+                : Task.FromResult(new NewsDigestStart(new("digest", "news", "Refresh News digest", WorkItemStatus.Queued,
+                0, "Queued.", Now, [], [], NewsJobKinds.DigestNews), null));
+        }
     }
 
     private static IRenderedComponent<NewsTab> Render(BunitContext context) =>
@@ -838,15 +854,10 @@ public sealed class NewsTabTests
     private sealed class FakeOrchestrator : IAgentOrchestratorService
     {
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
-        public Exception? QueueError { get; init; }
 
         public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
             Requests.Add((OwnerId, request));
-            if (QueueError is not null)
-            {
-                return Task.FromException<WorkItemProgress>(QueueError);
-            }
             return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind));
         }

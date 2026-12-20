@@ -43,7 +43,8 @@ public sealed class DigestNewsJobHandlerTests
 
         var result = await RunAsync(store, agents);
 
-        Assert.Equal((Now.AddHours(-24), Now, DigestNewsJobHandler.MaxArticles + 1), Assert.Single(store.Reads));
+        Assert.NotEmpty(store.Reads);
+        Assert.All(store.Reads, read => Assert.Equal((Now.AddHours(-24), Now, DigestNewsJobHandler.MaxArticles + 1), read));
         Assert.Equal((Now.AddHours(-24), Now, "fixture-model", "news-digest.v2"),
             (result.WindowStartUtc, result.WindowEndUtc, result.Model, result.PromptVersion));
         Assert.Equal([2, 1, 1], result.Developments.Select(item => item.SourceCount));
@@ -129,6 +130,25 @@ public sealed class DigestNewsJobHandlerTests
         Assert.Empty(agents.Requests);
     }
 
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public async Task SourceRemovalStopsDispatchOrPublication(int removeOnRead, bool dispatched)
+    {
+        var store = new FakeStore([Full("https://news.example/story", "The port opened.", 1)])
+        {
+            RemoveOnRead = removeOnRead
+        };
+        var agent = new FakeAIAgent("""
+            {"developments":[{"conflictingReports":false,"statements":[{"text":"The port opened.","articleIds":["a1"]}]}]}
+            """);
+
+        var failure = await Assert.ThrowsAsync<JobFailedException>(() => RunAsync(store, new(agent)));
+
+        Assert.Equal("agent_target_access", failure.ErrorCode);
+        Assert.Equal(dispatched, agent.Runs.Count > 0);
+    }
+
     [Fact]
     public async Task MarksOverflowWithoutSendingTheExtraArticle()
     {
@@ -155,8 +175,7 @@ public sealed class DigestNewsJobHandlerTests
         using var internalFeeds = new InternalFeeds(new());
         var handler = new DigestNewsJobHandler(agents, store, internalFeeds,
             Options.Create(new CopilotOptions { Model = "fixture-model" }), new FakeTimeProvider(Now));
-        var output = await handler.RunAsync(new("news", "Refresh News digest", null),
-            new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = NewsJobKinds.DigestNews }, leases: null!), default);
+        var output = await handler.RunAsync(DigestNewsJobHandler.Instructions, Owner, _ => Task.CompletedTask, default);
         return Assert.IsType<NewsGroupedDigest>(output.Result.NewsDigest);
     }
 
@@ -168,12 +187,13 @@ public sealed class DigestNewsJobHandlerTests
     private sealed class FakeStore(IReadOnlyList<NewsDigestCandidate> candidates) : INewsGroupedDigestStore
     {
         public List<(DateTimeOffset Start, DateTimeOffset End, int Limit)> Reads { get; } = [];
+        public int? RemoveOnRead { get; init; }
 
         public Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(DateTimeOffset start, DateTimeOffset end,
             string[] excludedFeeds, int limit, CancellationToken ct)
         {
             Reads.Add((start, end, limit));
-            return Task.FromResult(candidates);
+            return Task.FromResult(Reads.Count >= RemoveOnRead ? [] : candidates);
         }
 
         public Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct) => throw new NotSupportedException();

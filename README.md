@@ -149,10 +149,12 @@ minutes by default, or select **Refresh feeds** to queue an on-demand refresh. *
 progress and lets you cancel. Select a job to follow its recent log as it runs. Logs expire from the
 cache one hour after the last entry for each attempt. **All stories** shows saved feed excerpts and
 reports source errors separately, without clearing saved entries when a source fails. In **Grouped
-digest**, select **Refresh digest** to ask Copilot to group up to 24 recent saved articles from the
-previous 24 hours. **What matters** ranks developments by distinct publisher and then latest
+digest**, select **Refresh digest** to ask hosted Copilot to group up to 24 recent saved articles from the
+previous 24 hours. The operator must allow hosted agent inference, and you must opt in under
+**Agent data settings**. Follow or cancel the digest under **Agent runs**; feed refresh is unchanged.
+**What matters** ranks developments by distinct publisher and then latest
 coverage. Each statement links to its sources; conflicting reports and excerpt-only sources are
-labeled. A failed digest does not replace the last saved one. Under **Your preferences**, boost or
+labeled. A failed or canceled digest does not replace the last saved one. Under **Your preferences**, boost or
 mute a topic (a word or phrase) or a source (a publisher host such as `example.com`), or use the
 **Boost**/**Mute** buttons on a development. Boosted items rank first and each reason names the
 preference that moved it. Muted sources still refresh and stay in **All stories**, but their coverage
