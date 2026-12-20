@@ -1,8 +1,7 @@
 <section class="news-publishers" aria-labelledby="news-publishers-heading">
     <h3 id="news-publishers-heading">Supported publishers</h3>
-    <p class="news-hint">Taylor OS doesn't sign in to publishers. Public articles are read normally, and subscriber-only
-        articles use the feed excerpt. To read full articles from a publisher with an authorized API, add its token as
-        article credentials on the feed.</p>
+    <p class="news-hint">Taylor OS doesn't sign in to publishers, so the digest uses feed excerpts for their articles.
+        To read full articles from a publisher with an authorized API, add its token as article credentials on the feed.</p>
     @if (Publishers.Count == 0)
     {
         <p>No publishers are on your supported list yet.</p>

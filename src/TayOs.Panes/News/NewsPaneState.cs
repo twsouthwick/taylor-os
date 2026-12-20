@@ -108,19 +108,6 @@ public sealed class NewsPaneState(
             { Status: NewsCredentialStatus.Connected, AllowRemoteArticleText: true } access
         && access.Origin == entry.ArticleCredentialOrigin;
 
-    /// <summary>How a story's article can be reconnected and whether its full text may reach AI summaries.</summary>
-    public StoryAccess AccessFor(NewsDigestEntry entry)
-    {
-        NewsSubscriptionView? feed = null;
-        // Only the feed's saved article credentials can leave an article needing sign-in.
-        if (entry.ArticleStatus == ArticleAvailability.SignInRequired
-            && Feeds?.FirstOrDefault(item => item.Id == entry.SubscriptionId) is { FeedSignInRequired: false } source)
-        {
-            feed = source;
-        }
-        return new(AllowsArticleText(entry), feed);
-    }
-
     /// <summary>Opens the access area when it needs attention or holds the form the user just opened.</summary>
     public bool ShowAccess(NewsSubscriptionView feed) =>
         feed.FeedSignInRequired
@@ -422,7 +409,6 @@ public sealed class NewsPaneState(
 
 /// <summary>A story's reconnect action, if any, and whether its full article text may reach AI summaries.</summary>
 /// <param name="ReconnectFeed">Set when the feed's article credentials should be reconnected.</param>
-public sealed record StoryAccess(bool AllowsArticleText, NewsSubscriptionView? ReconnectFeed);
 
 /// <summary>Edited subscription fields and the version they were opened at, which detects edits from another tab.</summary>
 public sealed record FeedEdit(uint Version, string Title, string? Group, bool Paused);

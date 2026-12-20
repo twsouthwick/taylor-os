@@ -64,7 +64,7 @@ public interface INewsPreferenceSettings
 
 /// <summary>
 /// The owner's supported publishers. The owner can add, edit and remove their own; configured publishers are read-only.
-/// Taylor OS doesn't sign in to publishers, so subscriber-only articles use the feed excerpt.
+/// Taylor OS doesn't sign in to publishers, so the digest uses feed excerpts for their articles.
 /// </summary>
 public interface INewsPublisherSettings
 {

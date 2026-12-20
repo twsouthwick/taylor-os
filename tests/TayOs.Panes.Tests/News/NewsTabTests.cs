@@ -490,7 +490,7 @@ public sealed class NewsTabTests
         var tab = Render(context);
         await Navigate(tab, "Publishers");
         Assert.Contains("Supported publishers", Text(tab));
-        Assert.Contains("Subscriber-only articles use the feed excerpt.", Text(tab));
+        Assert.Contains("the digest uses feed excerpts for their articles.", Text(tab));
         Assert.Contains("About the API", tab.Markup);
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Contains("Sign in", StringComparison.OrdinalIgnoreCase));
 
@@ -501,36 +501,28 @@ public sealed class NewsTabTests
     }
 
     [Fact]
-    public async Task ArticlesNeedingSignInReconnectTheFeedsArticleCredentials()
+    public async Task StoriesWithExpiredArticleCredentialsShowTheFeedExcerptAndTheFeedOffersReconnect()
     {
-        // Only the feed's saved article credentials can leave an article needing sign-in.
+        const string reason = "The saved credentials for this source stopped working, so News shows the feed excerpt.";
         NewsDigestEntry[] digest =
         [
             new(Daily.Id, "a", "Expired token story", Daily.Title, "https://publisher.example/a", "Excerpt",
-                ArticleAvailability.SignInRequired, "Reconnect article access.", "https://publisher.example"),
-            new(Daily.Id, "b", "Unchecked story", Daily.Title, "https://publisher.example/b", "Excerpt",
-                ArticleAvailability.SignInRequired, "Sign in required.", null)
+                ArticleAvailability.FeedExcerptOnly, reason, "https://publisher.example")
         ];
         var credentials = new FakeCredentials();
         credentials.Access.Add(new(Daily.Id, NewsCredentialUse.Article, "https://publisher.example", NewsCredentialStatus.SignInRequired, false));
         await using var context = CreateContext(new FakeSubscriptions([Daily], [.. digest]), credentials: credentials);
         var tab = Render(context);
-        // A pending edit is left so reconnecting opens the access form.
-        await SelectFeed(tab, "Daily feed");
-        await tab.InvokeAsync(() => Button(tab, "Edit subscription").Click());
+
         await Navigate(tab, "All stories");
+        await SelectStory(tab, "Expired token story");
+        Assert.Contains($"Feed excerpt only: {reason}", Text(tab));
+        Assert.DoesNotContain("Sign-in required", Text(tab));
+        Assert.Empty(tab.FindAll(".pane-detail__actions button"));
 
-        foreach (var story in new[] { "Expired token story", "Unchecked story" })
-        {
-            await SelectStory(tab, story);
-            Assert.Equal(["Reconnect article access"], tab.FindAll(".pane-detail__actions button").Select(button => button.TextContent.Trim()));
-        }
-
-        await tab.InvokeAsync(() => Button(tab, "Reconnect article access").Click());
-
-        Assert.Equal("Subscriptions", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
-        Assert.Equal("Daily feed", tab.Find(".pane-detail h3").TextContent);
-        Assert.Equal("Article credentials", tab.Find(".news-credential-form h4").TextContent);
+        // Reconnecting stays with the feed's saved credentials.
+        await SelectFeed(tab, "Daily feed");
+        Assert.Contains(tab.FindAll("button"), button => button.TextContent.Trim() == "Reconnect article access");
     }
 
     [Fact]

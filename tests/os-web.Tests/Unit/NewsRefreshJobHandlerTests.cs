@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
@@ -64,7 +65,7 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Equal(1, outcome.Result.FailedSteps);
         Assert.DoesNotContain(password, outcome.ToString());
         Assert.Empty(test.Reader.ReceivedCalls());
-        await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, null, default);
+        await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, null, default!, default);
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, NewsRequestCredential.ReflectedResponse, false,
             Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, false, origin, null));
@@ -206,7 +207,8 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Equal("1 new or updated news entry.", outcome.Message);
         await test.Store.Received(1).ReadAsync(missing, Arg.Any<CancellationToken>());
         await test.Store.Received(1).ReadCandidatesAsync(test.FeedId,
-            Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1), Arg.Any<CancellationToken>());
+            Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1),
+            Arg.Any<Func<string?, bool>>(), Arg.Any<CancellationToken>());
         await test.Store.ReceivedWithAnyArgs(1).SaveAsync(default, default, default, null, null, null, null, false, default);
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             Arg.Any<IFeedStateUpdate?>(), Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1),
@@ -246,7 +248,8 @@ public sealed class NewsRefreshJobHandlerTests
         var test = new Harness();
         var candidate = new ArticleCandidate("sample", "https://article.example.test/story", "Feed excerpt");
         var article = new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Temporarily unavailable", null, Retryable: true);
-        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+                Arg.Any<Func<string?, bool>>(), Arg.Any<CancellationToken>())
             .Returns(new[] { candidate });
         test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>()).Returns(article);
         test.Save().Returns(new NewsRefreshOutcome(1, null, false));
@@ -263,6 +266,92 @@ public sealed class NewsRefreshJobHandlerTests
             Arg.Is<IReadOnlyDictionary<string, SourceArticle>?>(articles => articles != null && articles.Count == 1
                 && articles.ContainsKey(candidate.Key) && articles[candidate.Key] == article),
             Arg.Is<string?>(error => error == null), false, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ArticlesFromSupportedPublishersUseTheFeedExcerptWithoutBeingRead()
+    {
+        var test = new Harness
+        {
+            Publishers = new(Options.Create(new NewsPublishersOptions
+            {
+                Publishers =
+                [
+                    new() { Id = "daily", Name = "Daily", Origin = "https://publisher.example.test", SignInUrl = "https://publisher.example.test/sign-in" }
+                ]
+            }))
+        };
+        var excerpt = new ArticleCandidate("excerpt", "https://publisher.example.test/a", "Feed excerpt");
+        var bare = new ArticleCandidate("bare", "https://publisher.example.test/b", null);
+        var open = new ArticleCandidate("open", "https://article.example.test/story", "Feed excerpt");
+        var article = new SourceArticle(ArticleAvailability.FullArticle, "Readable main article retrieved.",
+            new ReadableArticle("Story", "Text", null, null));
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+                Arg.Is<Func<string?, bool>>(usesExcerpt => usesExcerpt(excerpt.Url) && !usesExcerpt(open.Url)),
+                Arg.Any<CancellationToken>())
+            .Returns(new[] { excerpt, bare, open });
+        test.Reader.ReadAsync(open.Url, open.Excerpt, Arg.Any<CancellationToken>()).Returns(article);
+        IReadOnlyDictionary<string, SourceArticle>? saved = null;
+        test.Store.SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId, Arg.Any<IFeedStateUpdate?>(),
+            Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Do<IReadOnlyDictionary<string, SourceArticle>?>(value => saved = value),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>(), Arg.Any<NewsRefreshAccess?>())
+            .Returns(new NewsRefreshOutcome(1, null, false));
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Rss());
+
+        await test.RunAsync(fetcher, test.FeedId);
+
+        Assert.Single(test.Reader.ReceivedCalls());
+        Assert.NotNull(saved);
+        Assert.Same(article, saved["open"]);
+        Assert.Equal((ArticleAvailability.FeedExcerptOnly, NewsRefreshStore.PublisherExcerptReason),
+            (saved["excerpt"].Availability, saved["excerpt"].Reason));
+        Assert.Equal(ArticleAvailability.Unavailable, saved["bare"].Availability);
+        Assert.All([saved["excerpt"], saved["bare"]], result => Assert.Null(result.Article));
+    }
+
+    [Fact]
+    public async Task RejectedArticleCredentialsExpireAccessAndUseTheFeedExcerpt()
+    {
+        const string origin = "https://article.example.test";
+        var test = new Harness
+        {
+            Publishers = new(Options.Create(new NewsPublishersOptions
+            {
+                Publishers = [new() { Id = "sample", Name = "Sample", Origin = origin, SignInUrl = origin + "/sign-in" }]
+            }))
+        };
+        var revision = Guid.NewGuid();
+        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        {
+            CredentialRevision = revision,
+            ArticleAccess = new(test.FeedId, NewsCredentialUse.Article, origin, NewsCredentialStatus.Connected, false)
+        });
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+                Arg.Is<Func<string?, bool>>(usesExcerpt => !usesExcerpt(origin + "/a")), Arg.Any<CancellationToken>())
+            .Returns(new[] { new ArticleCandidate("a", origin + "/a", "Feed excerpt"), new ArticleCandidate("b", origin + "/b", null) });
+        test.Credentials.ReadForFetchAsync(test.FeedId, revision, NewsCredentialUse.Article, origin, Arg.Any<CancellationToken>())
+            .Returns(new NewsCredentialInput(NewsCredentialScheme.Bearer, null, "synthetic-article-grant"));
+        test.Reader.ReadAsync(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<NewsRequestCredential>(), Arg.Any<CancellationToken>())
+            .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "The publisher requires sign-in or a subscription.",
+                null, CredentialOrigin: origin, AccessDenied: true));
+        IReadOnlyDictionary<string, SourceArticle>? saved = null;
+        NewsRefreshAccess? access = null;
+        test.Store.SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId, Arg.Any<IFeedStateUpdate?>(),
+            Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Do<IReadOnlyDictionary<string, SourceArticle>?>(value => saved = value),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>(), Arg.Do<NewsRefreshAccess?>(value => access = value))
+            .Returns(new NewsRefreshOutcome(2, null, false));
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Rss());
+
+        await test.RunAsync(fetcher, test.FeedId);
+
+        // The first rejection blocks the credential, so the second article isn't requested with it.
+        Assert.Single(test.Reader.ReceivedCalls());
+        Assert.Equal(origin, access?.ExpiredArticleOrigin);
+        Assert.NotNull(saved);
+        Assert.Equal((ArticleAvailability.FeedExcerptOnly, NewsCredentialStore.ExpiredExcerptReason, origin),
+            (saved["a"].Availability, saved["a"].Reason, saved["a"].CredentialOrigin));
+        Assert.Equal((ArticleAvailability.Unavailable, NewsCredentialStore.ExpiredExcerptReason, origin),
+            (saved["b"].Availability, saved["b"].Reason, saved["b"].CredentialOrigin));
     }
 
     [Fact]
@@ -366,13 +455,15 @@ public sealed class NewsRefreshJobHandlerTests
         };
         public JobExecution Execution { get; }
         public bool IsPausedDuringResolution { get; set; }
+        public NewsPublisherCatalog? Publishers { get; init; }
         public bool WithoutFeedProvider { get; init; }
 
         public Harness()
         {
             Execution = new(Job, Queue);
             Store.ReadAsync(FeedId, Arg.Any<CancellationToken>()).Returns(Feed);
-            Store.ReadCandidatesAsync(FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+            Store.ReadCandidatesAsync(FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+                    Arg.Any<Func<string?, bool>>(), Arg.Any<CancellationToken>())
                 .Returns(Array.Empty<ArticleCandidate>());
             Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
         }
@@ -399,7 +490,7 @@ public sealed class NewsRefreshJobHandlerTests
                 return binder.Bind(FeedSourceKind.Feed, new Uri(FeedUrl),
                     credentialRequired: feed.FeedAccess is not null, credential: credential, paused: IsPausedDuringResolution);
             });
-            return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation)
+            return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation, publishers: Publishers)
                 .RunAsync(new(feeds), Execution, default);
         }
     }
