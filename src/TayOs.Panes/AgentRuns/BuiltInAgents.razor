@@ -35,9 +35,12 @@
             </select>
         </label>
         <button type="button" @onclick="LoadAsync" disabled="@_starting">Refresh available sources</button>
-        @if (Selected is { } card)
+        @if (Selected is { } selected)
         {
-            <p>@card.Description</p>
+            <p>@selected.Description</p>
+        }
+        @if (Selected is { StartsOutsideCatalog: false } card)
+        {
             <fieldset disabled="@_starting">
                 <legend>Sources for this run</legend>
                 @if (card.MinimumSources > 0)
@@ -152,7 +155,7 @@
     }
 
     private bool CanStart(BuiltInAgentCard card) => !_starting && _approved && _page?.RunBlocked is null
-        && _selections.Count >= card.MinimumSources
+        && !card.StartsOutsideCatalog && _selections.Count >= card.MinimumSources
         && card.Sources.All(source => !source.Required || _selections.ContainsKey(source.Id));
 
     private async Task StartAsync()

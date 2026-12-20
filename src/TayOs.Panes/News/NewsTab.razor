@@ -6,6 +6,7 @@
 @inject INewsCredentialSettings Credentials
 @inject INewsPublisherSettings PublisherSettings
 @inject IAgentOrchestratorService Orchestrator
+@inject INewsDigestRuns DigestRuns
 @inject IPaneFailures Failures
 @inject ILogger<NewsTab> Logger
 
@@ -79,7 +80,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        State = new NewsPaneState(Subscriptions, Credentials, PublisherSettings, Orchestrator, Failures, Logger);
+        State = new NewsPaneState(Subscriptions, Credentials, PublisherSettings, Orchestrator, DigestRuns, Failures, Logger);
         // Feed refreshes publish this when they save stories.
         Watch(ChangeTopic.News, State.ReloadChangedAsync);
         await State.InitializeAsync((await AuthenticationStateTask).User, Context.WorkItems);

@@ -33,7 +33,10 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
                     available.Length == 0 && !tool.HasNamedScope ? Missing(tool.ResourceType) : null, tool.HasNamedScope));
             }
             cards.Add(new(definition.Id, definition.Version, definition.Title, definition.Description, sources,
-                definition.Id == DailyBriefing.Id && definition.Version == DailyBriefing.Version ? 1 : 0));
+                definition.Id == DailyBriefing.Id && definition.Version == DailyBriefing.Version ? 1 : 0)
+            {
+                StartsOutsideCatalog = definition.Id == NewsDigestAgent.Id
+            });
         }
         return new(cards, await BlockerAsync(ct));
     }

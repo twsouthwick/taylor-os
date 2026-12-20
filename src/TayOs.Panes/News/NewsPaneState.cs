@@ -16,6 +16,7 @@ public sealed class NewsPaneState(
     INewsCredentialSettings credentials,
     INewsPublisherSettings publishers,
     IAgentOrchestratorService orchestrator,
+    INewsDigestRuns digestRuns,
     IPaneFailures failures,
     ILogger logger) : IDisposable
 {
@@ -123,9 +124,15 @@ public sealed class NewsPaneState(
 
     public Task RefreshDigestAsync() => RunAsync(async (_, ct) =>
     {
-        var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
-            NewsRefreshRequest.Source, "Refresh News digest", Kind: NewsJobKinds.DigestNews), ct);
-        Status = job.IsTerminal ? job.Message : "Digest requested. See Workstreams for details.";
+        var start = await digestRuns.StartAsync(ct);
+        if (start.Job is { } job)
+        {
+            Status = job.IsTerminal ? job.Message : "Digest requested. See Agent runs for details.";
+        }
+        else
+        {
+            Error = start.Error;
+        }
     }, savedDataError: "Unable to queue the News digest. Try again.");
 
     public Task AddAsync(string url) => RunAsync(async (owner, ct) =>

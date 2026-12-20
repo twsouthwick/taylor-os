@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Services.News;
 
 namespace TayOs.Services.AgentRuns;
 
@@ -75,6 +76,10 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
 
     public async Task<Guid> StartAsync(string requestId, AgentDefinitionSnapshot definition, AgentRunTrigger trigger,
         bool allowHostedInference, CancellationToken ct, AgentRunAuthorization? authorization = null)
+        => Guid.Parse((await QueueAsync(requestId, definition, trigger, allowHostedInference, ct, authorization)).Id);
+
+    internal async Task<WorkItemProgress> QueueAsync(string requestId, AgentDefinitionSnapshot definition,
+        AgentRunTrigger trigger, bool allowHostedInference, CancellationToken ct, AgentRunAuthorization? authorization = null)
     {
         if (!allowHostedInference)
         {
@@ -87,9 +92,10 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
             throw new ArgumentException("The agent definition revision or run configuration is invalid.", nameof(definition));
         }
 
-        var work = await jobs.QueueAsync(new TabWorkRequest(requestId, "agents", "Run agent",
-            Detail: JsonSerializer.Serialize(input), Kind: Kind), ct);
-        return Guid.Parse(work.Id);
+        var digest = NewsDigestAgent.Matches(definition) && trigger == AgentRunTrigger.EntryPoint;
+        return await jobs.QueueAsync(new TabWorkRequest(requestId, digest ? NewsRefreshRequest.Source : "agents",
+            digest ? NewsDigestAgent.ActionTitle : "Run agent",
+            Detail: JsonSerializer.Serialize(input), Kind: digest ? NewsJobKinds.DigestNews : Kind), ct);
     }
 
     // A scheduler must save this approval with the owner's schedule, not mint a new approval when a slot fires.
@@ -109,10 +115,18 @@ internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgent
 {
     public JobKind Kind => AgentRunService.Kind;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
+        AdmitAsync(request, Read(request), Kind, ct);
+
+    internal async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, AgentRunInput input, JobKind kind, CancellationToken ct)
     {
-        var input = Read(request);
         definitions.Validate(input.Definition);
+        if (NewsDigestAgent.Matches(input.Definition)
+            ? kind != NewsJobKinds.DigestNews || input.Trigger != AgentRunTrigger.EntryPoint
+            : kind != Kind)
+        {
+            throw NewsDigestAgent.EntryPointRequired();
+        }
         if (request.ConnectionAlias is not null)
         {
             throw AgentRunToolBindings.AccessChanged();
@@ -167,7 +181,8 @@ internal sealed class AgentRunStore(IUserDbContextFactory contexts, ProtectedCac
     public async Task<(Job Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct)
     {
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
-        var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(job => job.Id == id && job.Kind == AgentRunService.Kind, ct);
+        var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(job => job.Id == id
+            && (job.Kind == AgentRunService.Kind || (job.Kind == NewsJobKinds.DigestNews && job.ProtectedInput != null)), ct);
         if (job is null)
         {
             return null;
@@ -222,6 +237,7 @@ internal static class AgentRunRegistration
             services.TryAddScoped<AgentRunService>();
             services.TryAddScoped<IAgentRunStore, AgentRunStore>();
             services.TryAddScoped<AgentRunToolBindings>();
+            services.TryAddScoped<AgentRunAdmission>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
             return builder.AddAgentInferenceConsent().AddAgentSourceAccess().AddBuiltInAgentCatalog()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
