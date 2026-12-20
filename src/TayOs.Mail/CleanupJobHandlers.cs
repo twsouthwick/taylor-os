@@ -106,7 +106,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
                     await plans.RecordOutcomeAsync(start.PlanId, item.MessageId, outcome.Value, reason, CancellationToken.None);
                 }
                 stop = halt;
-                // Each checkpoint carries per-group results, so Workstreams shows what moved even if the run is interrupted.
+                // Each checkpoint carries per-group results, so Queue shows what moved even if the run is interrupted.
                 var progress = await plans.GetAsync(start.PlanId, ct);
                 await execution.ReportAsync(execution.Checkpoint + 1, Math.Min(95, (index + 1) * 95 / items.Count),
                     $"Moved {moved} of {items.Count}.", new JobResult(Summaries(execution, payload, progress), [], moved, failed + unknown), ct);

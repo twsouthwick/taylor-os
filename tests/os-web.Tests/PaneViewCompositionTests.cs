@@ -84,9 +84,10 @@ public sealed class PaneViewCompositionTests
     }
 
     [Fact]
-    public async Task TodayOpensTheSelectedJobInWorkstreams()
+    public async Task TodayOpensTheSelectedJobInSettingsQueue()
     {
         await using var context = new BunitContext();
+        context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         context.Services.AddLogging().AddPaneViews(includeMail: false, includeCalendar: false);
         context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         var manager = context.Services.GetRequiredService<PaneViewManager>();
@@ -98,9 +99,10 @@ public sealed class PaneViewCompositionTests
             .Add(component => component.Tabs, manager.Compose(paneContext))
             .Add(component => component.DefaultTabId, "today"));
 
-        await shell.Find("button[aria-label='View Failed job in Workstreams']").ClickAsync(new MouseEventArgs());
+        await shell.Find("button[aria-label='View Failed job in Queue']").ClickAsync(new MouseEventArgs());
 
-        Assert.Equal("Workstreams", shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal("Queue", shell.Find("nav[aria-label='Settings navigation'] [aria-current=page]").TextContent.Trim());
+        Assert.EndsWith("/?pane=queue", context.Services.GetRequiredService<NavigationManager>().Uri);
         Assert.Equal("Failed job", shell.Find(".job-row[aria-current=true] .job-row__title").TextContent);
         Assert.Equal("Job did not finish", shell.Find(".job-detail__message").TextContent);
 
@@ -111,7 +113,7 @@ public sealed class PaneViewCompositionTests
     }
 
     [Fact]
-    public async Task WorkstreamsPaneRendersAndInvokesCancelWithTheSelectedJob()
+    public async Task QueueInvokesCancelWithTheSelectedJobFromALegacyDestination()
     {
         await using var context = new BunitContext();
         context.Services.AddPaneViews();
@@ -137,6 +139,7 @@ public sealed class PaneViewCompositionTests
             .Add(component => component.DefaultTabId, "workstreams")
             .Add(component => component.WorkItems, paneContext.WorkItems));
 
+        Assert.Equal("Queue", tab.Find("main h2").TextContent.Trim());
         Assert.Contains("Test job", tab.Markup);
         await tab.Find(".job-row").ClickAsync(new MouseEventArgs());
         await tab.FindAll(".pane-detail__actions button")

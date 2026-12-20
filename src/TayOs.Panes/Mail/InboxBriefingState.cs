@@ -141,7 +141,7 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
             Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: alias, PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest), ct);
         ct.ThrowIfCancellationRequested();
         CloseReview();
-        Notice = $"Cleanup {job.StatusLabel.ToLowerInvariant()}. See Workstreams for progress.";
+        Notice = $"Cleanup {job.StatusLabel.ToLowerInvariant()}. See Queue for progress.";
         await jobsChanged();
     });
 
@@ -242,7 +242,7 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
             if (!ct.IsCancellationRequested)
             {
                 logger.LogWarning("Inbox briefing operation failed ({FailureType}).", ex.GetType().Name);
-                Notice = "The briefing action could not be confirmed. Check Workstreams before trying again.";
+                Notice = "The briefing action could not be confirmed. Check Queue before trying again.";
                 _loadFailed = !clearNotice;
             }
         }

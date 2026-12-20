@@ -8,6 +8,7 @@ public interface IPaneView
     string Id { get; }
     string Title { get; }
     string Icon { get; }
+    string? SettingsSection => null;
     RenderFragment Render(PaneViewContext context);
 
     /// <summary>Cards this pane contributes to the Today dashboard.</summary>

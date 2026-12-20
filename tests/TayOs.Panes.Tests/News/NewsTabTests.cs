@@ -95,7 +95,7 @@ public sealed class NewsTabTests
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
         Assert.Equal((NewsRefreshRequest.Source, NewsRefreshRequest.Title, NewsJobKinds.RefreshNews), (request.Source, request.Title, request.Kind));
-        Assert.Contains("Refresh requested. See Workstreams for details.", tab.Find("[role=status]").TextContent);
+        Assert.Contains("Refresh requested. See Queue for details.", tab.Find("[role=status]").TextContent);
 
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
             new WorkItemProgress("refresh", NewsRefreshRequest.Source, NewsRefreshRequest.Title, WorkItemStatus.Running, 50,

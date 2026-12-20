@@ -42,7 +42,7 @@
             }
             else if (job is null)
             {
-                <span>@(turn.Seen ? "This request's status is no longer available. Check Workstreams." : "Queued for Copilot…")</span>
+                <span>@(turn.Seen ? "This request's status is no longer available. Check Queue." : "Queued for Copilot…")</span>
             }
             else if (job.Status == WorkItemStatus.Queued)
             {

@@ -118,10 +118,10 @@ public sealed class MessagesComponentTests
         await using var ui = new BunitContext();
         var job = new WorkItemProgress("d", "messages", "Refresh", WorkItemStatus.Failed, 0, "Timed out.", Now, [], [], MailJobKinds.DigestMessages);
 
-        var status = ui.Render<DigestStatus>(parameters => parameters.Add(s => s.Job, job).Add(s => s.Notice, "Check Workstreams."));
+        var status = ui.Render<DigestStatus>(parameters => parameters.Add(s => s.Job, job).Add(s => s.Notice, "Check Queue."));
 
         Assert.Equal("The digest wasn't refreshed. Timed out.", status.Find("[data-state=digest-failed]").TextContent);
-        Assert.Equal("Check Workstreams.", status.Find("[data-state=digest-notice]").TextContent);
+        Assert.Equal("Check Queue.", status.Find("[data-state=digest-notice]").TextContent);
         status.Render(parameters => parameters.Add(s => s.HasDigest, true));
         Assert.EndsWith("Your last digest is still shown.", status.Find("[data-state=digest-failed]").TextContent);
     }

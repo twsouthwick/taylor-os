@@ -57,6 +57,18 @@
     text-align: start;
 }
 
+a.tab-button {
+    display: block;
+    border-radius: var(--radius);
+    text-decoration: none;
+}
+
+.settings-switcher {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
 .tab-button:not(.active):hover {
     background: var(--surface-muted);
 }

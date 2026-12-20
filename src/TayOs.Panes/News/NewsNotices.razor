@@ -8,7 +8,7 @@
 }
 @if (ActiveRefresh is { } active)
 {
-    <p class="news-refresh" role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Workstreams for progress or to cancel.</p>
+    <p class="news-refresh" role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Queue for progress or to cancel.</p>
 }
 else if (LatestRefresh is { } latest)
 {

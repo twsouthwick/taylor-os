@@ -1,5 +1,8 @@
 @using TayOs.Models
 @using TayOs.Components.Panes
+@inject NavigationManager Navigation
+
+<PageTitle>@(InSettings ? "Settings" : "Dashboard")</PageTitle>
 
 @if (Tabs.Count == 0)
 {
@@ -12,26 +15,58 @@ else
 {
     <div class="dashboard-shell">
         <header class="dashboard-header">
-            <h1>Dashboard</h1>
+            <h1 tabindex="-1" @ref="_heading">@(InSettings ? "Settings" : "Dashboard")</h1>
             <div class="header-status">
                 <span class="status-dot" aria-hidden="true"></span>
                 @StatusText
             </div>
         </header>
 
-        <nav class="tab-bar" aria-label="Dashboard navigation">
-            @foreach (var tab in Tabs)
-            {
-                <button type="button"
-                        class="@GetTabClass(tab.Id)"
-                        aria-current="@(tab.Id == SelectedTabId ? "true" : null)"
-                        @onclick="() => SelectTab(tab.Id)">
-                    @tab.Title
-                </button>
-            }
-        </nav>
+        @if (InSettings)
+        {
+            <nav class="tab-bar" aria-label="Settings navigation">
+                <a class="tab-button" href="./">Back to dashboard</a>
+                @foreach (var section in SettingsSections)
+                {
+                    var selected = section.Key == CurrentTab?.SettingsSection;
+                    <a class="@GetTabClass(selected)" href="@GetPaneHref(section.First().Id)"
+                       aria-current="@(selected ? "page" : null)">@section.Key</a>
+                }
+            </nav>
+        }
+        else
+        {
+            <nav class="tab-bar" aria-label="Dashboard navigation">
+                @foreach (var tab in Tabs.Where(tab => tab.SettingsSection is null))
+                {
+                    var selected = tab.Id == SelectedTabId;
+                    <button type="button" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
+                            @onclick="() => SelectDestination(new(tab.Id))">
+                        @tab.Title
+                    </button>
+                }
+                @if (SettingsSections.FirstOrDefault() is { } first)
+                {
+                    <a class="tab-button" href="@GetPaneHref(first.First().Id)">Settings</a>
+                }
+            </nav>
+        }
 
         <main class="tab-panel">
+            @if (CurrentTab?.SettingsSection is { } sectionName
+                && SettingsSections[sectionName] is { } sectionTabs
+                && sectionTabs.Skip(1).Any())
+            {
+                <nav class="settings-switcher" aria-label="@sectionName">
+                    @foreach (var tab in sectionTabs)
+                    {
+                        var selected = tab.Id == SelectedTabId;
+                        <a class="@GetTabClass(selected)" href="@GetPaneHref(tab.Id)"
+                           aria-current="@(selected ? "page" : null)">@tab.Title</a>
+                    }
+                </nav>
+            }
+
             @if (ShowActivePane && CurrentTab is not null)
             {
                 <CascadingValue @key="ActivePaneKey" Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
@@ -59,10 +94,15 @@ else
     public bool ShowActivePane { get; set; } = true;
 
     private object? _activePaneKey;
+    private string? _requestedTabId;
     private PaneDestination _destination = new(string.Empty);
+    private ElementReference _heading;
+    private bool _wasInSettings;
     private string SelectedTabId => _destination.PaneId;
 
     private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
+    private bool InSettings => CurrentTab?.SettingsSection is not null;
+    private ILookup<string, DashboardTab> SettingsSections { get; set; } = default!;
 
     private string StatusText => WorkItems.Count == 0
         ? "Live workspace"
@@ -70,43 +110,66 @@ else
 
     protected override void OnParametersSet()
     {
+        SettingsSections = Tabs.Where(tab => tab.SettingsSection is not null).ToLookup(tab => tab.SettingsSection!);
         if (_activePaneKey != ActivePaneKey)
         {
             _activePaneKey = ActivePaneKey;
             _destination = new(SelectedTabId);
         }
 
-        if (string.IsNullOrWhiteSpace(SelectedTabId) && !string.IsNullOrWhiteSpace(DefaultTabId))
+        if (_requestedTabId != DefaultTabId)
         {
-            _destination = new(DefaultTabId);
+            _requestedTabId = DefaultTabId;
+            var requested = NormalizeDestination(new(DefaultTabId));
+            if (requested.PaneId != SelectedTabId)
+            {
+                _destination = requested;
+            }
         }
 
-        _destination = NormalizeDestination(_destination);
-
-        if (string.IsNullOrWhiteSpace(SelectedTabId) && Tabs.Count > 0)
+        if (CurrentTab is null)
         {
-            _destination = new(Tabs[0].Id);
-        }
-
-        if (Tabs.Count > 0 && Tabs.All(tab => tab.Id != SelectedTabId))
-        {
-            _destination = new(Tabs[0].Id);
+            _destination = new(Tabs.FirstOrDefault()?.Id ?? string.Empty);
         }
     }
 
-    private void SelectTab(string tabId) => SelectDestination(new(tabId));
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var changedScreen = _wasInSettings != InSettings;
+        _wasInSettings = InSettings;
+        if (!firstRender && changedScreen && Tabs.Count > 0)
+        {
+            await _heading.FocusAsync();
+        }
+    }
 
     private void SelectDestination(PaneDestination destination)
     {
         destination = NormalizeDestination(destination);
-        if (Tabs.Any(tab => tab.Id == destination.PaneId))
+        if (Tabs.FirstOrDefault(tab => tab.Id == destination.PaneId) is { } tab)
         {
+            var navigatingSettings = InSettings || tab.SettingsSection is not null;
             _destination = destination;
+            if (navigatingSettings)
+            {
+                var href = GetPaneHref(tab.Id);
+                if (Navigation.ToAbsoluteUri(href).AbsoluteUri != Navigation.Uri)
+                {
+                    Navigation.NavigateTo(href);
+                }
+            }
         }
     }
 
-    private static PaneDestination NormalizeDestination(PaneDestination destination) =>
-        destination.PaneId == "overview" ? destination with { PaneId = "today" } : destination;
+    private static PaneDestination NormalizeDestination(PaneDestination destination) => destination.PaneId switch
+    {
+        "overview" => destination with { PaneId = "today" },
+        "queue" => destination with { PaneId = "workstreams" },
+        _ => destination
+    };
 
-    private string GetTabClass(string tabId) => tabId == SelectedTabId ? "tab-button active" : "tab-button";
+    private static string GetPaneHref(string tabId) =>
+        $"./?pane={Uri.EscapeDataString(tabId == "workstreams" ? "queue" : tabId)}";
+
+    private static string GetTabClass(bool selected) => selected ? "tab-button active" : "tab-button";
 }

@@ -254,10 +254,10 @@ Application logs and the per-attempt job logs are designed to be safe to collect
   logged by category and status code, and configuration problems by setting name.
 - Saved job results (summaries, recommendations and cleanup groups) contain mail subjects, sender
   addresses and Copilot output. They are private owner data, encrypted at rest and shown only to their
-  owner. Don't export the `jobs` tables or Workstreams pages to monitoring.
+  owner. Don't export the `jobs` tables or Queue pages to monitoring.
 - ASP.NET Core's request diagnostics are limited to warnings because their raw query strings would
   include OAuth codes. Keep it that way, and keep callback query strings out of proxy logs.
-- Workstreams shows each owner their own jobs, attempts and a short, application-authored log; use it
+- Queue shows each owner their own jobs, attempts and a short, application-authored log; use it
   to see failed, retried and Reconnect jobs.
 
 Useful signals:
@@ -313,7 +313,7 @@ Before enabling a provider for more people:
      and `CleanupScenarioTests`: guessed mailbox operation and job ids, reconnect, preview expiry
      and revalidation at apply.
 2. An operator verifies the parts that need real accounts, on a test tenant and mailbox:
-   - Sign in as two test users and confirm each sees only their own Accounts, Mail and Workstreams.
+   - Sign in as two test users and confirm each sees only their own Accounts, Mail and Queue.
    - Connect a test Outlook and Gmail account through real consent, refresh, and close the browser
      while a sync runs; it should finish and show on the next visit.
    - Prepare a cleanup preview, confirm it, and check that only the previewed messages moved to

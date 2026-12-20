@@ -12,8 +12,6 @@
 @inject ILogger<Home> Logger
 @inject PaneViewManager PaneViews
 
-<PageTitle>Dashboard</PageTitle>
-
 @if (_jobs.Owner is null)
 {
     <p>Sign in with an owner identity to run jobs and see saved results.</p>
@@ -26,7 +24,7 @@
 {
     <p role="status">@_actionMessage</p>
 }
-<DashboardShell Tabs="@Tabs" DefaultTabId="@(AccountsOutcome is null ? "today" : "accounts")" WorkItems="@_jobs.WorkItems"
+<DashboardShell Tabs="@Tabs" DefaultTabId="@(Pane ?? (AccountsOutcome is null ? "today" : "accounts"))" WorkItems="@_jobs.WorkItems"
                 ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_jobs.Owner is not null)" />
 
 @code {
@@ -35,6 +33,9 @@
 
     [SupplyParameterFromQuery(Name = "accounts")]
     private string? AccountsOutcome { get; set; }
+
+    [SupplyParameterFromQuery(Name = "pane")]
+    private string? Pane { get; set; }
 
     private DashboardJobWatcher _jobs = default!;
     private Task<AuthenticationState>? _authentication;
@@ -133,7 +134,7 @@
     }
 
     private Task RetryAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async ct =>
-        await Orchestrator.RetryAsync(item.Id, ct) is not null ? "Retry is recorded in Workstreams." : "This job cannot be retried.");
+        await Orchestrator.RetryAsync(item.Id, ct) is not null ? "Retry is recorded in Queue." : "This job cannot be retried.");
 
     private async Task RunJobActionAsync(DashboardJobWatcher.OwnerScope? owner, Func<CancellationToken, Task<string>> action)
     {

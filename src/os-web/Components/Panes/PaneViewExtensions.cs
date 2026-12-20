@@ -25,11 +25,11 @@ internal static class PaneViewExtensions
         if (includeMail)
             services.AddMessagesPaneInputs().AddPaneView<MessagesPaneView>();
         return services
-            .AddPaneView<TasksPaneView>()
             .AddAgentRunsPaneInputs()
             .AddPaneView<AgentRunsPaneView>()
             .AddCopilotSessionsPaneInputs()
             .AddPaneView<CopilotSessionsPaneView>()
+            .AddPaneView<TasksPaneView>()
             .AddAccountsPaneInputs()
             .AddPaneView<AccountsPaneView>();
     }

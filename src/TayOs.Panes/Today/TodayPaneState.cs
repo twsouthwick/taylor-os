@@ -336,7 +336,7 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
         catch (Exception ex) when (ex is InvalidOperationException || failures.IsTransient(ex))
         {
             logger.LogWarning(ex, "Could not confirm the Today action.");
-            Notice = "The action could not be confirmed. Check Today or Workstreams before trying again.";
+            Notice = "The action could not be confirmed. Check Today or Queue before trying again.";
         }
         finally
         {

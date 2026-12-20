@@ -235,7 +235,7 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task DescriptorRegistersTheWorkstreamsTabAndRendersItThroughTheSharedManager()
+    public async Task DescriptorKeepsTheLegacyPaneIdAndRendersQueueThroughTheSharedManager()
     {
         await using var ui = new BunitContext();
         ui.Services.AddPaneView<TasksPaneView>();
@@ -243,7 +243,7 @@ public sealed class TasksTabTests
         var tab = Assert.Single(ui.Services.GetRequiredService<PaneViewManager>()
             .Compose(new PaneViewContext([Job("r1", WorkItemStatus.Running)], null, default, default)));
 
-        Assert.Equal(("workstreams", "Workstreams", "✓"), (tab.Id, tab.Title, tab.Icon));
+        Assert.Equal(("workstreams", "Queue", "✓"), (tab.Id, tab.Title, tab.Icon));
         var rendered = ui.Render(tab.Content);
         Assert.Equal("Job r1", rendered.Find(".job-row__title").TextContent);
     }
