@@ -9,7 +9,7 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261220010607_InitialCreate : Migration
+public partial class _20261220020320_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -846,8 +846,6 @@ public partial class _20261220010607_InitialCreate : Migration
             table: "cleanup_instructions",
             columns: new[] { "OwnerId", "MailboxAlias" });
 
-        migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);
-
         migrationBuilder.CreateIndex(
             name: "IX_cleanup_plans_CreatedAtUtc",
             table: "cleanup_plans",
@@ -1018,6 +1016,8 @@ public partial class _20261220010607_InitialCreate : Migration
             name: "IX_prepared_mailbox_operations_OwnerId_MailboxAlias",
             table: "prepared_mailbox_operations",
             columns: new[] { "OwnerId", "MailboxAlias" });
+
+        migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);
     }
 
     /// <inheritdoc />

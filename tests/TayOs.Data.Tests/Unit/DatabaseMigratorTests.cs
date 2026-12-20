@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -128,6 +129,9 @@ public sealed class DatabaseMigratorTests
     private static DatabaseMigrator Migrator(IServiceProvider services) =>
         services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single();
 
+    private static DbContext EmptyContext() =>
+        new(new DbContextOptionsBuilder().UseNpgsql("Host=127.0.0.1;Database=unused").Options);
+
     private sealed class Lock(ConcurrentQueue<string> log) : IDatabaseMigrationLock, IAsyncDisposable
     {
         public Task<IAsyncDisposable> AcquireAsync(CancellationToken cancellationToken)
@@ -151,7 +155,7 @@ public sealed class DatabaseMigratorTests
 
         public Exception? Failure { get; init; }
 
-        public async Task MigrateAsync(CancellationToken cancellationToken)
+        public async ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken)
         {
             Entered.SetResult();
             if (Failure is not null)
@@ -163,6 +167,7 @@ public sealed class DatabaseMigratorTests
                 await Release.Task;
             }
             log.Enqueue("platform");
+            return EmptyContext();
         }
     }
 
@@ -172,10 +177,10 @@ public sealed class DatabaseMigratorTests
 
         public IReadOnlyCollection<string> DependsOn => dependsOn;
 
-        public Task MigrateAsync(CancellationToken cancellationToken)
+        public ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken)
         {
             log.Enqueue(name);
-            return Task.CompletedTask;
+            return ValueTask.FromResult(EmptyContext());
         }
     }
 

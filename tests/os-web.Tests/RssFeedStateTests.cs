@@ -15,25 +15,6 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class RssFeedStateTests(PostgresFixture postgres)
 {
-    [Fact]
-    [Trait("Category", "Unit")]
-    public void PlatformAndRssMigrationsAgreeWithTheirOwnModels()
-    {
-        using var services = TestFeedSources.Services();
-        var model = Assert.Single(services.GetServices<IDbModelBuilderPlugin>());
-        var options = new DbContextOptionsBuilder<TayOsDbContext>(TayOsDbContextDesignFactory.CreateOptions())
-            .UseModelPlugins([model]).Options;
-        using var platform = new TayOsDbContext(options);
-        var contextType = typeof(PluginMigrationsDbContext<>).MakeGenericType(model.GetType());
-        var builderType = typeof(DbContextOptionsBuilder<>).MakeGenericType(contextType);
-        var rssOptions = (DbContextOptionsBuilder)Activator.CreateInstance(builderType)!;
-        rssOptions.UseNpgsql("Host=127.0.0.1;Database=taylordb");
-        using var rss = (DbContext)Activator.CreateInstance(contextType, rssOptions.Options)!;
-        Assert.False(platform.Database.HasPendingModelChanges());
-        Assert.False(rss.Database.HasPendingModelChanges());
-        Assert.EndsWith("_InitialCreate", Assert.Single(rss.Database.GetMigrations()), StringComparison.Ordinal);
-    }
-
     [PostgresFact]
     public async Task ProviderStateCommitsOnlyWithTheEntriesAndIsOwnedByTheSource()
     {

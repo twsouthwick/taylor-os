@@ -105,6 +105,7 @@ jobs:
         run: |
           dotnet tool restore
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data --configuration Release --no-build
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.Rss --startup-project src/TayOs.Rss --configuration Release --no-build
 
       - name: Discover test projects
         id: discover

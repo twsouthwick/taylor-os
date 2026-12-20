@@ -1,9 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
-using Microsoft.Extensions.Logging;
 
 namespace TayOs.Data;
 
@@ -70,8 +68,8 @@ public abstract class PluginMigrationsDesignFactory<TPlugin> : IDesignTimeDbCont
     protected abstract void ConfigureProvider(DbContextOptionsBuilder options);
 }
 
-/// <summary>Applies one plugin's pending migrations with the platform's database provider.</summary>
-internal sealed class PluginDatabaseMigration<TPlugin>(IDatabaseProvider provider, ILogger<PluginDatabaseMigration<TPlugin>> logger)
+/// <summary>Supplies one plugin's migrations context using the platform's database provider.</summary>
+internal sealed class PluginDatabaseMigration<TPlugin>(IDatabaseProvider provider)
     : IDatabaseMigration
     where TPlugin : IDbModelBuilderPlugin, new()
 {
@@ -81,16 +79,11 @@ internal sealed class PluginDatabaseMigration<TPlugin>(IDatabaseProvider provide
 
     public IReadOnlyCollection<string> DependsOn => _plugin.DependsOn;
 
-    public async Task MigrateAsync(CancellationToken cancellationToken)
+    public ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var options = new DbContextOptionsBuilder<PluginMigrationsDbContext<TPlugin>>();
         provider.Configure(options);
-        await using var db = new PluginMigrationsDbContext<TPlugin>(options.Options);
-        var migrator = db.GetService<IMigrator>();
-        foreach (var migration in await db.Database.GetPendingMigrationsAsync(cancellationToken))
-        {
-            logger.LogInformation("Applying {Plugin} migration {Migration}.", Name, migration);
-            await migrator.MigrateAsync(migration, cancellationToken);
-        }
+        return ValueTask.FromResult<DbContext>(new PluginMigrationsDbContext<TPlugin>(options.Options));
     }
 }

@@ -337,11 +337,10 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
     {
         var registrations = new ServiceCollection();
         TestFeedSources.Register(registrations);
-        registrations.AddLogging().AddSingleton<IDatabaseProvider>(new TestDatabaseProvider(database.ConnectionString));
-        await using var services = registrations.BuildServiceProvider();
-        await using var scope = services.CreateAsyncScope();
-        await Assert.Single(scope.ServiceProvider.GetServices<IDatabaseMigration>()).MigrateAsync(default);
-        return database.CreateContextFactory(services.GetServices<IDbModelBuilderPlugin>().ToArray());
+        using var services = registrations.BuildServiceProvider();
+        var factory = database.CreateContextFactory(services.GetServices<IDbModelBuilderPlugin>());
+        await PostgresTestDatabase.ApplyMigrationsAsync(factory, registrations);
+        return factory;
     }
 
     internal static Task<List<RssStateRow>> ReadRssStatesAsync(TayOsDbContext db) =>
@@ -352,11 +351,6 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
     internal sealed record RssStateRow(Guid OwnerId, Guid? SubscriptionId, Guid? OpmlListId, string? ETag,
         string ValidatorUrl, Guid CredentialRevision);
-
-    private sealed class TestDatabaseProvider(string connectionString) : IDatabaseProvider
-    {
-        public void Configure(DbContextOptionsBuilder options) => options.UseNpgsql(connectionString);
-    }
 
     internal static async Task<Guid> SeedAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner, string name, bool paused = false)
     {
