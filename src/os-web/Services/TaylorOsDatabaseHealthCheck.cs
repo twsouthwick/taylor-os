@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Npgsql;
 
@@ -24,5 +26,26 @@ internal sealed class TaylorOsDatabaseHealthCheck(IConfiguration configuration) 
         {
             return HealthCheckResult.Unhealthy();
         }
+    }
+}
+
+internal static class TaylorOsDatabaseHealthCheckExtensions
+{
+    extension(IServiceCollection services)
+    {
+        /// <summary>Adds the PostgreSQL readiness check.</summary>
+        public IServiceCollection AddDatabaseHealthCheck()
+        {
+            services.AddHealthChecks();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<HealthCheckServiceOptions>, Registration>());
+            return services;
+        }
+    }
+
+    private sealed class Registration : IConfigureOptions<HealthCheckServiceOptions>
+    {
+        public void Configure(HealthCheckServiceOptions options) => options.Registrations.Add(new HealthCheckRegistration(
+            "postgres", ActivatorUtilities.GetServiceOrCreateInstance<TaylorOsDatabaseHealthCheck>, failureStatus: null, tags: null,
+            timeout: TimeSpan.FromSeconds(3)));
     }
 }

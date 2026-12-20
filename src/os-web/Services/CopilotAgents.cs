@@ -377,6 +377,12 @@ public static class CopilotServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddTayOsCopilot(this IServiceCollection services)
     {
+        if (services.Any(d => d.ServiceType == typeof(CopilotRegistration)))
+        {
+            return services;
+        }
+
+        services.AddSingleton<CopilotRegistration>();
         services.AddOptions<CopilotOptions>()
             .BindConfiguration("Copilot")
             .Configure<IConfiguration>((options, configuration) =>
@@ -387,4 +393,6 @@ public static class CopilotServiceCollectionExtensions
         services.TryAddSingleton<IAgentFactory, CopilotAgentFactory>();
         return services;
     }
+
+    private sealed class CopilotRegistration;
 }

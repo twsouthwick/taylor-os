@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
@@ -259,6 +260,45 @@ internal sealed class JobWorker(
             {
                 logger.LogError(cancellationError, "Job {JobId} cancellation callbacks failed.", job.Id);
             }
+        }
+    }
+}
+
+internal static class JobWorkerExtensions
+{
+    extension(ITayOsBuilder tayOs)
+    {
+        /// <summary>
+        /// Registers the PostgreSQL job queue, its options and signals, the orchestrator the dashboard uses, the job log,
+        /// the worker and the sample dashboard jobs.
+        /// </summary>
+        public ITayOsBuilder AddJobs()
+        {
+            var services = tayOs.Builder.Services;
+            if (services.Any(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker)))
+            {
+                return tayOs;
+            }
+
+            services.AddOptions<JobRunnerOptions>()
+                .BindConfiguration("JobRunner")
+                .Validate(options => options.MaxConcurrency > 0 && options.MaxAttempts > 0
+                    && options.PollInterval >= TimeSpan.FromMilliseconds(10)
+                    && options.LeaseDuration >= options.PollInterval * 3 && options.RetryDelay > TimeSpan.Zero,
+                    "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
+                .ValidateOnStart();
+            services.TryAddSingleton(TimeProvider.System);
+            services.TryAddSingleton<JobSignals>();
+            services.AddOwnerChanges();
+            services.TryAddScoped<PostgresJobQueue>();
+            services.TryAddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
+            services.TryAddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
+            services.TryAddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
+            // AnalyzeDashboard uses only samples.
+            services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true));
+            services.TryAddScoped<JobLogStore>();
+            services.AddHostedService<JobWorker>();
+            return tayOs;
         }
     }
 }

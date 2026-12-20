@@ -33,7 +33,7 @@ public sealed class TayOsUserFeaturesTests
         builder.Services.AddScoped<ICurrentUser>(_ => new FixedUser(owner));
         builder.Services.AddOwnerChanges();
         builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider());
-        TayOsUserFeatures.Register(builder.TayOs);
+        builder.TayOs.AddUserFeatures();
         builder.TayOs.AddUserFeatureContributor<TestContributor>();
         using var host = builder.Build();
         using var scope = host.Services.CreateScope();
@@ -65,7 +65,7 @@ public sealed class TayOsUserFeaturesTests
         builder.Services.AddScoped<ICurrentUser>(_ => new FixedUser(owners.Dequeue()));
         builder.Services.AddOwnerChanges();
         builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider());
-        TayOsUserFeatures.Register(builder.TayOs);
+        builder.TayOs.AddUserFeatures();
         builder.TayOs.AddUserFeatureContributor<TestContributor>();
         using var host = builder.Build();
         using var a = host.Services.CreateScope();
