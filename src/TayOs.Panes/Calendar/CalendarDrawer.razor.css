@@ -1,8 +1,8 @@
 .drawer { display: grid; gap: 1rem; }
 h3 { margin: 0; font-size: 1rem; }
-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-legend { margin-block-end: .25rem; color: var(--text-muted); font-size: .8rem; font-weight: 650; }
-label { display: flex; gap: .55rem; align-items: center; padding: .35rem 0; overflow-wrap: anywhere; }
-input { margin: 0; accent-color: var(--accent); }
-.swatch { width: .75rem; height: .75rem; border-radius: 50%; background: var(--calendar-color); flex: none; }
+.legend { min-width: 0; }
+h4 { margin: 0 0 .25rem; color: var(--text-muted); font-size: .8rem; font-weight: 650; }
+ul { margin: 0; padding: 0; list-style: none; }
+li { display: flex; gap: .55rem; align-items: center; padding: .35rem 0; overflow-wrap: anywhere; }
+.choose-calendars { justify-self: start; }
 .sync { display: grid; gap: .4rem; justify-items: start; color: var(--text-muted); }

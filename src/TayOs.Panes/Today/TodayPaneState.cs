@@ -67,9 +67,14 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
 
     /// <summary>The seven-day agenda of included calendars, once the time zone is known.</summary>
     public CalendarAgenda? CreateAgenda(DateTimeOffset now) => Accounts is { Length: > 0 } accounts && Time.Zone is { } zone
-        && accounts.Any(account => account.Snapshot is not null)
+        && accounts.Any(account => account.Snapshot is not null) && !NoCalendarsSelected
         ? CalendarAgenda.Create(accounts.Select(account => account.Included), now, zone)
         : null;
+
+    /// <summary>Whether the owner has saved calendars but selected none of them in Settings › Accounts.</summary>
+    public bool NoCalendarsSelected => Accounts is { } accounts
+        && accounts.Any(account => account.Snapshot is { Calendars.Length: > 0 })
+        && accounts.All(account => account.Snapshot is null || account.Snapshot.Calendars.All(calendar => account.Excluded.Contains(calendar.Id)));
 
     /// <summary>Why there's no agenda to show, or null when there is one.</summary>
     public string? AgendaPlaceholder(IReadOnlyList<WorkItemProgress> jobs) => Accounts switch
@@ -80,6 +85,7 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
         var accounts when accounts.All(account => account.Snapshot is null) =>
             accounts.Select(account => MissingAgendaStatus(account, jobs)).FirstOrDefault(status => status is not null)
                 ?? "Choose Refresh to see your agenda.",
+        _ when NoCalendarsSelected => "No calendars are selected. Choose the calendars to show in Settings → Accounts.",
         _ => null,
     };
 
@@ -218,20 +224,6 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
             Working = false;
         }
     }
-
-    public Task SetIncludedAsync(string account, string calendar, bool included) => RunAsync(async (owner, ct) =>
-    {
-        var store = calendars ?? throw new InvalidOperationException("Calendar is disabled.");
-        var changed = await store.SetIncludedAsync(account, calendar, included, ct);
-        if (changed && Accounts?.SingleOrDefault(value => value.Id == account) is { } current)
-        {
-            // Ignore earlier in-flight reads that may still contain the previous setting.
-            _calendarLoadVersion++;
-            if (included) current.Excluded.Remove(calendar);
-            else current.Excluded.Add(calendar);
-        }
-        return changed ? "Calendar inclusion updated." : "This calendar is no longer available.";
-    });
 
     private async Task LoadCalendarsCoreAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
     {

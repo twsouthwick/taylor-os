@@ -113,23 +113,18 @@ public sealed class TodayComponentTests
     }
 
     [Fact]
-    public async Task CalendarSourceDisablesRefreshWhileRunningAndReportsInclusionChanges()
+    public async Task CalendarSourceDisablesRefreshWhileRunningAndOffersNoCalendarSelection()
     {
         await using var ui = new BunitContext();
-        (string Calendar, bool Included)? change = null;
         var account = new CalendarAccount("outlook-1", "Alice Outlook", new CalendarSnapshot(Now, Now.AddDays(7),
             [new ProviderCalendar("work", "Work", [])]), ["work"], Now);
 
         var source = ui.Render<CalendarSource>(parameters => parameters
-            .Add(s => s.Account, account).Add(s => s.Time, Utc).Add(s => s.Job, Job("cal", WorkItemStatus.Running))
-            .Add(s => s.OnIncludeChanged, value => change = value));
+            .Add(s => s.Account, account).Add(s => s.Time, Utc).Add(s => s.Job, Job("cal", WorkItemStatus.Running)));
 
         Assert.Equal("Alice Outlook", source.Find("legend").TextContent);
         Assert.True(source.Find("button").HasAttribute("disabled"));
-        var include = source.Find("label.calendar-inclusion input");
-        Assert.False(include.HasAttribute("checked"));
-        await source.InvokeAsync(() => include.Change(true));
-        Assert.Equal(("work", true), change);
+        Assert.Empty(source.FindAll("input"));
     }
 
     [Fact]

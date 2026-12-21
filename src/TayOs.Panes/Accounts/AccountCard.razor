@@ -18,6 +18,10 @@
                 }.</p>
         }
     }
+    @if (Calendars is { } calendars)
+    {
+        <AccountCalendars @key="CalendarError?.Id" Account="calendars" Busy="CalendarBusy" Error="@CalendarError?.Message" OnChange="OnCalendarChange" />
+    }
     <div class="account-card__actions">
         <AccountActionForm Action="@Account.RemoveAction" Label="Remove" Kind="AccountActionKind.Danger" />
     </div>
@@ -25,4 +29,10 @@
 
 @code {
     [Parameter, EditorRequired] public PaneAccount Account { get; set; } = default!;
+
+    /// <summary>The account's saved calendars and their selection, when it has calendar access.</summary>
+    [Parameter] public CalendarAccount? Calendars { get; set; }
+    [Parameter] public bool CalendarBusy { get; set; }
+    [Parameter] public AccountCalendarError? CalendarError { get; set; }
+    [Parameter] public EventCallback<AccountCalendarChange> OnCalendarChange { get; set; }
 }

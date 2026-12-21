@@ -17,7 +17,6 @@ public sealed class CalendarTab : ControlPane
     [Inject] private ILogger<CalendarTab> Logger { get; set; } = default!;
 
     private const string BrowserModule = "./_content/TayOs.Panes/calendar.js";
-    private readonly HashSet<CalendarKey> _hidden = [];
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly? _date;
     private CalendarEntry? _selected;
@@ -25,16 +24,13 @@ public sealed class CalendarTab : ControlPane
     private IReadOnlyList<PaneAccessGap> _missingAccess = [];
     private bool _week = true;
     private bool _browserReady;
-    private Task _pendingSave = Task.CompletedTask;
     private bool _busy;
     private bool _loadFailed;
     private string? _refreshError;
-    private string? _preferenceError;
     private int _loadVersion;
 
     private List<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
     private DateTimeOffset Now => TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), _zone);
-    private string? PreferenceKey => Context.OwnerId is { } owner ? $"taylor-os.calendar.hidden.{owner:N}" : null;
 
     protected override async Task OnInitializedAsync()
     {
@@ -51,11 +47,6 @@ public sealed class CalendarTab : ControlPane
             var device = await module.InvokeAsync<CalendarDevice>("getDevice", Lifetime);
             _zone = CalendarAgenda.FindZone(device.TimeZone) ?? TimeZoneInfo.Utc;
             _week = !device.Narrow;
-            if (PreferenceKey is { } key)
-            {
-                var hidden = await module.InvokeAsync<CalendarKey[]>("readHidden", Lifetime, key);
-                _hidden.UnionWith(hidden);
-            }
         }
         catch (JSDisconnectedException)
         {
@@ -67,8 +58,7 @@ public sealed class CalendarTab : ControlPane
         }
         catch (JSException ex) when (!Lifetime.IsCancellationRequested)
         {
-            Logger.LogWarning(ex, "Cannot read calendar display preferences.");
-            _preferenceError = "Calendar display settings could not be restored. Check your browser settings.";
+            Logger.LogWarning(ex, "Cannot read the device's time zone; showing UTC.");
         }
         if (!Lifetime.IsCancellationRequested)
         {
@@ -104,10 +94,6 @@ public sealed class CalendarTab : ControlPane
         {
             yield return new PaneStateControl("calendar-refresh-error", PaneRegion.Primary, PaneStateKind.Error, refreshError);
         }
-        if (_preferenceError is { } preferenceError)
-        {
-            yield return new PaneStateControl("calendar-preference-error", PaneRegion.Primary, PaneStateKind.Error, preferenceError);
-        }
         if (_accounts is not { } accounts)
         {
             if (!_loadFailed)
@@ -117,16 +103,17 @@ public sealed class CalendarTab : ControlPane
 
         var sources = RefreshSources;
         var active = SourceRefresh.ActiveCount(Context.WorkItems, sources);
-        var groups = CalendarDisplay.Group(accounts, _hidden);
+        var groups = CalendarDisplay.Group(accounts);
         var drawer = new CalendarDrawerData(groups, SyncedLabel(accounts),
             active > 0 ? $"Refreshing {SourceRefresh.Count(active, "calendar account", "calendar accounts")}…" : null,
-            _busy || sources.Count == 0 || active > 0, !_browserReady, Handle(RefreshAsync), Handle<CalendarKey>(ToggleAsync),
-            _missingAccess);
+            _busy || sources.Count == 0 || active > 0, Handle(RefreshAsync), Bind(new PaneDestination("accounts"),
+                destination => Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask), _missingAccess);
         if (groups.Length == 0)
         {
-            yield return PaneControl.For<CalendarEmpty, CalendarEmptyData>("calendar-empty", PaneRegion.Main,
-                new(accounts.Length > 0, drawer, Bind(new PaneDestination("accounts"),
-                    destination => Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask)));
+            var kind = accounts.Length == 0 ? CalendarEmptyKind.NoAccounts
+                : accounts.Any(account => account.Snapshot is { Calendars.Length: > 0 }) ? CalendarEmptyKind.NoneSelected
+                : CalendarEmptyKind.NotSynced;
+            yield return PaneControl.For<CalendarEmpty, CalendarEmptyData>("calendar-empty", PaneRegion.Main, new(kind, drawer));
             yield break;
         }
         if (!_browserReady)
@@ -158,7 +145,10 @@ public sealed class CalendarTab : ControlPane
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
             _accounts = accounts;
             _missingAccess = missingAccess;
-            if (_selected is { } selected && !accounts.Any(account => account.Id == selected.Source.Key.Account))
+            // Drop an open event once its account is removed or its calendar is deselected.
+            if (_selected is { } selected && !accounts.Any(account => account.Id == selected.Source.Key.Account
+                    && account.Snapshot?.Calendars.Any(calendar => calendar.Id == selected.Source.Key.Id) == true
+                    && !account.Excluded.Contains(selected.Source.Key.Id)))
                 _selected = null;
             _loadFailed = false;
         }
@@ -186,38 +176,6 @@ public sealed class CalendarTab : ControlPane
     {
         _selected = entry;
         return Task.CompletedTask;
-    }
-
-    private Task ToggleAsync(CalendarKey calendar)
-    {
-        if (!_browserReady) return Task.CompletedTask;
-        if (!_hidden.Add(calendar)) _hidden.Remove(calendar);
-        return PreferenceKey is { } key
-            ? _pendingSave = SaveHiddenAsync(_pendingSave, key, _hidden.ToArray())
-            : Task.CompletedTask;
-    }
-
-    private async Task SaveHiddenAsync(Task precedingSave, string key, CalendarKey[] hidden)
-    {
-        await precedingSave;
-        if (Lifetime.IsCancellationRequested) return;
-        _preferenceError = null;
-        try
-        {
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", Lifetime, BrowserModule);
-            await module.InvokeVoidAsync("writeHidden", Lifetime, key, hidden);
-        }
-        catch (JSDisconnectedException)
-        {
-        }
-        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
-        {
-        }
-        catch (JSException ex) when (!Lifetime.IsCancellationRequested)
-        {
-            Logger.LogWarning(ex, "Cannot save the calendar visibility preference.");
-            _preferenceError = "Calendar selection changed for this visit but could not be saved in this browser.";
-        }
     }
 
     private string? SyncedLabel(CalendarAccount[] accounts) => accounts switch

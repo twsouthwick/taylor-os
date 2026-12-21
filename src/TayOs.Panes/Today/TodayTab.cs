@@ -136,8 +136,7 @@ public sealed class TodayTab : ControlPane
         if (_showSources)
             yield return PaneControl.For<TodaySources, TodaySourcesData>("sources", PaneRegion.Intro,
                 new(Features, State.Accounts, State.Inbox, work, State.Working, State.Time, State.CalendarError, State.InboxError,
-                    Handle<CalendarAccount>(RefreshCalendarAsync), Handle<PaneInboxMailbox>(RefreshInboxAsync),
-                    Handle<(string Account, string Calendar, bool Included)>(SetIncludedAsync)));
+                    Handle<CalendarAccount>(RefreshCalendarAsync), Handle<PaneInboxMailbox>(RefreshInboxAsync)));
 
         var jobs = TodayJobSummary.From(work);
         if (!Features.HasSources && !jobs.HasContent)
@@ -156,7 +155,10 @@ public sealed class TodayTab : ControlPane
                 new(agenda, now, State.Time, loadingAgenda, Features.Mail, inbox?.NeedsYou.Total));
             yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>("today-agenda", PaneRegion.Main,
                 new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work), State.CalendarWarning(work),
-                    Bind(new PaneDestination("calendar"), NavigateAsync), State.MissingCalendarAccess));
+                    Bind(new PaneDestination("calendar"), NavigateAsync), State.MissingCalendarAccess)
+                {
+                    ChooseCalendars = State.NoCalendarsSelected ? Bind(new PaneDestination("accounts"), NavigateAsync) : null
+                });
         }
 
         if (Features.Mail)
@@ -210,8 +212,6 @@ public sealed class TodayTab : ControlPane
     private Task RefreshInboxAsync(PaneInboxMailbox mailbox) =>
         State.QueueRefreshAsync(MailJobKinds.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}", JobsChangedAsync);
 
-    private Task SetIncludedAsync((string Account, string Calendar, bool Included) change) =>
-        State.SetIncludedAsync(change.Account, change.Calendar, change.Included);
 
     protected override void DisposeControls() => _ = State?.DisposeAsync().AsTask();
 }

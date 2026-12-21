@@ -20,8 +20,7 @@
                         <CalendarSource @key="account.Id" Account="account" Time="Model.Time" Busy="Model.Busy"
                                         Job="TodayPaneState.LatestSync(Model.Jobs, CalendarJobKinds.SyncCalendar, account.Id)"
                                         MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Model.Jobs)"
-                                        OnRefresh="() => Model.RefreshCalendar.InvokeAsync(account)"
-                                        OnIncludeChanged="change => Model.IncludeChanged.InvokeAsync((account.Id, change.Calendar, change.Included))" />
+                                        OnRefresh="() => Model.RefreshCalendar.InvokeAsync(account)" />
                     }
                 </PaneCardList>
             }

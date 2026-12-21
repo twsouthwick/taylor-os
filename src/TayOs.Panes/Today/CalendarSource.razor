@@ -10,14 +10,6 @@
         <p>@Job.StatusLabel: @Job.Message</p>
     }
     <button type="button" disabled="@(Busy || Job is { IsTerminal: false })" @onclick="OnRefresh">Refresh calendars</button>
-    @foreach (var calendar in Account.Snapshot?.Calendars ?? [])
-    {
-        <label class="calendar-inclusion" @key="calendar.Id">
-            <input type="checkbox" checked="@(!Account.Excluded.Contains(calendar.Id))" disabled="@Busy"
-                   @onchange="args => OnIncludeChanged.InvokeAsync((calendar.Id, args.Value is true))" />
-            Include @calendar.Name
-        </label>
-    }
 </fieldset>
 
 @code {
@@ -33,6 +25,4 @@
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
 
     [Parameter] public EventCallback OnRefresh { get; set; }
-
-    [Parameter] public EventCallback<(string Calendar, bool Included)> OnIncludeChanged { get; set; }
 }

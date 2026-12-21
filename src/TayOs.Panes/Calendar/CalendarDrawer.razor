@@ -8,19 +8,20 @@
     }
     @foreach (var group in Model.Groups)
     {
-        <fieldset>
-            <legend>@group.Name</legend>
-            @foreach (var calendar in group.Calendars)
-            {
-                <label @key="calendar.Key">
-                    <input type="checkbox" checked="@calendar.Visible" disabled="@Model.SelectionDisabled"
-                           @onchange="() => Model.Toggle.InvokeAsync(calendar.Key)" />
-                    <span class="swatch" data-color="@calendar.Color" aria-hidden="true"></span>
-                    <span>@calendar.Calendar.Name</span>
-                </label>
-            }
-        </fieldset>
+        <section class="legend" aria-label="@group.Name">
+            <h4>@group.Name</h4>
+            <ul>
+                @foreach (var calendar in group.Calendars)
+                {
+                    <li @key="calendar.Key">
+                        <CalendarSwatch Color="calendar.Color" />
+                        <span>@calendar.Calendar.Name</span>
+                    </li>
+                }
+            </ul>
+        </section>
     }
+    <button type="button" class="choose-calendars" @onclick="Model.OpenAccounts">Choose calendars in Settings › Accounts</button>
     @if (Model.Synced is { } synced)
     {
         <div class="sync">
