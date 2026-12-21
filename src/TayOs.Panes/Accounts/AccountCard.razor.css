@@ -1,21 +1,45 @@
 .account-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
     padding: 0.9rem 1rem;
     border: 1px solid var(--line);
     border-radius: var(--radius-small);
     background: var(--surface);
 }
 
+.account-card__identity,
+.account-card__access {
+    display: grid;
+    gap: 0.6rem;
+    overflow-wrap: anywhere;
+}
+
+@container accounts (min-width: 37rem) {
+    .account-card:has(> :is(.account-card__access, .account-card__calendars)) {
+        grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr);
+    }
+
+    .account-card__access + .account-card__calendars {
+        grid-column: 1 / -1;
+    }
+}
+
+@container accounts (min-width: 66rem) {
+    .account-card:has(> .account-card__access + .account-card__calendars) {
+        grid-template-columns: minmax(10rem, 1fr) minmax(22rem, 2fr) minmax(29rem, 3fr);
+    }
+
+    .account-card__access + .account-card__calendars {
+        grid-column: auto;
+    }
+}
+
 .account-card__header {
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
-}
-
-.account-card__name {
-    overflow-wrap: anywhere;
 }
 
 .account-card__provider {

@@ -5,15 +5,17 @@
         <fieldset>
             <legend>Access for @Provider.Label</legend>
             <p>Select at least one kind of access. Move or change access includes read access.</p>
-            @foreach (var area in Provider.Areas)
-            {
-                <label @key="area.Access">
-                    <input type="checkbox" name="access" value="@((int)area.Access)" checked="@_selected.HasFlag(area.Access)"
-                           @onchange="args => SetAccess(area.Access, args.Value is true)" />
-                    @AccountAccessText.Label(area.Access)
-                    <code>@string.Join(", ", area.Scopes)</code>
-                </label>
-            }
+            <div class="account-access__choices">
+                @foreach (var area in Provider.Areas)
+                {
+                    <label @key="area.Access">
+                        <input type="checkbox" name="access" value="@((int)area.Access)" checked="@_selected.HasFlag(area.Access)"
+                               @onchange="args => SetAccess(area.Access, args.Value is true)" />
+                        <span>@AccountAccessText.Label(area.Access)</span>
+                        <code>@string.Join(", ", area.Scopes)</code>
+                    </label>
+                }
+            </div>
             <p>Always requested for sign-in: <code>@string.Join(", ", Provider.SignInScopes)</code></p>
         </fieldset>
         <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">Continue to @Provider.Label</button>
