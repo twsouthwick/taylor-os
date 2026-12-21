@@ -3,12 +3,10 @@
     {
         <p class="agenda-day__empty">No saved events.</p>
     }
-    <ol class="agenda-day__events">
-        @foreach (var entry in Day.Events.Where(TodaySchedule.IsAllDay))
-        {
-            @EventRow(entry)
-        }
-        @foreach (var row in Rows())
+    <PaneCardList ListId="@($"{IdPrefix}-rows-{Day.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}")"
+                  Items="Rows()" Context="rows">
+      <ol class="agenda-day__events">
+        @foreach (var row in rows)
         {
             @if (row.Events is { } events)
             {
@@ -38,15 +36,17 @@
                 <li class="agenda-now">Now · @Time.Format(row.Start, "t")</li>
             }
         }
-    </ol>
+      </ol>
+    </PaneCardList>
 </div>
 
 @code {
+    [Parameter, EditorRequired] public string IdPrefix { get; set; } = "";
     [Parameter, EditorRequired] public AgendaDay Day { get; set; } = default!;
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
     [Parameter] public DateTimeOffset? Now { get; set; }
 
-    private IEnumerable<TimelineRow> Rows()
+    private TimelineRow[] Rows()
     {
         var rows = TodaySchedule.BusyGroups(Day.Events).Select(events => new TimelineRow(events[0].Start, events))
             .Concat(Day.Events.Where(e => !e.BlocksTime && !TodaySchedule.IsAllDay(e)).Select(e => new TimelineRow(e.Start, [e])))
@@ -55,7 +55,8 @@
         {
             rows = rows.Prepend(new(now));
         }
-        return rows.OrderBy(row => row.Start);
+        return [.. Day.Events.Where(TodaySchedule.IsAllDay).Select(entry => new TimelineRow(entry.Start, [entry])),
+            .. rows.OrderBy(row => row.Start)];
     }
 
     private RenderFragment EventRow(CalendarEvent entry) => @<li class="agenda-event"

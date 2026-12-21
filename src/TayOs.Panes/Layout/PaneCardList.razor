@@ -1,0 +1,42 @@
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
+@typeparam TItem
+@inject IJSRuntime JS
+@inject ILogger<PaneCardList<TItem>> Logger
+
+<div id="@ListId" class="pane-card-list__items">
+    @ChildContent(VisibleItems)
+</div>
+@if (HiddenCount > 0)
+{
+    <div>
+        <button type="button" class="pane-card-list__toggle" aria-controls="@ListId"
+                aria-expanded="@(_list.Expanded ? "true" : "false")" aria-label="@ToggleLabel"
+                disabled="@(!_list.Ready)" @onclick="() => _list.ToggleAsync(JS, Logger, ListId)">@ToggleText</button>
+    </div>
+}
+
+@code {
+    /// <summary>Stable, pane-unique list id used for browser preferences and the toggle target.</summary>
+    [Parameter, EditorRequired] public string ListId { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<TItem> Items { get; set; } = [];
+    [Parameter, EditorRequired] public RenderFragment<IReadOnlyList<TItem>> ChildContent { get; set; } = default!;
+    [Parameter] public int Limit { get; set; } = 5;
+
+    private readonly PaneDisclosurePreference _list = new(initiallyExpanded: false);
+    private int HiddenCount => Items.Count - Limit;
+    private IReadOnlyList<TItem> VisibleItems => _list.Expanded || HiddenCount <= 0 ? Items : Items.Take(Limit).ToArray();
+    private string ToggleText => _list.Expanded ? "Show fewer" : $"Show all {Items.Count}";
+    private string? ToggleLabel => _list.Expanded ? null : $"{ToggleText} ({HiddenCount} more)";
+
+    protected override void OnParametersSet() => ArgumentOutOfRangeException.ThrowIfNegativeOrZero(Limit);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _list.RestoreAsync(JS, Logger, ListId);
+            StateHasChanged();
+        }
+    }
+}

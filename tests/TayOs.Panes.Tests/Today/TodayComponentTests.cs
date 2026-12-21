@@ -18,6 +18,7 @@ public sealed class TodayComponentTests
     public async Task WeekMarksBusyTimeAndConflictsAndExpandsOnlySelectedDay()
     {
         await using var ui = new BunitContext();
+        PaneCardTests.SetupPreferences(ui);
         var standup = Event("Standup", 10, 11);
         var tomorrow = Event("Planning", 10, 11) with { Start = Now.AddDays(1).AddHours(2), End = Now.AddDays(1).AddHours(3) };
         var agenda = CalendarAgenda.Create([new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
@@ -26,6 +27,8 @@ public sealed class TodayComponentTests
         var card = ui.Render<TodayWeek>(parameters => parameters.Add(a => a.Agenda, agenda).Add(a => a.Time, Utc)
             .Add(a => a.OnCalendar, () => opened = true));
 
+        Assert.Equal(5, card.FindAll(".week-strip button").Count);
+        await card.Find("#today-week-days + div button").ClickAsync(new());
         Assert.Equal(7, card.FindAll(".week-strip button").Count);
         Assert.Equal("6", card.Find("meter").GetAttribute("value"));
         Assert.Contains("2 events", card.Find(".week-strip button").TextContent);
@@ -46,6 +49,7 @@ public sealed class TodayComponentTests
     public async Task AgendaShowsItsPlaceholderWithoutAnAgenda()
     {
         await using var ui = new BunitContext();
+        PaneCardTests.SetupPreferences(ui);
 
         var card = ui.Render<TodayAgenda>(parameters => parameters.Add(a => a.Placeholder, "Refreshing…").Add(a => a.Time, Utc));
 
@@ -57,6 +61,7 @@ public sealed class TodayComponentTests
     public async Task AgendaDayFlagsConflictsDeclinesAndFreeTime()
     {
         await using var ui = new BunitContext();
+        PaneCardTests.SetupPreferences(ui);
         var declined = Event("Lunch", 10, 11) with { Response = "declined" };
         var agenda = CalendarAgenda.Create([new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
             [new ProviderCalendar("work", "Work", [Event("Standup", 10, 11), Event("Design", 10.5, 11.5),
@@ -64,7 +69,8 @@ public sealed class TodayComponentTests
         var day = agenda.Days[0];
 
         var view = ui.Render<AgendaDayView>(parameters => parameters
-            .Add(d => d.Day, day).Add(d => d.Time, Utc).Add(d => d.Now, Now));
+            .Add(d => d.IdPrefix, "test-agenda").Add(d => d.Day, day).Add(d => d.Time, Utc).Add(d => d.Now, Now));
+        await view.Find(".pane-card-list__toggle").ClickAsync(new());
 
         var overlap = Assert.Single(view.FindAll(".agenda-overlap"));
         Assert.Equal(3, overlap.QuerySelectorAll(".agenda-event").Length);
@@ -76,9 +82,10 @@ public sealed class TodayComponentTests
     }
 
     [Fact]
-    public async Task NeedsYouShowsSixRowsAndLinksToASelectedMessageOrAll()
+    public async Task NeedsYouShowsFiveRowsCanRevealTheSixthAndStillLinksToMail()
     {
         await using var ui = new BunitContext();
+        PaneCardTests.SetupPreferences(ui);
         PaneDestination? destination = null;
         var message = new PaneInboxMessage(Gmail.Alias, "a", "sender@example.test", "", Now, false, null, null, "Reply");
         var messages = Enumerable.Range(0, 9).Select(i => message with { MessageId = i.ToString() }).ToArray();
@@ -87,13 +94,20 @@ public sealed class TodayComponentTests
             .Add(c => c.Inbox, new PaneInboxToday([Gmail with { LastError = "Sync failed." }], new(PaneInboxGroup.NeedsYou, 9, messages)))
             .Add(c => c.Now, Now).Add(c => c.OnMail, value => destination = value));
 
-        Assert.Equal(6, card.FindAll(".today-message").Count);
+        Assert.Equal(5, card.FindAll(".today-message").Count);
+        Assert.Equal("Show all 6 (1 more)", card.Find(".pane-card-list__toggle").GetAttribute("aria-label"));
         Assert.Equal("9", card.Find(".pane-card__count").TextContent);
         Assert.Equal("(No subject)", card.Find(".today-message strong").TextContent);
         Assert.Equal("View all 9 in Mail", card.Find(".today-mail-link").TextContent);
         Assert.Contains("See Sources", card.Find(".today-card__warning").TextContent);
         await card.FindAll(".today-row-menu button").First(button => button.TextContent.Trim() == "Open in Mail").ClickAsync(new());
         Assert.Equal(PaneDestination.MailNeedsYou(Gmail.Alias, "0"), destination);
+        await card.Find(".pane-card-list__toggle").ClickAsync(new());
+        Assert.Equal(6, card.FindAll(".today-message").Count);
+        await card.Find(".pane-card__toggle").ClickAsync(new());
+        Assert.True(card.Find("#today-needs-you-heading-body").HasAttribute("hidden"));
+        await card.Find(".pane-card__toggle").ClickAsync(new());
+        Assert.Equal("Show fewer", card.Find(".pane-card-list__toggle").TextContent);
         await card.Find(".today-mail-link").ClickAsync(new());
         Assert.Equal(PaneDestination.MailNeedsYou(), destination);
     }

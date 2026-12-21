@@ -3,7 +3,7 @@
 <section id="today-sources" aria-label="Sources" class="today-sources">
     @if (Model.Features.Calendar)
     {
-        <PaneCard Title="Calendars" HeadingId="today-calendars-heading">
+        <PaneCard Title="Calendars" HeadingId="today-calendars-heading" Collapsible>
             @if (Model.CalendarError is not null)
             {
                 <p role="status">@Model.CalendarError</p>
@@ -14,14 +14,16 @@
                 {
                     <p class="pane-card__empty">Connect an account with calendar access in Accounts to see your agenda.</p>
                 }
-                @foreach (var account in accounts)
-                {
-                    <CalendarSource @key="account.Id" Account="account" Time="Model.Time" Busy="Model.Busy"
-                                    Job="TodayPaneState.LatestSync(Model.Jobs, CalendarJobKinds.SyncCalendar, account.Id)"
-                                    MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Model.Jobs)"
-                                    OnRefresh="() => Model.RefreshCalendar.InvokeAsync(account)"
-                                    OnIncludeChanged="change => Model.IncludeChanged.InvokeAsync((account.Id, change.Calendar, change.Included))" />
-                }
+                <PaneCardList ListId="today-calendar-sources" Items="accounts" Context="visible">
+                    @foreach (var account in visible)
+                    {
+                        <CalendarSource @key="account.Id" Account="account" Time="Model.Time" Busy="Model.Busy"
+                                        Job="TodayPaneState.LatestSync(Model.Jobs, CalendarJobKinds.SyncCalendar, account.Id)"
+                                        MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Model.Jobs)"
+                                        OnRefresh="() => Model.RefreshCalendar.InvokeAsync(account)"
+                                        OnIncludeChanged="change => Model.IncludeChanged.InvokeAsync((account.Id, change.Calendar, change.Included))" />
+                    }
+                </PaneCardList>
             }
             else if (Model.CalendarError is null)
             {
@@ -31,7 +33,7 @@
     }
     @if (Model.Features.Mail)
     {
-        <PaneCard Title="Inbox refresh" HeadingId="today-inbox-heading">
+        <PaneCard Title="Inbox refresh" HeadingId="today-inbox-heading" Collapsible>
             @if (Model.InboxError is not null)
             {
                 <p role="status">@Model.InboxError</p>
@@ -42,12 +44,14 @@
                 {
                     <p class="pane-card__empty">Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
                 }
-                @foreach (var mailbox in inbox.Mailboxes)
-                {
-                    <InboxSource @key="mailbox.Alias" Mailbox="mailbox" Time="Model.Time" Busy="Model.Busy"
-                                 Active="@(TodayPaneState.LatestSync(Model.Jobs, MailJobKinds.SyncInbox, mailbox.Alias) is { IsTerminal: false })"
-                                 OnRefresh="() => Model.RefreshInbox.InvokeAsync(mailbox)" />
-                }
+                <PaneCardList ListId="today-inbox-sources" Items="inbox.Mailboxes" Context="visible">
+                    @foreach (var mailbox in visible)
+                    {
+                        <InboxSource @key="mailbox.Alias" Mailbox="mailbox" Time="Model.Time" Busy="Model.Busy"
+                                     Active="@(TodayPaneState.LatestSync(Model.Jobs, MailJobKinds.SyncInbox, mailbox.Alias) is { IsTerminal: false })"
+                                     OnRefresh="() => Model.RefreshInbox.InvokeAsync(mailbox)" />
+                    }
+                </PaneCardList>
             }
             else if (Model.InboxError is null)
             {

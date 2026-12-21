@@ -114,9 +114,9 @@ public sealed class TodayTabTests
         Assert.Contains("Agent runs · The run exceeded its deadline.", tab.Find(attention).TextContent);
         await Button(tab, "Retry").ClickAsync(new());
         Assert.Same(failed, retried);
-        Assert.Equal(["Reply", "Archive", "Reschedule"], tab.FindAll($"{recommendations} li strong").Select(title => title.TextContent));
-        Assert.Equal(["Confirm the date.", "Move the overlap."], tab.FindAll($"{recommendations} .control-list__text").Select(description => description.TextContent));
-        Assert.Equal(["From Review the inbox", "From Review the inbox", "From Review the calendar"],
+        Assert.Equal(["Reply", "Archive", "Reschedule", "Decline"], tab.FindAll($"{recommendations} li strong").Select(title => title.TextContent));
+        Assert.Equal(["Confirm the date.", "Move the overlap.", "Not needed."], tab.FindAll($"{recommendations} .control-list__text").Select(description => description.TextContent));
+        Assert.Equal(["From Review the inbox", "From Review the inbox", "From Review the calendar", "From Review the calendar"],
             tab.FindAll($"{recommendations} .control-list__source").Select(source => source.TextContent));
 
         tab.Render(parameters => parameters.Add(p => p.Context, paneContext with { WorkItems = [done] }));
@@ -165,6 +165,8 @@ public sealed class TodayTabTests
             invocation.Identifier == "import" && Equals(invocation.Arguments[0], ModulePath));
         Assert.Contains("Time zone: UTC", tab.Markup);
         Assert.Contains("Standup", tab.Markup);
+        Assert.DoesNotContain("Dentist", tab.Find(".agenda-day").TextContent);
+        await tab.Find(".agenda-day .pane-card-list__toggle").ClickAsync(new());
         Assert.Contains("Dentist", tab.Markup);
         Assert.Contains("Standup · in 2 h", tab.Find(".now-next").TextContent);
         Assert.Contains("Overlaps Design review", tab.Find(".now-next").TextContent);
@@ -559,6 +561,7 @@ public sealed class TodayTabTests
         context.Services.AddPaneView<TodayPaneView>();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
         context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult(zone);
+        PaneCardTests.SetupPreferences(context);
         return context;
     }
 
