@@ -53,6 +53,43 @@ public interface IConversationFeature
     Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, ProviderRequestCheck authorize, CancellationToken ct);
 }
 
+/// <summary>The outcome of reading one message's raw MIME content.</summary>
+public enum RawMessageStatus { Read, NotFound, TooLarge }
+
+/// <summary>
+/// One message's raw MIME bytes, or why they weren't read. The content is untrusted provider data; keep it only as long as the
+/// caller needs it and never log it.
+/// </summary>
+public sealed class RawMessage
+{
+    private RawMessage(RawMessageStatus status, ReadOnlyMemory<byte> content) => (Status, Content) = (status, content);
+
+    public RawMessageStatus Status { get; }
+
+    /// <summary>The MIME bytes when <see cref="Status"/> is <see cref="RawMessageStatus.Read"/>, otherwise empty.</summary>
+    public ReadOnlyMemory<byte> Content { get; }
+
+    public static RawMessage NotFound { get; } = new(RawMessageStatus.NotFound, default);
+    public static RawMessage TooLarge { get; } = new(RawMessageStatus.TooLarge, default);
+    public static RawMessage Read(ReadOnlyMemory<byte> content) => new(RawMessageStatus.Read, content);
+
+    public override string ToString() => $"{nameof(RawMessage)} {{ {Status} }}";
+}
+
+/// <summary>Reads one message's raw MIME content with a read-only request, for checks such as DKIM verification.</summary>
+public interface IRawMessageFeature
+{
+    /// <summary>
+    /// Reads <paramref name="messageId"/>, a provider message ID from Inbox sync, as MIME bytes. Messages larger than
+    /// <paramref name="maxBytes"/> return <see cref="RawMessage.TooLarge"/> without being read in full.
+    /// <paramref name="authorize"/> runs before and after each access token is obtained, so the caller can recheck its grant
+    /// before every request. A rejected token is refreshed once, after <paramref name="authorize"/> runs again, and the message
+    /// read again.
+    /// </summary>
+    /// <exception cref="Accounts.AccountProviderException">The provider failed or the account needs to be reconnected.</exception>
+    Task<RawMessage> ReadAsync(string messageId, int maxBytes, ProviderRequestCheck authorize, CancellationToken ct);
+}
+
 /// <summary>Links to one message in the provider's web mail. Bound only where the provider has a stable link.</summary>
 public interface IMessageLinkFeature
 {

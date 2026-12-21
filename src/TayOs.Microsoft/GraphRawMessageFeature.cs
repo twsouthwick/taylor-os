@@ -1,0 +1,48 @@
+using System.Net;
+
+namespace TayOs.Providers.Microsoft;
+
+/// <summary>Reads a message's MIME content with <c>GET /me/messages/{id}/$value</c>, streamed up to a byte cap.</summary>
+internal sealed class GraphRawMessageFeature(AccountBinding binding) : IRawMessageFeature
+{
+    public async Task<RawMessage> ReadAsync(string messageId, int maxBytes, ProviderRequestCheck authorize, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(messageId);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        try
+        {
+            return await ReadOnceAsync();
+        }
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        {
+            await authorize(ct);
+            await binding.Tokens.RefreshAsync(ct);
+            return await ReadOnceAsync();
+        }
+
+        async Task<RawMessage> ReadOnceAsync()
+        {
+            await authorize(ct);
+            var access = await binding.Tokens.GetAsync(ct);
+            await authorize(ct);
+            var graph = new GraphSdkSession(binding.Http, access);
+            // Inbox sync stores immutable IDs, so the read must address the message the same way.
+            var request = graph.Client.Me.Messages[messageId].Content.ToGetRequestInformation(config =>
+                config.Headers.Add("Prefer", "IdType=\"ImmutableId\""));
+            using var response = await graph.SendRawAsync(request, ct);
+            switch (response.StatusCode)
+            {
+                case HttpStatusCode.OK:
+                    return await BoundedContent.ReadAsync(response.Content, maxBytes, ct) is { } bytes
+                        ? RawMessage.Read(bytes) : RawMessage.TooLarge;
+                case HttpStatusCode.NotFound:
+                    return RawMessage.NotFound;
+                case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
+                    throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+                default:
+                    ProviderResponses.ThrowIfUnavailable(response);
+                    throw new AccountProviderException(AccountProviderFailure.Transient);
+            }
+        }
+    }
+}

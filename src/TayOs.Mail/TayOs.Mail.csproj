@@ -5,6 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="DnsClient" Version="1.8.0" />
+    <PackageReference Include="MimeKit" Version="5.1.1" />
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" Version="11.0.1" />

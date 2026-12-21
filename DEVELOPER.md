@@ -684,8 +684,8 @@ its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
 `IConnectedAccount` derives from `IFeatureHost` (`Features` and `ChangeToken`). Use the standard
 collection API: `Features.Get<T>()` returns the bound implementation or null, and
 `Features.GetRequiredFeature<T>()` throws `InvalidOperationException` when it's missing. The public feature contracts live in Core:
-`TayOs.Mail` (`IInboxChangesFeature`, `IConversationFeature`, `IMessageLinkFeature`, `IMailMoveFeature`
-and the records they use) and `TayOs.Calendar` (`ICalendarReadFeature`, `ICalendarWriteFeature`). The
+`TayOs.Mail` (`IInboxChangesFeature`, `IConversationFeature`, `IRawMessageFeature`, `IMessageLinkFeature`,
+`IMailMoveFeature` and the records they use) and `TayOs.Calendar` (`ICalendarReadFeature`, `ICalendarWriteFeature`). The
 provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProviderBase`, `AccountBinding`,
 `IAccessTokenSource`, `DelegatedTokens`, `AccountGrant`, `ProviderAccount` and
 `AccountProviderRegistration`. Provider implementations reference the `TayOs.Plugins` SDK, which
@@ -750,9 +750,11 @@ once and reads again, and reports an unreadable token response as `CalendarPaylo
 scope. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
-Mail code uses four features. Both providers bind `IInboxChangesFeature` (Graph
-delta or Gmail history from a cursor, read by `SyncInboxJobHandler`) and `IConversationFeature`
-(whole conversations for Inbox triage) when the grant includes mail. A conversation that can't be read
+Mail code uses five features. Both providers bind `IInboxChangesFeature` (Graph
+delta or Gmail history from a cursor, read by `SyncInboxJobHandler`), `IConversationFeature`
+(whole conversations for Inbox triage) and `IRawMessageFeature` (one message's MIME bytes, capped in size, which
+`IOneClickUnsubscribeVerifier` in `TayOs.Mail` checks for a DKIM signature over the one-click unsubscribe headers)
+when the grant includes mail. A conversation that can't be read
 in full throws `AccountProviderException` with `Incomplete`, which triage records as that thread's error. `IMailMoveFeature` moves one
 confirmed message for cleanup. It's bound only when the account has move mail access and the
 provider's `IMailboxCleanupWriter` is registered under its
