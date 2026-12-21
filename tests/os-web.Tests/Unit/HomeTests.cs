@@ -94,37 +94,35 @@ public sealed class HomeTests
     }
 
     [Fact]
-    public async Task SettingsLinksSwitchSectionsAndReturnToDashboardWithoutRemountingHome()
+    public async Task DashboardNavigationSwitchesAcrossGroupsWithoutMovingDesktopFocus()
     {
         await using var ui = new BunitContext();
-        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
-        var navigation = RegisterSettingsTestServices(ui);
+        var focus = ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        var navigation = RegisterManagementTestServices(ui);
         var home = ui.Render<Home>();
 
-        var settingsLink = home.Find("nav[aria-label='Dashboard navigation'] a");
-        Assert.Equal("Settings", settingsLink.TextContent.Trim());
-        await home.InvokeAsync(() => navigation.NavigateTo(settingsLink.GetAttribute("href")!));
-        Assert.Equal("Settings", home.Find("h1").TextContent);
-        Assert.Equal(["Back to dashboard", "Agent activity", "Queue", "Accounts"],
-            home.FindAll("nav[aria-label='Settings navigation'] a").Select(link => link.TextContent.Trim()));
-        Assert.Equal("Agent runs", home.Find("nav[aria-label='Agent activity'] [aria-current=page]").TextContent);
+        Assert.Single(home.FindAll("nav"));
+        Assert.Equal(["Today", "Agent activity", "Queue", "Accounts"],
+            home.FindAll("#pane-list button").Select(button => button.TextContent.Trim()));
+        await home.FindAll("#pane-list button").Single(button => button.TextContent.Trim() == "Agent activity").ClickAsync(new());
+        Assert.Equal("Dashboard", home.Find("h1").TextContent);
+        Assert.Equal("Agent runs", home.Find("main [aria-label='Agent activity'] [aria-current=page]").TextContent);
 
-        var sessionsLink = home.Find("nav[aria-label='Agent activity'] a:not([aria-current])");
+        var sessionsLink = home.Find("main [aria-label='Agent activity'] a:not([aria-current])");
         await home.InvokeAsync(() => navigation.NavigateTo(sessionsLink.GetAttribute("href")!));
-        Assert.Equal("Agent activity", home.Find("nav[aria-label='Settings navigation'] [aria-current=page]").TextContent);
-        Assert.Equal("Copilot sessions", home.Find("nav[aria-label='Agent activity'] [aria-current=page]").TextContent);
+        Assert.Equal("Agent activity", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Equal("Copilot sessions", home.Find("main [aria-label='Agent activity'] [aria-current=page]").TextContent);
         Assert.Equal("copilot-sessions", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Single(home.FindAll("nav"));
 
-        var queueLink = home.FindAll("nav[aria-label='Settings navigation'] a").Single(link => link.TextContent == "Queue");
-        await home.InvokeAsync(() => navigation.NavigateTo(queueLink.GetAttribute("href")!));
-        Assert.Equal("Queue", home.Find("nav[aria-label='Settings navigation'] [aria-current=page]").TextContent);
-        Assert.Empty(home.FindAll("nav[aria-label='Agent activity']"));
+        await home.FindAll("#pane-list button").Single(button => button.TextContent.Trim() == "Queue").ClickAsync(new());
+        Assert.Equal("Queue", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Empty(home.FindAll("main [aria-label='Agent activity']"));
         Assert.Equal("workstreams", home.FindComponent<OwnerPane>().Instance.Id);
 
-        var backLink = home.Find("nav[aria-label='Settings navigation'] a");
-        await home.InvokeAsync(() => navigation.NavigateTo(backLink.GetAttribute("href")!));
-        Assert.Equal("Dashboard", home.Find("h1").TextContent);
+        await home.Find("#pane-list button").ClickAsync(new());
         Assert.Equal("today", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Empty(focus.Invocations);
     }
 
     [Theory]
@@ -150,7 +148,7 @@ public sealed class HomeTests
             _ => Task.FromResult<WorkItemProgress?>(null)
         });
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
-            [new OwnerPaneView("today"), new OwnerPaneView("workstreams", "Queue", "Queue")]);
+            [new OwnerPaneView("today"), new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage)]);
         var home = ui.Render<Home>();
 
         await home.FindAll("main button").Single(button => button.TextContent == action).ClickAsync(new());
@@ -160,7 +158,8 @@ public sealed class HomeTests
         if (queueJob is not null)
         {
             await home.FindAll(".toast button").Single(button => button.TextContent == "View in Queue").ClickAsync(new());
-            Assert.Equal("Settings", home.Find("h1").TextContent);
+            Assert.Equal("Dashboard", home.Find("h1").TextContent);
+            Assert.Equal("Queue", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
             Assert.Equal(queueJob, home.FindComponent<OwnerPane>().Instance.ItemId);
         }
         else
@@ -170,36 +169,38 @@ public sealed class HomeTests
     }
 
     [Theory]
+    [InlineData("?pane=queue", "workstreams", null)]
     [InlineData("?pane=workstreams", "workstreams", null)]
     [InlineData("?pane=agent-runs", "agent-runs", null)]
     [InlineData("?pane=copilot-sessions", "copilot-sessions", null)]
     [InlineData("?pane=accounts", "accounts", null)]
     [InlineData("?accounts=cleanup-enabled", "accounts", "cleanup-enabled")]
-    public async Task DirectSettingsLinksAndLegacyAccountsCallbacksOpenTheirPane(string query, string pane, string? accountsOutcome)
+    public async Task LegacyManagementLinksOpenTheirPaneOnTheDashboard(string query, string pane, string? accountsOutcome)
     {
         await using var ui = new BunitContext();
-        RegisterSettingsTestServices(ui).NavigateTo(query);
+        RegisterManagementTestServices(ui).NavigateTo(query);
 
         var home = ui.Render<Home>();
 
-        Assert.Equal("Settings", home.Find("h1").TextContent);
+        Assert.Equal("Dashboard", home.Find("h1").TextContent);
+        Assert.Single(home.FindAll("#pane-list [aria-label=Manage] [aria-current=true]"));
         var activePane = home.FindComponent<OwnerPane>().Instance;
         Assert.Equal(pane, activePane.Id);
         Assert.Equal(accountsOutcome, activePane.Context.AccountsOutcome);
     }
 
-    private static NavigationManager RegisterSettingsTestServices(BunitContext ui)
+    private static NavigationManager RegisterManagementTestServices(BunitContext ui)
     {
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
         [
-            new OwnerPaneView("today"),
-            new OwnerPaneView("agent-runs", "Agent runs", "Agent activity"),
-            new OwnerPaneView("copilot-sessions", "Copilot sessions", "Agent activity"),
-            new OwnerPaneView("workstreams", "Queue", "Queue"),
-            new OwnerPaneView("accounts", "Accounts", "Accounts")
+            new OwnerPaneView("today", "Today"),
+            new OwnerPaneView("agent-runs", "Agent runs", PaneGroup.Manage, "Agent activity"),
+            new OwnerPaneView("copilot-sessions", "Copilot sessions", PaneGroup.Manage, "Agent activity"),
+            new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage),
+            new OwnerPaneView("accounts", "Accounts", PaneGroup.Manage)
         ]);
         return ui.Services.GetRequiredService<NavigationManager>();
     }
@@ -229,12 +230,14 @@ public sealed class HomeTests
     private static WorkItemProgress Job(string id) =>
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);
 
-    private sealed class OwnerPaneView(string id, string? title = null, string? settings = null) : ControlPaneView<OwnerPane>, IPaneView
+    private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null)
+        : ControlPaneView<OwnerPane>, IPaneView
     {
         public override string Id => id;
         public override string Title => title ?? id;
         public override string Icon => "";
-        public string? SettingsSection => settings;
+        public PaneGroup Group => group;
+        public string? TabGroup => tabGroup;
     }
 
     private sealed class OwnerPane : ControlPane

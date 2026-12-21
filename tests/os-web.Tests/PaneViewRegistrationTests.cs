@@ -82,16 +82,19 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedTabs.Add(("mail", "Mail"));
         expectedTabs.Add(("news", "News"));
         if (mail) expectedTabs.Add(("messages", "Messages"));
-        Assert.Equal(expectedTabs, tabs.Where(tab => tab.SettingsSection is null).Select(tab => (tab.Id, tab.Title)));
+        Assert.Equal(expectedTabs, tabs.Where(tab => tab.Group == PaneGroup.Main).Select(tab => (tab.Id, tab.Title)));
         Assert.Equal(
             [("agent-runs", "Agent runs", "Agent activity"), ("copilot-sessions", "Copilot sessions", "Agent activity"),
-                ("workstreams", "Queue", "Queue"), ("accounts", "Accounts", "Accounts")],
-            tabs.Where(tab => tab.SettingsSection is not null).Select(tab => (tab.Id, tab.Title, tab.SettingsSection)));
+                ("workstreams", "Queue", null), ("accounts", "Accounts", null)],
+            tabs.Where(tab => tab.Group == PaneGroup.Manage).Select(tab => (tab.Id, tab.Title, tab.TabGroup)));
         var shell = context.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, tabs)
             .Add(component => component.ShowActivePane, false));
-        Assert.Equal(expectedTabs.Select(tab => tab.Item2).Append("Settings"),
-            shell.FindAll("nav[aria-label='Dashboard navigation'] > *").Select(entry => entry.TextContent.Trim()));
+        Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agent activity", "Queue", "Accounts"]),
+            shell.FindAll("nav[aria-label='Dashboard navigation'] button").Select(entry => entry.TextContent.Trim()));
+        Assert.Equal(["Main panes", "Manage"],
+            shell.FindAll("#pane-list > [role=group]").Select(group => group.GetAttribute("aria-label")));
+        Assert.Equal("true", shell.Find("#pane-list [aria-label=Manage] > :first-child.pane-divider").GetAttribute("aria-hidden"));
         Assert.Equal("◷", tabs[0].Icon);
 
         Assert.Equal(mail, services.Any(descriptor => descriptor.ServiceType == typeof(ITodayPaneInbox)));

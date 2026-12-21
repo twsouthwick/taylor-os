@@ -245,7 +245,7 @@ public sealed class TasksTabTests
             .Compose(new PaneViewContext([Job("r1", WorkItemStatus.Running)], null, default, default)));
 
         Assert.Equal(("workstreams", "Queue", "✓"), (tab.Id, tab.Title, tab.Icon));
-        Assert.Equal("Queue", tab.SettingsSection);
+        Assert.Equal(PaneGroup.Manage, tab.Group);
         Assert.Equal(typeof(TasksTab), tab.ControlPage.ControllerType);
     }
 

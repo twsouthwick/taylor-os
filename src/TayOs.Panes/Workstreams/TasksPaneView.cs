@@ -5,5 +5,5 @@ public sealed class TasksPaneView : ControlPaneView<TasksTab>, IPaneView
     public override string Id => "workstreams";
     public override string Title => "Queue";
     public override string Icon => "✓";
-    public string SettingsSection => Title;
+    public PaneGroup Group => PaneGroup.Manage;
 }

@@ -7,7 +7,8 @@ public interface IPaneView
     string Id { get; }
     string Title { get; }
     string Icon { get; }
-    string? SettingsSection => null;
+    PaneGroup Group => PaneGroup.Main;
+    string? TabGroup => null;
     Type ControlPaneType { get; }
 
     /// <summary>Controls this pane contributes to Today, in declaration order.</summary>

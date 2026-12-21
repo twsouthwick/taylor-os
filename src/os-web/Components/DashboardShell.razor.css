@@ -58,7 +58,7 @@
     padding-inline-end: 0.25rem;
 }
 
-.compact .tab-button {
+.compact .tab-bar .tab-button {
     padding-inline: 0;
     text-align: center;
 }
@@ -100,6 +100,27 @@
     display: none;
 }
 
+.pane-group {
+    display: grid;
+    gap: inherit;
+}
+
+.pane-divider {
+    border-block-start: 1px solid var(--line);
+    margin-block: 0.5rem 0.25rem;
+    padding: 0.35rem 0.75rem 0;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.compact .pane-divider span {
+    display: none;
+}
+
+.compact .pane-divider {
+    padding: 0;
+}
+
 .tab-button {
     min-width: 0;
     padding: 0.45rem 0.75rem;
@@ -117,7 +138,7 @@ a.tab-button {
     text-decoration: none;
 }
 
-.settings-switcher {
+.pane-switcher {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;

@@ -41,7 +41,7 @@ internal static class CalendarDisplay
     internal const int WorkdayStart = 8 * 60;
     internal const int WorkdayEnd = 18 * 60;
 
-    /// <summary>Groups the calendars selected in Settings › Accounts. Unselected calendars are left out entirely.</summary>
+    /// <summary>Groups the calendars selected in Accounts. Unselected calendars are left out entirely.</summary>
     internal static CalendarGroup[] Group(CalendarAccount[] accounts) =>
         [.. accounts.Select(account => (account, Included: account.Included))
             .Where(item => item.Included is { Calendars.Length: > 0 })

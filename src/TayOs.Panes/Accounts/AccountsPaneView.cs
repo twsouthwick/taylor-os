@@ -5,5 +5,5 @@ public sealed class AccountsPaneView : ControlPaneView<AccountsTab>, IPaneView
     public override string Id => "accounts";
     public override string Title => "Accounts";
     public override string Icon => "◉";
-    public string SettingsSection => Title;
+    public PaneGroup Group => PaneGroup.Manage;
 }
