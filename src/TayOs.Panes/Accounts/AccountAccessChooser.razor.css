@@ -3,9 +3,27 @@
     font-weight: 600;
 }
 
-.account-access label {
-    display: block;
-    margin-block: 0.5rem;
+.account-access__choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    gap: 0.5rem 0.75rem;
+}
+
+.account-access__choices label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    align-items: baseline;
+    column-gap: 0.4rem;
+    overflow-wrap: anywhere;
+}
+
+.account-access__choices input {
+    margin: 0;
+}
+
+.account-access__choices code {
+    grid-column: 2;
 }
 
 .account-access code {

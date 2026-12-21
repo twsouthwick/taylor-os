@@ -1,30 +1,36 @@
 <li class="account-card">
-    <div class="account-card__header">
-        <strong class="account-card__name">@Account.DisplayName</strong>
-        <span class="account-card__provider">@Account.ProviderLabel</span>
+    <div class="account-card__identity">
+        <div class="account-card__header">
+            <strong class="account-card__name">@Account.DisplayName</strong>
+            <span class="account-card__provider">@Account.ProviderLabel</span>
+        </div>
+        <p>@AccountAccessText.Summary(Account.Access)</p>
+        <div class="account-card__actions">
+            <AccountActionForm Action="@Account.RemoveAction" Label="Remove" Kind="AccountActionKind.Danger" />
+        </div>
     </div>
-    <p>@AccountAccessText.Summary(Account.Access)</p>
     @if (Account.ChangeAccessAction is { } action && Account.Provider is { } provider)
     {
-        <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="provider" Action="@action"
-                              Label="Change access" Initial="@(Account.Access | (Account.AddAccess ?? 0))"
-                              Open="@(Account.AddAccess.HasValue)" />
-        @if (provider.PermissionsUrl is { } permissions)
-        {
-            <p class="account-card__notice">Changes here apply to Taylor OS. To revoke permissions at the provider too,
-                <a href="@permissions" target="_blank" rel="noopener noreferrer">manage app access at @Account.ProviderLabel</a>@if (provider.PersonalPermissionsUrl is { } personal)
-                {
-                    <text> or <a href="@personal" target="_blank" rel="noopener noreferrer">manage personal account permissions</a></text>
-                }.</p>
-        }
+        <div class="account-card__access">
+            <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="provider" Action="@action"
+                                  Label="Change access" Initial="@(Account.Access | (Account.AddAccess ?? 0))"
+                                  Open="@(Account.AddAccess.HasValue)" />
+            @if (provider.PermissionsUrl is { } permissions)
+            {
+                <p class="account-card__notice">Changes here apply to Taylor OS. To revoke permissions at the provider too,
+                    <a href="@permissions" target="_blank" rel="noopener noreferrer">manage app access at @Account.ProviderLabel</a>@if (provider.PersonalPermissionsUrl is { } personal)
+                    {
+                        <text> or <a href="@personal" target="_blank" rel="noopener noreferrer">manage personal account permissions</a></text>
+                    }.</p>
+            }
+        </div>
     }
     @if (Calendars is { } calendars)
     {
-        <AccountCalendars @key="CalendarError?.Id" Account="calendars" Busy="CalendarBusy" Error="@CalendarError?.Message" OnChange="OnCalendarChange" />
+        <div class="account-card__calendars">
+            <AccountCalendars @key="CalendarError?.Id" Account="calendars" Busy="CalendarBusy" Error="@CalendarError?.Message" OnChange="OnCalendarChange" />
+        </div>
     }
-    <div class="account-card__actions">
-        <AccountActionForm Action="@Account.RemoveAction" Label="Remove" Kind="AccountActionKind.Danger" />
-    </div>
 </li>
 
 @code {

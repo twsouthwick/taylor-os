@@ -1,6 +1,7 @@
 .account-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+    grid-template-columns: minmax(0, 1fr);
+    container: accounts / inline-size;
     gap: 1rem;
     margin: 0;
     padding: 0;
