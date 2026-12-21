@@ -61,6 +61,33 @@ public sealed class GraphRawMessageFeatureTests
         Assert.Equal(AccountProviderFailure.Throttled, ex.Failure);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TransportAndBodyReadFailuresAreTransient(bool brokenBody)
+    {
+        var (feature, _) = Bind(_ => brokenBody
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) }
+            : throw new HttpRequestException("connection refused"));
+
+        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("id", 1024, _ => Task.CompletedTask, default));
+
+        Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
+    }
+
+    [Fact]
+    public async Task CallerCancellationIsNotTranslated()
+    {
+        using var cts = new CancellationTokenSource();
+        var (feature, _) = Bind(_ =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => feature.ReadAsync("id", 1024, _ => Task.CompletedTask, cts.Token));
+    }
+
     private static (IRawMessageFeature, Transport) Bind(Func<HttpRequestMessage, HttpResponseMessage> respond)
     {
         var transport = new Transport(respond);
@@ -77,5 +104,16 @@ public sealed class GraphRawMessageFeatureTests
             Requests.Add(request);
             return Task.FromResult(respond(request));
         }
+    }
+
+    private sealed class BrokenStream : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("connection reset");
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) =>
+            ValueTask.FromException<int>(new IOException("connection reset"));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
+            Task.FromException<int>(new IOException("connection reset"));
     }
 }

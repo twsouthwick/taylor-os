@@ -29,6 +29,20 @@ internal sealed class GraphRawMessageFeature(AccountBinding binding) : IRawMessa
             // Inbox sync stores immutable IDs, so the read must address the message the same way.
             var request = graph.Client.Me.Messages[messageId].Content.ToGetRequestInformation(config =>
                 config.Headers.Add("Prefer", "IdType=\"ImmutableId\""));
+            try
+            {
+                return await SendAsync(graph, request);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException
+                || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+            {
+                // Connection failures, broken body streams and HttpClient timeouts are transient; caller cancellation is not.
+                throw new AccountProviderException(AccountProviderFailure.Transient);
+            }
+        }
+
+        async Task<RawMessage> SendAsync(GraphSdkSession graph, global::Microsoft.Kiota.Abstractions.RequestInformation request)
+        {
             using var response = await graph.SendRawAsync(request, ct);
             switch (response.StatusCode)
             {

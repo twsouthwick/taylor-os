@@ -36,6 +36,20 @@ internal sealed class GmailRawMessageFeature(AccountBinding binding) : IRawMessa
             await authorize(ct);
             var request = GoogleSdkSession.Gmail.Users.Messages.Get("me", messageId);
             request.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Raw;
+            try
+            {
+                return await SendAsync(request, access);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException
+                || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+            {
+                // Connection failures, broken body streams and HttpClient timeouts are transient; caller cancellation is not.
+                throw new AccountProviderException(AccountProviderFailure.Transient);
+            }
+        }
+
+        async Task<RawMessage> SendAsync(UsersResource.MessagesResource.GetRequest request, string access)
+        {
             using var response = await GoogleSdkSession.SendRawAsync(binding.Http, request, access, ct,
                 HttpCompletionOption.ResponseHeadersRead);
             switch (response.StatusCode)
