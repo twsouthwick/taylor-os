@@ -244,7 +244,7 @@ of `Container`, and requires a plain-text `fallbackText`. The worker validates t
 text. The run detail parses it again and shows it inside `CopilotOutput`. Sources and source statuses show as
 they do for text results.
 
-If the reply is malformed, oversized, uses HTML or only unsupported elements, nests a `Container` in another
+If the reply is malformed, oversized, uses HTML, actions or only unsupported elements, nests a `Container` in another
 `Container`, has no visible text or facts, or needs card-level fallback, the run saves `fallbackText` (or the
 cleaned raw reply) as its text. The run detail shows that text with a short notice that the card couldn't be
 shown. The detail applies the same checks when it reads a saved card. A reply over four times the card size

@@ -67,8 +67,8 @@ internal static class AgentRunCards
     }
 
     /// <summary>
-    /// The card when it passes the shared parser and the run schema's limits: visible text or facts, and containers
-    /// nested only one level deep.
+    /// The card when it passes the shared parser and the run schema's limits: only text, facts and containers nested
+    /// one level deep, with visible text or facts.
     /// </summary>
     internal static Card? Accept(string json) =>
         CardParser.Parse(json) is CardParseResult.Success { Card: { UsesFallback: false } card }
@@ -76,10 +76,12 @@ internal static class AgentRunCards
             ? card
             : null;
 
+    // Run cards are read-only: actions, including model-chosen links, aren't allowed.
     private static bool Allowed(CardElement element, bool nested) => element switch
     {
+        TextBlock or FactSet => true,
         Container container => !nested && container.Items.All(item => Allowed(item, nested: true)),
-        _ => true,
+        _ => false,
     };
 
     private static bool HasContent(IEnumerable<CardElement> elements) => elements.Any(element => element switch

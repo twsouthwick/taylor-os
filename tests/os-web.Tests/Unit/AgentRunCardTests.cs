@@ -42,6 +42,7 @@ public sealed class AgentRunCardTests
     [InlineData("""{"type":"AdaptiveCard","version":"2.0","fallbackText":"Newer.","body":[]}""", "Newer.")]
     [InlineData("""{"type":"AdaptiveCard","version":"1.5","fallbackText":"Blank.","body":[{"type":"FactSet","facts":[]},{"type":"Container","items":[{"type":"TextBlock","text":" "}]}]}""", "Blank.")]
     [InlineData("""{"type":"AdaptiveCard","version":"1.5","fallbackText":"Nested.","body":[{"type":"Container","items":[{"type":"Container","items":[{"type":"TextBlock","text":"Deep"}]}]}]}""", "Nested.")]
+    [InlineData("""{"type":"AdaptiveCard","version":"1.5","fallbackText":"No actions.","body":[{"type":"TextBlock","text":"Hi"},{"type":"ActionSet","actions":[{"type":"Action.OpenUrl","title":"Open","url":"https://example.test/"}]}]}""", "No actions.")]
     public void MalformedOrDisallowedRepliesFallBackToTheirText(string reply, string expected)
     {
         var (text, card) = AgentRunCards.Read(reply, 8_000);
