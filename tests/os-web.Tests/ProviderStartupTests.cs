@@ -57,8 +57,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Database = "postgres"
         };
 
-        var builder = NewBuilder(connection.ConnectionString);
-        var settings = new Dictionary<string, string?>
+        var builder = NewBuilder(connection.ConnectionString, new()
         {
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test",
             ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
@@ -66,16 +65,22 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             ["GRAPH_CLIENT_ID"] = "5fbae74a-af4a-4a65-a481-941aaf461bf8",
             ["GRAPH_TENANT_ID"] = "common",
             ["GRAPH_CLIENT_SECRET"] = "synthetic"
-        };
-        await using var app = DashboardHost.Build(builder, tayOs =>
+        });
+        // Mirrors DashboardHost.Build with only the provider under test.
+        builder.AddServiceDefaults();
+        builder.AddDashboard();
+        builder.AddConnectedAccounts();
+        var tayOs = builder.TayOs.AddPlatform();
+        switch (provider)
         {
-            switch (provider)
-            {
-                case ConnectedAccountProviders.Google: tayOs.AddGoogle(); break;
-                case ConnectedAccountProviders.Graph: tayOs.AddMicrosoft(); break;
-                case "rss": tayOs.AddRss(); break;
-            }
-        }, settings.GetValueOrDefault);
+            case ConnectedAccountProviders.Google: tayOs.AddGoogle(); break;
+            case ConnectedAccountProviders.Graph: tayOs.AddMicrosoft(); break;
+            case "rss": tayOs.AddRss(); break;
+        }
+        tayOs.AddNews().AddCalendar().AddMail();
+        await using var app = builder.Build();
+        app.UseDashboard();
+        app.MapDashboard();
         await app.StartAsync(ct);
 
         var owner = await app.Services.GetRequiredService<AppUserStore>()
@@ -121,7 +126,9 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await using var database = await fixture.CreateEmptyAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var ct = timeout.Token;
-        var builder = NewBuilder(database.ConnectionString);
+        var builder = NewBuilder(database.ConnectionString, provider
+            ? new() { ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test" }
+            : null);
         // Keep the change tokens' five-second fallback poll from counting as a sync notification.
         var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
         builder.Services.AddSingleton<TimeProvider>(clock);
@@ -130,7 +137,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         builder.AddServiceDefaults();
         builder.AddDashboard(includeMail: mail, includeCalendar: calendar);
-        builder.AddConnectedAccounts(name => provider && name == "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" ? "https://dashboard.example.test" : null);
+        builder.AddConnectedAccounts();
         var tayOs = builder.TayOs.AddPlatform().AddNews();
         if (provider)
         {
@@ -236,15 +243,13 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await app.StopAsync(ct);
     }
 
-    private static WebApplicationBuilder NewBuilder(string connectionString)
+    private static WebApplicationBuilder NewBuilder(string connectionString, Dictionary<string, string?>? settings = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ApplicationName = typeof(DashboardHost).Assembly.GetName().Name,
             EnvironmentName = Environments.Development
-        });
-        builder.Configuration.Sources.Clear();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        }).UseSettings(new Dictionary<string, string?>(settings ?? [])
         {
             ["ConnectionStrings:taylordb"] = connectionString,
             ["JobRunner:PollInterval"] = "00:00:00.050"

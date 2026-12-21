@@ -12,23 +12,20 @@ namespace TayOs;
 
 internal static class DashboardHost
 {
-    private static Task Main(string[] args) =>
-        Build(WebApplication.CreateBuilder(args), RegisterProviders).RunAsync();
+    private static Task Main(string[] args) => Build(WebApplication.CreateBuilder(args)).RunAsync();
 
-    internal static void RegisterProviders(ITayOsBuilder tayOs) => tayOs.AddMicrosoft().AddGoogle().AddRss();
-
-    internal static WebApplication Build(WebApplicationBuilder builder, Action<ITayOsBuilder> registerProviders,
-        Func<string, string?>? readAccountSetting = null)
+    internal static WebApplication Build(WebApplicationBuilder builder)
     {
         builder.AddServiceDefaults();
         builder.AddDashboard();
-        builder.AddConnectedAccounts(readAccountSetting);
-        builder.TayOs
-            .AddPlatform()
-            .AddProviders(registerProviders)
-            .AddNews()
-            .AddCalendar()
-            .AddMail();
+        builder.AddConnectedAccounts();
+
+        builder.TayOs.AddPlatform()
+            .AddMicrosoft()
+            .AddGoogle()
+            .AddRss();
+
+        builder.TayOs.AddNews().AddCalendar().AddMail();
 
         var app = builder.Build();
         app.UseDashboard();

@@ -34,9 +34,9 @@ public sealed class OptionsGatingTests
         var options = TestAccountProviders.Settings(env.GetValueOrDefault);
         Assert.Equal(enabled, options.Find(ConnectedAccountSettings.Graph) is not null);
         Assert.Null(options.Find(ConnectedAccountSettings.Google));
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder().UseSettings(env);
         builder.RegisterTestAccountProviders();
-        builder.AddConnectedAccounts(env.GetValueOrDefault);
+        builder.AddConnectedAccounts();
         using var services = builder.Services.BuildServiceProvider();
 
         Assert.Equal(enabled, services.GetKeyedService<IAccountProvider>(ConnectedAccountProviders.Graph) is not null);
@@ -84,15 +84,14 @@ public sealed class OptionsGatingTests
     [InlineData("synthetic.apps.googleusercontent.com", "synthetic-secret", AccountsOrigin, true)]
     public void GoogleProviderIsRegisteredOnlyWithValidOAuthSettings(string? clientId, string? secret, string? origin, bool enabled)
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.RegisterTestAccountProviders();
-        builder.AddConnectedAccounts(key => key switch
+        var builder = WebApplication.CreateBuilder().UseSettings(new Dictionary<string, string?>
         {
-            "GOOGLE_CLIENT_ID" => clientId,
-            "GOOGLE_CLIENT_SECRET" => secret,
-            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => origin,
-            _ => null
+            ["GOOGLE_CLIENT_ID"] = clientId,
+            ["GOOGLE_CLIENT_SECRET"] = secret,
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = origin
         });
+        builder.RegisterTestAccountProviders();
+        builder.AddConnectedAccounts();
         using var provider = builder.Services.BuildServiceProvider();
 
         Assert.Equal(enabled, provider.GetKeyedService<IAccountProvider>(ConnectedAccountProviders.Google) is not null);
