@@ -462,6 +462,7 @@ public sealed class MailTabTests
         Assert.Empty(card.QuerySelectorAll(".generated-summary"));
         Assert.Equal(["Signature needed", "Sign it"], card.QuerySelectorAll(".adaptive-card h3").Select(heading => heading.TextContent));
         Assert.Contains("Why: They review contracts.", card.QuerySelectorAll(".generated-recommendations li")[1].TextContent);
+        Assert.Contains("only when you choose one of their actions", card.QuerySelector(".generated-note")!.TextContent);
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(carded with { ResultCardJson = JobCards.Invalid })));
         Assert.Equal("Asks for a signature by Friday.", tab.Find(".message-summary .generated-summary").TextContent);
 

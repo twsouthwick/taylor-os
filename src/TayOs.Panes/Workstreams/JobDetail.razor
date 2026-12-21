@@ -59,6 +59,12 @@
 @code {
     private readonly StoredCards _cards = new();
 
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        _cards.NextRender();
+    }
+
     private RenderFragment Meta => __builder =>
     {
         var item = Model.Item!;

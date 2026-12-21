@@ -597,6 +597,27 @@ public sealed class TodayTabTests
         Assert.Empty(tab.FindAll($"{recommendations} .adaptive-card"));
     }
 
+    [Fact]
+    public async Task ManyRecommendationCardsKeepTheirActionStateAcrossRenders()
+    {
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        var handler = JobCards.AddHandler(context, OwnerId);
+        var done = Job("done", default, "", WorkItemStatus.Completed) with
+        {
+            Title = "Review the inbox",
+            Recommendations = [.. Enumerable.Range(0, 100).Select(index =>
+                new RecommendationItem($"rec{index}", $"Step {index}", "") { CardJson = JobCards.Json($"Step {index}") })],
+        };
+        var paneContext = new PaneViewContext([done], null, default, default, OwnerId: OwnerId);
+        var tab = Render(context, paneContext);
+
+        await tab.Find(".card-actions button").ClickAsync(new());
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext with { WorkItems = [done with { }] }));
+
+        Assert.Single(handler.Requests);
+        Assert.Equal("Followed up on Step 0", tab.Find(".card-action-status").TextContent);
+    }
+
     private static BunitContext CreateContext(FakeCalendars? calendars = null, FakeInbox? inbox = null,
         FakeOrchestrator? orchestrator = null, string zone = "UTC", TodayPaneFeatures? features = null)
     {

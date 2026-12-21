@@ -28,7 +28,9 @@
                     }
                 </ul>
             }
-            <span class="generated-note">Suggestions only. Taylor OS hasn't changed your mailbox or acted on them.</span>
+            <span class="generated-note">@(ShowsCards
+                ? "Suggestions only. Taylor OS acts on them only when you choose one of their actions."
+                : "Suggestions only. Taylor OS hasn't changed your mailbox or acted on them.")</span>
         }
         else if (Job.Status == WorkItemStatus.Reconnect)
         {
@@ -51,6 +53,15 @@
 
 @code {
     private readonly StoredCards _cards = new();
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        _cards.NextRender();
+    }
+
+    private bool ShowsCards => _cards.Read(Job.ResultCardJson) is not null
+        || Job.Recommendations.Any(next => _cards.Read(next.CardJson) is not null);
 
     [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
     [Parameter, EditorRequired] public WorkItemProgress Job { get; set; } = default!;

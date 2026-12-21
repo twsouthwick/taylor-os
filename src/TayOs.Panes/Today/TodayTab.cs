@@ -169,6 +169,7 @@ public sealed class TodayTab : ControlPane
                 jobs.Attention.Select(item => new PaneListRow(item.Id, item.Title, $"{item.Source} · {item.Message}",
                     Status: new(item.StatusLabel, StatusTones.For(item.Status)), Actions: JobActions(item))).ToArray()) { CompactCard = true };
 
+        _cards.NextRender();
         if (jobs.Recommendations.Count > 0)
         {
             var rows = jobs.Recommendations.Select(entry => new TodayRecommendationRow((entry.Source.Id, entry.Item.Id), entry.Item.Title,

@@ -8,7 +8,9 @@ namespace TayOs.Cards;
 /// </summary>
 public static class CardWriter
 {
-    /// <exception cref="ArgumentException">The card only has fallback text, or holds an element this writer can't save.</exception>
+    /// <exception cref="ArgumentException">
+    /// The card only has fallback text, holds an element this writer can't save, or its JSON exceeds <see cref="CardParser.MaxJsonBytes"/>.
+    /// </exception>
     public static string Write(Card card)
     {
         ArgumentNullException.ThrowIfNull(card);
@@ -26,6 +28,10 @@ public static class CardWriter
             WriteElements(writer, "body", card.Body);
             writer.WriteEndObject();
         }
+
+        // The parser rejects larger cards, so saving one would only hide it.
+        if (buffer.Length > CardParser.MaxJsonBytes)
+            throw new ArgumentException($"The card's JSON exceeds {CardParser.MaxJsonBytes} bytes.", nameof(card));
 
         return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
     }
