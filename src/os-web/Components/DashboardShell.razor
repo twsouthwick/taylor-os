@@ -4,7 +4,7 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 
-<PageTitle>@(InSettings ? "Settings" : "Dashboard")</PageTitle>
+<PageTitle>Dashboard</PageTitle>
 
 @if (Tabs.Count == 0)
 {
@@ -17,7 +17,7 @@ else
 {
     <div class="dashboard-shell @(_compact ? "compact" : null) @(_navigationReady ? "navigation-ready" : null)">
         <header class="dashboard-header">
-            <h1 tabindex="-1" @ref="_heading">@(InSettings ? "Settings" : "Dashboard")</h1>
+            <h1 tabindex="-1" @ref="_heading">Dashboard</h1>
             <div class="header-status">
                 <span class="status-dot" aria-hidden="true"></span>
                 @StatusText
@@ -42,54 +42,42 @@ else
                     }
                 </svg>
             </button>
-            <nav id="pane-list" class="tab-bar" aria-label="@(InSettings ? "Settings navigation" : "Dashboard navigation")"
+            <nav id="pane-list" class="tab-bar" aria-label="Dashboard navigation"
                  hidden="@(_narrow && !_drawerOpen)">
-                @if (InSettings)
-                {
-                    <a class="tab-button" href="./" @onclick="CloseDrawerForNavigation"
-                       aria-label="@CompactLabel("Back to dashboard")" title="@CompactLabel("Back to dashboard")">@Entry("Back to dashboard", "←")</a>
-                    @foreach (var section in SettingsSections)
-                    {
-                        var firstTab = section.First();
-                        var selected = section.Key == CurrentTab?.SettingsSection;
-                        <a class="@GetTabClass(selected)" href="@GetPaneHref(firstTab.Id)" @onclick="CloseDrawerForNavigation"
-                           aria-current="@(selected ? "page" : null)" aria-label="@CompactLabel(section.Key)" title="@CompactLabel(section.Key)">
-                            @Entry(section.Key, firstTab.Icon)
-                        </a>
-                    }
+                @{
+                    var hasMainPanes = Tabs.Any(tab => tab.Group == PaneGroup.Main);
                 }
-                else
+                @if (hasMainPanes)
                 {
-                    @foreach (var tab in Tabs.Where(tab => tab.SettingsSection is null))
-                    {
-                        var selected = tab.Id == SelectedTabId;
-                        <button type="button" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
-                                aria-label="@CompactLabel(tab.Title)" title="@CompactLabel(tab.Title)" @onclick="() => SelectDestination(new(tab.Id))">
-                            @Entry(tab.Title, tab.Icon)
-                        </button>
-                    }
-                    @if (SettingsSections.FirstOrDefault() is { } first)
-                    {
-                        <a class="tab-button" href="@GetPaneHref(first.First().Id)" @onclick="CloseDrawerForNavigation"
-                           aria-label="@CompactLabel("Settings")" title="@CompactLabel("Settings")">@Entry("Settings", "⚙")</a>
-                    }
+                    <div class="pane-group" role="group" aria-label="Main panes">
+                        @NavigationEntries(PaneGroup.Main)
+                    </div>
+                }
+                @if (Tabs.Any(tab => tab.Group == PaneGroup.Manage))
+                {
+                    <div class="pane-group" role="group" aria-label="Manage">
+                        @if (hasMainPanes)
+                        {
+                            <div class="pane-divider" aria-hidden="true"><span>Manage</span></div>
+                        }
+                        @NavigationEntries(PaneGroup.Manage)
+                    </div>
                 }
             </nav>
         </div>
 
         <main class="tab-panel">
-            @if (CurrentTab?.SettingsSection is { } sectionName
-                && SettingsSections[sectionName] is { } sectionTabs
-                && sectionTabs.Skip(1).Any())
+            @if (CurrentTab is { TabGroup: { } groupName } current
+                && Tabs.Where(tab => tab.Group == current.Group && tab.TabGroup == groupName).ToArray() is { Length: > 1 } groupTabs)
             {
-                <nav class="settings-switcher" aria-label="@sectionName">
-                    @foreach (var tab in sectionTabs)
+                <div class="pane-switcher" role="group" aria-label="@groupName">
+                    @foreach (var tab in groupTabs)
                     {
                         var selected = tab.Id == SelectedTabId;
                         <a class="@GetTabClass(selected)" href="@GetPaneHref(tab.Id)"
                            aria-current="@(selected ? "page" : null)">@tab.Title</a>
                     }
-                </nav>
+                </div>
             }
 
             @if (ShowActivePane && CurrentTab is { } activeTab)
@@ -131,7 +119,6 @@ else
     private PaneDestination _destination = new(string.Empty);
     private ElementReference _heading;
     private ElementReference _toggle;
-    private bool _wasInSettings;
     private bool _collapsed;
     private bool _compact => !_narrow && _collapsed;
     private bool _narrow;
@@ -153,11 +140,23 @@ else
             <span aria-hidden="true">@icon</span>
         }<span class="pane-list-label">@label</span></text>;
 
+    private RenderFragment NavigationEntries(PaneGroup group) => @<text>
+        @foreach (var entry in Tabs.Where(tab => tab.Group == group)
+            .GroupBy(tab => (tab.TabGroup, Id: tab.TabGroup is null ? tab.Id : null)))
+        {
+            var first = entry.First();
+            var label = first.TabGroup ?? first.Title;
+            var selected = entry.Any(tab => tab.Id == SelectedTabId);
+            <button @key="first.Id" type="button" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
+                    aria-label="@CompactLabel(label)" title="@CompactLabel(label)" @onclick="() => SelectDestination(new(first.Id))">
+                @Entry(label, first.Icon)
+            </button>
+        }
+    </text>;
+
     private string SelectedTabId => _destination.PaneId;
 
     private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
-    private bool InSettings => CurrentTab?.SettingsSection is not null;
-    private ILookup<string, DashboardTab> SettingsSections { get; set; } = default!;
 
     private string StatusText => WorkItems.Count == 0
         ? "Live workspace"
@@ -165,7 +164,6 @@ else
 
     protected override void OnParametersSet()
     {
-        SettingsSections = Tabs.Where(tab => tab.SettingsSection is not null).ToLookup(tab => tab.SettingsSection!);
         if (_activePaneKey != ActivePaneKey)
         {
             _activePaneKey = ActivePaneKey;
@@ -190,9 +188,7 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        var changedScreen = _wasInSettings != InSettings;
-        _wasInSettings = InSettings;
-        if ((_focusHeading || (!firstRender && changedScreen)) && Tabs.Count > 0)
+        if (_focusHeading && Tabs.Count > 0)
         {
             _focusHeading = false;
             await _heading.FocusAsync();
@@ -280,18 +276,14 @@ else
     private void SelectDestination(PaneDestination destination)
     {
         destination = NormalizeDestination(destination);
-        if (Tabs.FirstOrDefault(tab => tab.Id == destination.PaneId) is { } tab)
+        if (Tabs.Any(tab => tab.Id == destination.PaneId))
         {
             CloseDrawerForNavigation();
-            var navigatingSettings = InSettings || tab.SettingsSection is not null;
             _destination = destination;
-            if (navigatingSettings)
+            var href = GetPaneHref(destination.PaneId);
+            if (Navigation.ToAbsoluteUri(href).AbsoluteUri != Navigation.Uri)
             {
-                var href = GetPaneHref(tab.Id);
-                if (Navigation.ToAbsoluteUri(href).AbsoluteUri != Navigation.Uri)
-                {
-                    Navigation.NavigateTo(href);
-                }
+                Navigation.NavigateTo(href);
             }
         }
     }

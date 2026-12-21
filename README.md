@@ -26,10 +26,10 @@ working hours (9 AM–5 PM). Today doesn't book or change events.
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
-Inbox and see its last successful sync. Choose which calendars to use on each account in **Settings → Accounts**;
+Inbox and see its last successful sync. Choose which calendars to use on each account in **Accounts**;
 unselected calendars don't appear in Calendar, Today or agent runs. Today refreshes calendars in
 the background every 15 minutes and keeps the last good agenda while it is cached for up to an hour.
-When jobs are active, the **Running** pill opens **Queue** in Settings.
+When jobs are active, the **Running** pill opens **Queue**.
 
 In Today's **Inbox digest**, choose a mailbox and open **Set up automatic triage** to review what
 Copilot sees before enabling it. Taylor OS backfills the current Inbox, then checks conversations
@@ -143,8 +143,8 @@ Taylor OS applies database updates automatically when it starts. To pin a versio
 
 The dashboard opens on **Today**, which shows your schedule and Inbox when those features are enabled,
 plus jobs that need attention and up to three recommendations. The other dashboard tabs are
-**Calendar**, **Mail**, **News**, and **Messages**, subject to the enabled features. Open
-**Settings** for **Queue**, **Accounts**, or **Agent activity**, where you can switch between
+**Calendar**, **Mail**, **News**, and **Messages**, subject to the enabled features. Below the divider
+are **Agent activity**, **Queue**, and **Accounts**. In **Agent activity**, you can switch between
 **Agent runs** and **Copilot sessions**.
 In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds
