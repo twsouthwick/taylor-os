@@ -447,6 +447,20 @@ JSON input is limited to 64 KiB of UTF-8, 40 levels of JSON nesting, 16 levels o
 
 Test validation in `tests/TayOs.Core.Tests/CardParserTests.cs` and rendering through a fake shared-shell contribution in `tests/TayOs.Panes.Tests/AdaptiveCardTests.cs`.
 
+#### Job result cards
+
+A job handler, including one in a module, can attach a card to its result and to each recommendation. Build it with `Card.Create()` and save it with `JobResult.WithCard(card)` or `RecommendationItem.WithCard(card)`, which write the card's Adaptive Card JSON with `CardWriter.Write`:
+
+```csharp
+var recommendation = new RecommendationItem(id, "Archive newsletters", "Five weekly digests")
+    .WithCard(Card.Create().Text("Archive newsletters", heading: true)
+        .ActionSet(CardAction.Submit("Archive", "mail.archive", new Dictionary<string, string> { ["messageId"] = messageId }))
+        .Build("Archive newsletters: five weekly digests"));
+var result = new JobResult(summaries, [recommendation], 1, 0).WithCard(resultCard);
+```
+
+The optional `CardJson` fields are saved in `Jobs.Result` only when set, so results saved before cards load and show as they did. `WorkItemProgress.ResultCardJson` carries the result's card to panes. The Queue job detail shows the result card in place of its summaries and each recommendation's card in place of its title and description. Today's Recommended actions and Mail's Copilot summary do the same. `CardWriter.Write` refuses a card whose JSON exceeds the parser's 64 KiB limit. Each pane reads the JSON with one `StoredCards` per pane or component, calling `NextRender()` before each render's reads so shown cards keep their action state; it uses `CardParser.Parse`, and a missing or invalid card shows the plain list instead and doesn't affect the rest of the view. Today keeps its shared list when no recommendation has a valid card. Submit actions run only through the pane's `CardActions` and a registered `ICardActionHandler`; unregistered verbs render disabled. Keep the title, description and summaries meaningful, because they're the fallback.
+
 ### Pane layout components
 
 Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace `TayOs.Components.Panes.Layout`), so every pane looks and behaves the same:

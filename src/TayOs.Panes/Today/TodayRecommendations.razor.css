@@ -1,0 +1,31 @@
+.today-recommendations {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.today-recommendations li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
+}
+
+.today-recommendations li:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+}
+
+.today-recommendations__text,
+.today-recommendations__source {
+    color: var(--text-muted);
+}
+
+.today-recommendations__source {
+    font-size: 0.8125rem;
+}

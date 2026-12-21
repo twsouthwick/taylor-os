@@ -1,3 +1,4 @@
+using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
 
@@ -48,11 +49,19 @@ internal sealed class SyntheticDashboardJobHandler : IJobHandler<DashboardJobPay
 
         if (execution.Kind == MailJobKinds.ClassifyMessages)
         {
-            result = result with
-            {
-                Recommendations = [new RecommendationItem($"{execution.Id}-review", "Review sample follow-up",
-                    "Synthetic suggestion only; no provider was contacted.", Priority: 2, Source: payload.Source)]
-            };
+            const string title = "Review sample follow-up";
+            const string description = "Synthetic suggestion only; no provider was contacted.";
+            var recommendation = new RecommendationItem($"{execution.Id}-review", title, description, Priority: 2, Source: payload.Source)
+                .WithCard(Card.Create()
+                    .Text(title, heading: true)
+                    .Text(description, subtle: true)
+                    .Facts(new Fact("Mailbox", payload.Source), new Fact("Suggested step", "Reply"))
+                    .Build($"{title}: {description}"));
+            result = (result with { Recommendations = [recommendation] }).WithCard(Card.Create()
+                .Text("Sample inbox classified", heading: true)
+                .Facts([.. result.Summaries.Select((summary, index) => new Fact($"Step {index + 1}", summary.Value))])
+                .Text("No provider changes were made.", subtle: true)
+                .Build("Sample inbox classified. No provider changes were made."));
         }
 
         return new JobOutcome(result, "Synthetic run complete. No provider changes were made.");

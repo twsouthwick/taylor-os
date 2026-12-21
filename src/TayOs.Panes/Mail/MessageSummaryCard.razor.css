@@ -7,6 +7,10 @@
     padding-inline-start: 1.25rem;
 }
 
+.generated-recommendations__card {
+    list-style: none;
+}
+
 .generated-note,
 .recommendation-rationale {
     color: var(--text-muted);

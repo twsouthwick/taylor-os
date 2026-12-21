@@ -1,4 +1,5 @@
 using NSubstitute;
+using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -21,5 +22,21 @@ public sealed class SyntheticDashboardJobHandlerTests
         Assert.Equal(1, outcome.Result.SuccessfulSteps);
         Assert.Empty(outcome.Result.Recommendations);
         Assert.Equal("Reviewed sample workspace data", Assert.Single(outcome.Result.Summaries).Value);
+    }
+
+    [Fact]
+    public async Task SampleClassificationBuildsCardsWithItsListFallbacks()
+    {
+        var job = new JobSnapshot { Id = Guid.NewGuid(), Kind = MailJobKinds.ClassifyMessages };
+        var queue = Substitute.For<IJobLeaseStore>();
+        queue.CheckpointAsync(job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
+
+        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("mail", "Classify", null), new WorkerJobExecution(job, queue), default);
+
+        var recommendation = Assert.Single(outcome.Result.Recommendations);
+        Assert.Equal("Review sample follow-up", recommendation.Title);
+        Assert.Equal(2, outcome.Result.Summaries.Count);
+        Assert.All([outcome.Result.CardJson, recommendation.CardJson],
+            json => Assert.IsType<CardParseResult.Success>(CardParser.Parse(json!)));
     }
 }

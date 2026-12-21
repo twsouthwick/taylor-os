@@ -448,6 +448,24 @@ public sealed class MailTabTests
         // The raw message stays outside the generated card.
         Assert.DoesNotContain("Contract to sign", card.TextContent);
 
+        var carded = completed with
+        {
+            ResultCardJson = JobCards.Json("Signature needed"),
+            Recommendations =
+            [
+                completed.Recommendations[0] with { CardJson = JobCards.Json("Sign it") },
+                new RecommendationItem("other", "Forward to legal.", "They review contracts.", 1, "mail") { CardJson = JobCards.Invalid },
+            ],
+        };
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(carded)));
+        card = tab.Find(".message-summary .copilot-output");
+        Assert.Empty(card.QuerySelectorAll(".generated-summary"));
+        Assert.Equal(["Signature needed", "Sign it"], card.QuerySelectorAll(".adaptive-card h3").Select(heading => heading.TextContent));
+        Assert.Contains("Why: They review contracts.", card.QuerySelectorAll(".generated-recommendations li")[1].TextContent);
+        Assert.Contains("only when you choose one of their actions", card.QuerySelector(".generated-note")!.TextContent);
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(carded with { ResultCardJson = JobCards.Invalid })));
+        Assert.Equal("Asks for a signature by Friday.", tab.Find(".message-summary .generated-summary").TextContent);
+
         var failed = completed with { Status = WorkItemStatus.Failed, Message = "Copilot isn't configured.", Summaries = [], Recommendations = [] };
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(failed)));
         Assert.Contains("Copilot isn't configured.", tab.Find(".message-summary .sync-error").TextContent);
