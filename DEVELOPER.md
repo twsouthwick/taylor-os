@@ -232,6 +232,25 @@ credential-free links come from the tool binding, never the model. Cancellation 
 existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.
 See [retention and deletion](src/os-web/Data/README.md#retention-and-deletion).
 
+#### Card output
+
+A definition can show its result as an [Adaptive Card](#adaptive-cards) instead of plain text. A built-in
+definition opts in with `CardOutput = true` in an object initializer on its `BuiltInAgentDefinition`, which is
+part of its version, so publish a new version to change it. A private definition opts in with **Show the result
+as a card** in its draft, which saves a new revision. When a definition opts in, `AgentRunJobHandler` sends the
+card schema as `AgentRequest.ResponseSchema`. It allows only the supported `TextBlock`, `FactSet` and one level
+of `Container`, and requires a plain-text `fallbackText`. The worker validates the reply with
+`CardParser.Parse` and saves the card JSON in the run result's optional `AgentRunCard` section, next to the
+text. The run detail parses it again and shows it inside `CopilotOutput`. Sources and source statuses show as
+they do for text results.
+
+If the reply is malformed, oversized, uses HTML, actions or only unsupported elements, nests a `Container` in another
+`Container`, has no visible text or facts, or needs card-level fallback, the run saves `fallbackText` (or the
+cleaned raw reply) as its text. The run detail shows that text with a short notice that the card couldn't be
+shown. The detail applies the same checks when it reads a saved card. A reply over four times the card size
+limit isn't parsed; the run saves a bounded excerpt of it. Definitions that don't opt in, and runs saved before card output, have no card
+section and show exactly as before. Daily Briefing ignores card output because it builds its own prompt.
+
 #### Scheduled runs
 
 In **Agent runs → Schedules**, owners schedule a built-in agent (with its sources) or a private agent using
@@ -442,6 +461,20 @@ Test action validation in `CardParserTests` and dispatch through a fake pane wit
 JSON input is limited to 64 KiB of UTF-8, 40 levels of JSON nesting, 16 levels of rendered elements, and 128 typed nodes excluding the outer card (including fallback candidates, typed nodes in ignored fields, and columns, rows, cells and inlines that omit their type). An unsupported element or unmet `requires` uses its replacement, honors `"fallback": "drop"`, or propagates to its parent; at the card root it uses plain `fallbackText` or fails. A column or table cell with unsupported content uses its own `fallback` (a replacement or `"drop"`) before its `ColumnSet` or `Table` falls back, and every child is still validated first. A newer card version uses plain `fallbackText` if present. Invalid JSON, HTML in supported text, and exceeded input bounds aren't recovered with fallback.
 
 Test validation in `tests/TayOs.Core.Tests/CardParserTests.cs` and rendering through a fake shared-shell contribution in `tests/TayOs.Panes.Tests/AdaptiveCardTests.cs`.
+
+#### Job result cards
+
+A job handler, including one in a module, can attach a card to its result and to each recommendation. Build it with `Card.Create()` and save it with `JobResult.WithCard(card)` or `RecommendationItem.WithCard(card)`, which write the card's Adaptive Card JSON with `CardWriter.Write`:
+
+```csharp
+var recommendation = new RecommendationItem(id, "Archive newsletters", "Five weekly digests")
+    .WithCard(Card.Create().Text("Archive newsletters", heading: true)
+        .ActionSet(CardAction.Submit("Archive", "mail.archive", new Dictionary<string, string> { ["messageId"] = messageId }))
+        .Build("Archive newsletters: five weekly digests"));
+var result = new JobResult(summaries, [recommendation], 1, 0).WithCard(resultCard);
+```
+
+The optional `CardJson` fields are saved in `Jobs.Result` only when set, so results saved before cards load and show as they did. `WorkItemProgress.ResultCardJson` carries the result's card to panes. The Queue job detail shows the result card in place of its summaries and each recommendation's card in place of its title and description. Today's Recommended actions and Mail's Copilot summary do the same. `CardWriter.Write` refuses a card whose JSON exceeds the parser's 64 KiB limit. Each pane reads the JSON with one `StoredCards` per pane or component, calling `NextRender()` before each render's reads so shown cards keep their action state; it uses `CardParser.Parse`, and a missing or invalid card shows the plain list instead and doesn't affect the rest of the view. Today keeps its shared list when no recommendation has a valid card. Submit actions run only through the pane's `CardActions` and a registered `ICardActionHandler`; unregistered verbs render disabled. Keep the title, description and summaries meaningful, because they're the fallback.
 
 ### Pane layout components
 

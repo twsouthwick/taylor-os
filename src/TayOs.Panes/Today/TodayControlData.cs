@@ -17,3 +17,7 @@ public sealed record TodayNeedsYouData(PaneInboxToday? Inbox, bool Busy, DateTim
 public sealed record TodaySourcesData(TodayPaneFeatures Features, CalendarAccount[]? Accounts, PaneInboxToday? Inbox,
     IReadOnlyList<WorkItemProgress> Jobs, bool Busy, TodayTime Time, string? CalendarError, string? InboxError,
     EventCallback<CalendarAccount> RefreshCalendar, EventCallback<PaneInboxMailbox> RefreshInbox);
+
+public sealed record TodayRecommendationsData(IReadOnlyList<TodayRecommendationRow> Rows, PaneCardActions? Actions);
+
+public sealed record TodayRecommendationRow(object Key, string Title, string? Text, string Source, TayOs.Cards.Card? Card);

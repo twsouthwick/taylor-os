@@ -1,20 +1,36 @@
 @* A Copilot summary job for one message, marked as generated and kept apart from the message's own text. *@
 <div class="message-summary" role="status">
     <CopilotOutput>
-        @if (Job.Status == WorkItemStatus.Completed && Job.Summaries.FirstOrDefault() is { } result)
+        @if (Job.Status == WorkItemStatus.Completed && (_cards.Read(Job.ResultCardJson) is not null || Job.Summaries.Count > 0))
         {
-            <p class="generated-summary">@result.Value</p>
+            @if (_cards.Read(Job.ResultCardJson) is { } resultCard)
+            {
+                <CardView Context="Context" Model="resultCard" Actions="Actions" />
+            }
+            else
+            {
+                <p class="generated-summary">@Job.Summaries[0].Value</p>
+            }
             @if (Job.Recommendations.Count > 0)
             {
                 <strong>Suggested next steps</strong>
                 <ul class="generated-recommendations">
                     @foreach (var next in Job.Recommendations)
                     {
-                        <li @key="next.Id"><span>@next.Title</span> <span class="recommendation-rationale">Why: @next.Description</span></li>
+                        @if (_cards.Read(next.CardJson) is { } card)
+                        {
+                            <li @key="next.Id" class="generated-recommendations__card"><CardView Context="Context" Model="card" Actions="Actions" /></li>
+                        }
+                        else
+                        {
+                            <li @key="next.Id"><span>@next.Title</span> <span class="recommendation-rationale">Why: @next.Description</span></li>
+                        }
                     }
                 </ul>
             }
-            <span class="generated-note">Suggestions only. Taylor OS hasn't changed your mailbox or acted on them.</span>
+            <span class="generated-note">@(ShowsCards
+                ? "Suggestions only. Taylor OS acts on them only when you choose one of their actions."
+                : "Suggestions only. Taylor OS hasn't changed your mailbox or acted on them.")</span>
         }
         else if (Job.Status == WorkItemStatus.Reconnect)
         {
@@ -36,5 +52,20 @@
 </div>
 
 @code {
+    private readonly StoredCards _cards = new();
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        _cards.NextRender();
+    }
+
+    private bool ShowsCards => _cards.Read(Job.ResultCardJson) is not null
+        || Job.Recommendations.Any(next => _cards.Read(next.CardJson) is not null);
+
+    [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
     [Parameter, EditorRequired] public WorkItemProgress Job { get; set; } = default!;
+
+    /// <summary>The pane's dispatch for card actions. Without it, submit actions are disabled.</summary>
+    [Parameter] public PaneCardActions? Actions { get; set; }
 }

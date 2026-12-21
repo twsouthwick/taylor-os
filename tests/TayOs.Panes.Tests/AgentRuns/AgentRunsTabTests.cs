@@ -2,6 +2,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using TayOs.Cards;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.AgentRuns;
 using TayOs.Models;
@@ -89,6 +90,37 @@ public sealed class AgentRunsTabTests
         Assert.NotNull(tab.Find("[data-state='no-older-runs']"));
         tab.Find("[aria-label='Run history pages'] button").Click();
         Assert.Equal(latest.Id.ToString(), tab.Find("[data-run-id]").GetAttribute("data-run-id"));
+    }
+
+    [Fact]
+    public async Task ShowsOptedInResultsAsCardsAndFallsBackToTheTextWithANotice()
+    {
+        var latest = Run(WorkItemStatus.Completed);
+        var card = Card.Create().Text("**Summary**", heading: true).Facts(new Fact("Unread", "3")).Build(fallbackText: "Unread: 3");
+        var sources = new[] { new AgentRunSource("Example", "https://example.test/article") };
+        var source = Substitute.For<IAgentRunsPaneSource>();
+        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([latest], null));
+        source.ReadAsync(latest.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(latest,
+            new("v2", Now, "Unread: 3", sources) { Card = card, SourceStatuses = ["Mail: read"] },
+            new("v1", Now.AddDays(-1), "Plain fallback.", []) { CardUnavailable = true }));
+        var owner = Guid.NewGuid();
+        await using var ui = CreateContext(source, owner, out _);
+        var tab = Render(ui, owner);
+
+        tab.Find("[data-run-id]").Click();
+        var current = tab.Find("section[aria-label='Current result']");
+        var output = current.QuerySelector(".copilot-output .adaptive-card")!;
+        Assert.Equal("Summary", output.QuerySelector("h3 strong")!.TextContent);
+        Assert.Contains("Unread", output.TextContent);
+        Assert.Null(current.QuerySelector(".run-output"));
+        Assert.Null(current.QuerySelector("[data-state='run-card-unavailable']"));
+        Assert.Contains("Mail: read", current.TextContent);
+        Assert.Equal("https://example.test/article", Assert.Single(current.QuerySelectorAll("a")).GetAttribute("href"));
+
+        var previous = tab.Find("section[aria-label='Last successful result']");
+        Assert.Null(previous.QuerySelector(".copilot-output"));
+        Assert.NotNull(previous.QuerySelector("[data-state='run-card-unavailable']"));
+        Assert.Equal("Plain fallback.", previous.QuerySelector(".run-output")!.TextContent);
     }
 
     [Fact]
@@ -255,10 +287,13 @@ public sealed class AgentRunsTabTests
                 false, false, false, null) { OnDraftChanged = EventCallback.Factory.Create<Func<PrivateAgentDraft, PrivateAgentDraft>>(this, agentChanges.Add) }));
         var title = agent.Find("input[maxlength='160']");
         var instructions = agent.Find("textarea");
+        var cardOutput = agent.FindAll("label.agent-choice").Single(label => label.TextContent.Contains("Show the result as a card"))
+            .QuerySelector("input")!;
         title.Change("New name");
         instructions.Change("New instructions");
+        cardOutput.Change(true);
         var draft = agentChanges.Aggregate(new PrivateAgentDraft(null, null, "Old name", "Old instructions", []), (current, change) => change(current));
-        Assert.Equal(("New name", "New instructions"), (draft.Title, draft.Instructions));
+        Assert.Equal(("New name", "New instructions", true), (draft.Title, draft.Instructions, draft.CardOutput));
 
         List<Func<AgentScheduleDraft, AgentScheduleDraft>> scheduleChanges = [];
         var original = new AgentScheduleDraft(null, null, "agent", "0 7 * * *", "UTC", new Dictionary<string, string>());

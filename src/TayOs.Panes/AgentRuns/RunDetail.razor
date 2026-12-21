@@ -64,11 +64,21 @@
         <span>Revision @(run.Revision ?? "unavailable") · @(run.Trigger ?? "Unknown trigger")</span>
     </text>;
 
-    private static RenderFragment Output(string title, AgentRunResult result) => @<section class="run-result" aria-label="@title">
+    private RenderFragment Output(string title, AgentRunResult result) => @<section class="run-result" aria-label="@title">
         <h4>@title</h4>
         <p>Revision @result.Revision · <RunTime Value="result.CompletedAt" /></p>
-        @if (result.Text is { } text)
+        @if (result.Card is { } card)
         {
+            <CopilotOutput>
+                <CardView Context="Context" Model="card" />
+            </CopilotOutput>
+        }
+        else if (result.Text is { } text)
+        {
+            @if (result.CardUnavailable)
+            {
+                <PaneState Kind="PaneStateKind.Notice" State="run-card-unavailable">The card couldn't be shown, so the text result is shown instead.</PaneState>
+            }
             <p class="run-output">@text</p>
         }
         else
