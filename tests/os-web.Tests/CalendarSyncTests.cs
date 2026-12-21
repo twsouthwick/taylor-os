@@ -173,6 +173,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
             ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
             ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
+            ui.SetupCardPreferences();
             var tab = ui.Render<TodayTab>(parameters =>
                 parameters.Add(component => component.Context, new PaneViewContext([], null, default, default, OwnerId: owner)));
             // The zone shows in the command bar before the calendars finish loading, so wait for the agenda itself.

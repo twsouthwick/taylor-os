@@ -12,11 +12,18 @@ internal static class DashboardTestSetup
     {
         ui.Services.TryAddSingleton(TimeProvider.System);
         ui.Services.AddPaneNotifications();
+        ui.SetupCardPreferences();
         var module = ui.JSInterop.SetupModule("./dashboard-navigation.js");
         var client = module.SetupModule("connect", _ => true);
         client.Setup<DashboardShell.NavigationPreferences>("read").SetResult(new(narrow, collapsed));
         client.SetupVoid("save", _ => true).SetVoidResult();
         client.SetupVoid("disconnect").SetVoidResult();
         return client;
+    }
+
+    public static void SetupCardPreferences(this BunitContext ui)
+    {
+        ui.JSInterop.Setup<string?>("localStorage.getItem", call => call.Arguments[0] is string key &&
+            key.StartsWith("tayos.dashboard.disclosure.", StringComparison.Ordinal)).SetResult(null);
     }
 }
