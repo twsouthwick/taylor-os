@@ -12,7 +12,7 @@ internal static class AgentRunCards
 {
     internal const string Section = "AgentRunCard";
 
-    // Bounds the reply read for fallback text. Replies past the card limit still fall back to their text.
+    // Bounds the reply parsed for fallback text. Longer replies keep a cleaned excerpt as their text.
     internal const int MaxReplyLength = 4 * CardParser.MaxJsonBytes;
 
     private const string Text = """
@@ -53,15 +53,42 @@ internal static class AgentRunCards
     /// <summary>The reply's text and, when it passes validation, its card JSON.</summary>
     internal static (string Text, AgentRunCard Card) Read(string reply, int maxTextLength)
     {
-        var json = Unfence(reply);
-        var fallbackText = ReadFallbackText(json);
-        if (CardParser.Parse(json) is CardParseResult.Success { Card: { UsesFallback: false, Body.Length: > 0 } card })
+        if (reply.Length > MaxReplyLength)
         {
-            var text = string.IsNullOrWhiteSpace(fallbackText) ? Flatten(card) : fallbackText;
-            return (CopilotReplies.Clean(text, maxTextLength), new(json));
+            return (CopilotReplies.Clean(reply, maxTextLength), new(null));
         }
-        return (CopilotReplies.Clean(string.IsNullOrWhiteSpace(fallbackText) ? reply : fallbackText, maxTextLength), new(null));
+        var json = Unfence(reply);
+        var fallbackText = CopilotReplies.Clean(ReadFallbackText(json) ?? "", maxTextLength);
+        if (Accept(json) is { } card)
+        {
+            return (fallbackText.Length > 0 ? fallbackText : CopilotReplies.Clean(Flatten(card), maxTextLength), new(json));
+        }
+        return (fallbackText.Length > 0 ? fallbackText : CopilotReplies.Clean(reply, maxTextLength), new(null));
     }
+
+    /// <summary>
+    /// The card when it passes the shared parser and the run schema's limits: visible text or facts, and containers
+    /// nested only one level deep.
+    /// </summary>
+    internal static Card? Accept(string json) =>
+        CardParser.Parse(json) is CardParseResult.Success { Card: { UsesFallback: false } card }
+        && card.Body.All(element => Allowed(element, nested: false)) && HasContent(card.Body)
+            ? card
+            : null;
+
+    private static bool Allowed(CardElement element, bool nested) => element switch
+    {
+        Container container => !nested && container.Items.All(item => Allowed(item, nested: true)),
+        _ => true,
+    };
+
+    private static bool HasContent(IEnumerable<CardElement> elements) => elements.Any(element => element switch
+    {
+        TextBlock block => !string.IsNullOrWhiteSpace(block.Text),
+        FactSet set => set.Facts.Any(fact => !string.IsNullOrWhiteSpace(fact.Title) || !string.IsNullOrWhiteSpace(fact.Value)),
+        Container container => HasContent(container.Items),
+        _ => false,
+    });
 
     private static string Unfence(string reply)
     {

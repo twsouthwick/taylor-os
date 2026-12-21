@@ -139,8 +139,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         var output = noRecords
             ? "No records were available to summarize."
             : card
-                ? reply?.Text is { Length: > 0 and <= AgentRunCards.MaxReplyLength } json
-                    ? ReadCard(json) : ""
+                ? reply?.Text is { Length: > 0 } json ? ReadCard(json) : ""
                 : reply?.Text is { Length: <= MaxOutputLength } text
                     ? CopilotReplies.Clean(text, MaxOutputLength) : "";
         if (output.Length == 0)

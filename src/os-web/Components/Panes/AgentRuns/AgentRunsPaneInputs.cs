@@ -159,8 +159,7 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         try
         {
             // Validate again on read; the saved JSON is only shown through the parser.
-            if (result.GetSection<AgentRunCard>(AgentRunCards.Section)?.Json is { } json
-                && CardParser.Parse(json) is CardParseResult.Success { Card: { UsesFallback: false } card })
+            if (result.GetSection<AgentRunCard>(AgentRunCards.Section)?.Json is { } json && AgentRunCards.Accept(json) is { } card)
             {
                 return (card, false);
             }

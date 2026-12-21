@@ -64,13 +64,13 @@
         <span>Revision @(run.Revision ?? "unavailable") · @(run.Trigger ?? "Unknown trigger")</span>
     </text>;
 
-    private static RenderFragment Output(string title, AgentRunResult result) => @<section class="run-result" aria-label="@title">
+    private RenderFragment Output(string title, AgentRunResult result) => @<section class="run-result" aria-label="@title">
         <h4>@title</h4>
         <p>Revision @result.Revision · <RunTime Value="result.CompletedAt" /></p>
         @if (result.Card is { } card)
         {
             <CopilotOutput>
-                <CardView Model="card" />
+                <CardView Context="Context" Model="card" />
             </CopilotOutput>
         }
         else if (result.Text is { } text)

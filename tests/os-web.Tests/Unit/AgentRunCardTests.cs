@@ -23,10 +23,12 @@ public sealed class AgentRunCardTests
         Assert.IsType<CardParseResult.Success>(CardParser.Parse(card.Json!));
     }
 
-    [Fact]
-    public void CardsWithoutFallbackTextUseTheirFlattenedText()
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("\\u0007")]
+    public void CardsWithoutFallbackTextUseTheirFlattenedText(string fallbackText)
     {
-        var (text, card) = AgentRunCards.Read(Valid.Replace("Unread: 3", " "), 8_000);
+        var (text, card) = AgentRunCards.Read(Valid.Replace("Unread: 3", fallbackText), 8_000);
 
         Assert.Equal("**Summary** Unread: 3", text);
         Assert.NotNull(card.Json);
@@ -38,6 +40,8 @@ public sealed class AgentRunCardTests
     [InlineData("""{"type":"AdaptiveCard","version":"1.5","fallbackText":"Only images.","body":[{"type":"Image","url":"https://example.test/x.png"}]}""", "Only images.")]
     [InlineData("""{"type":"AdaptiveCard","version":"1.5","fallbackText":"Empty.","body":[]}""", "Empty.")]
     [InlineData("""{"type":"AdaptiveCard","version":"2.0","fallbackText":"Newer.","body":[]}""", "Newer.")]
+    [InlineData("""{"type":"AdaptiveCard","version":"1.5","fallbackText":"Blank.","body":[{"type":"FactSet","facts":[]},{"type":"Container","items":[{"type":"TextBlock","text":" "}]}]}""", "Blank.")]
+    [InlineData("""{"type":"AdaptiveCard","version":"1.5","fallbackText":"Nested.","body":[{"type":"Container","items":[{"type":"Container","items":[{"type":"TextBlock","text":"Deep"}]}]}]}""", "Nested.")]
     public void MalformedOrDisallowedRepliesFallBackToTheirText(string reply, string expected)
     {
         var (text, card) = AgentRunCards.Read(reply, 8_000);
@@ -56,6 +60,15 @@ public sealed class AgentRunCardTests
         var (text, card) = AgentRunCards.Read(reply, 8_000);
 
         Assert.Equal("Too large.", text);
+        Assert.Null(card.Json);
+    }
+
+    [Fact]
+    public void RepliesPastTheParsingLimitKeepABoundedExcerpt()
+    {
+        var (text, card) = AgentRunCards.Read(new string('x', AgentRunCards.MaxReplyLength + 1), 8_000);
+
+        Assert.Equal(new string('x', 8_000), text);
         Assert.Null(card.Json);
     }
 
