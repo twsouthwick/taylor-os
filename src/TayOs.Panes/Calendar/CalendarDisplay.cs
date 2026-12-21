@@ -31,7 +31,7 @@ public sealed record CalendarScheduleData(CalendarDrawerData Drawer, CalendarDay
 
 internal static class CalendarDisplay
 {
-    /// <summary>Groups the calendars selected in Settings › Accounts. Unselected calendars are left out entirely.</summary>
+    /// <summary>Groups the calendars selected in Accounts. Unselected calendars are left out entirely.</summary>
     internal static CalendarGroup[] Group(CalendarAccount[] accounts) =>
         [.. accounts.Select(account => (account, Included: account.Included))
             .Where(item => item.Included is { Calendars.Length: > 0 })

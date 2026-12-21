@@ -8,7 +8,8 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             Id = pane.Id,
             Title = pane.Title,
             Icon = pane.Icon,
-            SettingsSection = pane.SettingsSection,
+            Group = pane.Group,
+            TabGroup = pane.TabGroup,
             ControlPage = new(pane.ControlPaneType, context)
         }).ToArray();
 

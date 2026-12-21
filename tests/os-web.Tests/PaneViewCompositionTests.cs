@@ -18,7 +18,7 @@ namespace TayOs.Tests;
 public sealed class PaneViewCompositionTests
 {
     [Fact]
-    public async Task RegisteredSettingsViewOrdersControlsAndPreservesTheirStateAcrossRefresh()
+    public async Task RegisteredManageViewOrdersControlsAndPreservesTheirStateAcrossRefresh()
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
@@ -27,7 +27,8 @@ public sealed class PaneViewCompositionTests
         var original = new PaneViewContext([DemoJob("Original")], null, default, default, OwnerId: Guid.NewGuid());
         var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, manager.Compose(original)));
 
-        Assert.Equal("Test section", shell.Find("nav[aria-label='Settings navigation'] [aria-current=page]").TextContent);
+        Assert.Equal("Control fixture", shell.Find("#pane-list [aria-label=Manage] [aria-current=true]").TextContent.Trim());
+        Assert.Empty(shell.FindAll("#pane-list .pane-divider"));
         var region = shell.Find("[role=region][aria-label='Main content']");
         Assert.Equal(["First", "Second", "Third"],
             region.QuerySelectorAll(".control-text").Select(control => control.TextContent));
@@ -94,7 +95,7 @@ public sealed class PaneViewCompositionTests
         public override string Id => "control-fixture";
         public override string Title => "Control fixture";
         public override string Icon => "";
-        public string SettingsSection => "Test section";
+        public PaneGroup Group => PaneGroup.Manage;
 
         public static void RegisterServices(IServiceCollection services) => services.AddScoped<ActionProbe>();
     }
@@ -175,11 +176,11 @@ public sealed class PaneViewCompositionTests
     }
 
     [Fact]
-    public async Task CompactNavigationKeepsPaneNamesSelectionAndTheSettingsEntryAcrossReload()
+    public async Task CompactNavigationKeepsBothGroupsAndTheSelectedPaneAcrossReload()
     {
         await using var context = new BunitContext();
         var browser = context.AddDashboardShell();
-        var tabs = ComposeNavigationTabsWithSettings();
+        var tabs = ComposeNavigationTabsWithManage();
         var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs).Add(c => c.ShowActivePane, false));
         Assert.Equal("true", shell.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
 
@@ -189,7 +190,8 @@ public sealed class PaneViewCompositionTests
         Assert.Equal("Today", shell.Find("#pane-list [aria-current=true]").GetAttribute("aria-label"));
         Assert.Equal("◷", shell.Find("#pane-list [aria-current=true] [aria-hidden=true]").TextContent);
         Assert.Equal("Mail", shell.Find("#pane-list button[aria-label=Mail]").GetAttribute("title"));
-        Assert.Equal("./?pane=queue", shell.Find("#pane-list a[aria-label=Settings]").GetAttribute("href"));
+        Assert.Equal("Queue", shell.Find("#pane-list [aria-label=Manage] button").GetAttribute("aria-label"));
+        Assert.Single(shell.FindAll("#pane-list .pane-divider"));
 
         var saved = Assert.IsType<bool>(Assert.Single(browser.Invocations["save"]).Arguments[0]);
         await using var reloadedContext = new BunitContext();
@@ -197,8 +199,9 @@ public sealed class PaneViewCompositionTests
         var reloaded = reloadedContext.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs)
             .Add(c => c.DefaultTabId, "queue").Add(c => c.ShowActivePane, false));
         Assert.Equal("false", reloaded.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
-        Assert.Equal("./", reloaded.Find("#pane-list a[aria-label='Back to dashboard']").GetAttribute("href"));
-        Assert.Equal("Queue", reloaded.Find("#pane-list a[aria-current=page]").GetAttribute("aria-label"));
+        Assert.Equal(["Today", "Mail", "Queue"],
+            reloaded.FindAll("#pane-list button").Select(entry => entry.GetAttribute("aria-label")));
+        Assert.Equal("Queue", reloaded.Find("#pane-list [aria-current=true]").GetAttribute("aria-label"));
 
         await reloaded.Find(".pane-list-toggle").ClickAsync(new());
         Assert.Equal("true", reloaded.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
@@ -211,20 +214,21 @@ public sealed class PaneViewCompositionTests
         await using var context = new BunitContext();
         var browser = context.AddDashboardShell(narrow: true, collapsed: true);
         var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
-        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, ComposeNavigationTabs()));
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, ComposeNavigationTabsWithManage()));
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
 
         await shell.Find(".pane-list-toggle").ClickAsync(new());
         Assert.Equal("true", shell.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
         Assert.False(shell.Find("#pane-list").HasAttribute("hidden"));
-        await shell.Find("#pane-list button").KeyDownAsync(new KeyboardEventArgs { Key = "Escape" });
+        Assert.Single(shell.FindAll("#pane-list .pane-divider"));
+        await shell.Find("#pane-list [aria-label=Manage] button").KeyDownAsync(new KeyboardEventArgs { Key = "Escape" });
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Single(focus.Invocations);
 
         await shell.Find(".pane-list-toggle").ClickAsync(new());
-        await shell.FindAll("#pane-list button")[1].ClickAsync(new());
+        await shell.Find("#pane-list [aria-label=Manage] button").ClickAsync(new());
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
-        Assert.Equal("mail::", shell.Find("main .control-text").TextContent);
+        Assert.Equal("workstreams::", shell.Find("main .control-text").TextContent);
         Assert.Equal(2, focus.Invocations.Count);
         Assert.DoesNotContain(browser.Invocations, invocation => invocation.Identifier == "save");
     }
@@ -251,16 +255,16 @@ public sealed class PaneViewCompositionTests
         new PaneViewManager([new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail")])
             .Compose(new([], null, default, default));
 
-    private static IReadOnlyList<DashboardTab> ComposeNavigationTabsWithSettings() =>
+    private static IReadOnlyList<DashboardTab> ComposeNavigationTabsWithManage() =>
         new PaneViewManager([new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail"),
-            new NavigationTestPaneView("workstreams", "Queue", "Queue")]).Compose(new([], null, default, default));
+            new NavigationTestPaneView("workstreams", "Queue", PaneGroup.Manage)]).Compose(new([], null, default, default));
 
-    private sealed class NavigationTestPaneView(string id, string title, string? settings = null) : ControlPaneView<NavigationTestPane>, IPaneView
+    private sealed class NavigationTestPaneView(string id, string title, PaneGroup group = PaneGroup.Main) : ControlPaneView<NavigationTestPane>, IPaneView
     {
         public override string Id => id;
         public override string Title => title;
         public override string Icon => "◷";
-        public string? SettingsSection => settings;
+        public PaneGroup Group => group;
     }
 
     private sealed class NavigationTestPane : ControlPane
@@ -278,7 +282,7 @@ public sealed class PaneViewCompositionTests
     }
 
     [Fact]
-    public async Task TodayOpensTheSelectedJobInSettingsQueue()
+    public async Task TodayOpensTheSelectedJobInDashboardQueue()
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
@@ -296,7 +300,7 @@ public sealed class PaneViewCompositionTests
 
         await shell.Find("button[aria-label='View Failed job in Queue']").ClickAsync(new MouseEventArgs());
 
-        Assert.Equal("Queue", shell.Find("nav[aria-label='Settings navigation'] [aria-current=page]").TextContent.Trim());
+        Assert.Equal("Queue", shell.Find("#pane-list [aria-label=Manage] [aria-current=true]").TextContent.Trim());
         Assert.EndsWith("/?pane=queue", context.Services.GetRequiredService<NavigationManager>().Uri);
         Assert.Equal("Failed job", shell.Find(".job-row[aria-current=true] .job-row__title").TextContent);
         Assert.Equal("Job did not finish", shell.Find(".job-detail__message").TextContent);

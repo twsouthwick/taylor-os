@@ -7,5 +7,6 @@ public sealed class CopilotSessionsPaneView : ControlPaneView<CopilotSessionsTab
     public override string Id => PaneId;
     public override string Title => "Copilot sessions";
     public override string Icon => "◎";
-    public string SettingsSection => DashboardSettings.AgentActivity;
+    public PaneGroup Group => PaneGroup.Manage;
+    public string TabGroup => PaneTabGroups.AgentActivity;
 }

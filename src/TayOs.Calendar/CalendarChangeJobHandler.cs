@@ -226,7 +226,7 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
         }
         if (account.Features.Get<AccountFeatureGrantRequirements>()?.Features.Contains(typeof(ICalendarWriteFeature)) == true)
         {
-            throw new JobReconnectException("Add change calendar access for this account in Settings → Accounts. No calendar changes were made.",
+            throw new JobReconnectException("Add change calendar access for this account in Accounts. No calendar changes were made.",
                 "calendar_write_access_required");
         }
         throw new JobFailedException("calendar_changes_not_supported",

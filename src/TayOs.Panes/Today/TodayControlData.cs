@@ -10,7 +10,7 @@ public sealed record TodayHighlights(CalendarAgenda? Agenda, DateTimeOffset Now,
 public sealed record TodayAgendaData(CalendarAgenda? Agenda, DateTimeOffset Now, TodayTime Time, bool Loading, string? Placeholder,
     string? Warning, EventCallback OpenCalendar, IReadOnlyList<PaneAccessGap> MissingAccess)
 {
-    /// <summary>Shows a link to Settings › Accounts when the owner has calendars but none is selected.</summary>
+    /// <summary>Shows a link to Accounts when the owner has calendars but none is selected.</summary>
     public EventCallback? ChooseCalendars { get; init; }
 }
 
