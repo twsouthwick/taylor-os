@@ -1,0 +1,259 @@
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace TayOs.Cards;
+
+public enum CardFailure
+{
+    InvalidJson,
+    InvalidCard,
+    UnsupportedVersion,
+    UnsupportedElement,
+    TooLarge,
+    TooDeep,
+    TooManyElements,
+    HtmlNotAllowed,
+}
+
+public abstract record CardParseResult
+{
+    private CardParseResult() { }
+
+    public sealed record Success(Card Card) : CardParseResult;
+    public sealed record Failure(CardFailure Reason) : CardParseResult;
+}
+
+public static partial class CardParser
+{
+    public const int MaxJsonBytes = 64 * 1024;
+    public const int MaxJsonDepth = 40;
+    public const int MaxElementDepth = 16;
+    public const int MaxElements = 128;
+
+    public static CardParseResult Parse(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        if (json.Length > MaxJsonBytes || Encoding.UTF8.GetByteCount(json) > MaxJsonBytes)
+            return new CardParseResult.Failure(CardFailure.TooLarge);
+
+        try
+        {
+            var utf8 = new UTF8Encoding(false, true).GetBytes(json);
+            var reader = new Utf8JsonReader(utf8, new JsonReaderOptions { MaxDepth = MaxJsonDepth + 1 });
+            while (reader.Read())
+            {
+                if ((reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
+                    && reader.CurrentDepth >= MaxJsonDepth)
+                    Reject(CardFailure.TooDeep);
+            }
+
+            using var document = JsonDocument.Parse(utf8, new JsonDocumentOptions
+            {
+                MaxDepth = MaxJsonDepth,
+                AllowDuplicateProperties = false,
+            });
+            return new CardParseResult.Success(ReadCard(document.RootElement));
+        }
+        catch (JsonException)
+        {
+            return new CardParseResult.Failure(CardFailure.InvalidJson);
+        }
+        catch (EncoderFallbackException)
+        {
+            return new CardParseResult.Failure(CardFailure.InvalidJson);
+        }
+        catch (RejectedCard error)
+        {
+            return new CardParseResult.Failure(error.Reason);
+        }
+    }
+
+    private static Card ReadCard(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || ReadString(root, "type") != "AdaptiveCard")
+            Reject(CardFailure.InvalidCard);
+
+        var version = ReadString(root, "version");
+        if (!Version.TryParse(version, out var parsed) || parsed.Major < 1 || parsed.Build != -1 || version != parsed.ToString(2))
+            throw new RejectedCard(CardFailure.UnsupportedVersion);
+
+        var fallbackText = ReadText(root, "fallbackText", required: false);
+        var count = -1; // Exclude the card itself.
+        CountTypedNodes(root, ref count);
+        if (parsed.Major != 1 || parsed.Minor > 5)
+            return FallbackCard(fallbackText, CardFailure.UnsupportedVersion);
+
+        var body = ReadElements(root, "body", 1, required: false);
+        return body is { } elements
+            ? new Card(elements, fallbackText)
+            : FallbackCard(fallbackText, CardFailure.UnsupportedElement);
+    }
+
+    private static Card FallbackCard(string? fallbackText, CardFailure failure) =>
+        !string.IsNullOrWhiteSpace(fallbackText) ? new Card([], fallbackText, usesFallback: true) : throw new RejectedCard(failure);
+
+    // Include typed nodes in ignored properties and unselected fallbacks in the input budget.
+    private static void CountTypedNodes(JsonElement value, ref int count)
+    {
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in value.EnumerateObject())
+            {
+                if (property.NameEquals("type") && ++count > MaxElements)
+                    Reject(CardFailure.TooManyElements);
+
+                CountTypedNodes(property.Value, ref count);
+            }
+        }
+        else if (value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in value.EnumerateArray())
+                CountTypedNodes(item, ref count);
+        }
+    }
+
+    private static ImmutableArray<CardElement>? ReadElements(JsonElement parent, string name, int depth, bool required = true)
+    {
+        if (!parent.TryGetProperty(name, out var array) && !required)
+            return [];
+
+        if (array.ValueKind != JsonValueKind.Array)
+            Reject(CardFailure.InvalidCard);
+
+        var elements = ImmutableArray.CreateBuilder<CardElement>();
+        var unsupported = false;
+        foreach (var item in array.EnumerateArray())
+        {
+            var (element, needsParentFallback) = ReadElement(item, depth);
+            unsupported |= needsParentFallback;
+            if (element is not null)
+                elements.Add(element);
+        }
+
+        return unsupported ? null : elements.ToImmutable();
+    }
+
+    private static (CardElement? Element, bool NeedsParentFallback) ReadElement(JsonElement value, int depth)
+    {
+        if (depth > MaxElementDepth)
+            Reject(CardFailure.TooDeep);
+
+        if (value.ValueKind != JsonValueKind.Object || ReadString(value, "type") is not { Length: > 0 } type)
+            throw new RejectedCard(CardFailure.InvalidCard);
+
+        // Resolve fallback at the same render depth; raw JSON depth separately bounds chains.
+        (CardElement? Element, bool NeedsParentFallback)? fallback = null;
+        if (value.TryGetProperty("fallback", out var candidate))
+        {
+            fallback = candidate.ValueKind switch
+            {
+                JsonValueKind.Object => ReadElement(candidate, depth),
+                JsonValueKind.String when candidate.ValueEquals("drop") => (null, false),
+                _ => throw new RejectedCard(CardFailure.InvalidCard),
+            };
+        }
+
+        var element = ReadElementBody(value, type, depth);
+        if (value.TryGetProperty("requires", out var requires))
+        {
+            if (requires.ValueKind != JsonValueKind.Object)
+                Reject(CardFailure.InvalidCard);
+
+            // This renderer does not advertise optional feature capabilities.
+            if (requires.EnumerateObject().Any())
+                element = null;
+        }
+
+        if (element is null)
+            return fallback ?? (null, true);
+
+        return (ReadBool(value, "isVisible", defaultValue: true) ? element : null, false);
+    }
+
+    private static CardElement? ReadElementBody(JsonElement value, string type, int depth) => type switch
+    {
+        "TextBlock" => new TextBlock(ReadText(value, "text")!, ReadString(value, "style") == "heading",
+            ReadBool(value, "isSubtle")),
+        "FactSet" => ReadFacts(value),
+        "Container" => ReadElements(value, "items", depth + 1) is { } items
+            ? new Container(items, ReadString(value, "style") switch
+            {
+                "emphasis" => ContainerStyle.Emphasis,
+                "accent" => ContainerStyle.Accent,
+                "good" => ContainerStyle.Good,
+                "attention" => ContainerStyle.Attention,
+                "warning" => ContainerStyle.Warning,
+                _ => ContainerStyle.Default,
+            })
+            : null,
+        _ => null,
+    };
+
+    private static FactSet ReadFacts(JsonElement value)
+    {
+        if (!value.TryGetProperty("facts", out var array) || array.ValueKind != JsonValueKind.Array)
+            Reject(CardFailure.InvalidCard);
+
+        var facts = ImmutableArray.CreateBuilder<Fact>();
+        foreach (var fact in array.EnumerateArray())
+        {
+            if (fact.ValueKind != JsonValueKind.Object)
+                Reject(CardFailure.InvalidCard);
+            facts.Add(new Fact(ReadText(fact, "title")!, ReadText(fact, "value")!));
+        }
+
+        return new FactSet(facts.ToImmutable());
+    }
+
+    private static bool ReadBool(JsonElement value, string name, bool defaultValue = false) =>
+        !value.TryGetProperty(name, out var property) ? defaultValue : property.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new RejectedCard(CardFailure.InvalidCard),
+        };
+
+    private static string? ReadText(JsonElement value, string name, bool required = true)
+    {
+        var text = ReadString(value, name);
+        if (text is null && required)
+            Reject(CardFailure.InvalidCard);
+        if (text is not null && ContainsHtml(text))
+            Reject(CardFailure.HtmlNotAllowed);
+        return text;
+    }
+
+    private static string? ReadString(JsonElement value, string name)
+    {
+        if (!value.TryGetProperty(name, out var property))
+            return null;
+        if (property.ValueKind != JsonValueKind.String)
+            Reject(CardFailure.InvalidCard);
+
+        try
+        {
+            return property.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            // System.Text.Json decodes escaped Unicode lazily when a string is read.
+            throw new RejectedCard(CardFailure.InvalidJson);
+        }
+    }
+
+    internal static bool ContainsHtml(string text) => HtmlOpener().IsMatch(text);
+
+    [GeneratedRegex("<(?:[a-zA-Z]|/|!|\\?)", RegexOptions.NonBacktracking)]
+    private static partial Regex HtmlOpener();
+
+    [DoesNotReturn]
+    private static void Reject(CardFailure reason) => throw new RejectedCard(reason);
+
+    private sealed class RejectedCard(CardFailure reason) : Exception
+    {
+        public CardFailure Reason { get; } = reason;
+    }
+}

@@ -1,0 +1,17 @@
+<div class="card-container card-container--@Tone.ToString().ToLowerInvariant() @(Style == ContainerStyle.Emphasis ? "card-container--emphasis" : null)">
+    @ChildContent
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ContainerStyle Style { get; set; }
+    [Parameter, EditorRequired] public RenderFragment ChildContent { get; set; } = default!;
+
+    private StatusTone Tone => Style switch
+    {
+        ContainerStyle.Accent => StatusTone.Accent,
+        ContainerStyle.Good => StatusTone.Success,
+        ContainerStyle.Attention => StatusTone.Danger,
+        ContainerStyle.Warning => StatusTone.Warning,
+        _ => StatusTone.Neutral,
+    };
+}

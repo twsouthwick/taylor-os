@@ -1,0 +1,11 @@
+<dl class="card-facts">
+    @foreach (var fact in Set.Facts)
+    {
+        <dt><CardInlineText Text="@fact.Title" /></dt>
+        <dd><CardInlineText Text="@fact.Value" /></dd>
+    }
+</dl>
+
+@code {
+    [Parameter, EditorRequired] public FactSet Set { get; set; } = default!;
+}

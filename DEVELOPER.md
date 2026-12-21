@@ -370,6 +370,26 @@ error states in the pane rather than publishing them as toasts.
 - To contribute a control to Today, return it from the descriptor's `IPaneView.TodayControls`, for example `PaneControl.For<YourCard>("your-card", PaneRegion.Side)`. Contributions with equal `Order` follow pane registration order and then declaration order. `Top` spans the overview, `Primary` is the action area, `Main` is the schedule column, and `Side` follows primary on wide screens and main on narrow screens. Today doesn't reference other pane namespaces.
 - Exercise the controller through the shared shell in bUnit using fake inputs. Assert the rendered regions and order, drive actions through the rendered controls, and verify the relevant state across refresh. For composition, see [`PaneViewCompositionTests`](tests/os-web.Tests/PaneViewCompositionTests.cs), which registers a fake Settings view and checks its custom control, action routing, error isolation and owner remount. [`TodayTabTests`](tests/TayOs.Panes.Tests/Today/TodayTabTests.cs) shows how to register fake contributors and verify their placement and order without changes to Today.
 
+### Adaptive Cards
+
+Use a `PaneCardControl` for read-only, structured output whose shape comes from an agent, job, or module. Keep typed controls for app-owned UI, stateful interactions, high-volume lists, and anything involving permissions or approvals.
+
+```csharp
+using TayOs.Cards;
+
+var card = Card.Create().Text("**Daily briefing**", heading: true)
+    .Facts(new Fact("Unread", "12")).Build(fallbackText: "Daily briefing: 12 unread");
+var control = new PaneCardControl("briefing", PaneRegion.Main, card);
+```
+
+For incoming JSON, use only `CardParser.Parse(json)`. On `CardParseResult.Success`, use the returned `Card`; on `CardParseResult.Failure`, use the typed `Reason` and show the source's plain-text result or an explicit unavailable state. For generated output, put `<CardView Model="card" />` inside `CopilotOutput` in the presenting control to preserve the provenance label. Each `CardView` has its own error boundary and shows the card's fallback text (or an unavailable message) if rendering fails.
+
+The supported Adaptive Cards subset accepts versions 1.0–1.5, `TextBlock` (including heading and subtle styles), `FactSet`, and nested `Container`. Text and facts support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Links, images, actions, and other inline Markdown are not rendered. Container styles use dashboard theme tokens and status tones, not card-supplied colors.
+
+JSON input is limited to 64 KiB of UTF-8, 40 levels of JSON nesting, 16 levels of rendered elements, and 128 typed nodes excluding the outer card (including fallback candidates and typed nodes in ignored fields). An unsupported element or unmet `requires` uses its replacement, honors `"fallback": "drop"`, or propagates to its parent; at the card root it uses plain `fallbackText` or fails. A newer card version uses plain `fallbackText` if present. Invalid JSON, HTML in supported text, and exceeded input bounds aren't recovered with fallback.
+
+Test validation in `tests/TayOs.Core.Tests/CardParserTests.cs` and rendering through a fake shared-shell contribution in `tests/TayOs.Panes.Tests/AdaptiveCardTests.cs`.
+
 ### Pane layout components
 
 Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace `TayOs.Components.Panes.Layout`), so every pane looks and behaves the same:

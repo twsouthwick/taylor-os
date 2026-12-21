@@ -1,0 +1,14 @@
+@if (Block.Heading)
+{
+    <h3 class="@CssClass"><CardInlineText Text="@Block.Text" /></h3>
+}
+else
+{
+    <p class="@CssClass"><CardInlineText Text="@Block.Text" /></p>
+}
+
+@code {
+    [Parameter, EditorRequired] public TextBlock Block { get; set; } = default!;
+
+    private string CssClass => Block.Subtle ? "card-text card-text--subtle" : "card-text";
+}
