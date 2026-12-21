@@ -175,6 +175,17 @@ public sealed class AdaptiveCardTests
     }
 
     [Fact]
+    public void FractionalColumnWeightsAreScaledToFillTheRow()
+    {
+        using var ui = new BunitContext();
+        var rendered = RenderPane(ui, Card.Create().Columns(
+            (Card.Create().Text("A"), ColumnWidth.Weighted(0.1)), (Card.Create().Text("B"), ColumnWidth.Weighted(0.3))).Build());
+
+        Assert.Equal(["--card-column-weight: 0.25", "--card-column-weight: 0.75"],
+            rendered.FindAll(".card-column").Select(c => c.GetAttribute("style")));
+    }
+
+    [Fact]
     public void TablesRenderHeaderSemanticsAndPadShortRows()
     {
         using var ui = new BunitContext();

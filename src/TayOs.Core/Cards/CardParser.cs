@@ -220,19 +220,46 @@ public static partial class CardParser
         _ => ContainerStyle.Default,
     };
 
-    // A column or cell holding an unsupported element without its own fallback makes the whole set or table unsupported.
+    // Every column is validated before an unsupported one, with no fallback of its own, sends the set to its fallback.
     private static ColumnSet? ReadColumnSet(JsonElement value, int depth)
     {
         var columns = ImmutableArray.CreateBuilder<Column>();
-        foreach (var column in ReadParts(value, "columns", "Column"))
+        var unsupported = false;
+        foreach (var part in ReadParts(value, "columns", "Column"))
         {
-            if (ReadElements(column, "items", depth + 1, required: false) is not { } items)
-                return null;
-            if (ReadBool(column, "isVisible", defaultValue: true))
-                columns.Add(new Column(items, ReadColumnWidth(column), ReadContainerStyle(column)));
+            if (ReadPart(part, "Column", depth, ref unsupported) is { } column && ReadBool(column.Part, "isVisible", defaultValue: true))
+                columns.Add(new Column(column.Items, ReadColumnWidth(column.Part), ReadContainerStyle(column.Part)));
         }
 
-        return new ColumnSet(columns.ToImmutable());
+        return unsupported ? null : new ColumnSet(columns.ToImmutable());
+    }
+
+    /// <summary>
+    /// Reads a column's or cell's items. If they're unsupported, the part's own <c>fallback</c> replaces or drops it;
+    /// without one, <paramref name="unsupported"/> is set so the parent element falls back.
+    /// </summary>
+    private static (JsonElement Part, ImmutableArray<CardElement> Items)? ReadPart(JsonElement part, string type, int depth, ref bool unsupported)
+    {
+        // Read the fallback first so it's validated even when it isn't used, as elements' fallbacks are.
+        var hasFallback = part.TryGetProperty("fallback", out var candidate);
+        var fallbackUnsupported = false;
+        (JsonElement Part, ImmutableArray<CardElement> Items)? fallback = null;
+        if (hasFallback)
+        {
+            fallback = candidate.ValueKind switch
+            {
+                JsonValueKind.Object when ReadString(candidate, "type") is null || ReadString(candidate, "type") == type
+                    => ReadPart(candidate, type, depth, ref fallbackUnsupported),
+                JsonValueKind.String when candidate.ValueEquals("drop") => null,
+                _ => throw new RejectedCard(CardFailure.InvalidCard),
+            };
+        }
+
+        if (ReadElements(part, "items", depth + 1, required: false) is { } items)
+            return (part, items);
+
+        unsupported |= !hasFallback || fallbackUnsupported;
+        return fallback;
     }
 
     private static ColumnWidth ReadColumnWidth(JsonElement column)
@@ -261,20 +288,20 @@ public static partial class CardParser
         ReadParts(value, "columns", "TableColumnDefinition");
 
         var rows = ImmutableArray.CreateBuilder<TableRow>();
+        var unsupported = false;
         foreach (var row in ReadParts(value, "rows", "TableRow"))
         {
             var cells = ImmutableArray.CreateBuilder<TableCell>();
-            foreach (var cell in ReadParts(row, "cells", "TableCell"))
+            foreach (var part in ReadParts(row, "cells", "TableCell"))
             {
-                if (ReadElements(cell, "items", depth + 1, required: false) is not { } items)
-                    return null;
-                cells.Add(new TableCell(items));
+                if (ReadPart(part, "TableCell", depth, ref unsupported) is { } cell)
+                    cells.Add(new TableCell(cell.Items));
             }
 
             rows.Add(new TableRow(cells.ToImmutable()));
         }
 
-        return new Table(rows.ToImmutable(), ReadBool(value, "firstRowAsHeader", defaultValue: true),
+        return unsupported ? null : new Table(rows.ToImmutable(), ReadBool(value, "firstRowAsHeader", defaultValue: true),
             ReadBool(value, "showGridLines", defaultValue: true));
     }
 
@@ -302,6 +329,7 @@ public static partial class CardParser
             Reject(CardFailure.InvalidCard);
 
         var runs = ImmutableArray.CreateBuilder<TextRun>();
+        var unsupported = false;
         foreach (var inline in array.EnumerateArray())
         {
             if (inline.ValueKind == JsonValueKind.String)
@@ -312,9 +340,12 @@ public static partial class CardParser
 
             if (inline.ValueKind != JsonValueKind.Object || ReadString(inline, "type") is not { } type)
                 throw new RejectedCard(CardFailure.InvalidCard);
-            // An unknown inline makes the block unsupported, so the element's fallback applies.
+            // An unknown inline makes the block unsupported, so the element's fallback applies once the rest is validated.
             if (type != "TextRun")
-                return null;
+            {
+                unsupported = true;
+                continue;
+            }
 
             runs.Add(new TextRun(ReadText(inline, "text")!)
             {
@@ -327,7 +358,7 @@ public static partial class CardParser
             });
         }
 
-        return new RichTextBlock(runs.ToImmutable());
+        return unsupported ? null : new RichTextBlock(runs.ToImmutable());
     }
 
     private static string ReadInlineString(JsonElement inline)

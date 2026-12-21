@@ -285,6 +285,35 @@ public sealed class CardParserTests
     }
 
     [Fact]
+    public void ColumnsAndCellsUseTheirOwnFallbacksAndKeepValidSiblings()
+    {
+        var card = Parse(Payload("""
+            {"type":"ColumnSet","columns":[
+                {"items":[{"type":"Media"}],"fallback":"drop"},
+                {"items":[{"type":"Media"}],"fallback":{"type":"Column","width":"auto","items":[{"type":"TextBlock","text":"Replaced"}]}},
+                {"items":[{"type":"TextBlock","text":"Kept"}]}]},
+            {"type":"Table","rows":[{"cells":[
+                {"items":[{"type":"Media"}],"fallback":{"items":[{"type":"TextBlock","text":"Cell"}]}},
+                {"items":[{"type":"Media"}],"fallback":"drop"},
+                {"items":[{"type":"TextBlock","text":"Next"}]}]}]}
+            """));
+
+        var columns = Assert.IsType<ColumnSet>(card.Body[0]).Columns;
+        Assert.Equal(["Replaced", "Kept"], columns.Select(c => Assert.IsType<TextBlock>(Assert.Single(c.Items)).Text));
+        Assert.True(columns[0].Width.IsAuto);
+        Assert.Equal(["Cell", "Next"], Assert.Single(Assert.IsType<Table>(card.Body[1]).Rows).Cells
+            .Select(c => Assert.IsType<TextBlock>(Assert.Single(c.Items)).Text));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"ColumnSet","fallback":"drop","columns":[{"items":[{"type":"Media"}]},{"items":[{"type":"TextBlock","text":"<b>"}]}]}""")]
+    [InlineData("""{"type":"Table","fallback":"drop","rows":[{"cells":[{"items":[{"type":"Media"}]},{"items":[{"type":"TextBlock","text":"<b>"}]}]}]}""")]
+    [InlineData("""{"type":"RichTextBlock","fallback":"drop","inlines":[{"type":"Mention"},"<b>"]}""")]
+    [InlineData("""{"type":"ColumnSet","columns":[{"items":[{"type":"TextBlock","text":"ok"}],"fallback":{"items":[{"type":"TextBlock","text":"<b>"}]}}]}""")]
+    public void ValidatesEveryChildBeforeFallingBack(string element) =>
+        AssertFailure(CardFailure.HtmlNotAllowed, Payload(element));
+
+    [Fact]
     public void CountsColumnsRowsCellsAndInlinesWithoutTypes()
     {
         var cells = string.Join(",", Enumerable.Repeat("""{"items":[]}""", CardParser.MaxElements - 2));

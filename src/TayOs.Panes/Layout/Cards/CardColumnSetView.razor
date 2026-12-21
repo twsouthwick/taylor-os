@@ -1,10 +1,15 @@
+@{
+    // flex-grow factors that total less than 1 leave space unused, so scale small weights up to keep their ratio.
+    var total = Set.Columns.Sum(column => column.Width.Weight);
+    var scale = total is > 0 and < 1 ? 1 / total : 1;
+}
 <div class="card-columns-frame">
     <div class="card-columns">
         @foreach (var column in Set.Columns)
         {
             @* The weight is a validated number, so it's the only value a card can put in a style attribute. *@
             <div class="card-column card-column--@Tone(column.Style) @(column.Style == ContainerStyle.Emphasis ? "card-column--emphasis" : null) @(column.Width.IsAuto ? "card-column--auto" : null)"
-                 style="@(column.Width.IsAuto ? null : FormattableString.Invariant($"--card-column-weight: {column.Width.Weight}"))">
+                 style="@(column.Width.IsAuto ? null : FormattableString.Invariant($"--card-column-weight: {Math.Round(column.Width.Weight * scale, 4)}"))">
                 @Items(column.Items)
             </div>
         }
