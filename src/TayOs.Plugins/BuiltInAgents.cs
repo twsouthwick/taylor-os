@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -8,7 +9,16 @@ public sealed record BuiltInAgentTool(string Id, bool Required);
 
 /// <summary>A shared, read-only definition. Publish a new version when its behavior changes.</summary>
 public sealed record BuiltInAgentDefinition(string Id, string Version, string Title, string Description,
-    string Instructions, ImmutableArray<BuiltInAgentTool> Tools);
+    string Instructions, ImmutableArray<BuiltInAgentTool> Tools)
+{
+    /// <summary>
+    /// Asks the model for an Adaptive Card result and shows it in the run detail, falling back to the text when the
+    /// card fails validation. Changing it changes the definition, so publish a new version.
+    /// </summary>
+    // Omitted when false so existing definitions keep their fingerprints.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CardOutput { get; init; }
+}
 
 public static class BuiltInAgentExtensions
 {

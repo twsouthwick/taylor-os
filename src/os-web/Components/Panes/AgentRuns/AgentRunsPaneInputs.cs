@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -131,9 +132,12 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
                 if (result?.Summaries is [ { Value: { } textSummary } ])
                 {
                     var sources = result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection) ?? [];
+                    var card = ReadCard(job, result);
                     return new(revision, job.CompletedAt, CopilotReplies.Clean(textSummary, AgentRunJobHandler.MaxOutputLength), sources)
                     {
-                        SourceStatuses = result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection) ?? []
+                        SourceStatuses = result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection) ?? [],
+                        Card = card.Card,
+                        CardUnavailable = card.Unavailable
                     };
                 }
             }
@@ -144,6 +148,28 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         }
         logger.LogWarning("The saved result for agent run {JobId} could not be read.", job.Id);
         return unreadable;
+    }
+
+    private (Card? Card, bool Unavailable) ReadCard(Job job, JobResult result)
+    {
+        if (result.Sections?.ContainsKey(AgentRunCards.Section) != true)
+        {
+            return (null, false);
+        }
+        try
+        {
+            // Validate again on read; the saved JSON is only shown through the parser.
+            if (result.GetSection<AgentRunCard>(AgentRunCards.Section)?.Json is { } json
+                && CardParser.Parse(json) is CardParseResult.Success { Card: { UsesFallback: false } card })
+            {
+                return (card, false);
+            }
+        }
+        catch (JsonException)
+        {
+            logger.LogWarning("The saved card for agent run {JobId} could not be read.", job.Id);
+        }
+        return (null, true);
     }
 
     private sealed record SuccessMatch(Guid Id, string Revision);
