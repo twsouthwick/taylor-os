@@ -171,6 +171,8 @@ public sealed class CardParserTests
     [Theory]
     [InlineData("""{"type":"Action.Execute","title":"Go","verb":"Mail.Archive"}""", CardFailure.InvalidAction)]
     [InlineData("""{"type":"Action.Execute","title":"Go","verb":"mail archive"}""", CardFailure.InvalidAction)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"mail.archive\n"}""", CardFailure.InvalidAction)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"go","data":{"key\n":"x"}}""", CardFailure.InvalidActionData)]
     [InlineData("""{"type":"Action.Execute","verb":"mail.archive"}""", CardFailure.InvalidAction)]
     [InlineData("""{"type":"Action.Execute","title":"<b>Go</b>","verb":"mail.archive"}""", CardFailure.HtmlNotAllowed)]
     [InlineData("""{"type":"Action.Execute","title":"Go","verb":"go","data":"text"}""", CardFailure.InvalidActionData)]

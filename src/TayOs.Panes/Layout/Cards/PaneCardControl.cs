@@ -12,5 +12,6 @@ public sealed record PaneCardControl(string Id, PaneRegion Region, Card Card)
     public PaneCardActions? Actions { get; init; }
 
     IEnumerable<KeyValuePair<string, object?>> PaneControl.ComponentControl.Parameters =>
-        Actions is null ? [] : [new(nameof(Layout.Cards.CardView.Actions), Actions)];
+        // Always pass it, so a re-rendered card that loses its dispatch clears the previous one.
+        [new(nameof(Layout.Cards.CardView.Actions), Actions)];
 }

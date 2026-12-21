@@ -139,6 +139,20 @@ public sealed class AdaptiveCardTests
         Assert.Equal("This action isn't available.", rendered.Find(".card-action-status--failed").TextContent);
     }
 
+    [Fact]
+    public void RemovingThePaneActionsDisablesTheRenderedCard()
+    {
+        using var ui = new BunitContext();
+        var owner = Guid.NewGuid();
+        AddHandler(ui, owner);
+        var rendered = RenderActionPane(ui, owner, Card.Create().ActionSet(CardAction.Submit("Archive", "test.archive")).Build());
+        Assert.False(rendered.Find(".card-actions button").HasAttribute("disabled"));
+
+        rendered.Render(parameters => parameters.Add(pane => pane.WithoutActions, true));
+
+        Assert.True(rendered.Find(".card-actions button").HasAttribute("disabled"));
+    }
+
     private static RecordingHandler AddHandler(BunitContext ui, Guid owner, bool wait = false)
     {
         var handler = new RecordingHandler(wait);
@@ -161,10 +175,11 @@ public sealed class AdaptiveCardTests
 
         [Parameter] public Card Card { get; set; } = default!;
         [Parameter] public bool KeepFirstActions { get; set; }
+        [Parameter] public bool WithoutActions { get; set; }
 
         protected override IEnumerable<PaneControl> DescribeControls()
         {
-            var actions = KeepFirstActions ? _first ??= CardActions : CardActions;
+            var actions = WithoutActions ? null : KeepFirstActions ? _first ??= CardActions : CardActions;
             yield return new PaneCardControl("card", PaneRegion.Main, Card) { Actions = actions };
         }
     }

@@ -56,9 +56,9 @@ public static partial class CardActionRules
         return action;
     }
 
-    [GeneratedRegex("^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$", RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*\z", RegexOptions.NonBacktracking)]
     private static partial Regex Verb();
 
-    [GeneratedRegex("^[A-Za-z][A-Za-z0-9_.-]*$", RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_.-]*\z", RegexOptions.NonBacktracking)]
     private static partial Regex DataKey();
 }
