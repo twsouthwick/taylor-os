@@ -61,3 +61,32 @@ public static class InboxReaderHttp
     public static string ErrorText(JsonDocument? body) => body?.RootElement.ValueKind == JsonValueKind.Object
         && body.RootElement.TryGetProperty("error", out var error) ? error.ToString() : string.Empty;
 }
+
+public static class BoundedContent
+{
+    /// <summary>
+    /// Reads <paramref name="content"/> into memory, or returns null as soon as it is known to exceed
+    /// <paramref name="maxBytes"/>, from its declared length or while reading. Nothing past the limit is buffered.
+    /// </summary>
+    public static async Task<byte[]?> ReadAsync(HttpContent content, long maxBytes, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        if (content.Headers.ContentLength is { } declared && declared > maxBytes)
+        {
+            return null;
+        }
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > maxBytes)
+            {
+                return null;
+            }
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+}

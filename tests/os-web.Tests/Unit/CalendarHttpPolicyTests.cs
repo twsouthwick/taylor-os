@@ -21,19 +21,18 @@ public sealed class CalendarHttpPolicyTests
     public async Task OnlySafeCalendarReadsRetryTransientFailures(string name, string method, HttpStatusCode status, int attempts)
     {
         var calls = 0;
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder().UseSettings(new Dictionary<string, string?>
+        {
+            ["GRAPH_CLIENT_ID"] = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a",
+            ["GRAPH_CLIENT_SECRET"] = "synthetic-secret",
+            ["GRAPH_TENANT_ID"] = "common",
+            ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
+            ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://accounts.example.test"
+        });
         builder.RegisterTestAccountProviders();
         builder.TayOs.AddCalendar();
-        builder.AddConnectedAccounts(key => key switch
-        {
-            "GRAPH_CLIENT_ID" => "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a",
-            "GRAPH_CLIENT_SECRET" => "synthetic-secret",
-            "GRAPH_TENANT_ID" => "common",
-            "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
-            "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
-            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
-            _ => null
-        });
+        builder.AddConnectedAccounts();
         var services = builder.Services;
         services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => new ScriptedTransport(
             () => Interlocked.Increment(ref calls) == 1 ? status : HttpStatusCode.OK));

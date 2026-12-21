@@ -37,7 +37,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
     public static async Task<ConnectedAccountTestHost> StartAsync(Func<Guid, IConnectedAccountStore> stores, TimeProvider time,
         string provider = "google", bool inMemory = true)
     {
-        var variables = new Dictionary<string, string>(StringComparer.Ordinal)
+        var variables = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = Origin
         };
@@ -53,7 +53,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
             variables["GOOGLE_CLIENT_SECRET"] = "synthetic";
         }
 
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" }).UseSettings(variables);
         builder.RegisterTestAccountProviders();
         var registration = Assert.Single(new ConnectedAccountSettings(builder.TayOs.AccountProviders, variables.GetValueOrDefault).Enabled);
         if (inMemory)
@@ -72,7 +72,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddScoped(sp => stores(sp.GetRequiredService<ICurrentUser>().User.Id));
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddSingleton<FakeMailProvider>();
-        builder.AddConnectedAccounts(variables.GetValueOrDefault);
+        builder.AddConnectedAccounts();
         builder.Services.RemoveAllKeyed<IAccountProvider>(registration.ProviderId);
         builder.Services.AddKeyedSingleton<IAccountProvider>(registration.ProviderId, (services, _) =>
             new FakeAccountProvider(services.GetRequiredService<FakeMailProvider>()));

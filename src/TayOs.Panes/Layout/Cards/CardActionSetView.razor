@@ -1,0 +1,64 @@
+@implements IDisposable
+
+@if (Set.Actions.Length > 0)
+{
+    <div class="card-actions">
+        @foreach (var action in Set.Actions)
+        {
+            <PaneControlButton Button="Describe(action)" />
+        }
+    </div>
+    @if (_result is { } result)
+    {
+        <p class="card-action-status @(result.Succeeded ? null : "card-action-status--failed")" role="status">@result.Message</p>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public ActionSet Set { get; set; } = default!;
+    [Parameter] public PaneCardActions? Actions { get; set; }
+
+    private CardActionResult? _result;
+    private bool _running;
+    private bool _disposed;
+
+    private PaneButton Describe(CardAction action) => action switch
+    {
+        // The model only admits https links; check again so a hand-built model can't render another scheme.
+        OpenUrlAction open => new PaneButton(open.Title, default)
+        {
+            Href = open.Url.AbsoluteUri,
+            Disabled = !action.Enabled || !CardActionRules.IsAllowedUrl(open.Url),
+            Accent = action.Style == CardActionStyle.Positive,
+            Warning = action.Style == CardActionStyle.Destructive ? true : null,
+        },
+        SubmitAction submit => new PaneButton(submit.Title, EventCallback.Factory.Create(this, () => RunAsync(submit)))
+        {
+            Disabled = _running || !action.Enabled || Actions is null || !Actions.CanRun(submit.Verb),
+            Accent = action.Style == CardActionStyle.Positive,
+            Warning = action.Style == CardActionStyle.Destructive ? true : null,
+        },
+        _ => throw new NotSupportedException($"Unsupported card action {action.GetType().Name}."),
+    };
+
+    private async Task RunAsync(SubmitAction action)
+    {
+        if (_running || Actions is null || !Actions.CanRun(action.Verb))
+            return;
+
+        _running = true;
+        _result = null;
+        try
+        {
+            var result = await Actions.RunAsync(action);
+            if (!_disposed)
+                _result = result;
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    public void Dispose() => _disposed = true;
+}

@@ -19,7 +19,8 @@ public static class GoogleExtensions
             tayOs.Builder.Services.TryAddKeyedSingleton<IMailboxCleanupWriter, GmailMailboxCleanupWriter>(ConnectedAccountProviders.Google);
             return tayOs.AddAccountProvider<GoogleAccountProvider>(GoogleAccountProvider.ProviderKind, GoogleAccountProvider.ReadConfiguration)
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailRead,
-                    [GoogleAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IConversationFeature), typeof(IMessageLinkFeature))
+                    [GoogleAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IConversationFeature),
+                    typeof(IRawMessageFeature), typeof(IMessageLinkFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailWrite,
                     [GoogleAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.CalendarRead,

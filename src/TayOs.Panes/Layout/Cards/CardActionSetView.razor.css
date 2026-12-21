@@ -1,0 +1,14 @@
+.card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.card-action-status {
+    margin: 0;
+    color: var(--text-muted);
+}
+
+.card-action-status--failed {
+    color: var(--danger);
+}

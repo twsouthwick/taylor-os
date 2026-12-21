@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TayOs.Google;
@@ -16,6 +17,18 @@ internal static class TestAccountProviders
 
     public static void RegisterTestAccountProviders(this IHostApplicationBuilder builder) =>
         builder.TayOs.AddMicrosoft().AddGoogle();
+
+    /// <summary>
+    /// Replaces the host configuration with <paramref name="settings"/> so tests don't see the process environment.
+    /// Call it before anything else writes configuration.
+    /// </summary>
+    public static TBuilder UseSettings<TBuilder>(this TBuilder builder, IEnumerable<KeyValuePair<string, string?>> settings)
+        where TBuilder : IHostApplicationBuilder
+    {
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection(settings);
+        return builder;
+    }
 
     /// <summary>The Outlook provider kind, as its public registration supplies it.</summary>
     public static AccountProviderKind GraphKind => Settings().Kind(ConnectedAccountProviders.Graph)!;

@@ -35,6 +35,20 @@ public sealed class CardBuilder
         return this;
     }
 
+    /// <summary>Adds a row of suggested actions. Links must use https; submit verbs run only through registered handlers.</summary>
+    public CardBuilder ActionSet(params CardAction[] actions)
+    {
+        ArgumentNullException.ThrowIfNull(actions);
+        if (actions.Length is 0 or > CardActionRules.MaxActionsPerSet)
+            throw new ArgumentOutOfRangeException(nameof(actions), $"An action set has 1 to {CardActionRules.MaxActionsPerSet} actions.");
+
+        foreach (var action in actions)
+            CardActionRules.Validate(action);
+
+        _body.Add(new ActionSet([.. actions]));
+        return this;
+    }
+
     public Card Build(string? fallbackText = null)
     {
         if (fallbackText is not null)
@@ -55,6 +69,8 @@ public sealed class CardBuilder
 
             if (element is Container container)
                 CheckBounds(container.Items, depth + 1, ref count);
+            else if (element is ActionSet set && (count += set.Actions.Length) > CardParser.MaxElements)
+                throw new InvalidOperationException("The card exceeds the supported depth or element count.");
         }
     }
 

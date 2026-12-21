@@ -64,6 +64,7 @@ public static class ConnectedAccountExtensions
     {
         public IInboxChangesFeature? Inbox => account.Features.Get<IInboxChangesFeature>();
         public IConversationFeature? Conversations => account.Features.Get<IConversationFeature>();
+        public IRawMessageFeature? RawMessages => account.Features.Get<IRawMessageFeature>();
         public IMessageLinkFeature? MessageLink => account.Features.Get<IMessageLinkFeature>();
         public ICalendarReadFeature? Calendar => account.Features.Get<ICalendarReadFeature>();
         public ICalendarWriteFeature? CalendarWrites => account.Features.Get<ICalendarWriteFeature>();

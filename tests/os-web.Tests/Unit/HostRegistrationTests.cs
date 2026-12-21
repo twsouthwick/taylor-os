@@ -4,6 +4,10 @@ using TayOs.Accounts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TayOs.Data;
+using TayOs.Google;
+using TayOs.Plugins;
+using TayOs.Providers.Microsoft;
+using TayOs.Rss;
 using TayOs.Components;
 using TayOs.Models;
 using TayOs.Services;
@@ -22,11 +26,11 @@ public sealed class HostRegistrationTests
     {
         var builder = NewBuilder();
         builder.AddDashboard();
-        builder.AddConnectedAccounts(_ => null);
+        builder.AddConnectedAccounts();
         builder.TayOs.AddPlatform().AddNews().AddCalendar();
         var registered = Describe(builder.Services);
         builder.AddDashboard();
-        builder.AddConnectedAccounts(_ => null);
+        builder.AddConnectedAccounts();
         builder.TayOs.AddCalendar().AddNews().AddPlatform();
 
         Assert.Equal(registered, Describe(builder.Services));
@@ -37,21 +41,21 @@ public sealed class HostRegistrationTests
     [InlineData(true)]
     public async Task ConnectedAccountsDontDependOnWhenProvidersAreRegistered(bool configured)
     {
-        Func<string, string?> read = name => configured ? name switch
+        Dictionary<string, string?> settings = configured ? new()
         {
-            "GRAPH_CLIENT_ID" => "5fbae74a-af4a-4a65-a481-941aaf461bf8",
-            "GRAPH_TENANT_ID" => "common",
-            "GRAPH_CLIENT_SECRET" or "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
-            "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
-            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
-            _ => null
-        } : null;
-        var before = NewBuilder();
-        DashboardHost.RegisterProviders(before.TayOs);
-        before.AddConnectedAccounts(read);
-        var after = NewBuilder();
-        after.AddConnectedAccounts(read);
-        DashboardHost.RegisterProviders(after.TayOs);
+            ["GRAPH_CLIENT_ID"] = "5fbae74a-af4a-4a65-a481-941aaf461bf8",
+            ["GRAPH_TENANT_ID"] = "common",
+            ["GRAPH_CLIENT_SECRET"] = "synthetic-secret",
+            ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
+            ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://accounts.example.test"
+        } : [];
+        var before = NewBuilder(settings);
+        AddBuiltInProviders(before.TayOs);
+        before.AddConnectedAccounts();
+        var after = NewBuilder(settings);
+        after.AddConnectedAccounts();
+        AddBuiltInProviders(after.TayOs);
 
         Assert.Equal(Describe(before.Services).Order(), Describe(after.Services).Order());
         await using var first = before.Services.BuildServiceProvider();
@@ -66,22 +70,32 @@ public sealed class HostRegistrationTests
         }
     }
 
-    [Fact]
-    public void ConnectedAccountSettingsMatchTheRegisteredSchemes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectedAccountSettingsKeepTheValuesTheSchemesWereRegisteredWith(bool providersFirst)
     {
-        var reads = 0;
-        var builder = NewBuilder();
-        DashboardHost.RegisterProviders(builder.TayOs);
-        builder.AddConnectedAccounts(name => name switch
+        var builder = NewBuilder(new()
         {
-            "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
-            "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
-            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => Interlocked.Increment(ref reads) == 1 ? "https://accounts.example.test" : null,
-            _ => null
+            ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
+            ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://accounts.example.test"
         });
-        using var services = builder.Services.BuildServiceProvider();
+        if (providersFirst)
+            AddBuiltInProviders(builder.TayOs);
+        builder.AddConnectedAccounts();
+        if (!providersFirst)
+            AddBuiltInProviders(builder.TayOs);
+        // A later change must not make the Accounts settings disagree with the schemes registered at startup.
+        builder.Configuration["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = null;
+        builder.Configuration["GRAPH_CLIENT_ID"] = "5fbae74a-af4a-4a65-a481-941aaf461bf8";
+        builder.Configuration["GRAPH_TENANT_ID"] = "common";
+        builder.Configuration["GRAPH_CLIENT_SECRET"] = "synthetic-secret";
+        await using var services = builder.Services.BuildServiceProvider();
 
         Assert.Equal(ConnectedAccountProviders.Google, Assert.Single(services.GetRequiredService<ConnectedAccountSettings>().Enabled).ProviderId);
+        Assert.Equal(["ConnectedAccount-google"],
+            (await services.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync()).Select(s => s.Name));
     }
 
     [Fact]
@@ -112,7 +126,7 @@ public sealed class HostRegistrationTests
     [Fact]
     public async Task TheHostRegistersEachKindsAdmissionRulesAndAccountSyncSchedules()
     {
-        await using var app = DashboardHost.Build(NewBuilder(), DashboardHost.RegisterProviders, _ => null);
+        await using var app = DashboardHost.Build(NewBuilder());
         var registrations = app.Services.GetServices<JobRegistration>().ToArray();
 
         // The queue tests construct PostgresJobQueue with these rules, so they must match what the host registers.
@@ -148,16 +162,17 @@ public sealed class HostRegistrationTests
         Assert.Contains(services, d => d.ServiceType == typeof(IAgentFactory) && d.ImplementationType == typeof(CopilotAgentFactory));
     }
 
-    private static WebApplicationBuilder NewBuilder()
+    private static WebApplicationBuilder NewBuilder(Dictionary<string, string?>? settings = null)
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        settings = new(settings ?? []) { ["ConnectionStrings:taylordb"] = "Host=localhost;Database=unused" };
+        return WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ApplicationName = typeof(DashboardHost).Assembly.GetName().Name,
             EnvironmentName = "Development"
-        });
-        builder.Configuration["ConnectionStrings:taylordb"] = "Host=localhost;Database=unused";
-        return builder;
+        }).UseSettings(settings);
     }
+
+    private static void AddBuiltInProviders(ITayOsBuilder tayOs) => tayOs.AddMicrosoft().AddGoogle().AddRss();
 
     private static string[] Describe(IServiceCollection services) =>
     [

@@ -113,7 +113,7 @@ public sealed class ProviderBoundaryTests
     public async Task RegisteredMigrationsMatchTheirModelsAndPluginEntitiesStayOutOfPlatformSets()
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        DashboardHost.RegisterProviders(builder.TayOs.AddMail().AddCalendar());
+        builder.TayOs.AddMail().AddCalendar().AddMicrosoft().AddGoogle().AddRss();
         builder.Services.AddLogging().AddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
         builder.Services.AddDbContextFactory<TayOsDbContext>((services, options) => options
             .UseNpgsql("Host=127.0.0.1;Database=unused", npgsql => npgsql.UseVector())
