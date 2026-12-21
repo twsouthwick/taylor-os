@@ -11,15 +11,17 @@
     else
     {
         <p class="account-calendars__hint">Only selected calendars appear in Calendar, Today and agent runs.</p>
-        @foreach (var calendar in snapshot.Calendars)
-        {
-            <label @key="calendar.Id">
-                <input type="checkbox" checked="@(!Account.Excluded.Contains(calendar.Id))"
-                       @onchange="args => OnChange.InvokeAsync(new(Account.Id, calendar.Id, args.Value is true))" />
-                <CalendarSwatch Color="CalendarColors.Of(Account.Id, calendar.Id)" />
-                <span>@calendar.Name</span>
-            </label>
-        }
+        <div class="account-calendars__choices">
+            @foreach (var calendar in snapshot.Calendars)
+            {
+                <label @key="calendar.Id">
+                    <input type="checkbox" checked="@(!Account.Excluded.Contains(calendar.Id))"
+                           @onchange="args => OnChange.InvokeAsync(new(Account.Id, calendar.Id, args.Value is true))" />
+                    <CalendarSwatch Color="CalendarColors.Of(Account.Id, calendar.Id)" />
+                    <span>@calendar.Name</span>
+                </label>
+            }
+        </div>
     }
     @if (Error is { } error)
     {

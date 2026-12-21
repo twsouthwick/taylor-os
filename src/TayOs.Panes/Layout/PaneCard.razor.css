@@ -24,6 +24,13 @@
     gap: 0.5rem;
 }
 
+.pane-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-inline-end: auto;
+}
+
 .pane-card__body:not([hidden]) {
     display: contents;
 }

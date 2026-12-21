@@ -1,0 +1,28 @@
+@* A compact refresh icon button for a card or pane title. *@
+<button type="button" class="pane-refresh @Class" aria-label="@Label" title="@(Tooltip ?? Label)"
+        aria-busy="@(Busy ? "true" : null)" disabled="@(Disabled || Busy)" @onclick="ClickAsync">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+        <path d="M21 3v6h-6" />
+    </svg>
+</button>
+
+@code {
+    /// <summary>Accessible name of the action, such as "Refresh calendars".</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    /// <summary>Optional tooltip; defaults to <see cref="Label"/>.</summary>
+    [Parameter] public string? Tooltip { get; set; }
+
+    /// <summary>A refresh is queued or running. Spins the icon and disables the button.</summary>
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter] public string? Class { get; set; }
+
+    [Parameter] public EventCallback OnClick { get; set; }
+
+    private Task ClickAsync() => Disabled || Busy ? Task.CompletedTask : OnClick.InvokeAsync();
+}
