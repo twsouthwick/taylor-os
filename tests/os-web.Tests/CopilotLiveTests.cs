@@ -71,6 +71,23 @@ public sealed class CopilotLiveTests
         Assert.True(outcome.Result.Recommendations.Count <= 3);
     }
 
+    [CopilotLiveFact]
+    public async Task ARealTokenReturnsAnAgentRunCardForTheCardSchema()
+    {
+        await using var factory = Factory();
+        var request = new AgentRequest("tayos-run-agent", "Summarize the supplied synthetic messages.",
+            TayOs.Services.AgentRuns.AgentRunCards.Schema) { DiscardSessionFiles = true };
+
+        var (_, reply) = await CopilotRuns.RunAsync(factory, Options().Value, TimeProvider.System, Owner, request,
+            _ => Task.FromResult(Messages), messages => TayOs.Services.AgentRuns.AgentRunCards.Prompt(8_000) + "\n\n"
+                + string.Join("\n", messages.Select(message => $"{message.From}: {message.Subject}. {message.Body}")),
+            CancellationToken.None);
+
+        var (text, card) = TayOs.Services.AgentRuns.AgentRunCards.Read(reply!.Text, 8_000);
+        Assert.False(string.IsNullOrWhiteSpace(text));
+        Assert.NotNull(card.Json);
+    }
+
     // Reports the job's error code, which is safe to show and says which check failed.
     private static async Task<JobOutcome> RunAsync(Func<Task<JobOutcome>> run)
     {

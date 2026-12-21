@@ -1,3 +1,4 @@
+using TayOs.Cards;
 using TayOs.Models;
 
 namespace TayOs.Components.Panes.AgentRuns;
@@ -23,4 +24,10 @@ public sealed record AgentRunDetail(AgentRunSummary Run, AgentRunResult? Result,
 public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt, string? Text, IReadOnlyList<AgentRunSource> Sources)
 {
     public IReadOnlyList<string> SourceStatuses { get; init; } = [];
+
+    /// <summary>The validated card for a definition that opted in to card output.</summary>
+    public Card? Card { get; init; }
+
+    /// <summary>The definition opted in to card output, but the card failed validation, so only the text is shown.</summary>
+    public bool CardUnavailable { get; init; }
 }

@@ -16,7 +16,11 @@ public sealed record PrivateAgentsPage(IReadOnlyList<PrivateAgentCard> Agents, I
 
 public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IReadOnlyList<string> UnavailableTools);
 
-public sealed record PrivateAgentDraft(Guid? Id, int? Revision, string Title, string Instructions, IReadOnlyList<PrivateAgentToolDraft> Tools);
+public sealed record PrivateAgentDraft(Guid? Id, int? Revision, string Title, string Instructions, IReadOnlyList<PrivateAgentToolDraft> Tools)
+{
+    /// <summary>Whether runs ask for an Adaptive Card result instead of plain text.</summary>
+    public bool CardOutput { get; init; }
+}
 
 public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source);
 

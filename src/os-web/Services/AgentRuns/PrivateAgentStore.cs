@@ -11,7 +11,10 @@ namespace TayOs.Services.AgentRuns;
 
 internal sealed record PrivateAgentTool(string Id, bool Required, AgentRunTarget? Target);
 
-internal sealed record PrivateAgentConfiguration(string Title, string Instructions, PrivateAgentTool[] Tools);
+internal sealed record PrivateAgentConfiguration(string Title, string Instructions, PrivateAgentTool[] Tools)
+{
+    public bool CardOutput { get; init; }
+}
 
 internal sealed record SavedPrivateAgent(Guid Id, int Revision, bool Archived, PrivateAgentConfiguration Configuration)
 {
@@ -21,7 +24,8 @@ internal sealed record SavedPrivateAgent(Guid Id, int Revision, bool Archived, P
         Revision.ToString(CultureInfo.InvariantCulture), Configuration.Instructions,
         [.. Configuration.Tools.Where(tool => tool.Target is not null).Select(tool => new AgentRunToolSelection(tool.Id, tool.Target!))])
     {
-        PrivateTitle = Configuration.Title
+        PrivateTitle = Configuration.Title,
+        CardOutput = Configuration.CardOutput
     };
 }
 
@@ -105,7 +109,8 @@ internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataPro
         }
         var current = await ReadActiveSnapshotAsync((TayOsDbContext)admissionDb, id, ct);
         if (requested.Revision != current.Revision || requested.PrivateTitle != current.PrivateTitle
-            || requested.Instructions != current.Instructions || !requested.Tools.SequenceEqual(current.Tools))
+            || requested.Instructions != current.Instructions || requested.CardOutput != current.CardOutput
+            || !requested.Tools.SequenceEqual(current.Tools))
         {
             throw Stale();
         }

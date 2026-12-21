@@ -232,6 +232,25 @@ credential-free links come from the tool binding, never the model. Cancellation 
 existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.
 See [retention and deletion](src/os-web/Data/README.md#retention-and-deletion).
 
+#### Card output
+
+A definition can show its result as an [Adaptive Card](#adaptive-cards) instead of plain text. A built-in
+definition opts in with `CardOutput = true` in an object initializer on its `BuiltInAgentDefinition`, which is
+part of its version, so publish a new version to change it. A private definition opts in with **Show the result
+as a card** in its draft, which saves a new revision. When a definition opts in, `AgentRunJobHandler` sends the
+card schema as `AgentRequest.ResponseSchema`. It allows only the supported `TextBlock`, `FactSet` and one level
+of `Container`, and requires a plain-text `fallbackText`. The worker validates the reply with
+`CardParser.Parse` and saves the card JSON in the run result's optional `AgentRunCard` section, next to the
+text. The run detail parses it again and shows it inside `CopilotOutput`. Sources and source statuses show as
+they do for text results.
+
+If the reply is malformed, oversized, uses HTML, actions or only unsupported elements, nests a `Container` in another
+`Container`, has no visible text or facts, or needs card-level fallback, the run saves `fallbackText` (or the
+cleaned raw reply) as its text. The run detail shows that text with a short notice that the card couldn't be
+shown. The detail applies the same checks when it reads a saved card. A reply over four times the card size
+limit isn't parsed; the run saves a bounded excerpt of it. Definitions that don't opt in, and runs saved before card output, have no card
+section and show exactly as before. Daily Briefing ignores card output because it builds its own prompt.
+
 #### Scheduled runs
 
 In **Agent runs → Schedules**, owners schedule a built-in agent (with its sources) or a private agent using

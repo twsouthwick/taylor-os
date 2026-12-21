@@ -20,6 +20,10 @@
                 <label class="agent-field">Instructions <textarea required maxlength="16000" rows="6" value="@draft.Instructions"
                         @onchange="args => SetInstructions(args.Value as string)"></textarea></label>
                 <p class="agent-hint">Use plain instructions. Don't include credentials or secrets.</p>
+                <label class="agent-choice">
+                    <input type="checkbox" checked="@draft.CardOutput" @onchange="args => SetCardOutput(args.Value is true)" />
+                    <span>Show the result as a card</span>
+                </label>
                 <fieldset>
                     <legend>Allowed tools and sources</legend>
                     @foreach (var missing in draft.Tools.Where(tool => !page.Tools.Any(choice => choice.Id == tool.Id)))
@@ -111,6 +115,10 @@
                         <summary>Saved instructions</summary>
                         <pre>@definition.Instructions</pre>
                     </details>
+                    @if (definition.CardOutput)
+                    {
+                        <p class="agent-hint">Shows its result as a card.</p>
+                    }
                     @if (definition.Tools.Count > 0)
                     {
                         <ul aria-label="Saved sources">
@@ -177,6 +185,8 @@
     private Task SetTitle(string? title) => Change(draft => draft with { Title = title ?? "" });
 
     private Task SetInstructions(string? instructions) => Change(draft => draft with { Instructions = instructions ?? "" });
+
+    private Task SetCardOutput(bool cardOutput) => Change(draft => draft with { CardOutput = cardOutput });
 
     private Task SetSource(string id, string? source) => SetTool(id, tool => tool with { Source = source });
 
