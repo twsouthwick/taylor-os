@@ -14,7 +14,8 @@
     gap: 0.5rem;
 }
 
-.inbox-briefing h3 { font-size: 1rem; margin: 0 auto 0 0; }
+.briefing-title { display: flex; align-items: center; gap: 0.5rem; margin-inline-end: auto; }
+.inbox-briefing h3 { font-size: 1rem; margin: 0; }
 .inbox-briefing h4 { font-size: 0.9rem; margin: 1rem 0 0.35rem; }
 .inbox-briefing p { margin: 0.5rem 0; }
 .inbox-briefing details { border-top: 1px solid var(--line); }

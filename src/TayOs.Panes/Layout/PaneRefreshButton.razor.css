@@ -1,0 +1,41 @@
+.pane-refresh {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    min-inline-size: 2.75rem;
+    padding: 0;
+    border-color: transparent;
+    background: var(--surface-muted);
+    color: var(--text-muted);
+}
+
+.pane-refresh:enabled:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.pane-refresh svg {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+}
+
+.pane-refresh[aria-busy="true"] {
+    opacity: 1;
+    cursor: progress;
+}
+
+.pane-refresh[aria-busy="true"] svg {
+    animation: pane-refresh-spin 1s linear infinite;
+}
+
+@keyframes pane-refresh-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pane-refresh[aria-busy="true"] svg {
+        animation: none;
+        opacity: 0.6;
+    }
+}

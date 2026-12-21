@@ -67,7 +67,7 @@ public sealed class CalendarTabTests
     }
 
     [Fact]
-    public async Task ShowsOnlySelectedCalendarsWithAReadOnlyLegendThatLinksToAccounts()
+    public async Task ShowsOnlySelectedCalendarsWithAReadOnlyLegend()
     {
         var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
         work.Excluded.Add("primary");
@@ -87,8 +87,8 @@ public sealed class CalendarTabTests
         Assert.Empty(tab.FindAll(".drawer input"));
         Assert.Equal(tab.Find(".desktop-drawer .calendar-swatch").GetAttribute("data-color"),
             tab.Find(".event-card").GetAttribute("data-color"));
-        await tab.InvokeAsync(() => tab.Find(".desktop-drawer .choose-calendars").Click());
-        Assert.Equal(new PaneDestination("accounts"), selected);
+        Assert.Empty(tab.FindAll(".desktop-drawer .choose-calendars"));
+        Assert.Null(selected);
         await _source.DidNotReceiveWithAnyArgs().SetIncludedAsync(default!, default!, default, default);
     }
 
@@ -113,7 +113,7 @@ public sealed class CalendarTabTests
     }
 
     [Fact]
-    public async Task NoSelectedCalendarsShowsAnEmptyStateThatOpensAccounts()
+    public async Task NoSelectedCalendarsShowsAnEmptyStateWithoutAShortcut()
     {
         var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
         work.Excluded.Add("primary");
@@ -127,8 +127,8 @@ public sealed class CalendarTabTests
         Assert.Contains("No calendars are selected", tab.Find("[data-state=calendars-unselected]").TextContent);
         Assert.DoesNotContain("Work event", tab.Markup);
         Assert.Empty(tab.FindAll(".drawer h4"));
-        await tab.InvokeAsync(() => tab.Find("[data-state=calendars-unselected] button").Click());
-        Assert.Equal(new PaneDestination("accounts"), selected);
+        Assert.Empty(tab.FindAll("[data-state=calendars-unselected] button"));
+        Assert.Null(selected);
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public sealed class CalendarTabTests
             Assert.Equal("/?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
         });
         Assert.Contains("can't read calendars for Work Outlook", tab.Markup);
-        Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer .sync button").Count > 0);
+        Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer .pane-refresh").Count > 0);
     }
 
     [Fact]
@@ -216,7 +216,7 @@ public sealed class CalendarTabTests
         await using var ui = CreateContext();
         var tab = Render(ui);
         Assert.Contains("Last synced 2 h ago.", tab.Find(".desktop-drawer").TextContent);
-        await tab.Find(".desktop-drawer .sync button").ClickAsync(new());
+        await tab.Find(".desktop-drawer .pane-refresh").ClickAsync(new());
         var queued = _orchestrator.ReceivedCalls().Select(call => (TabWorkRequest)call.GetArguments()[0]!);
         Assert.Equal([(CalendarJobKinds.SyncCalendar, "outlook"), (CalendarJobKinds.SyncCalendar, "other")],
             queued.Select(request => (request.Kind, request.ConnectionAlias)));
@@ -225,7 +225,7 @@ public sealed class CalendarTabTests
             new("sync", "Today", "Refresh calendars: Work", WorkItemStatus.Running, 0, "Running", Now, [], [],
                 CalendarJobKinds.SyncCalendar, "outlook")
         ])));
-        Assert.True(tab.Find(".desktop-drawer .sync button").HasAttribute("disabled"));
+        Assert.True(tab.Find(".desktop-drawer .pane-refresh").HasAttribute("disabled"));
         Assert.Contains("Refreshing 1 calendar account", tab.Find(".desktop-drawer [role=status]").TextContent);
     }
 
@@ -245,7 +245,7 @@ public sealed class CalendarTabTests
             JobsChanged = EventCallback.Factory.Create(this, () => refreshes++)
         }));
         Assert.Contains("Calendars aren't synced yet.", tab.Markup);
-        await tab.FindAll("button").Single(e => e.TextContent == "Refresh calendars").ClickAsync(new());
+        await tab.FindAll("button").Single(e => e.GetAttribute("aria-label") == "Refresh calendars").ClickAsync(new());
         Assert.Equal(1, refreshes);
         await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "other"), Arg.Any<CancellationToken>());
         Assert.Contains("Work couldn't be refreshed", tab.Find("[role=alert]").TextContent);

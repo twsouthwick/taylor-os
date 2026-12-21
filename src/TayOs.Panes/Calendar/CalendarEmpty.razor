@@ -1,11 +1,11 @@
 @inherits PaneControlComponent<CalendarEmptyData>
 
 <PaneState Kind="PaneStateKind.Empty" State="@(Model.Kind == CalendarEmptyKind.NoneSelected ? "calendars-unselected" : "calendar-empty")"
-           ActionText="Open Settings → Accounts" OnAction="Model.Drawer.OpenAccounts">
+           ActionText="@(Model.Kind == CalendarEmptyKind.NoneSelected ? null : "Open Accounts")" OnAction="Model.Drawer.OpenAccounts">
     <ChildContent>
         @(Model.Kind switch
         {
-            CalendarEmptyKind.NoneSelected => "No calendars are selected. Choose the calendars to show in Settings → Accounts.",
+            CalendarEmptyKind.NoneSelected => "No calendars are selected. Choose the calendars to show in Accounts.",
             CalendarEmptyKind.NotSynced => "No saved calendars yet. Refresh to load your connected calendars.",
             _ when Model.Drawer.MissingAccess.Count > 0 => "Add read calendar access to see your events here.",
             _ => "Connect Outlook to see your events here.",
