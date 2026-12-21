@@ -129,6 +129,93 @@ public sealed class CardParserTests
         Assert.Throws<ArgumentException>(() => Card.Create().Text("<b>Not allowed</b>"));
     }
 
+    [Fact]
+    public void ReadsLinksAndVerbActionsFromActionSetsAndTheCard()
+    {
+        var card = Parse("""
+            { "type":"AdaptiveCard", "version":"1.5",
+              "body":[{"type":"ActionSet","actions":[
+                {"type":"Action.OpenUrl","title":"Open","url":"https://example.com/a?b=1"},
+                {"type":"Action.Execute","title":"Archive","verb":"mail.archive","style":"destructive",
+                 "data":{"id":"m-1","count":3,"flag":true}}]}],
+              "actions":[
+                {"type":"Action.Submit","title":"Snooze","verb":"mail.snooze","isEnabled":false},
+                {"type":"Action.ShowCard","title":"More","card":{"type":"AdaptiveCard","body":[]}},
+                {"type":"Action.ToggleVisibility","title":"Swap","fallback":{"type":"Action.OpenUrl","title":"Docs","url":"https://example.com/docs"}},
+                {"type":"Action.Submit","title":"No verb"}] }
+            """);
+
+        var body = Assert.IsType<ActionSet>(card.Body[0]);
+        var open = Assert.IsType<OpenUrlAction>(body.Actions[0]);
+        Assert.Equal(new Uri("https://example.com/a?b=1"), open.Url);
+        var archive = Assert.IsType<SubmitAction>(body.Actions[1]);
+        Assert.Equal(("mail.archive", CardActionStyle.Destructive), (archive.Verb, archive.Style));
+        Assert.Equal(["count=3", "flag=true", "id=m-1"], archive.Data.OrderBy(e => e.Key).Select(e => $"{e.Key}={e.Value}"));
+
+        var trailing = Assert.IsType<ActionSet>(card.Body[1]);
+        Assert.Collection(trailing.Actions,
+            snooze => Assert.False(Assert.IsType<SubmitAction>(snooze).Enabled),
+            docs => Assert.Equal("Docs", Assert.IsType<OpenUrlAction>(docs).Title));
+    }
+
+    [Theory]
+    [InlineData("http://example.com")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("data:text/html,hi")]
+    [InlineData("/relative")]
+    [InlineData("https://user:secret@example.com")]
+    [InlineData("HTTPS:")]
+    public void RejectsLinksThatAreNotPlainHttps(string url) =>
+        AssertFailure(CardFailure.UnsafeUrl, Payload(Actions($$"""{"type":"Action.OpenUrl","title":"Go","url":{{JsonSerializer.Serialize(url)}}}""")));
+
+    [Theory]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"Mail.Archive"}""", CardFailure.InvalidAction)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"mail archive"}""", CardFailure.InvalidAction)]
+    [InlineData("""{"type":"Action.Execute","verb":"mail.archive"}""", CardFailure.InvalidAction)]
+    [InlineData("""{"type":"Action.Execute","title":"<b>Go</b>","verb":"mail.archive"}""", CardFailure.HtmlNotAllowed)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"go","data":"text"}""", CardFailure.InvalidActionData)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"go","data":{"nested":{"a":1}}}""", CardFailure.InvalidActionData)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"go","data":{"list":[1]}}""", CardFailure.InvalidActionData)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"go","data":{"none":null}}""", CardFailure.InvalidActionData)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"go","data":{"bad key":"x"}}""", CardFailure.InvalidActionData)]
+    [InlineData("""{"type":"Action.Execute","title":"Go","verb":"go","data":{"line":"a\nb"}}""", CardFailure.InvalidActionData)]
+    public void RejectsInvalidVerbsTitlesAndPayloads(string action, CardFailure failure) =>
+        AssertFailure(failure, Payload(Actions(action)));
+
+    [Fact]
+    public void BoundsPayloadAndActionCounts()
+    {
+        string Data(int entries, int length) => "{" + string.Join(",", Enumerable.Range(0, entries)
+            .Select(i => $"\"k{i}\":\"{new string('v', length)}\"")) + "}";
+        string Submit(string data) => $$"""{"type":"Action.Execute","title":"Go","verb":"go","data":{{data}}}""";
+
+        Assert.Equal(CardActionRules.MaxDataEntries, Assert.IsType<SubmitAction>(Assert.Single(Assert.IsType<ActionSet>(
+            Assert.Single(Parse(Payload(Actions(Submit(Data(CardActionRules.MaxDataEntries, CardActionRules.MaxDataValueLength))))).Body)).Actions)).Data.Count);
+        AssertFailure(CardFailure.InvalidActionData, Payload(Actions(Submit(Data(CardActionRules.MaxDataEntries + 1, 1)))));
+        AssertFailure(CardFailure.InvalidActionData, Payload(Actions(Submit(Data(1, CardActionRules.MaxDataValueLength + 1)))));
+        AssertFailure(CardFailure.TooManyElements, Payload(Actions(string.Join(",",
+            Enumerable.Repeat(Submit("{}"), CardActionRules.MaxActionsPerSet + 1)))));
+    }
+
+    [Fact]
+    public void BuilderValidatesActionsLikeTheParser()
+    {
+        var card = Card.Create().ActionSet(
+            CardAction.OpenUrl("Open", new Uri("https://example.com")),
+            CardAction.Submit("Archive", "mail.archive", new Dictionary<string, string> { ["id"] = "m-1" })).Build();
+        Assert.Equal(2, Assert.IsType<ActionSet>(Assert.Single(card.Body)).Actions.Length);
+
+        Assert.Throws<ArgumentException>(() => CardAction.OpenUrl("Open", new Uri("http://example.com")));
+        Assert.Throws<ArgumentException>(() => CardAction.Submit("Go", "Not A Verb"));
+        Assert.Throws<ArgumentException>(() => CardAction.Submit("Go", "go", new Dictionary<string, string> { ["k"] = new('v', 257) }));
+        Assert.Throws<ArgumentException>(() => Card.Create().ActionSet(new OpenUrlAction("Open", new Uri("ftp://example.com"))));
+        Assert.Throws<ArgumentException>(() => Card.Create().ActionSet(
+            new SubmitAction("Go", "go", System.Collections.Immutable.ImmutableDictionary<string, string>.Empty.Add("k", "a\u0000"))));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Card.Create().ActionSet());
+    }
+
+    private static string Actions(string actions) => $$"""{"type":"ActionSet","actions":[{{actions}}]}""";
+
     private static Card Parse(string json) => Assert.IsType<CardParseResult.Success>(CardParser.Parse(json)).Card;
 
     private static void AssertFailure(CardFailure expected, string json) =>

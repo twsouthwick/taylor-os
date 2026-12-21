@@ -36,6 +36,10 @@
         {
             parameters.Add(nameof(PaneControlComponent<object>.Model), model);
         }
+        foreach (var (name, value) in component.Parameters)
+        {
+            parameters.Add(name, value!);
+        }
         <DynamicComponent Type="component.Type" Parameters="parameters" />
         break;
     default:

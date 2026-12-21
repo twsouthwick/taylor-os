@@ -19,6 +19,9 @@
 </ErrorBoundary>
 
 @code {
+    /// <summary>The pane's dispatch for submit actions. Without it, links still open but submit actions are disabled.</summary>
+    [Parameter] public PaneCardActions? Actions { get; set; }
+
     private RenderFragment RenderElements(IEnumerable<CardElement> elements) => @<text>
         @foreach (var element in elements)
         {
@@ -32,6 +35,9 @@
                     break;
                 case Container container:
                     <CardContainerView Style="container.Style">@RenderElements(container.Items)</CardContainerView>
+                    break;
+                case ActionSet set:
+                    <CardActionSetView Set="set" Actions="Actions" />
                     break;
                 default:
                     throw new NotSupportedException($"Unsupported card element {element.GetType().Name}.");

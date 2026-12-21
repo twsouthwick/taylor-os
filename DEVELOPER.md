@@ -384,7 +384,42 @@ var control = new PaneCardControl("briefing", PaneRegion.Main, card);
 
 For incoming JSON, use only `CardParser.Parse(json)`. On `CardParseResult.Success`, use the returned `Card`; on `CardParseResult.Failure`, use the typed `Reason` and show the source's plain-text result or an explicit unavailable state. For generated output, put `<CardView Model="card" />` inside `CopilotOutput` in the presenting control to preserve the provenance label. Each `CardView` has its own error boundary and shows the card's fallback text (or an unavailable message) if rendering fails.
 
-The supported Adaptive Cards subset accepts versions 1.0–1.5, `TextBlock` (including heading and subtle styles), `FactSet`, and nested `Container`. Text and facts support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Links, images, actions, and other inline Markdown are not rendered. Container styles use dashboard theme tokens and status tones, not card-supplied colors.
+The supported Adaptive Cards subset accepts versions 1.0–1.5, `TextBlock` (including heading and subtle styles), `FactSet`, nested `Container`, and `ActionSet` (card-level `actions` render as a trailing action set). Text and facts support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Images and other inline Markdown are not rendered. Container styles use dashboard theme tokens and status tones, not card-supplied colors.
+
+#### Card actions
+
+Cards support `Action.OpenUrl`, `Action.Submit` and `Action.Execute`, with `title`, `isEnabled`, and `positive` or `destructive` style. Both render as `PaneButton`s. Other action types use their `fallback` action or are dropped.
+
+- `Action.OpenUrl` accepts only absolute `https` URLs without credentials; anything else fails with `CardFailure.UnsafeUrl`. Links open in a new tab with `rel="noopener noreferrer"`.
+- `Action.Submit` and `Action.Execute` carry only a `verb` (lowercase dot- or dash-separated, such as `mail.archive`) and an optional flat `data` object of up to 16 string, number or boolean values. Invalid verbs fail with `InvalidAction` and other payloads with `InvalidActionData`. Limits are in `CardActionRules`. A submit action without a verb uses its fallback.
+- Build actions with `CardAction.OpenUrl(…)` and `CardAction.Submit(…)` in `Card.Create().ActionSet(…)`; the builder applies the same rules.
+
+A pane enables submit actions by passing its dispatch to the control: `new PaneCardControl(id, region, card) { Actions = CardActions }`. `ControlPane.CardActions` runs each action through the pane's `Handle(...)`, in the circuit's user scope, with the pane's `Lifetime` token, so actions are cancelled when the pane is disposed. Actions captured for a previous owner are refused. A verb with no registered handler, or a card without `Actions`, renders its submit buttons disabled. Links don't need a handler.
+
+Register one scoped handler per verb, next to the feature that owns it:
+
+```csharp
+internal sealed class ArchiveCardAction(ICurrentUser user, IMailArchive archive) : ICardActionHandler
+{
+    public string Verb => "mail.archive";
+
+    public async Task<CardActionResult> RunAsync(CardActionRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.Data.TryGetValue("messageId", out var id))
+            return CardActionResult.Failed("This card is missing its message.");
+        // Use the owner from ICurrentUser and keep the feature's own checks.
+        return await archive.ArchiveAsync(user.User, id, cancellationToken)
+            ? CardActionResult.Done("Archived.")
+            : CardActionResult.Failed("The message couldn't be archived.");
+    }
+}
+
+services.AddCardActionHandler<ArchiveCardAction>();
+```
+
+A handler must treat the request as untrusted input. Validate the data, resolve the owner from `ICurrentUser` (never from the card), and keep every server-side capability, connected-account grant and explicit-approval check the typed path already has. A card can request an action but can never approve one: a mailbox or calendar change that needs approval must still go through its approval flow. The returned message is shown as plain text below the actions.
+
+Test action validation in `CardParserTests` and dispatch through a fake pane with a fake handler in `AdaptiveCardTests`.
 
 JSON input is limited to 64 KiB of UTF-8, 40 levels of JSON nesting, 16 levels of rendered elements, and 128 typed nodes excluding the outer card (including fallback candidates and typed nodes in ignored fields). An unsupported element or unmet `requires` uses its replacement, honors `"fallback": "drop"`, or propagates to its parent; at the card root it uses plain `fallbackText` or fails. A newer card version uses plain `fallbackText` if present. Invalid JSON, HTML in supported text, and exceeded input bounds aren't recovered with fallback.
 
