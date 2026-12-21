@@ -18,38 +18,16 @@
         <PaneControlButton Button="action.Button" />
         break;
     case PaneListControl list:
-        <PaneCard Title="@list.Title" HeadingId="@list.HeadingId">
-            <ul class="control-list">
-                @foreach (var row in list.Rows)
-                {
-                    <li @key="row.Key" class="@(row.Actions is null ? null : "control-list__action-row")">
-                        <div class="control-list__heading">
-                            <strong>@row.Title</strong>
-                            @if (row.Status is { } status)
-                            {
-                                <StatusChip Tone="status.Tone">@status.Text</StatusChip>
-                            }
-                        </div>
-                        @if (row.Text is not null)
-                        {
-                            <span class="control-list__text">@row.Text</span>
-                        }
-                        @if (row.Source is not null)
-                        {
-                            <span class="control-list__source">@row.Source</span>
-                        }
-                        @if (row.Actions is { Count: > 0 } actions)
-                        {
-                            <div class="control-list__actions">
-                                @foreach (var button in actions)
-                                {
-                                    <PaneControlButton Button="button" />
-                                }
-                            </div>
-                        }
-                    </li>
-                }
-            </ul>
+        <PaneCard Title="@list.Title" HeadingId="@list.HeadingId" Collapsible="list.CompactCard"
+                  Count="@(list.CompactCard ? list.Rows.Count : null)">
+            @if (list.CompactCard)
+            {
+                <PaneCardList ListId="@($"{list.HeadingId}-rows")" Items="list.Rows" ChildContent="RenderRows" />
+            }
+            else
+            {
+                @RenderRows(list.Rows)
+            }
         </PaneCard>
         break;
     case PaneControl.ComponentControl component:
@@ -67,4 +45,36 @@
 @code {
     [Parameter, EditorRequired] public PaneControl Control { get; set; } = default!;
     [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
+
+    private RenderFragment RenderRows(IReadOnlyList<PaneListRow> rows) => @<ul class="control-list">
+        @foreach (var row in rows)
+        {
+            <li @key="row.Key" class="@(row.Actions is null ? null : "control-list__action-row")">
+                <div class="control-list__heading">
+                    <strong>@row.Title</strong>
+                    @if (row.Status is { } status)
+                    {
+                        <StatusChip Tone="status.Tone">@status.Text</StatusChip>
+                    }
+                </div>
+                @if (row.Text is not null)
+                {
+                    <span class="control-list__text">@row.Text</span>
+                }
+                @if (row.Source is not null)
+                {
+                    <span class="control-list__source">@row.Source</span>
+                }
+                @if (row.Actions is { Count: > 0 } actions)
+                {
+                    <div class="control-list__actions">
+                        @foreach (var button in actions)
+                        {
+                            <PaneControlButton Button="button" />
+                        }
+                    </div>
+                }
+            </li>
+        }
+    </ul>;
 }

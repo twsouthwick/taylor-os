@@ -73,4 +73,7 @@ public sealed record PaneListRow(object Key, string Title, string? Text = null, 
     PaneStatus? Status = null, IReadOnlyList<PaneButton>? Actions = null);
 
 public sealed record PaneListControl(string Id, PaneRegion Region, string Title, string HeadingId, IReadOnlyList<PaneListRow> Rows)
-    : PaneControl(Id, Region);
+    : PaneControl(Id, Region)
+{
+    public bool CompactCard { get; init; }
+}

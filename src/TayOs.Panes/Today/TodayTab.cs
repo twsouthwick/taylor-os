@@ -167,12 +167,12 @@ public sealed class TodayTab : ControlPane
         if (jobs.Attention.Count > 0)
             yield return new PaneListControl("today-job-attention", PaneRegion.Side, "Jobs need attention", "today-job-attention-heading",
                 jobs.Attention.Select(item => new PaneListRow(item.Id, item.Title, $"{item.Source} · {item.Message}",
-                    Status: new(item.StatusLabel, StatusTones.For(item.Status)), Actions: JobActions(item))).ToArray());
+                    Status: new(item.StatusLabel, StatusTones.For(item.Status)), Actions: JobActions(item))).ToArray()) { CompactCard = true };
 
         if (jobs.Recommendations.Count > 0)
             yield return new PaneListControl("today-recommendations", PaneRegion.Side, "Recommended actions", "today-recommendations-heading",
                 jobs.Recommendations.Select(entry => new PaneListRow((entry.Source.Id, entry.Item.Id), entry.Item.Title,
-                    string.IsNullOrWhiteSpace(entry.Item.Description) ? null : entry.Item.Description, $"From {entry.Source.Title}")).ToArray());
+                    string.IsNullOrWhiteSpace(entry.Item.Description) ? null : entry.Item.Description, $"From {entry.Source.Title}")).ToArray()) { CompactCard = true };
 
         foreach (var control in Panes.TodayControls())
             yield return control;

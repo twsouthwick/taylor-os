@@ -1,4 +1,4 @@
-<PaneCard Title="Today’s timeline" HeadingId="today-agenda-heading">
+<PaneCard Title="Today’s timeline" HeadingId="today-agenda-heading" Collapsible>
     @if (Warning is not null)
     {
         <p class="today-agenda__warning" role="status">@Warning</p>
@@ -22,7 +22,7 @@
     }
     else
     {
-        <AgendaDayView Day="days[0]" Time="Time" Now="Now" />
+        <AgendaDayView @key="days[0].Date" IdPrefix="today-agenda" Day="days[0]" Time="Time" Now="Now" />
         @if (days.Length > 1)
         {
             var tomorrow = days[1].Events;
