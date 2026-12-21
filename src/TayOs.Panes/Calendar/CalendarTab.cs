@@ -145,7 +145,10 @@ public sealed class CalendarTab : ControlPane
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
             _accounts = accounts;
             _missingAccess = missingAccess;
-            if (_selected is { } selected && !accounts.Any(account => account.Id == selected.Source.Key.Account))
+            // Drop an open event once its account is removed or its calendar is deselected.
+            if (_selected is { } selected && !accounts.Any(account => account.Id == selected.Source.Key.Account
+                    && account.Snapshot?.Calendars.Any(calendar => calendar.Id == selected.Source.Key.Id) == true
+                    && !account.Excluded.Contains(selected.Source.Key.Id)))
                 _selected = null;
             _loadFailed = false;
         }

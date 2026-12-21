@@ -87,9 +87,29 @@ public sealed class CalendarTabTests
         Assert.Empty(tab.FindAll(".drawer input"));
         Assert.Equal(tab.Find(".desktop-drawer .calendar-swatch").GetAttribute("data-color"),
             tab.Find(".event-card").GetAttribute("data-color"));
-        await tab.Find(".desktop-drawer .choose-calendars").ClickAsync(new());
+        await tab.InvokeAsync(() => tab.Find(".desktop-drawer .choose-calendars").Click());
         Assert.Equal(new PaneDestination("accounts"), selected);
         await _source.DidNotReceiveWithAnyArgs().SetIncludedAsync(default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task DeselectingACalendarClosesItsOpenEventDetails()
+    {
+        var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            work, Account("other", "Personal", "primary", Event("Personal event", 0, 1))
+        });
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+        await tab.InvokeAsync(() => tab.FindAll(".event-card").Single(e => e.TextContent.Contains("Work event")).Click());
+        Assert.Contains("Work event", tab.Find("#calendar-event-detail").TextContent);
+
+        work.Excluded.Add("primary");
+        var changes = (FakeOwnerChanges)ui.Services.GetRequiredService<IOwnerChanges>();
+        await tab.InvokeAsync(() => changes.Publish(_owner, CalendarChangeTopics.Calendar("outlook")));
+
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Work event", tab.Markup));
+        Assert.Contains("Personal event", tab.Markup);
     }
 
     [Fact]
@@ -107,7 +127,7 @@ public sealed class CalendarTabTests
         Assert.Contains("No calendars are selected", tab.Find("[data-state=calendars-unselected]").TextContent);
         Assert.DoesNotContain("Work event", tab.Markup);
         Assert.Empty(tab.FindAll(".drawer h4"));
-        await tab.Find("[data-state=calendars-unselected] button").ClickAsync(new());
+        await tab.InvokeAsync(() => tab.Find("[data-state=calendars-unselected] button").Click());
         Assert.Equal(new PaneDestination("accounts"), selected);
     }
 
@@ -145,7 +165,7 @@ public sealed class CalendarTabTests
 
         pending.SetResult([]);
         tab.WaitForAssertion(() => Assert.Contains("Connect Outlook", tab.Find("[data-state=calendar-empty]").TextContent));
-        tab.Find("[data-state=calendar-empty] button").Click();
+        await tab.InvokeAsync(() => tab.Find("[data-state=calendar-empty] button").Click());
         Assert.Equal(new PaneDestination("accounts"), selected);
     }
 

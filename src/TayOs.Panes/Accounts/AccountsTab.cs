@@ -19,6 +19,7 @@ public sealed class AccountsTab : ControlPane
     private Dictionary<string, CalendarAccount> _calendars = [];
     private bool _calendarBusy;
     private AccountCalendarError? _calendarError;
+    private bool _calendarsUnavailable;
     private int _calendarLoadVersion;
     private int _calendarFailures;
     private bool _loading = true;
@@ -57,6 +58,11 @@ public sealed class AccountsTab : ControlPane
                     ? account with { AddAccess = access }
                     : account)], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync)))
         };
+        if (_calendarsUnavailable)
+        {
+            yield return new PaneStateControl("calendars-unavailable", PaneRegion.Intro, PaneStateKind.Notice,
+                "Calendar settings are temporarily unavailable.", new("Try again", Handle(LoadCalendarsAsync)));
+        }
         yield return PaneControl.For<AccountsAbout>("about-connections", PaneRegion.Main);
     }
 
@@ -68,7 +74,10 @@ public sealed class AccountsTab : ControlPane
         {
             var calendars = await source.ReadAsync(Lifetime);
             if (version == _calendarLoadVersion && !Lifetime.IsCancellationRequested)
+            {
                 _calendars = calendars.ToDictionary(account => account.Id);
+                _calendarsUnavailable = false;
+            }
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
         {
@@ -76,6 +85,9 @@ public sealed class AccountsTab : ControlPane
         catch (Exception exception) when (Failures.IsTransient(exception) || Failures.IsSavedDataUnavailable(exception))
         {
             Logger.LogWarning("Could not load saved calendars ({FailureType}).", exception.GetType().Name);
+            // Keep any previously loaded settings and say why the rest may be missing.
+            if (version == _calendarLoadVersion && !Lifetime.IsCancellationRequested)
+                _calendarsUnavailable = true;
         }
     }
 

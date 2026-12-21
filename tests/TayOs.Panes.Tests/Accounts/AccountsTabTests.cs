@@ -242,6 +242,25 @@ public sealed class AccountsTabTests
     }
 
     [Fact]
+    public async Task AFailedCalendarLoadSaysSoAndCanBeRetried()
+    {
+        var source = new FakeAccounts([],
+            [new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead)]);
+        var calendars = new FakeCalendars([new CalendarAccount("work", "Work mail", new(default, default,
+            [new("primary", "Primary", [])]), [], null)]) { ReadFailures = 1 };
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(calendars);
+        var tab = Render(component);
+
+        Assert.Contains("Calendar settings are temporarily unavailable.", tab.Markup);
+        Assert.Empty(tab.FindAll(".account-calendars"));
+        await tab.InvokeAsync(() => tab.FindAll("button").Single(button => button.TextContent == "Try again").Click());
+
+        Assert.DoesNotContain("Calendar settings are temporarily unavailable.", tab.Markup);
+        Assert.Single(tab.FindAll(".account-calendars input"));
+    }
+
+    [Fact]
     public async Task AnUnsyncedAccountExplainsWhenItsCalendarsAppear()
     {
         var source = new FakeAccounts([],
@@ -309,10 +328,12 @@ public sealed class AccountsTabTests
     private sealed class FakeCalendars(CalendarAccount[] accounts) : ICalendarPaneSource
     {
         public bool Result { get; init; } = true;
+        public int ReadFailures { get; set; }
         public List<(string, string, bool)> Changes { get; } = [];
 
-        public Task<CalendarAccount[]> ReadAsync(CancellationToken ct) =>
-            Task.FromResult(accounts.Select(account => account with { Excluded = [.. account.Excluded] }).ToArray());
+        public Task<CalendarAccount[]> ReadAsync(CancellationToken ct) => ReadFailures-- > 0
+            ? Task.FromException<CalendarAccount[]>(new TimeoutException())
+            : Task.FromResult(accounts.Select(account => account with { Excluded = [.. account.Excluded] }).ToArray());
 
         public Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
         {
