@@ -721,7 +721,7 @@ public sealed class NewsTabTests
     }
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<NewsTab> tab, string text) =>
-        tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == text || button.GetAttribute("aria-label") == text);
 
     private sealed class FakePublishers(bool includeConfigured = true) : INewsPublisherSettings
     {

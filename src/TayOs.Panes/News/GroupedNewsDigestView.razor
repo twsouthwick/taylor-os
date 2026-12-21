@@ -1,12 +1,14 @@
 @inherits PaneControlComponent<GroupedNewsDigestData>
 
 <section aria-label="Grouped News digest">
-    <h2>What matters</h2>
+    <div class="digest-title">
+        <h2>What matters</h2>
+        <PaneRefreshButton Label="Refresh digest" Tooltip="@(Model.LatestJob is { } latest ? $"{latest.StatusLabel}: {latest.Message}" : null)"
+                           Busy="@(Model.LatestJob is { IsTerminal: false })" Disabled="Model.Busy" OnClick="Model.OnRefresh" />
+    </div>
     <p>Related coverage from the previous 24 hours, ranked by your boosted topics and sources, then by publisher count,
         then by recency.</p>
     <p>Refreshing sends eligible public article text and feed excerpts to hosted GitHub Copilot for this run.</p>
-    <button type="button" class="button-primary" disabled="@(Model.Busy || Model.LatestJob is { IsTerminal: false })"
-            @onclick="Model.OnRefresh">Refresh digest</button>
     @if (Model.LatestJob is { } job)
     {
         <p role="status">@job.StatusLabel: @job.Message</p>

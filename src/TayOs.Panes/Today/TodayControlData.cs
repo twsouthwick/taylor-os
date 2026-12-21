@@ -8,11 +8,7 @@ public sealed record TodayHighlights(CalendarAgenda? Agenda, DateTimeOffset Now,
     bool ShowNeedsYou, int? NeedsYouCount);
 
 public sealed record TodayAgendaData(CalendarAgenda? Agenda, DateTimeOffset Now, TodayTime Time, bool Loading, string? Placeholder,
-    string? Warning, EventCallback OpenCalendar, IReadOnlyList<PaneAccessGap> MissingAccess)
-{
-    /// <summary>Shows a link to Settings › Accounts when the owner has calendars but none is selected.</summary>
-    public EventCallback? ChooseCalendars { get; init; }
-}
+    string? Warning, EventCallback OpenCalendar, IReadOnlyList<PaneAccessGap> MissingAccess);
 
 public sealed record TodayNeedsYouData(PaneInboxToday? Inbox, bool Busy, DateTimeOffset Now, string? Error,
     string? DismissalError, string? UndoLabel, EventCallback Undo, EventCallback<(PaneInboxMessage, PaneInboxDismissal)> Dismiss,

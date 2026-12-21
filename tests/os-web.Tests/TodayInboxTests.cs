@@ -110,7 +110,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         Assert.Contains("Last successful Inbox refresh:", tab.Markup);
         Assert.Contains("Showing the last successful sync.", tab.Markup);
         Assert.DoesNotContain("bob-gmail", tab.Markup);
-        Assert.Single(tab.FindAll("button"), button => button.TextContent.Trim() == "Refresh calendars");
+        Assert.Single(tab.FindAll("button"), button => button.GetAttribute("aria-label")?.StartsWith("Refresh calendars for ", StringComparison.Ordinal) == true);
 
         var gmailAccount = Assert.Single(tab.FindAll("fieldset"), account => account.TextContent.Contains("alice-gmail", StringComparison.Ordinal));
         await gmailAccount.QuerySelector("button")!.ClickAsync(new MouseEventArgs());

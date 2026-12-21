@@ -1,5 +1,12 @@
 <div class="drawer">
-    <h3>Calendars</h3>
+    <div class="drawer__title">
+        <h3>Calendars</h3>
+        @if (Model.Synced is not null)
+        {
+            <PaneRefreshButton Label="Refresh calendars" Tooltip="@(Model.Refreshing ?? $"Refresh calendars. {Model.Synced}")"
+                               Busy="@(Model.Refreshing is not null)" Disabled="@Model.RefreshDisabled" OnClick="Model.Refresh" />
+        }
+    </div>
     @foreach (var missing in Model.MissingAccess)
     {
         <p @key="missing.Alias">Taylor OS can't read calendars for @missing.DisplayName.
@@ -21,12 +28,10 @@
             </ul>
         </section>
     }
-    <button type="button" class="choose-calendars" @onclick="Model.OpenAccounts">Choose calendars in Settings › Accounts</button>
     @if (Model.Synced is { } synced)
     {
         <div class="sync">
             <small>@synced</small>
-            <button type="button" disabled="@Model.RefreshDisabled" @onclick="Model.Refresh">Refresh calendars</button>
             @if (Model.Refreshing is { } refreshing)
             {
                 <small role="status">@refreshing</small>

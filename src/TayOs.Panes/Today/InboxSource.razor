@@ -1,5 +1,12 @@
 <fieldset class="today-source">
-    <legend>@Mailbox.DisplayName (@Mailbox.ProviderLabel)</legend>
+    <legend class="today-source__legend">
+        <span>@Mailbox.DisplayName (@Mailbox.ProviderLabel)</span>
+        @if (Mailbox.CanReadMail)
+        {
+            <PaneRefreshButton Label="@($"Refresh Inbox for {Mailbox.DisplayName}")"
+                               Tooltip="@(Active ? "Refreshing Inbox…" : null)" Busy="Active" Disabled="Busy" OnClick="OnRefresh" />
+        }
+    </legend>
     @if (!Mailbox.CanReadMail)
     {
         <p>Taylor OS can't read mail for this account.
@@ -13,7 +20,6 @@
     {
         <p>@error @(Mailbox.LastSuccessAtUtc is null ? "" : "Showing the last successful sync.")</p>
     }
-    <button type="button" disabled="@(Busy || Active)" @onclick="OnRefresh">@(Active ? "Refreshing Inbox…" : "Refresh Inbox")</button>
     }
 </fieldset>
 

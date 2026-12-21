@@ -71,7 +71,7 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
         ? CalendarAgenda.Create(accounts.Select(account => account.Included), now, zone)
         : null;
 
-    /// <summary>Whether the owner has saved calendars but selected none of them in Settings › Accounts.</summary>
+    /// <summary>Whether the owner has saved calendars but selected none of them in Accounts.</summary>
     public bool NoCalendarsSelected => Accounts is { } accounts
         && accounts.Any(account => account.Snapshot is { Calendars.Length: > 0 })
         && accounts.All(account => account.Snapshot is null || account.Snapshot.Calendars.All(calendar => account.Excluded.Contains(calendar.Id)));
@@ -85,7 +85,7 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
         var accounts when accounts.All(account => account.Snapshot is null) =>
             accounts.Select(account => MissingAgendaStatus(account, jobs)).FirstOrDefault(status => status is not null)
                 ?? "Choose Refresh to see your agenda.",
-        _ when NoCalendarsSelected => "No calendars are selected. Choose the calendars to show in Settings → Accounts.",
+        _ when NoCalendarsSelected => "No calendars are selected. Choose the calendars to show in Accounts.",
         _ => null,
     };
 

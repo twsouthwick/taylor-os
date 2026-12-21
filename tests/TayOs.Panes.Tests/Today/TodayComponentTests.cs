@@ -122,7 +122,7 @@ public sealed class TodayComponentTests
         var source = ui.Render<CalendarSource>(parameters => parameters
             .Add(s => s.Account, account).Add(s => s.Time, Utc).Add(s => s.Job, Job("cal", WorkItemStatus.Running)));
 
-        Assert.Equal("Alice Outlook", source.Find("legend").TextContent);
+        Assert.Equal("Alice Outlook", source.Find("legend span").TextContent);
         Assert.True(source.Find("button").HasAttribute("disabled"));
         Assert.Empty(source.FindAll("input"));
     }
@@ -135,9 +135,11 @@ public sealed class TodayComponentTests
         var source = ui.Render<InboxSource>(parameters => parameters
             .Add(s => s.Mailbox, Gmail with { LastError = "Sync failed." }).Add(s => s.Time, Utc).Add(s => s.Active, true));
 
-        Assert.Equal("Alice Gmail (Gmail)", source.Find("legend").TextContent);
+        Assert.Equal("Alice Gmail (Gmail)", source.Find("legend span").TextContent);
         Assert.Contains("Sync failed. Showing the last successful sync.", source.Markup);
-        Assert.Equal("Refreshing Inbox…", source.Find("button").TextContent);
+        Assert.Equal("Refresh Inbox for Alice Gmail", source.Find("button").GetAttribute("aria-label"));
+        Assert.Equal("Refreshing Inbox…", source.Find("button").GetAttribute("title"));
+        Assert.Equal("true", source.Find("button").GetAttribute("aria-busy"));
         Assert.True(source.Find("button").HasAttribute("disabled"));
     }
 

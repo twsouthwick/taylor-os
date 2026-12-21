@@ -48,10 +48,10 @@ public sealed class MailTabTests
         await digest.Find("select").ChangeAsync(new ChangeEventArgs { Value = "gmail-1" });
         Assert.Empty(digest.FindAll(".digest-counts"));
         Assert.Contains("No saved briefing yet.", digest.Markup);
-        await digest.FindAll("button")[0].ClickAsync(new());
+        await digest.Find(".digest-actions button").ClickAsync(new());
         Assert.Equal(PaneDestination.MailBriefing("gmail-1"), selected);
         Assert.Empty(orchestrator.Requests);
-        await digest.FindAll("button")[1].ClickAsync(new());
+        await digest.Find("button[aria-label='Refresh briefing']").ClickAsync(new());
         var request = Assert.Single(orchestrator.Requests);
         Assert.Equal((OwnerId, "gmail-1", MailJobKinds.DigestInboxBriefing), (request.OwnerId, request.Request.ConnectionAlias, request.Request.Kind));
     }
@@ -590,7 +590,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(inbox, orchestrator: orchestrator, changes: changes);
         var tab = Render(context);
 
-        await tab.InvokeAsync(() => Button(tab, "Sync now").Click());
+        await tab.InvokeAsync(() => Button(tab, "Sync Alice Gmail").Click());
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
@@ -603,7 +603,8 @@ public sealed class MailTabTests
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
             Job("sync", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Running))));
         Assert.Equal(loads, inbox.Queries.Count);
-        Assert.True(Button(tab, "Syncing…").HasAttribute("disabled"));
+        Assert.True(Button(tab, "Sync Alice Gmail").HasAttribute("disabled"));
+        Assert.Equal("Syncing…", Button(tab, "Sync Alice Gmail").GetAttribute("title"));
         await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("gmail-1")));
         tab.WaitForAssertion(() => Assert.Equal(loads + 1, inbox.Queries.Count));
     }
@@ -944,7 +945,7 @@ public sealed class MailTabTests
         tab.FindAll(".pane-detail__actions button").Single(button => button.TextContent.Trim() == text);
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<MailTab> tab, string text) =>
-        tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == text || button.GetAttribute("aria-label") == text);
 
 
     private static PaneInboxMessage Message(string id, string subject, string status) =>

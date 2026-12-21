@@ -259,7 +259,7 @@ public sealed class TodayTabTests
     }
 
     [Fact]
-    public async Task NoSelectedCalendarsLinksToAccounts()
+    public async Task NoSelectedCalendarsSaysWhereToChooseThemWithoutAShortcut()
     {
         var calendars = new FakeCalendars(Account(("work", "Work", [Event("Standup", 10, 11)])));
         calendars.Accounts![0].Excluded.Add("work");
@@ -271,8 +271,8 @@ public sealed class TodayTabTests
 
         Assert.DoesNotContain("Standup", tab.Markup);
         Assert.Contains("No calendars are selected", tab.Find("[data-state=no-agenda]").TextContent);
-        await tab.InvokeAsync(() => Button(tab, "Choose calendars").Click());
-        Assert.Equal(new PaneDestination("accounts"), destination);
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Contains("Choose calendars"));
+        Assert.Null(destination);
     }
 
     [Theory]
@@ -319,8 +319,8 @@ public sealed class TodayTabTests
         var tab = Render(context, paneContext);
 
         await ToggleSources(tab);
-        await tab.InvokeAsync(() => Button(tab, "Refresh calendars").Click());
-        await tab.InvokeAsync(() => Button(tab, "Refresh Inbox").Click());
+        await tab.InvokeAsync(() => Button(tab, "Refresh calendars for Alice Outlook").Click());
+        await tab.InvokeAsync(() => Button(tab, "Refresh Inbox for Alice Gmail").Click());
 
         Assert.Equal(2, jobsChanged);
         Assert.Collection(orchestrator.Requests,
@@ -334,8 +334,10 @@ public sealed class TodayTabTests
                 Job("inbox", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Queued),
                 Job("old", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Completed)], null, default, default)));
 
-        Assert.True(Button(tab, "Refresh calendars").HasAttribute("disabled"));
-        Assert.True(Button(tab, "Refreshing Inbox…").HasAttribute("disabled"));
+        Assert.True(Button(tab, "Refresh calendars for Alice Outlook").HasAttribute("disabled"));
+        Assert.Equal("true", Button(tab, "Refresh calendars for Alice Outlook").GetAttribute("aria-busy"));
+        Assert.True(Button(tab, "Refresh Inbox for Alice Gmail").HasAttribute("disabled"));
+        Assert.Equal("Refreshing Inbox…", Button(tab, "Refresh Inbox for Alice Gmail").GetAttribute("title"));
         await ToggleSources(tab);
         Assert.Equal("Running · 2", tab.Find(".today-jobs-pill").TextContent.Trim());
         await tab.Find(".today-jobs-pill").ClickAsync(new());
@@ -589,7 +591,7 @@ public sealed class TodayTabTests
         tab.InvokeAsync(() => tab.Find(".today-sources-toggle").Click());
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<TodayTab> tab, string text) =>
-        tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == text || button.GetAttribute("aria-label") == text);
 
     private static CalendarAccount[] Account(params (string Id, string Name, CalendarEvent[] Events)[] calendars) =>
         [new("outlook-1", "Alice Outlook", new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),

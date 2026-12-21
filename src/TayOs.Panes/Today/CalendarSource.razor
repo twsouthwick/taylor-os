@@ -1,5 +1,9 @@
 <fieldset class="today-source" @key="Account.Id">
-    <legend>@Account.Name</legend>
+    <legend class="today-source__legend">
+        <span>@Account.Name</span>
+        <PaneRefreshButton Label="@($"Refresh calendars for {Account.Name}")" Busy="@(Job is { IsTerminal: false })" Disabled="Busy"
+                           OnClick="OnRefresh" />
+    </legend>
     <p>@(Account.SyncedAt is { } synced ? $"Last successful refresh: {Time.Format(synced, "g")}" : "Not yet synced.")</p>
     @if (MissingStatus is not null)
     {
@@ -9,7 +13,6 @@
     {
         <p>@Job.StatusLabel: @Job.Message</p>
     }
-    <button type="button" disabled="@(Busy || Job is { IsTerminal: false })" @onclick="OnRefresh">Refresh calendars</button>
 </fieldset>
 
 @code {

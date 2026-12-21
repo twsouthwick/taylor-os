@@ -7,7 +7,21 @@
 
 <section class="inbox-briefing" aria-labelledby="inbox-briefing-title">
     <header>
-        <h3 id="inbox-briefing-title">Inbox briefing</h3>
+        <div class="briefing-title">
+            <h3 id="inbox-briefing-title">Inbox briefing</h3>
+            @if (_state.Mailboxes.Count > 0)
+            {
+                @if (_state.Triage?.Enabled == true)
+                {
+                    <PaneRefreshButton Label="Sync Inbox" Busy="@_state.Active(MailJobKinds.SyncInbox)" Disabled="@_state.Busy" OnClick="RefreshAsync" />
+                }
+                else if (_state.Briefing?.Automatic != true)
+                {
+                    <PaneRefreshButton Label="Refresh briefing" Busy="@_state.Active(MailJobKinds.DigestInboxBriefing)" Disabled="@_state.Busy"
+                                       OnClick="RefreshAsync" />
+                }
+            }
+        </div>
         @if (_state.Mailboxes.Count > 0)
         {
             <select aria-label="Briefing mailbox" value="@_state.Alias" @onchange="e => _state.ChangeMailboxAsync(e.Value?.ToString())" disabled="@_state.Busy">
@@ -16,14 +30,6 @@
                     <option value="@mailbox.Alias">@mailbox.DisplayName (@mailbox.ProviderLabel)</option>
                 }
             </select>
-            @if (_state.Triage?.Enabled == true)
-            {
-                <button type="button" @onclick="RefreshAsync" disabled="@(_state.Busy || _state.Active(MailJobKinds.SyncInbox))">Sync Inbox now</button>
-            }
-            else if (_state.Briefing?.Automatic != true)
-            {
-                <button type="button" @onclick="RefreshAsync" disabled="@(_state.Busy || _state.Active(MailJobKinds.DigestInboxBriefing))">Refresh briefing</button>
-            }
         }
     </header>
     @if (_state.Mailboxes.Count > 0)
