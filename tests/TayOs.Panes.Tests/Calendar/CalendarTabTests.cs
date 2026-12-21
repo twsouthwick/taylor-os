@@ -22,6 +22,7 @@ public sealed class CalendarTabTests
     private readonly ICalendarPaneSource _source = Substitute.For<ICalendarPaneSource>();
     private readonly IPaneFailures _failures = Substitute.For<IPaneFailures>();
     private readonly IAgentOrchestratorService _orchestrator = Substitute.For<IAgentOrchestratorService>();
+    private BunitJSModuleInterop? _module;
 
     [Fact]
     public async Task ShowsAllDayAndMultiDayEntriesInEachDayAndKeepsOverlapsReadable()
@@ -64,6 +65,58 @@ public sealed class CalendarTabTests
         Assert.Contains("LocationRoom 4", tab.Find("#calendar-event-detail").TextContent);
         Assert.Contains("primary · Work", tab.Find("#calendar-event-detail").TextContent);
         Assert.Empty(_orchestrator.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task PlacesTimedEventsOnAnHourGridWithOverlapsSideBySide()
+    {
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            Account("outlook", "Work", "primary",
+                Event("Review", -1.5, 0), Event("Sync", -1, .5), Event("Lunch", .5, 1.5),
+                Event("Check-in", 2, 2.1), Event("Call", 2.25, 3), Event("Late", 13, 13.5))
+        });
+        await using var ui = CreateContext(narrow: true);
+        var tab = Render(ui);
+
+        Assert.Equal(Enumerable.Range(1, 23).Select(hour => new TimeOnly(hour, 0).ToString("t")),
+            tab.FindAll(".calendar-gutter .hours span").Select(e => e.TextContent));
+        var slots = tab.FindAll(".timed .slot").ToDictionary(e => e.QuerySelector("strong")!.TextContent, e => e.GetAttribute("style"));
+        // 9:00–10:30 and 9:30–11:00 overlap; 11:00 starts a new cluster as both end.
+        Assert.Equal("--start: 540; --length: 90; --column: 0; --columns: 2", slots["Review"]);
+        Assert.Equal("--start: 570; --length: 90; --column: 1; --columns: 2", slots["Sync"]);
+        Assert.Equal("--start: 660; --length: 60; --column: 0; --columns: 1", slots["Lunch"]);
+        // A 6-minute event takes half an hour of space, so the 12:45 event sits beside it.
+        Assert.Equal("--start: 750; --length: 6; --column: 0; --columns: 2", slots["Check-in"]);
+        Assert.Equal("--start: 765; --length: 45; --column: 1; --columns: 2", slots["Call"]);
+        Assert.Equal("--start: 1410; --length: 30; --column: 0; --columns: 1", slots["Late"]);
+        Assert.Equal("true", tab.FindAll(".slot").Single(e => e.TextContent.Contains("Check-in")).GetAttribute("data-short"));
+        Assert.Null(tab.FindAll(".slot").Single(e => e.TextContent.Contains("Call")).GetAttribute("data-short"));
+        Assert.Equal("--start: 630", tab.Find(".calendar-now").GetAttribute("style"));
+
+        var review = tab.FindAll(".slot button").Single(e => e.TextContent.Contains("Review"));
+        Assert.Equal("calendar-event-detail", review.GetAttribute("commandfor"));
+        Assert.Matches("Review, .+ – .+, primary, Work", review.GetAttribute("aria-label")!);
+        await review.ClickAsync(new());
+        Assert.Contains("Review", tab.Find("#calendar-event-detail h3").TextContent);
+    }
+
+    [Theory]
+    [InlineData(10.5, 480)]
+    [InlineData(20, 1140)]
+    [InlineData(.5, 0)]
+    public async Task OpensAtWorkingHoursOrAtTheCurrentTimeOutsideThem(double hour, int minutes)
+    {
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { Account("outlook", "Work", "primary") });
+        await using var ui = CreateContext(narrow: true);
+        ((FakeTimeProvider)ui.Services.GetRequiredService<TimeProvider>()).SetUtcNow(new DateTimeOffset(Now.Date, TimeSpan.Zero).AddDays(1).AddHours(hour));
+        var tab = Render(ui);
+        var module = _module!;
+        Assert.Equal(minutes, module.Invocations["layout"][^1].Arguments[1]);
+
+        tab.Find("[aria-label='Next day']").Click();
+        Assert.Equal(480, module.Invocations["layout"][^1].Arguments[1]);
+        tab.Render(parameters => parameters.Add(c => c.Context, View()));
+        Assert.Null(module.Invocations["layout"][^1].Arguments[1]);
     }
 
     [Fact]
@@ -287,6 +340,9 @@ public sealed class CalendarTabTests
         ui.AddCurrentUser(_owner);
         var module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/calendar.js");
         module.Setup<CalendarDevice>("getDevice").SetResult(new("UTC", narrow));
+        module.SetupVoid("layout", _ => true);
+        module.SetupVoid("release", _ => true);
+        _module = module;
         return ui;
     }
 

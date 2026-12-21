@@ -1,5 +1,11 @@
 @inherits PaneControlComponent<CalendarScheduleData>
 
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@{
+    var today = DateOnly.FromDateTime(Model.Now.DateTime);
+}
+
 <div class="calendar">
     <div class="calendar-toolbar">
         <div role="group" aria-label="Navigate calendar">
@@ -23,11 +29,21 @@
             {
                 <PaneState Kind="PaneStateKind.Notice" State="calendar-partial">Some dates are outside the synced range.</PaneState>
             }
-            <div class="calendar-scroll">
-                <div class="calendar-days" data-view="@(Model.Week ? "week" : "day")">
+            <div class="calendar-scroll" @ref="_scroll">
+                <div class="calendar-days" data-view="@(Model.Week ? "week" : "day")" style="--calendar-columns: @Model.Days.Length">
+                    <div class="calendar-gutter" aria-hidden="true">
+                        <span class="corner"></span>
+                        <span class="row-label all-day-label">All day</span>
+                        <div class="hours">
+                            @for (var hour = 1; hour < 24; hour++)
+                            {
+                                <span style="--start: @(hour * 60)">@(new TimeOnly(hour, 0).ToString("t"))</span>
+                            }
+                        </div>
+                    </div>
                     @foreach (var day in Model.Days)
                     {
-                        var isToday = day.Date == DateOnly.FromDateTime(Model.Now.DateTime);
+                        var isToday = day.Date == today;
                         <section class="calendar-day" aria-label="@day.Date.ToString("dddd, MMMM d, yyyy")"
                                  data-today="@(isToday ? "true" : null)" @key="day.Date">
                             <header>
@@ -45,28 +61,24 @@
                                 }
                             </header>
                             <div class="all-day" role="group" aria-label="All-day and multi-day events">
-                                <span class="row-label">All day</span>
                                 @foreach (var entry in day.AllDay)
                                 {
                                     <CalendarEventButton Entry="entry" Select="Model.Select" />
                                 }
                             </div>
                             <div class="timed" role="group" aria-label="Timed events">
-                                @foreach (var entry in day.Timed.Where(entry => !isToday || entry.Start <= Model.Now))
+                                @foreach (var slot in day.Timed.Where(slot => !isToday || slot.Entry.Start <= Model.Now))
                                 {
-                                    <CalendarEventButton Entry="entry" Select="Model.Select" />
+                                    @Slot(slot)
                                 }
                                 @if (isToday)
                                 {
-                                    <time class="calendar-now" datetime="@Model.Now.ToString("O")">Now · @Model.Now.ToString("t")</time>
-                                    @foreach (var entry in day.Timed.Where(entry => entry.Start > Model.Now))
+                                    <time class="calendar-now" datetime="@Model.Now.ToString("O")"
+                                          style="--start: @CalendarDisplay.MinutesInto(day.Date, Model.Now)"><span class="visually-hidden">Now · @Model.Now.ToString("t")</span></time>
+                                    @foreach (var slot in day.Timed.Where(slot => slot.Entry.Start > Model.Now))
                                     {
-                                        <CalendarEventButton Entry="entry" Select="Model.Select" />
+                                        @Slot(slot)
                                     }
-                                }
-                                @if (day.AllDay.Length == 0 && day.Timed.Length == 0)
-                                {
-                                    <span class="row-label">No events</span>
                                 }
                             </div>
                         </section>
@@ -97,3 +109,47 @@
         }
     </dialog>
 </div>
+
+@code {
+    private ElementReference _scroll;
+    private IJSObjectReference? _module;
+    private string? _shownRange;
+
+    private RenderFragment Slot(CalendarSlot slot) =>
+        @<div class="slot" data-short="@(slot.End - slot.Start < 45 ? "true" : null)" @key="slot.Entry"
+              style="--start: @slot.Start; --length: @(slot.End - slot.Start); --column: @slot.Column; --columns: @slot.Columns">
+            <CalendarEventButton Entry="slot.Entry" Select="Model.Select" />
+        </div>;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Opening a different range scrolls to working hours, or to now when today is outside them.
+        var range = $"{Model.Days[0].Date:O}/{Model.Days.Length}";
+        int? scrollTo = range == _shownRange ? null : CalendarDisplay.ScrollTarget(Model.Days, Model.Now);
+        _shownRange = range;
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/calendar.js");
+            await _module.InvokeVoidAsync("layout", _scroll, scrollTo);
+        }
+        // Without the script the grid keeps its CSS default size, so it stays usable.
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
+        {
+        }
+    }
+
+    protected override void Dispose(bool disposing) => _ = ReleaseAsync();
+
+    private async Task ReleaseAsync()
+    {
+        if (_module is null) return;
+        try
+        {
+            await _module.InvokeVoidAsync("release", _scroll);
+            await _module.DisposeAsync();
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
+        {
+        }
+    }
+}

@@ -19,7 +19,9 @@ public sealed record CalendarEntry(CalendarEvent Event, CalendarSource Source, s
     public string AccessibleName => $"{Event.Title}, {TimeLabel}, {Source.Calendar.Name}, {AccountName}";
 }
 
-public sealed record CalendarDay(DateOnly Date, CalendarEntry[] AllDay, CalendarEntry[] Timed);
+/// <summary>A timed event placed on a day's hour grid, in minutes after midnight, side by side with its overlaps.</summary>
+public sealed record CalendarSlot(CalendarEntry Entry, int Start, int End, int Column, int Columns);
+public sealed record CalendarDay(DateOnly Date, CalendarEntry[] AllDay, CalendarSlot[] Timed);
 public sealed record CalendarDrawerData(CalendarGroup[] Groups, string? Synced, string? Refreshing,
     bool RefreshDisabled, EventCallback Refresh, EventCallback OpenAccounts, IReadOnlyList<PaneAccessGap> MissingAccess);
 public enum CalendarEmptyKind { NoAccounts, NotSynced, NoneSelected }
@@ -31,6 +33,14 @@ public sealed record CalendarScheduleData(CalendarDrawerData Drawer, CalendarDay
 
 internal static class CalendarDisplay
 {
+    internal const int MinutesPerDay = 24 * 60;
+
+    /// <summary>The shortest visual height of an event, matching the chip's minimum height of half an hour.</summary>
+    internal const int MinimumSlotMinutes = 30;
+
+    internal const int WorkdayStart = 8 * 60;
+    internal const int WorkdayEnd = 18 * 60;
+
     /// <summary>Groups the calendars selected in Accounts. Unselected calendars are left out entirely.</summary>
     internal static CalendarGroup[] Group(CalendarAccount[] accounts) =>
         [.. accounts.Select(account => (account, Included: account.Included))
@@ -49,9 +59,68 @@ internal static class CalendarDisplay
         {
             var date = start.AddDays(offset);
             var onDay = entries.Where(entry => entry.FirstDay <= date && entry.LastDay >= date).ToArray();
-            return new CalendarDay(date, [.. onDay.Where(entry => entry.AllDay)], [.. onDay.Where(entry => !entry.AllDay)]);
+            return new CalendarDay(date, [.. onDay.Where(entry => entry.AllDay)], Layout(date, onDay.Where(entry => !entry.AllDay)));
         })];
     }
+
+    /// <summary>
+    /// Positions timed events by start and end time. Events that overlap, including through their minimum height,
+    /// share a cluster and sit side by side in the first free column.
+    /// </summary>
+    internal static CalendarSlot[] Layout(DateOnly date, IEnumerable<CalendarEntry> timed)
+    {
+        var placed = timed.Select(entry =>
+            {
+                var start = MinutesInto(date, entry.Start);
+                return (Entry: entry, Start: start, End: Math.Max(start, MinutesInto(date, entry.End)));
+            })
+            .OrderBy(item => item.Start).ThenByDescending(item => item.End).ToArray();
+        var slots = new CalendarSlot[placed.Length];
+        var columns = new List<int>();
+        var cluster = 0;
+        var clusterEnd = 0;
+        for (var i = 0; i < placed.Length; i++)
+        {
+            var (entry, start, end) = placed[i];
+            if (start >= clusterEnd)
+            {
+                Close(i);
+                columns.Clear();
+                cluster = i;
+            }
+            var visualEnd = Math.Max(end, start + MinimumSlotMinutes);
+            var column = columns.FindIndex(columnEnd => columnEnd <= start);
+            if (column < 0)
+            {
+                column = columns.Count;
+                columns.Add(visualEnd);
+            }
+            else
+            {
+                columns[column] = visualEnd;
+            }
+            clusterEnd = Math.Max(i == cluster ? 0 : clusterEnd, visualEnd);
+            slots[i] = new(entry, start, end, column, 0);
+        }
+        Close(placed.Length);
+        return slots;
+
+        void Close(int until)
+        {
+            for (var j = cluster; j < until; j++) slots[j] = slots[j] with { Columns = columns.Count };
+        }
+    }
+
+    /// <summary>Where the grid opens: the start of working hours, or the current time when today is shown outside them.</summary>
+    internal static int ScrollTarget(CalendarDay[] days, DateTimeOffset now)
+    {
+        if (!days.Any(day => day.Date == DateOnly.FromDateTime(now.DateTime))) return WorkdayStart;
+        var minutes = MinutesInto(DateOnly.FromDateTime(now.DateTime), now);
+        return minutes is >= WorkdayStart and < WorkdayEnd ? WorkdayStart : Math.Max(0, minutes - 60);
+    }
+
+    internal static int MinutesInto(DateOnly date, DateTimeOffset time) =>
+        (int)Math.Clamp((time.DateTime - date.ToDateTime(TimeOnly.MinValue)).TotalMinutes, 0, MinutesPerDay);
 
     internal static bool HasCoverage(CalendarGroup[] groups, DateOnly start, int count, TimeZoneInfo zone)
     {
