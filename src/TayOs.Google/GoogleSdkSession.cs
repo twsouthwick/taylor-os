@@ -26,10 +26,11 @@ internal static class GoogleSdkSession
 
     /// <summary>
     /// Sends one SDK-built request once and returns the raw response for the adapter's own status and body handling.
-    /// The caller disposes the response. The response is buffered within the client's timeout and size limit.
+    /// The caller disposes the response. Unless <paramref name="completion"/> asks for headers only, the response is buffered
+    /// within the client's timeout and size limit.
     /// </summary>
     public static async Task<HttpResponseMessage> SendRawAsync(HttpClient client, IClientServiceRequest request, string accessToken,
-        CancellationToken ct)
+        CancellationToken ct, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
         using var message = request.CreateRequest(overrideGZipEnabled: false);
         if (message.RequestUri is not { } uri || !IsGoogleApiEndpoint(uri))
@@ -38,7 +39,7 @@ internal static class GoogleSdkSession
         }
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        return await client.SendAsync(message, HttpCompletionOption.ResponseContentRead, ct);
+        return await client.SendAsync(message, completion, ct);
     }
 
     /// <summary>

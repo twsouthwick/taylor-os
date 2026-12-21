@@ -52,6 +52,7 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
     {
         Bind<IInboxChangesFeature>(binding, features, () => new GmailInboxChangesFeature(binding));
         Bind<IConversationFeature>(binding, features, () => new GmailConversationFeature(binding));
+        Bind<IRawMessageFeature>(binding, features, () => new GmailRawMessageFeature(binding));
         Bind<IMessageLinkFeature>(binding, features, () => GmailMessageLink.Instance);
         Bind<ICalendarReadFeature>(binding, features, () =>
             binding.Services.GetService<IHttpClientFactory>() is { } http

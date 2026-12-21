@@ -20,6 +20,7 @@ public static class MailModule
             .AddCleanup()
             .AddCleanupInstructions()
             .AddAgenticCleanup()
+            .AddOneClickUnsubscribeVerification()
             .AddMailAgentJobs()
             .AddMessageDigests()
             .AddMailEmbeddings()
