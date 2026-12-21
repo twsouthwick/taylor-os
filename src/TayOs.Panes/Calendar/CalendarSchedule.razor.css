@@ -94,6 +94,8 @@
 }
 .timed {
     position: relative;
+    /* Keeps the now-line and raised events below the pinned headers and all-day row. */
+    isolation: isolate;
     height: calc(24 * var(--hour));
     background-image: repeating-linear-gradient(to bottom,
         var(--calendar-line) 0 1px,
@@ -116,6 +118,8 @@
     flex-direction: column;
     gap: .05rem;
     height: 100%;
+    /* The app's button minimum would overflow half-hour slots into the next event. */
+    min-height: 0;
     padding: .2rem .4rem;
     overflow: hidden;
     overflow-wrap: normal;
