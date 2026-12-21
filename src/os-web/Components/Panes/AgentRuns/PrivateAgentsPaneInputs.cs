@@ -43,7 +43,10 @@ internal sealed class PrivateAgentsPaneSource(PrivateAgentStore store, AgentRunT
             }
             cards.Add(new(new(agent.Id, agent.Revision, agent.Configuration.Title, agent.Configuration.Instructions,
                 [.. agent.Configuration.Tools.Select(tool => new PrivateAgentToolDraft(tool.Id, tool.Required,
-                    tool.Target is { } selected ? AgentSourceChoices.Value(selected) : null))]), agent.Archived, unavailable));
+                    tool.Target is { } selected ? AgentSourceChoices.Value(selected) : null))])
+            {
+                CardOutput = agent.Configuration.CardOutput
+            }, agent.Archived, unavailable));
         }
         return new(cards, toolChoices, await choices.BlockerAsync(ct));
     }
@@ -54,7 +57,10 @@ internal sealed class PrivateAgentsPaneSource(PrivateAgentStore store, AgentRunT
         var definition = builtIns.Get(copy.Id, copy.Version);
         return Task.FromResult(new PrivateAgentDraft(null, null, definition.Title, definition.Instructions,
             [.. definition.Tools.Select(tool => new PrivateAgentToolDraft(tool.Id, tool.Required,
-                copy.Sources.GetValueOrDefault(tool.Id)))]));
+                copy.Sources.GetValueOrDefault(tool.Id)))])
+        {
+            CardOutput = definition.CardOutput
+        });
     });
 
     public Task SaveAsync(PrivateAgentDraft draft, CancellationToken ct) => ShowErrorsAsync(async () =>
@@ -106,7 +112,10 @@ internal sealed class PrivateAgentsPaneSource(PrivateAgentStore store, AgentRunT
             }
             configuration.Add(new(tool.Id, selected.Required, target));
         }
-        await store.SaveAsync(draft.Id, draft.Revision, new(name, draft.Instructions, [.. configuration]), ct);
+        await store.SaveAsync(draft.Id, draft.Revision, new(name, draft.Instructions, [.. configuration])
+        {
+            CardOutput = draft.CardOutput
+        }, ct);
     }
 
     public Task ArchiveAsync(Guid id, int revision, CancellationToken ct) => ShowErrorsAsync(async () =>
