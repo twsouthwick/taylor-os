@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
+using TayOs.Services;
 
 namespace TayOs.Components.Panes.Accounts;
 
@@ -10,8 +12,15 @@ public sealed class AccountsTab : ControlPane
     [Inject] private IAccountsPaneSource Connections { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<AccountsTab> Logger { get; set; } = default!;
+    [Inject] private IServiceProvider Services { get; set; } = default!;
 
+    private ICalendarPaneSource? _calendarSource;
     private PaneAccount[] _accounts = [];
+    private Dictionary<string, CalendarAccount> _calendars = [];
+    private bool _calendarBusy;
+    private AccountCalendarError? _calendarError;
+    private int _calendarLoadVersion;
+    private int _calendarFailures;
     private bool _loading = true;
     private bool _unavailable;
     private int _loadVersion;
@@ -20,8 +29,12 @@ public sealed class AccountsTab : ControlPane
 
     protected override Task OnInitializedAsync()
     {
+        // Calendar selection is offered only when the Calendar feature is enabled.
+        _calendarSource = Services.GetService<ICalendarPaneSource>();
         Watch(ChangeTopic.Account(), LoadAsync);
-        return LoadAsync();
+        if (_calendarSource is not null)
+            Watch(CalendarChangeTopics.Calendar(), LoadCalendarsAsync);
+        return Task.WhenAll(LoadAsync(), LoadCalendarsAsync());
     }
 
     protected override IEnumerable<PaneControl> DescribeControls()
@@ -38,13 +51,70 @@ public sealed class AccountsTab : ControlPane
             (true, _, _) => new PaneStateControl("loading-accounts", PaneRegion.Main, PaneStateKind.Loading, "Loading connected accounts…"),
             (_, true, _) => new PaneStateControl("unavailable", PaneRegion.Main, PaneStateKind.Notice, "Connected accounts are temporarily unavailable."),
             (_, _, 0) => new PaneStateControl("no-accounts", PaneRegion.Main, PaneStateKind.Empty, "No accounts connected."),
-            _ => PaneControl.For<AccountList, IReadOnlyList<PaneAccount>>("connected-accounts", PaneRegion.Main,
-                _accounts.Select(account => account.Alias == Context.ChangeAccessAlias && Context.AddAccess is { } access
+            _ => PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
+                new([.. _accounts.Select(account => account.Alias == Context.ChangeAccessAlias && Context.AddAccess is { } access
                     && account.Provider?.Areas.Any(area => area.Access == access) == true
                     ? account with { AddAccess = access }
-                    : account).ToArray())
+                    : account)], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync)))
         };
         yield return PaneControl.For<AccountsAbout>("about-connections", PaneRegion.Main);
+    }
+
+    private async Task LoadCalendarsAsync()
+    {
+        if (_calendarSource is not { } source) return;
+        var version = ++_calendarLoadVersion;
+        try
+        {
+            var calendars = await source.ReadAsync(Lifetime);
+            if (version == _calendarLoadVersion && !Lifetime.IsCancellationRequested)
+                _calendars = calendars.ToDictionary(account => account.Id);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception) || Failures.IsSavedDataUnavailable(exception))
+        {
+            Logger.LogWarning("Could not load saved calendars ({FailureType}).", exception.GetType().Name);
+        }
+    }
+
+    private async Task SetIncludedAsync(AccountCalendarChange change)
+    {
+        if (_calendarSource is not { } source || _calendarBusy) return;
+        _calendarBusy = true;
+        _calendarError = null;
+        try
+        {
+            if (await source.SetIncludedAsync(change.Alias, change.CalendarId, change.Included, Lifetime))
+            {
+                // Ignore earlier in-flight reads that may still contain the previous selection.
+                _calendarLoadVersion++;
+                if (_calendars.GetValueOrDefault(change.Alias) is { } account)
+                {
+                    if (change.Included) account.Excluded.Remove(change.CalendarId);
+                    else account.Excluded.Add(change.CalendarId);
+                }
+            }
+            else
+            {
+                _calendarError = new(change.Alias, "This calendar is no longer available.", ++_calendarFailures);
+                await LoadCalendarsAsync();
+            }
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception) || Failures.IsSavedDataUnavailable(exception))
+        {
+            Logger.LogWarning("Could not save the calendar selection ({FailureType}).", exception.GetType().Name);
+            _calendarError = new(change.Alias, "The calendar selection couldn't be saved. Try again.", ++_calendarFailures);
+            await LoadCalendarsAsync();
+        }
+        finally
+        {
+            _calendarBusy = false;
+        }
     }
 
     private async Task LoadAsync()

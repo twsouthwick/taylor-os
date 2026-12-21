@@ -178,7 +178,6 @@ public sealed class TodayTabTests
         Assert.Contains("Now", today.QuerySelector(".agenda-now")!.TextContent);
         Assert.Equal(2, today.QuerySelector(".agenda-overlap")!.QuerySelectorAll(".agenda-event").Length);
         Assert.Contains("Free", today.QuerySelector(".agenda-free")!.TextContent);
-        Assert.Empty(tab.FindAll("label.calendar-inclusion"));
     }
 
     [Fact]
@@ -237,26 +236,43 @@ public sealed class TodayTabTests
     }
 
     [Fact]
-    public async Task ExcludingACalendarIsOwnerScopedAndHidesItsEvents()
+    public async Task UnselectedCalendarsAreHiddenAndDeselectionAppliesWithoutReload()
     {
         var calendars = new FakeCalendars(Account(
             ("work", "Work", [Event("Standup", 10, 11)]),
             ("home", "Home", [Event("Dentist", 14, 15)])));
         await using var context = CreateContext(calendars);
-        var tab = Render(context);
+        var changes = new FakeOwnerChanges(OwnerId);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+        Assert.Contains("Dentist", tab.Markup);
 
-        Assert.Equal("Synced 10 min ago", tab.Find(".today-sources-toggle").TextContent);
-        await ToggleSources(tab);
-        Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("aria-expanded"));
-        Assert.Contains("Dentist", tab.Find(".pane-controls").TextContent);
-        await tab.InvokeAsync(() => tab.FindAll("label.calendar-inclusion input")[1].Change(false));
+        calendars.Accounts![0].Excluded.Add("home");
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, CalendarChangeTopics.Calendar("outlook-1")));
 
-        Assert.Equal(("outlook-1", "home", false), Assert.Single(calendars.Inclusions));
-        Assert.Contains("Calendar inclusion updated.", tab.Markup);
-        await ToggleSources(tab);
-        Assert.Empty(tab.FindAll("#today-sources"));
         Assert.Contains("Standup", tab.Markup);
         Assert.DoesNotContain("Dentist", tab.Markup);
+        await ToggleSources(tab);
+        Assert.DoesNotContain("Home", tab.Find("#today-sources").TextContent);
+        Assert.Empty(tab.FindAll("#today-sources input[type=checkbox]"));
+        Assert.Empty(calendars.Inclusions);
+    }
+
+    [Fact]
+    public async Task NoSelectedCalendarsLinksToAccounts()
+    {
+        var calendars = new FakeCalendars(Account(("work", "Work", [Event("Standup", 10, 11)])));
+        calendars.Accounts![0].Excluded.Add("work");
+        await using var context = CreateContext(calendars);
+        PaneDestination? destination = null;
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
+        var tab = Render(context);
+
+        Assert.DoesNotContain("Standup", tab.Markup);
+        Assert.Contains("No calendars are selected", tab.Find("[data-state=no-agenda]").TextContent);
+        await tab.InvokeAsync(() => Button(tab, "Choose calendars").Click());
+        Assert.Equal(new PaneDestination("accounts"), destination);
     }
 
     [Theory]

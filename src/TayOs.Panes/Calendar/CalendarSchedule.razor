@@ -19,11 +19,7 @@
             <CalendarDrawer Model="Model.Drawer" />
         </aside>
         <div class="calendar-content">
-            @if (!Model.Drawer.Groups.Any(group => group.Calendars.Any(calendar => calendar.Visible)))
-            {
-                <PaneState Kind="PaneStateKind.Empty" State="calendars-hidden">Select a calendar to see its events.</PaneState>
-            }
-            else if (!Model.HasCoverage)
+            @if (!Model.HasCoverage)
             {
                 <PaneState Kind="PaneStateKind.Notice" State="calendar-partial">Some dates are outside the synced range.</PaneState>
             }

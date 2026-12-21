@@ -6,7 +6,7 @@ namespace TayOs.Components.Panes.Calendar;
 public sealed record CalendarKey(string Account, string Id);
 public sealed record CalendarDevice(string TimeZone, bool Narrow);
 public sealed record CalendarGroup(string Name, CalendarSnapshot Snapshot, CalendarSource[] Calendars);
-public sealed record CalendarSource(CalendarKey Key, ProviderCalendar Calendar, int Color, bool Visible);
+public sealed record CalendarSource(CalendarKey Key, ProviderCalendar Calendar, int Color);
 public sealed record CalendarEntry(CalendarEvent Event, CalendarSource Source, string AccountName,
     DateTimeOffset Start, DateTimeOffset End, DateOnly FirstDay, DateOnly LastDay, bool AllDay)
 {
@@ -21,9 +21,9 @@ public sealed record CalendarEntry(CalendarEvent Event, CalendarSource Source, s
 
 public sealed record CalendarDay(DateOnly Date, CalendarEntry[] AllDay, CalendarEntry[] Timed);
 public sealed record CalendarDrawerData(CalendarGroup[] Groups, string? Synced, string? Refreshing,
-    bool RefreshDisabled, bool SelectionDisabled, EventCallback Refresh, EventCallback<CalendarKey> Toggle,
-    IReadOnlyList<PaneAccessGap> MissingAccess);
-public sealed record CalendarEmptyData(bool HasAccounts, CalendarDrawerData Drawer, EventCallback OpenAccounts);
+    bool RefreshDisabled, EventCallback Refresh, EventCallback OpenAccounts, IReadOnlyList<PaneAccessGap> MissingAccess);
+public enum CalendarEmptyKind { NoAccounts, NotSynced, NoneSelected }
+public sealed record CalendarEmptyData(CalendarEmptyKind Kind, CalendarDrawerData Drawer);
 public sealed record CalendarScheduleData(CalendarDrawerData Drawer, CalendarDay[] Days, DateTimeOffset Now,
     TimeZoneInfo Zone, bool Week, bool HasCoverage, CalendarEntry? Selected, EventCallback Previous, EventCallback Next,
     EventCallback Today, EventCallback ShowDay, EventCallback ShowWeek, EventCallback<DateOnly> OpenDay,
@@ -31,17 +31,16 @@ public sealed record CalendarScheduleData(CalendarDrawerData Drawer, CalendarDay
 
 internal static class CalendarDisplay
 {
-    internal static CalendarGroup[] Group(CalendarAccount[] accounts, HashSet<CalendarKey> hidden) =>
-        [.. accounts.Where(account => account.Snapshot is { Calendars.Length: > 0 }).Select(account =>
-            new CalendarGroup(account.Name, account.Snapshot!, [.. account.Snapshot!.Calendars.Select(calendar =>
-            {
-                var key = new CalendarKey(account.Id, calendar.Id);
-                return new CalendarSource(key, calendar, ColorOf(key), !hidden.Contains(key));
-            })]))];
+    /// <summary>Groups the calendars selected in Settings › Accounts. Unselected calendars are left out entirely.</summary>
+    internal static CalendarGroup[] Group(CalendarAccount[] accounts) =>
+        [.. accounts.Select(account => (account, Included: account.Included))
+            .Where(item => item.Included is { Calendars.Length: > 0 })
+            .Select(item => new CalendarGroup(item.account.Name, item.Included!, [.. item.Included!.Calendars.Select(calendar =>
+                new CalendarSource(new(item.account.Id, calendar.Id), calendar, CalendarColors.Of(item.account.Id, calendar.Id)))]))];
 
     internal static CalendarDay[] Days(CalendarGroup[] groups, DateOnly start, int count, TimeZoneInfo zone)
     {
-        var entries = groups.SelectMany(group => group.Calendars.Where(calendar => calendar.Visible)
+        var entries = groups.SelectMany(group => group.Calendars
             .SelectMany(calendar => calendar.Calendar.Events.Where(entry => !entry.IsCancelled)
                 .Select(entry => Project(entry, calendar, group.Name, zone))))
             .OrderBy(entry => entry.Start).ThenBy(entry => entry.Event.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -58,8 +57,7 @@ internal static class CalendarDisplay
     {
         var from = StartOfDay(start, zone);
         var until = StartOfDay(start.AddDays(count), zone);
-        return groups.Where(group => group.Calendars.Any(calendar => calendar.Visible))
-            .All(group => group.Snapshot.From <= from && group.Snapshot.Until >= until);
+        return groups.All(group => group.Snapshot.From <= from && group.Snapshot.Until >= until);
     }
 
     private static DateTime StartOfDay(DateOnly date, TimeZoneInfo zone)
@@ -82,18 +80,5 @@ internal static class CalendarDisplay
                 : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(entry.End.AddTicks(-1), zone).DateTime);
         return new(entry, source, accountName, start, end, first, last,
             entry.AllDayStart is not null || entry.HasUnknownAllDayDates || first != last);
-    }
-
-    private static int ColorOf(CalendarKey key)
-    {
-        // Unlike string.GetHashCode(), this remains stable across sessions and processes.
-        uint hash = 2166136261;
-        foreach (var part in new[] { key.Account, key.Id })
-        {
-            foreach (var character in part)
-                hash = unchecked((hash ^ character) * 16777619);
-            hash = unchecked(hash * 16777619);
-        }
-        return (int)(hash % 8);
     }
 }

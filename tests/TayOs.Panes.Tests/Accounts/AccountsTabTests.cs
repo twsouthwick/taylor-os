@@ -194,6 +194,68 @@ public sealed class AccountsTabTests
     }
 
     [Fact]
+    public async Task ChoosesCalendarsOnEachAccountWithSavedCalendars()
+    {
+        var source = new FakeAccounts([],
+            [
+                new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead),
+                new("personal", "Personal mail", "Gmail", null, "/fake/remove/personal", ConnectedAccountAccess.MailRead)
+            ]);
+        var work = new CalendarAccount("work", "Work mail", new(default, default,
+            [new("primary", "Primary", []), new("holidays", "Holidays", [])]), ["holidays"], null);
+        var calendars = new FakeCalendars([work]);
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(calendars);
+
+        var tab = Render(component);
+
+        var cards = tab.FindAll(".account-card");
+        Assert.Empty(cards[1].QuerySelectorAll(".account-calendars"));
+        var labels = cards[0].QuerySelectorAll(".account-calendars label");
+        Assert.Equal(["Primary", "Holidays"], labels.Select(label => label.TextContent.Trim()));
+        Assert.Equal([true, false], labels.Select(label => label.QuerySelector("input")!.HasAttribute("checked")));
+        Assert.Equal(CalendarColors.Of("work", "primary").ToString(),
+            labels[0].QuerySelector(".calendar-swatch")!.GetAttribute("data-color"));
+
+        await tab.InvokeAsync(() => tab.FindAll(".account-calendars input")[0].Change(false));
+
+        Assert.Equal(("work", "primary", false), Assert.Single(calendars.Changes));
+        Assert.False(tab.FindAll(".account-calendars input")[0].HasAttribute("checked"));
+        Assert.Empty(tab.FindAll(".account-calendars [role=status]"));
+    }
+
+    [Fact]
+    public async Task AFailedCalendarChangeRestoresTheSavedSelection()
+    {
+        var source = new FakeAccounts([],
+            [new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead)]);
+        var calendars = new FakeCalendars([new CalendarAccount("work", "Work mail", new(default, default,
+            [new("primary", "Primary", [])]), [], null)]) { Result = false };
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(calendars);
+        var tab = Render(component);
+
+        await tab.InvokeAsync(() => tab.Find(".account-calendars input").Change(false));
+
+        Assert.Equal("This calendar is no longer available.", tab.Find(".account-calendars [role=status]").TextContent);
+        Assert.True(tab.Find(".account-calendars input").HasAttribute("checked"));
+    }
+
+    [Fact]
+    public async Task AnUnsyncedAccountExplainsWhenItsCalendarsAppear()
+    {
+        var source = new FakeAccounts([],
+            [new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead)]);
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(new FakeCalendars([new CalendarAccount("work", "Work mail", null, [], null)]));
+
+        var tab = Render(component);
+
+        Assert.Contains("Calendars appear here after the first refresh.", tab.Find(".account-calendars").TextContent);
+        Assert.Empty(tab.FindAll(".account-calendars input"));
+    }
+
+    [Fact]
     public async Task DisposingThePaneCancelsItsPendingAccountRead()
     {
         var source = new PendingAccounts();
@@ -241,6 +303,26 @@ public sealed class AccountsTabTests
         {
             Requests++;
             return failure is not null ? Task.FromException<PaneAccount[]>(failure) : Task.FromResult(accounts);
+        }
+    }
+
+    private sealed class FakeCalendars(CalendarAccount[] accounts) : ICalendarPaneSource
+    {
+        public bool Result { get; init; } = true;
+        public List<(string, string, bool)> Changes { get; } = [];
+
+        public Task<CalendarAccount[]> ReadAsync(CancellationToken ct) =>
+            Task.FromResult(accounts.Select(account => account with { Excluded = [.. account.Excluded] }).ToArray());
+
+        public Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
+        {
+            Changes.Add((alias, calendarId, included));
+            if (Result)
+            {
+                var excluded = accounts.Single(account => account.Id == alias).Excluded;
+                if (included) excluded.Remove(calendarId); else excluded.Add(calendarId);
+            }
+            return Task.FromResult(Result);
         }
     }
 

@@ -19,6 +19,10 @@
         {
             <p class="pane-card__empty" data-state="no-agenda">@Placeholder</p>
         }
+        @if (ChooseCalendars is { } choose)
+        {
+            <button type="button" class="today-agenda__choose" @onclick="choose">Choose calendars</button>
+        }
     }
     else
     {
@@ -41,6 +45,7 @@
     [Parameter] public IReadOnlyList<PaneAccessGap> MissingAccess { get; set; } = [];
     [Parameter] public DateTimeOffset Now { get; set; }
     [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public EventCallback? ChooseCalendars { get; set; }
     [Parameter] public string? Warning { get; set; }
     [Parameter] public bool Loading { get; set; }
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;

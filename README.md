@@ -20,13 +20,14 @@ Choose where to run Taylor OS:
 Open **Today** for your current or next meeting, next free block, and the Inbox messages that need
 you. **Handled**, **Not for me**, and **Undo** change only Taylor OS state. Open a message directly
 in Mail, or view the full Needs you folder there. Today's timeline and seven-day strip use your
-device's time zone, show overlaps, and show free time from included calendars during weekday
+device's time zone, show overlaps, and show free time from selected calendars during weekday
 working hours (9 AM–5 PM). Today doesn't book or change events.
 
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
-Inbox, see its last successful sync, or change which calendars are included. Today refreshes calendars in
+Inbox and see its last successful sync. Choose which calendars to use on each account in **Settings → Accounts**;
+unselected calendars don't appear in Calendar, Today or agent runs. Today refreshes calendars in
 the background every 15 minutes and keeps the last good agenda while it is cached for up to an hour.
 When jobs are active, the **Running** pill opens **Queue** in Settings.
 

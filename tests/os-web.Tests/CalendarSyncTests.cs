@@ -182,13 +182,14 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             Assert.Contains("First", tab.Markup);
             Assert.Contains("Second account", tab.Markup);
             Assert.DoesNotContain("Other owner", tab.Markup);
-            await tab.Find(".today-sources-toggle").ClickAsync(new());
-            var personal = Assert.Single(tab.FindAll("label.calendar-inclusion"),
-                label => label.TextContent.Contains("Include Personal", StringComparison.Ordinal));
-            await personal.QuerySelector("input")!.ChangeAsync(new ChangeEventArgs { Value = false });
-            await tab.Find(".today-sources-toggle").ClickAsync(new());
-            Assert.DoesNotContain("First", tab.Markup);
-            Assert.Contains("Second account", tab.Markup);
+            // Deselecting a calendar (in Settings > Accounts) hides it from an open Today without a reload.
+            Assert.True(await tab.InvokeAsync(() => ui.Services.GetRequiredService<ICalendarPaneSource>()
+                .SetIncludedAsync(graphAlias, "same-calendar-id", false, default)));
+            tab.WaitForAssertion(() =>
+            {
+                Assert.DoesNotContain("First", tab.Markup);
+                Assert.Contains("Second account", tab.Markup);
+            });
         }
         Assert.Empty((await ReadCalendarAccountAsync(graphAlias)).Included!.Calendars);
         Assert.Single((await ReadCalendarAccountAsync(secondAlias)).Included!.Calendars);

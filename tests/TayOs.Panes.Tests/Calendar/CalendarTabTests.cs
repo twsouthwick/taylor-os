@@ -67,38 +67,48 @@ public sealed class CalendarTabTests
     }
 
     [Fact]
-    public async Task DrawerSavesOwnerScopedVisibilityWithoutChangingAgentInclusion()
+    public async Task ShowsOnlySelectedCalendarsWithAReadOnlyLegendThatLinksToAccounts()
     {
         var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
         work.Excluded.Add("primary");
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
             work, Account("other", "Personal", "primary", Event("Personal event", 0, 1))
         });
-        var hidden = new CalendarKey("outlook", "primary");
-        await using var ui = CreateContext(out var module);
-        var save = module.SetupVoid("writeHidden", invocation =>
-            Equals(invocation.Arguments[0], $"taylor-os.calendar.hidden.{_owner:N}")
-            && ((CalendarKey[])invocation.Arguments[1]!).SequenceEqual([hidden]));
-        var tab = Render(ui);
+        await using var ui = CreateContext();
+        PaneDestination? selected = null;
+        var navigation = new PaneNavigation(new("calendar"),
+            EventCallback.Factory.Create<PaneDestination>(this, destination => selected = destination));
+        var tab = ui.Render<CalendarTab>(p => p.AddCascadingValue(navigation).Add(c => c.Context, View()));
 
-        Assert.Equal(["Work", "Personal"], tab.FindAll(".desktop-drawer legend").Select(e => e.TextContent));
-        Assert.Equal(tab.Find(".desktop-drawer .swatch").GetAttribute("data-color"),
-            tab.FindAll(".event-card").Single(e => e.TextContent.Contains("Work event")).GetAttribute("data-color"));
-        var changing = tab.Find(".desktop-drawer input").ChangeAsync(false);
-        tab.WaitForAssertion(() =>
-        {
-            Assert.DoesNotContain("Work event", tab.Markup);
-            Assert.Contains("Personal event", tab.Markup);
-            Assert.Single(save.Invocations);
-        });
-        save.SetVoidResult();
-        await changing;
+        Assert.Equal(["Personal"], tab.FindAll(".desktop-drawer h4").Select(e => e.TextContent));
+        Assert.DoesNotContain("Work", tab.Find(".desktop-drawer").TextContent);
+        Assert.DoesNotContain("Work event", tab.Markup);
+        Assert.Contains("Personal event", tab.Markup);
+        Assert.Empty(tab.FindAll(".drawer input"));
+        Assert.Equal(tab.Find(".desktop-drawer .calendar-swatch").GetAttribute("data-color"),
+            tab.Find(".event-card").GetAttribute("data-color"));
+        await tab.Find(".desktop-drawer .choose-calendars").ClickAsync(new());
+        Assert.Equal(new PaneDestination("accounts"), selected);
         await _source.DidNotReceiveWithAnyArgs().SetIncludedAsync(default!, default!, default, default);
+    }
 
-        await using var reopened = CreateContext([hidden]);
-        var restored = Render(reopened);
-        Assert.DoesNotContain("Work event", restored.Markup);
-        Assert.False(restored.Find(".desktop-drawer input").HasAttribute("checked"));
+    [Fact]
+    public async Task NoSelectedCalendarsShowsAnEmptyStateThatOpensAccounts()
+    {
+        var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
+        work.Excluded.Add("primary");
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { work });
+        await using var ui = CreateContext();
+        PaneDestination? selected = null;
+        var navigation = new PaneNavigation(new("calendar"),
+            EventCallback.Factory.Create<PaneDestination>(this, destination => selected = destination));
+        var tab = ui.Render<CalendarTab>(p => p.AddCascadingValue(navigation).Add(c => c.Context, View()));
+
+        Assert.Contains("No calendars are selected", tab.Find("[data-state=calendars-unselected]").TextContent);
+        Assert.DoesNotContain("Work event", tab.Markup);
+        Assert.Empty(tab.FindAll(".drawer h4"));
+        await tab.Find("[data-state=calendars-unselected] button").ClickAsync(new());
+        Assert.Equal(new PaneDestination("accounts"), selected);
     }
 
     [Fact]
@@ -158,7 +168,7 @@ public sealed class CalendarTabTests
             Assert.Equal("/?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
         });
         Assert.Contains("can't read calendars for Work Outlook", tab.Markup);
-        Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer button").Count > 0);
+        Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer .sync button").Count > 0);
     }
 
     [Fact]
@@ -186,7 +196,7 @@ public sealed class CalendarTabTests
         await using var ui = CreateContext();
         var tab = Render(ui);
         Assert.Contains("Last synced 2 h ago.", tab.Find(".desktop-drawer").TextContent);
-        await tab.Find(".desktop-drawer button").ClickAsync(new());
+        await tab.Find(".desktop-drawer .sync button").ClickAsync(new());
         var queued = _orchestrator.ReceivedCalls().Select(call => (TabWorkRequest)call.GetArguments()[0]!);
         Assert.Equal([(CalendarJobKinds.SyncCalendar, "outlook"), (CalendarJobKinds.SyncCalendar, "other")],
             queued.Select(request => (request.Kind, request.ConnectionAlias)));
@@ -195,7 +205,7 @@ public sealed class CalendarTabTests
             new("sync", "Today", "Refresh calendars: Work", WorkItemStatus.Running, 0, "Running", Now, [], [],
                 CalendarJobKinds.SyncCalendar, "outlook")
         ])));
-        Assert.True(tab.Find(".desktop-drawer button").HasAttribute("disabled"));
+        Assert.True(tab.Find(".desktop-drawer .sync button").HasAttribute("disabled"));
         Assert.Contains("Refreshing 1 calendar account", tab.Find(".desktop-drawer [role=status]").TextContent);
     }
 
@@ -245,10 +255,7 @@ public sealed class CalendarTabTests
     private PaneViewContext View(IReadOnlyList<WorkItemProgress>? jobs = null) =>
         new(jobs ?? [], null, default, default, OwnerId: _owner);
 
-    private BunitContext CreateContext(CalendarKey[]? hidden = null, bool narrow = false) =>
-        CreateContext(out _, hidden, narrow);
-
-    private BunitContext CreateContext(out BunitJSModuleInterop module, CalendarKey[]? hidden = null, bool narrow = false)
+    private BunitContext CreateContext(bool narrow = false)
     {
         var ui = new BunitContext();
         ui.Services.AddSingleton(_failures);
@@ -258,9 +265,8 @@ public sealed class CalendarTabTests
         ui.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.Services.AddSingleton<ILogger<CalendarTab>>(NullLogger<CalendarTab>.Instance);
         ui.AddCurrentUser(_owner);
-        module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/calendar.js");
+        var module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/calendar.js");
         module.Setup<CalendarDevice>("getDevice").SetResult(new("UTC", narrow));
-        module.Setup<CalendarKey[]>("readHidden", $"taylor-os.calendar.hidden.{_owner:N}").SetResult(hidden ?? []);
         return ui;
     }
 
