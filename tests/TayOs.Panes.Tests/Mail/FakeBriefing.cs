@@ -26,6 +26,9 @@ internal sealed class FakeBriefing(Guid ownerId = default) : IInboxBriefingInput
         "digest", 0, [
             new("f", "Store", "Order", "Move to Archive", 1, false, 0, 0, 0, 0),
             new("j", "Deals", "Promo", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
+            {
+                Unsubscribe = new(OneClickUnsubscribeStatus.Available, "deals.example.test", false, null)
+            }
         ]);
 
     public Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct) =>
@@ -80,6 +83,18 @@ internal sealed class FakeBriefing(Guid ownerId = default) : IInboxBriefingInput
     {
         Assert.Equal(("outlook-1", Plan.Id, "j", false), (alias, planId, key, selected));
         Plan = Plan with { Digest = "updated-digest", Groups = [Plan.Groups[0], Plan.Groups[1] with { Excluded = true }] };
+        return Task.FromResult<PaneCleanupPlan?>(Plan);
+    }
+
+    public Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(string alias, Guid planId, string key, bool selected, CancellationToken ct)
+    {
+        Assert.Equal(("outlook-1", Plan.Id, "j"), (alias, planId, key));
+        var junk = Plan.Groups[1];
+        Plan = Plan with
+        {
+            Digest = selected ? "unsubscribe-digest" : "digest",
+            Groups = [Plan.Groups[0], junk with { Unsubscribe = junk.Unsubscribe! with { Selected = selected } }]
+        };
         return Task.FromResult<PaneCleanupPlan?>(Plan);
     }
 }

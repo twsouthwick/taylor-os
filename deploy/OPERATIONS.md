@@ -291,9 +291,13 @@ Outbound, allow only what the enabled providers need:
 | Copilot | GitHub and the GitHub Copilot service, as required for the token's account |
 | Embeddings | The host in `EMBEDDINGS_ENDPOINT` |
 | News | Any public HTTP(S) site the owners subscribe to, plus configured private feed addresses |
+| Mail cleanup unsubscribe | DNS TXT lookups through the host's resolver for senders' DKIM keys when a cleanup review is prepared, and one HTTPS POST (port 443) to a public sender address for each unsubscribe an owner approves |
 
 News deliberately reaches arbitrary public sites; it refuses private and loopback addresses unless
 an exact feed is allowed per owner. If you can't allow general web egress, leave News unused.
+Approved unsubscribes likewise go to arbitrary public HTTPS hosts and refuse private and loopback
+addresses; without that egress the request is reported as unknown or failed and the cleanup still
+applies.
 PostgreSQL and Redis need no outbound access.
 
 ## Rollout gates

@@ -102,18 +102,25 @@ internal sealed partial class CleanupPlanStore
                     nearKept.Contains(item.ProviderMessageId), message.Stale));
             if (reason is null)
             {
-                eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey));
+                eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey, item.UnsubscribeSelected));
             }
             else
             {
                 item.Outcome = CleanupItemOutcome.Skipped;
                 item.OutcomeReason = reason;
+                if (item.UnsubscribeSelected)
+                {
+                    item.UnsubscribeOutcome = CleanupUnsubscribeOutcome.Skipped;
+                }
                 skipped++;
             }
         }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return new(CleanupStartResult.Started, plan.Id, plan.Provider, plan.GrantRevision, eligible, skipped);
+        return new(CleanupStartResult.Started, plan.Id, plan.Provider, plan.GrantRevision, eligible, skipped)
+        {
+            ExpiresAtUtc = plan.ExpiresAtUtc
+        };
     }
 
     /// <summary>
@@ -121,7 +128,21 @@ internal sealed partial class CleanupPlanStore
     /// the plan was confirmed for is current. An attempt left in this state after a failure reads as unknown.
     /// </summary>
     public async Task<CleanupStartResult> MarkAttemptingAsync(Guid planId, string messageId, JobLease lease, CancellationToken ct,
-        bool retry = false)
+        bool retry = false) =>
+        (await AuthorizeAttemptAsync(planId, messageId, lease, retry, unsubscribe: false, ct)).Result;
+
+    /// <summary>
+    /// Records that the approved one-click unsubscribe of the item's group is about to be sent, and returns its endpoint.
+    /// Like a move, it needs this job's lease, the confirmed grant and a message that is still eligible; the preview must
+    /// also still be unexpired. Each approval is started at most once, so a sent request is never replayed. Anything that
+    /// fails a check is recorded as skipped.
+    /// </summary>
+    public Task<(CleanupStartResult Result, Uri? Endpoint)> BeginUnsubscribeAsync(Guid planId, string messageId, JobLease lease,
+        CancellationToken ct) =>
+        AuthorizeAttemptAsync(planId, messageId, lease, retry: false, unsubscribe: true, ct);
+
+    private async Task<(CleanupStartResult Result, Uri? Endpoint)> AuthorizeAttemptAsync(Guid planId, string messageId, JobLease lease,
+        bool retry, bool unsubscribe, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -129,25 +150,27 @@ internal sealed partial class CleanupPlanStore
         var plan = await db.CleanupPlans.AsNoTracking().SingleOrDefaultAsync(p => p.Id == planId && p.ApplyJobId == lease.JobId, ct);
         if (plan is null || plan.Status != CleanupPlanStatus.Applying)
         {
-            return CleanupStartResult.NotConfirmed;
+            return (CleanupStartResult.NotConfirmed, null);
         }
         if (!await IsGrantCurrentAsync(db, plan, ct))
         {
-            return CleanupStartResult.ConnectionChanged;
+            return (CleanupStartResult.ConnectionChanged, null);
         }
         switch (await platform.LockAsync(lease, db, ct))
         {
-            case JobLeaseState.Lost: return CleanupStartResult.LeaseLost;
-            case JobLeaseState.CancelRequested: return CleanupStartResult.CancelRequested;
+            case JobLeaseState.Lost: return (CleanupStartResult.LeaseLost, null);
+            case JobLeaseState.CancelRequested: return (CleanupStartResult.CancelRequested, null);
         }
 
-        // A retry reauthorizes the same attempt after a rejected token; otherwise the item must be untouched.
+        // A retry reauthorizes the same attempt after a rejected token; otherwise the item must be untouched. The unsubscribe
+        // is sent before the move, so its message is untouched too, and an approval starts at most once.
         var expected = retry ? CleanupItemOutcome.Attempting : (CleanupItemOutcome?)null;
         var item = await db.CleanupPlanItems
-            .SingleOrDefaultAsync(i => i.PlanId == planId && i.ProviderMessageId == messageId && !i.Excluded && i.Outcome == expected, ct);
+            .SingleOrDefaultAsync(i => i.PlanId == planId && i.ProviderMessageId == messageId && !i.Excluded && i.Outcome == expected
+                && (!unsubscribe || i.UnsubscribeSelected && i.UnsubscribeOutcome == null), ct);
         if (item is null)
         {
-            return CleanupStartResult.NotConfirmed;
+            return (CleanupStartResult.NotConfirmed, null);
         }
 
         // Recheck the message now, not only when the run started: the owner may have changed it during earlier moves.
@@ -164,6 +187,17 @@ internal sealed partial class CleanupPlanStore
         }
         var reason = (plan.Source != CleanupPlanSource.Briefing || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, platform, plan.Id, ct))
             ? CleanupEligibility.IneligibleReason(plan, item, current) : "The Inbox briefing changed after confirmation.";
+        if (unsubscribe)
+        {
+            // The move that follows records the item's own outcome; this only decides the request.
+            var endpoint = reason is null && plan.ExpiresAtUtc > time.GetUtcNow()
+                && item.UnsubscribeStatus == OneClickUnsubscribeStatus.Available
+                ? ReadUnsubscribeEndpoint(db.RequiredOwnerId, plan.MailboxAlias, item) : null;
+            item.UnsubscribeOutcome = endpoint is null ? CleanupUnsubscribeOutcome.Skipped : CleanupUnsubscribeOutcome.Attempting;
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return (endpoint is null ? CleanupStartResult.Skipped : CleanupStartResult.Started, endpoint);
+        }
         if (reason is not null)
         {
             // A retry already sent a rejected request; that attempt made no change, so it's skipped as well.
@@ -171,13 +205,13 @@ internal sealed partial class CleanupPlanStore
             item.OutcomeReason = reason;
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
-            return CleanupStartResult.Skipped;
+            return (CleanupStartResult.Skipped, null);
         }
 
         item.Outcome = CleanupItemOutcome.Attempting;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return CleanupStartResult.Started;
+        return (CleanupStartResult.Started, null);
     }
 
     /// <summary>
@@ -226,6 +260,7 @@ internal sealed partial class CleanupPlanStore
                 item.Outcome = CleanupItemOutcome.Skipped;
                 item.OutcomeReason = notAttemptedReason;
             }
+            SkipUnattemptedUnsubscribes(plan);
             foreach (var sender in plan.Items.Where(i => i.Outcome == CleanupItemOutcome.Moved && i.SenderKey.Length > 0)
                          .Select(i => i.SenderKey).Distinct(StringComparer.Ordinal))
             {

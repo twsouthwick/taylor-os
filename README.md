@@ -42,7 +42,10 @@ so classify the Inbox first to see cleanup suggestions. Open a line for details 
 its synced preview. Action checkboxes and corrections never change your mailbox. Use **Needs me** to
 put an item in Needs you; classifying unchanged mail won't override that choice. **Apply all** prepares
 one review of the selected account's archive and delete changes, with Needs you protected. Nothing moves
-until you confirm that review. Unsubscribe isn't available from the briefing or Mail cleanup yet.
+until you confirm that review. For deleted junk whose sender signed a one-click unsubscribe request
+(verified by its DKIM signature when the review is prepared), the review also offers **Also unsubscribe**.
+It's off until you choose it, sends one HTTPS request to the signed address and never sends email or
+opens a link. Activity reports the outcome with the signing domain only, never the unsubscribe address.
 
 Open **Calendar** to preview an import or clear. **Refresh calendars** there loads your latest
 Outlook calendars and shows when they were last synced. The date

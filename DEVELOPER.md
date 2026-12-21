@@ -585,6 +585,13 @@ without DNS or redirects. Neither feed transport uses standard resilience: the f
 redirect validation, per-origin pacing and Retry-After, its end-to-end deadline, and deciding
 when to attach credentials.
 
+Approved one-click unsubscribe requests use their own named client
+(`IOneClickUnsubscribeSender.HttpClientName`) with no redirects, cookies, proxies, activity headers or
+request logging, and a 10-second timeout. Its connections dial through `PublicDestinationPolicy`, so
+private and loopback addresses are refused after DNS resolution. It sends one form POST, never reads the
+response body and has no retry pipeline: a request that may have been sent is recorded as unknown and is
+never replayed.
+
 ## Build and test
 
 ```bash
@@ -782,7 +789,11 @@ in full throws `AccountProviderException` with `Incomplete`, which triage record
 confirmed message for cleanup. It's bound only when the account has move mail access and the
 provider's `IMailboxCleanupWriter` is registered under its
 provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`
-callback, so the plan, lease and grant are rechecked before every send. Both providers bind
+callback, so the plan, lease and grant are rechecked before every send. Each cleanup preview (Mail,
+briefing or agent) runs the verifier on its newest deleted message per group and stores only the
+verified endpoint, protected per mailbox. The owner's per-group unsubscribe choice is off by default
+and part of the confirmation digest; apply sends it through `IOneClickUnsubscribeSender` before the
+group's message moves, saving a write receipt before and after the request. Both providers bind
 `IMessageLinkFeature`, which the Mail pane uses to link to the original message.
 
 Provider extensions compose at three levels:
@@ -910,8 +921,7 @@ image and supply the equivalent runtime configuration:
 - Supply optional credentials only for integrations you enable. Follow the
   [operations guide](deploy/OPERATIONS.md) for configuration, migration and backup procedures.
 
-DKIM verification for one-click unsubscribe ([#260](https://github.com/twsouthwick/taylor-os/issues/260))
-is not implemented. Taylor OS doesn't sign in to News publishers.
+Taylor OS doesn't sign in to News publishers.
 
 ### Self-hosting stack
 

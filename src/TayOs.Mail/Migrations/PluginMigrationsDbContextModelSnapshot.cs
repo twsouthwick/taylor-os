@@ -17,7 +17,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220074716_InitialCreate";
+    public override string LastMigrationId => "20261221185754_AddVerifiedOneClickUnsubscribe";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -238,6 +238,24 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(512)
                     .HasColumnType("character varying(512)");
+
+                b.Property<string>("UnsubscribeDomain")
+                    .HasMaxLength(253)
+                    .HasColumnType("character varying(253)");
+
+                b.Property<string>("UnsubscribeEndpointProtected")
+                    .HasColumnType("text");
+
+                b.Property<string>("UnsubscribeOutcome")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<bool>("UnsubscribeSelected")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("UnsubscribeStatus")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
 
                 b.HasKey("OwnerId", "PlanId", "ProviderMessageId");
 

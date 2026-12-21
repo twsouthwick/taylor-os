@@ -50,6 +50,7 @@ internal static class OneClickUnsubscribeRegistration
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<IDkimKeyRecords>(_ => new DnsDkimKeyRecords(new LookupClient(DnsDkimKeyRecords.Options)));
             services.TryAddSingleton<IOneClickUnsubscribeVerifier, OneClickUnsubscribeVerifier>();
+            services.TryAddScoped<CleanupUnsubscribeChecks>();
             return builder;
         }
     }

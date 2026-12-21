@@ -1,0 +1,24 @@
+@* A cleanup group's verified one-click unsubscribe: the owner's opt-in, or why it isn't available. *@
+
+@if (Group.Unsubscribe is { } unsubscribe && !Group.Excluded)
+{
+    @if (unsubscribe.Status == OneClickUnsubscribeStatus.Available)
+    {
+        <label class="cleanup-unsubscribe @LabelClass">
+            <input type="checkbox" checked="@unsubscribe.Selected" disabled="@Disabled"
+                   @onchange="e => SelectedChanged.InvokeAsync(e.Value is true)" />
+            Also unsubscribe (one-click, verified for @unsubscribe.Domain)
+        </label>
+    }
+    else
+    {
+        <span class="cleanup-unsubscribe">Unsubscribe isn't available: @MailFormat.UnsubscribeUnavailable(unsubscribe.Status)</span>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public PaneCleanupGroup Group { get; set; } = default!;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public string? LabelClass { get; set; }
+    [Parameter] public EventCallback<bool> SelectedChanged { get; set; }
+}

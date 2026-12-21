@@ -157,8 +157,8 @@
                     </div>
                 </details>
             }
-            <p>Unsubscribe is not available yet.</p>
-            <button type="button" disabled="@(!_state.CanReview || !junk.Any(m => m.CanMove))" @onclick="() => ReviewAsync(BriefingCleanupScope.Junk)">Review junk deletion</button>
+            <p>The review offers one-click unsubscribe where the sender's request is verified. It's off until you choose it.</p>
+            <button type="button" disabled="@(!_state.CanReview || !junk.Any(m => m.CanMove))" @onclick="() => ReviewAsync(BriefingCleanupScope.Junk)">Review junk cleanup</button>
         }
         <footer class="briefing-apply">
             @if (_state.Mailbox is { CanMoveMail: false } mailbox)
@@ -182,15 +182,23 @@
                 {
                     @foreach (var group in plan.Groups)
                     {
-                        <label class="briefing-action" @key="group.Key">
-                            <input type="checkbox" checked="@(!group.Excluded)" disabled="@_state.Busy"
-                                @onchange="e => _state.SelectAsync(group.Key, e.Value is true)" />
-                            @group.Destination · @MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject)
-                        </label>
+                        <div @key="group.Key">
+                            <label class="briefing-action">
+                                <input type="checkbox" checked="@(!group.Excluded)" disabled="@_state.Busy"
+                                    @onchange="e => _state.SelectAsync(group.Key, e.Value is true)" />
+                                @group.Destination · @MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject)
+                            </label>
+                            <CleanupUnsubscribeChoice Group="group" Disabled="@_state.Busy" LabelClass="briefing-action"
+                                SelectedChanged="selected => _state.SetUnsubscribeSelectedAsync(group.Key, selected)" />
+                        </div>
                     }
                     @if (plan.Groups.Count == 0)
                     {
                         <p>None of these messages are still eligible for cleanup.</p>
+                    }
+                    @if (plan.UnsubscribeSelected > 0)
+                    {
+                        <p>Apply also sends @plan.UnsubscribeSelected one-click unsubscribe @(plan.UnsubscribeSelected == 1 ? "request" : "requests") you approved. No email is sent.</p>
                     }
                     <button type="button" disabled="@(_state.Busy || plan.Included == 0)" @onclick="ApplyAsync">Apply</button>
                 }

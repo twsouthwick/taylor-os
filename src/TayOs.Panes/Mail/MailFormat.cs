@@ -7,6 +7,31 @@ public static class MailFormat
 
     public static string Subject(string? subject) => string.IsNullOrEmpty(subject) ? "(no subject)" : subject;
 
+    /// <summary>Why one-click unsubscribe isn't offered for a group, in plain language.</summary>
+    public static string UnsubscribeUnavailable(OneClickUnsubscribeStatus status) => status switch
+    {
+        OneClickUnsubscribeStatus.NoOneClickHeaders => "the sender doesn't offer one-click unsubscribe.",
+        OneClickUnsubscribeStatus.UnsupportedEndpoint => "the sender's unsubscribe address isn't a single public HTTPS address.",
+        OneClickUnsubscribeStatus.NotSigned => "the message isn't signed by its sender.",
+        OneClickUnsubscribeStatus.HeadersNotSigned => "the sender's signature doesn't cover its unsubscribe request.",
+        OneClickUnsubscribeStatus.SignatureInvalid => "the sender's signature didn't verify.",
+        OneClickUnsubscribeStatus.KeyLookupFailed => "the sender's signing key couldn't be checked. Try a new preview later.",
+        OneClickUnsubscribeStatus.TooLarge => "the message is too large to check.",
+        OneClickUnsubscribeStatus.MessageGone => "the message is no longer in the mailbox.",
+        _ => "Taylor OS didn't check this sender in this preview."
+    };
+
+    /// <summary>An approved unsubscribe's result, for a finished cleanup.</summary>
+    public static string UnsubscribeOutcome(CleanupUnsubscribeOutcome? outcome) => outcome switch
+    {
+        CleanupUnsubscribeOutcome.Succeeded => "succeeded",
+        CleanupUnsubscribeOutcome.Skipped => "skipped",
+        CleanupUnsubscribeOutcome.Blocked => "blocked",
+        CleanupUnsubscribeOutcome.Failed => "failed",
+        CleanupUnsubscribeOutcome.Attempting => "unknown",
+        _ => "not started"
+    };
+
     public static string Sender(string? sender) => string.IsNullOrEmpty(sender) ? "(unknown sender)" : sender;
 
     public static string Freshness(PaneInboxMailbox mailbox, DateTimeOffset now)

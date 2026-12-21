@@ -20,4 +20,5 @@ public interface IInboxBriefingInputs
     Task<bool> UpdateAsync(string alias, Guid revision, BriefingEdit edit, CancellationToken ct);
     Task<PaneCleanupPlan?> ReadPlanAsync(string alias, Guid planId, CancellationToken ct);
     Task<PaneCleanupPlan?> SelectAsync(string alias, Guid planId, string key, bool selected, CancellationToken ct);
+    Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(string alias, Guid planId, string key, bool selected, CancellationToken ct);
 }

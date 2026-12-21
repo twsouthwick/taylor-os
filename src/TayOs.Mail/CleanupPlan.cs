@@ -74,6 +74,22 @@ internal sealed class CleanupPlanItem : IOwnedEntity
     public bool Declined { get; set; }
     public CleanupItemOutcome? Outcome { get; set; }
     public string? OutcomeReason { get; set; }
+
+    /// <summary>
+    /// Set only on the message checked for its group's one-click unsubscribe: the group's newest deleted message. Null on
+    /// every other item.
+    /// </summary>
+    public OneClickUnsubscribeStatus? UnsubscribeStatus { get; set; }
+
+    /// <summary>The verified endpoint, protected for this owner, mailbox and message. Sender data; never logged or shown.</summary>
+    public string? UnsubscribeEndpointProtected { get; set; }
+
+    /// <summary>The DKIM signing domain that covered the unsubscribe headers.</summary>
+    public string? UnsubscribeDomain { get; set; }
+
+    /// <summary>The owner approved the unsubscribe. It defaults to off and is part of the plan digest.</summary>
+    public bool UnsubscribeSelected { get; set; }
+    public CleanupUnsubscribeOutcome? UnsubscribeOutcome { get; set; }
 }
 
 /// <summary>

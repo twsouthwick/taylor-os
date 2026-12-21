@@ -41,6 +41,9 @@ internal sealed class CleanupPlanItemConfiguration : IEntityTypeConfiguration<Cl
         entity.Property(i => i.Outcome).HasConversion<string>().HasMaxLength(32);
         entity.Property(i => i.OutcomeReason).HasMaxLength(256);
         entity.Property(i => i.Reason).HasMaxLength(200);
+        entity.Property(i => i.UnsubscribeStatus).HasConversion<string>().HasMaxLength(32);
+        entity.Property(i => i.UnsubscribeDomain).HasMaxLength(253);
+        entity.Property(i => i.UnsubscribeOutcome).HasConversion<string>().HasMaxLength(32);
     }
 }
 

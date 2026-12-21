@@ -134,6 +134,15 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
         if (Plan is null) ReviewStatus = "The preview changed or expired. Open a new review.";
     });
 
+    public Task SetUnsubscribeSelectedAsync(string key, bool selected) => RunAsync(async ct =>
+    {
+        if (Alias is not { } alias || Plan is not { } plan) return;
+        var updated = await inputs.SetUnsubscribeSelectedAsync(alias, plan.Id, key, selected, ct);
+        ct.ThrowIfCancellationRequested();
+        Plan = updated;
+        if (Plan is null) ReviewStatus = "The preview changed or expired. Open a new review.";
+    });
+
     public Task ApplyAsync(Func<Task> jobsChanged) => RunAsync(async ct =>
     {
         if (Alias is not { } alias || Plan is not { Status: PaneCleanupStatus.Prepared, Included: > 0 } plan) return;

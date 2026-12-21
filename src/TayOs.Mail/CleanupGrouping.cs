@@ -71,6 +71,11 @@ internal static partial class CleanupGrouping
         {
             builder.Append('\n').Append(item.ProviderMessageId).Append('\t')
                 .Append(item.ContentVersion.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(item.DestinationId);
+            if (item.UnsubscribeSelected)
+            {
+                // Binds the approval to the exact verified endpoint and signer the owner saw.
+                builder.Append("\tunsubscribe\t").Append(item.UnsubscribeEndpointProtected).Append('\t').Append(item.UnsubscribeDomain);
+            }
         }
         return Hash(builder.ToString());
     }

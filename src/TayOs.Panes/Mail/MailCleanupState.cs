@@ -132,6 +132,23 @@ public sealed class MailCleanupState(MailPaneSession session)
         }
     }
 
+    public async Task SetUnsubscribeSelectedAsync(PaneCleanupPlan plan, PaneCleanupGroup group, bool selected)
+    {
+        try
+        {
+            var updated = await session.Cleanup.SetUnsubscribeSelectedAsync(plan.MailboxAlias, plan.Id, group.Key, selected, session.Lifetime);
+            Confirming = null;
+            Message = updated is null ? "This preview can no longer be changed. Prepare a new preview." : null;
+            await session.ReloadAsync();
+        }
+        catch (Exception exception) when (session.Failures.IsTransient(exception))
+        {
+            session.Logger.LogWarning(exception, "Could not save the unsubscribe choice.");
+            Message = "The change could not be saved. Try again.";
+            await session.RenderAsync();
+        }
+    }
+
     public async Task ApplyAsync(PaneInboxMailbox mailbox, PaneCleanupPlan plan)
     {
         if (Applying || Confirming != plan.Id)
