@@ -36,6 +36,25 @@ public sealed class PaneCardTests
     }
 
     [Fact]
+    public async Task HeaderActionsStayUsableWhenTheCardIsCollapsed()
+    {
+        await using var ui = new BunitContext();
+        ui.JSInterop.Setup<string?>("localStorage.getItem", "tayos.dashboard.disclosure.sources-heading-body").SetResult("false");
+        var card = ui.Render<PaneCard>(parameters => parameters.Add(c => c.HeadingId, "sources-heading")
+            .Add(c => c.Title, "Calendars").Add(c => c.Collapsible, true)
+            .Add(c => c.HeaderActions, "<button class=\"refresh\">Refresh</button>")
+            .AddChildContent("<p>Card body</p>"));
+
+        card.WaitForAssertion(() => Assert.True(card.Find("#sources-heading-body").HasAttribute("hidden")));
+        Assert.NotNull(card.Find(".pane-card__header > .pane-card__actions > .refresh"));
+        Assert.Empty(card.FindAll("#sources-heading-body .refresh"));
+
+        var plain = ui.Render<PaneCard>(parameters => parameters.Add(c => c.HeadingId, "plain-heading").Add(c => c.Title, "Plain")
+            .Add(c => c.HeaderActions, "<button class=\"refresh\">Refresh</button>").AddChildContent("<p>Card body</p>"));
+        Assert.NotNull(plain.Find(".pane-card__header > .pane-card__actions > .refresh"));
+    }
+
+    [Fact]
     public async Task ListLimitsRenderedItemsAndRemembersExpansion()
     {
         await using var ui = new BunitContext();

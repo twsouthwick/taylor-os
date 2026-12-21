@@ -9,7 +9,6 @@
     {
         <p>@Job.StatusLabel: @Job.Message</p>
     }
-    <button type="button" disabled="@(Busy || Job is { IsTerminal: false })" @onclick="OnRefresh">Refresh calendars</button>
 </fieldset>
 
 @code {
@@ -20,9 +19,5 @@
 
     [Parameter] public string? MissingStatus { get; set; }
 
-    [Parameter] public bool Busy { get; set; }
-
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
-
-    [Parameter] public EventCallback OnRefresh { get; set; }
 }

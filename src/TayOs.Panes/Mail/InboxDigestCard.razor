@@ -6,7 +6,14 @@
 @inject ILogger<InboxDigestCard> Logger
 
 <section class="inbox-digest" aria-labelledby="inbox-digest-title">
-    <h3 id="inbox-digest-title">Inbox digest</h3>
+    <div class="digest-title">
+        <h3 id="inbox-digest-title">Inbox digest</h3>
+        @if (!_loading && _alias is not null && (_triage?.Enabled == true || _digest?.Automatic != true))
+        {
+            <PaneRefreshButton Label="@(_triage?.Enabled == true ? "Sync Inbox" : "Refresh briefing")"
+                               Tooltip="@(Active ? "Refreshing briefing…" : null)" Busy="Active" Disabled="_busy" OnClick="RefreshAsync" />
+        }
+    </div>
     @if (_loading)
     {
         <TodaySkeleton Label="Loading Inbox digest" />
@@ -110,11 +117,6 @@
         {
             <div class="digest-actions">
                 <button type="button" @onclick="() => OpenBriefingAsync(alias)">Review cleanup</button>
-                @if (_triage?.Enabled == true || _digest?.Automatic != true)
-                {
-                    <button type="button" disabled="@(_busy || Active)" @onclick="RefreshAsync">@(_triage?.Enabled == true
-                        ? "Sync Inbox now" : Active ? "Refreshing briefing…" : "Refresh briefing")</button>
-                }
             </div>
             @if (_triage is { } preference)
             {

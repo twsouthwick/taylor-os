@@ -155,10 +155,7 @@ public sealed class TodayTab : ControlPane
                 new(agenda, now, State.Time, loadingAgenda, Features.Mail, inbox?.NeedsYou.Total));
             yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>("today-agenda", PaneRegion.Main,
                 new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work), State.CalendarWarning(work),
-                    Bind(new PaneDestination("calendar"), NavigateAsync), State.MissingCalendarAccess)
-                {
-                    ChooseCalendars = State.NoCalendarsSelected ? Bind(new PaneDestination("accounts"), NavigateAsync) : null
-                });
+                    Bind(new PaneDestination("calendar"), NavigateAsync), State.MissingCalendarAccess));
         }
 
         if (Features.Mail)

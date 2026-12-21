@@ -8,6 +8,7 @@
     background: var(--surface);
 }
 
+.digest-title { display: flex; align-items: center; gap: 0.5rem; }
 .inbox-digest h3 { margin: 0; font-size: 1rem; }
 .inbox-digest p { margin: 0; color: var(--text-muted); }
 .inbox-digest .digest-notice { color: var(--warning); }

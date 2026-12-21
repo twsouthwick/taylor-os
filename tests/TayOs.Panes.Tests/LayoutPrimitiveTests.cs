@@ -10,6 +10,31 @@ namespace TayOs.Panes.Tests;
 public sealed class LayoutPrimitiveTests
 {
     [Fact]
+    public async Task RefreshButtonNamesItsActionAndIgnoresClicksWhileBusy()
+    {
+        await using var ui = new BunitContext();
+        var clicks = 0;
+        var button = ui.Render<PaneRefreshButton>(parameters => parameters
+            .Add(b => b.Label, "Refresh digest")
+            .Add(b => b.OnClick, EventCallback.Factory.Create(this, () => clicks++)));
+
+        var element = button.Find("button.pane-refresh");
+        Assert.Equal("Refresh digest", element.GetAttribute("aria-label"));
+        Assert.Equal("Refresh digest", element.GetAttribute("title"));
+        Assert.False(element.HasAttribute("aria-busy"));
+        await element.ClickAsync(new());
+        Assert.Equal(1, clicks);
+
+        button.Render(parameters => parameters.Add(b => b.Busy, true).Add(b => b.Tooltip, "Running: Generating digest."));
+        element = button.Find("button");
+        Assert.Equal("true", element.GetAttribute("aria-busy"));
+        Assert.Equal("Running: Generating digest.", element.GetAttribute("title"));
+        Assert.True(element.HasAttribute("disabled"));
+        await element.ClickAsync(new());
+        Assert.Equal(1, clicks);
+    }
+
+    [Fact]
     public async Task LayoutRendersOnlyTheSuppliedSlotsAndNamesItsColumns()
     {
         await using var ui = new BunitContext();

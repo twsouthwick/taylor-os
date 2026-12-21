@@ -1,7 +1,7 @@
 @inherits PaneControlComponent<CalendarEmptyData>
 
 <PaneState Kind="PaneStateKind.Empty" State="@(Model.Kind == CalendarEmptyKind.NoneSelected ? "calendars-unselected" : "calendar-empty")"
-           ActionText="Open Accounts" OnAction="Model.Drawer.OpenAccounts">
+           ActionText="@(Model.Kind == CalendarEmptyKind.NoneSelected ? null : "Open Accounts")" OnAction="Model.Drawer.OpenAccounts">
     <ChildContent>
         @(Model.Kind switch
         {
