@@ -136,6 +136,7 @@ public sealed class MailTab : ControlPane
         {
             Summarizing = _actions.IsSummarizing(message),
             Summary = _actions.Summary(message),
+            CardActions = CardActions,
             ShowsSimilar = showsSimilar,
             Similar = similar,
             OnSummarize = Handle<bool>(thread => _actions.SummarizeAsync(message, thread)),

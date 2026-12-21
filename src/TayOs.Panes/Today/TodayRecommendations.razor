@@ -1,0 +1,31 @@
+@* Recommended actions when at least one has a card; rows without a valid card keep the plain list's title and description. *@
+@inherits PaneControlComponent<TodayRecommendationsData>
+
+<PaneCard Title="Recommended actions" HeadingId="@HeadingId" Collapsible="true" Count="@Model.Rows.Count">
+    <PaneCardList ListId="@($"{HeadingId}-rows")" Items="Model.Rows" Context="rows">
+        <ul class="today-recommendations">
+            @foreach (var row in rows)
+            {
+                <li @key="row.Key">
+                    @if (row.Card is { } card)
+                    {
+                        <CardView Context="Context" Model="card" Actions="Model.Actions" />
+                    }
+                    else
+                    {
+                        <strong>@row.Title</strong>
+                        @if (row.Text is not null)
+                        {
+                            <span class="today-recommendations__text">@row.Text</span>
+                        }
+                    }
+                    <span class="today-recommendations__source">@row.Source</span>
+                </li>
+            }
+        </ul>
+    </PaneCardList>
+</PaneCard>
+
+@code {
+    internal const string HeadingId = "today-recommendations-heading";
+}

@@ -9,7 +9,14 @@
         {
             <p class="job-detail__steps">@item.SuccessfulSteps succeeded · @item.FailedSteps failed</p>
         }
-        @if (item.Summaries.Count > 0)
+        @if (_cards.Read(item.ResultCardJson) is { } resultCard)
+        {
+            <section class="job-detail__section" aria-label="Result">
+                <h4>Result</h4>
+                <CardView Context="Context" Model="resultCard" Actions="Model.CardActions" />
+            </section>
+        }
+        else if (item.Summaries.Count > 0)
         {
             <section class="job-detail__section" aria-label="Summaries">
                 <h4>Summaries</h4>
@@ -28,7 +35,16 @@
                 <ul>
                     @foreach (var recommendation in item.Recommendations)
                     {
-                        <li @key="recommendation.Id">@recommendation.Title: @recommendation.Description</li>
+                        @if (_cards.Read(recommendation.CardJson) is { } card)
+                        {
+                            <li @key="recommendation.Id" class="job-detail__card-item">
+                                <CardView Context="Context" Model="card" Actions="Model.CardActions" />
+                            </li>
+                        }
+                        else
+                        {
+                            <li @key="recommendation.Id">@recommendation.Title: @recommendation.Description</li>
+                        }
                     }
                 </ul>
             </section>
@@ -41,6 +57,8 @@
 </PaneDetail>
 
 @code {
+    private readonly StoredCards _cards = new();
+
     private RenderFragment Meta => __builder =>
     {
         var item = Model.Item!;

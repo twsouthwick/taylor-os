@@ -26,7 +26,7 @@ public sealed class PostgresAgentOrchestratorTests
         var unreadable = Job("Broken") with { Progress = 50, Message = "Saved partial progress." };
         var healthy = Job("Healthy") with { Status = WorkItemStatus.Completed };
         _queue.ListAsync(default).Returns(new[] { unreadable, healthy });
-        var result = new JobResult([new("sample", "Read", "Synthetic summary")], [], 1, 0);
+        var result = new JobResult([new("sample", "Read", "Synthetic summary")], [], 1, 0) { CardJson = "{\"type\":\"AdaptiveCard\"}" };
         _queue.TryReadResult(healthy, out Arg.Any<JobResult?>()).Returns(call =>
         {
             call[1] = result;
@@ -41,11 +41,13 @@ public sealed class PostgresAgentOrchestratorTests
             Assert.Equal(50, broken.PercentComplete);
             Assert.Equal("Saved partial progress. " + PostgresAgentOrchestrator.UnreadableResultMessage, broken.Message);
             Assert.Empty(broken.Summaries);
+            Assert.Null(broken.ResultCardJson);
         }, completed =>
         {
             Assert.Equal("Healthy", completed.Title);
             Assert.Equal(1, completed.SuccessfulSteps);
             Assert.Equal("Synthetic summary", Assert.Single(completed.Summaries).Value);
+            Assert.Equal(result.CardJson, completed.ResultCardJson);
         });
     }
 

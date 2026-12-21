@@ -22,6 +22,7 @@ public sealed class TodayTab : ControlPane
     [Inject] private PaneViewManager Panes { get; set; } = default!;
 
     private TodayPaneState State { get; set; } = default!;
+    private readonly StoredCards _cards = new();
     private bool _showSources;
     private (string Id, WorkItemStatus Status)[]? _calendarJobs;
 
@@ -169,9 +170,16 @@ public sealed class TodayTab : ControlPane
                     Status: new(item.StatusLabel, StatusTones.For(item.Status)), Actions: JobActions(item))).ToArray()) { CompactCard = true };
 
         if (jobs.Recommendations.Count > 0)
-            yield return new PaneListControl("today-recommendations", PaneRegion.Side, "Recommended actions", "today-recommendations-heading",
-                jobs.Recommendations.Select(entry => new PaneListRow((entry.Source.Id, entry.Item.Id), entry.Item.Title,
-                    string.IsNullOrWhiteSpace(entry.Item.Description) ? null : entry.Item.Description, $"From {entry.Source.Title}")).ToArray()) { CompactCard = true };
+        {
+            var rows = jobs.Recommendations.Select(entry => new TodayRecommendationRow((entry.Source.Id, entry.Item.Id), entry.Item.Title,
+                string.IsNullOrWhiteSpace(entry.Item.Description) ? null : entry.Item.Description, $"From {entry.Source.Title}",
+                _cards.Read(entry.Item.CardJson))).ToArray();
+            // Without a card, keep the shared list exactly as before cards.
+            yield return rows.Any(row => row.Card is not null)
+                ? PaneControl.For<TodayRecommendations, TodayRecommendationsData>("today-recommendations", PaneRegion.Side, new(rows, CardActions))
+                : new PaneListControl("today-recommendations", PaneRegion.Side, "Recommended actions", TodayRecommendations.HeadingId,
+                    rows.Select(row => new PaneListRow(row.Key, row.Title, row.Text, row.Source)).ToArray()) { CompactCard = true };
+        }
 
         foreach (var control in Panes.TodayControls())
             yield return control;

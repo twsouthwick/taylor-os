@@ -12,3 +12,7 @@
     margin: 0;
     padding-inline-start: 1.25rem;
 }
+
+.job-detail__card-item {
+    list-style: none;
+}

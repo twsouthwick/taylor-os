@@ -53,7 +53,7 @@
             }
             @if (Model.Summary is { } summary)
             {
-                <MessageSummaryCard Job="summary" />
+                <MessageSummaryCard Context="Context" Job="summary" Actions="Model.CardActions" />
             }
         }
     </ChildContent>

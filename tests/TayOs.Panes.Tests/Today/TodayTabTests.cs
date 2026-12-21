@@ -561,6 +561,42 @@ public sealed class TodayTabTests
         Assert.Equal((3, 3), (calendars.Reads.Count, inbox.Reads.Count));
     }
 
+    [Fact]
+    public async Task RecommendedActionsShowSavedCardsAndRunTheirActionsThroughRegisteredHandlers()
+    {
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        var handler = JobCards.AddHandler(context, OwnerId);
+        var done = Job("done", default, "", WorkItemStatus.Completed) with
+        {
+            Title = "Review the inbox",
+            Recommendations =
+            [
+                new("rec", "Reply", "Confirm the date.") { CardJson = JobCards.Json("Reply") },
+                new("rec2", "Archive", "Old newsletters.") { CardJson = JobCards.Invalid },
+                new("rec3", "Review", ""),
+            ],
+        };
+        var tab = Render(context, new PaneViewContext([done], null, default, default, OwnerId: OwnerId));
+
+        const string recommendations = "section[aria-labelledby=today-recommendations-heading]";
+        var rows = tab.FindAll($"{recommendations} li");
+        Assert.Equal("Reply", rows[0].QuerySelector(".adaptive-card h3")!.TextContent);
+        Assert.Equal(["Archive", "Review"], rows.Skip(1).Select(row => row.QuerySelector("strong")!.TextContent));
+        Assert.Equal(["Old newsletters."], tab.FindAll($"{recommendations} .today-recommendations__text").Select(text => text.TextContent));
+        Assert.All(rows, row => Assert.Equal("From Review the inbox", row.QuerySelector(".today-recommendations__source")!.TextContent));
+
+        await tab.Find($"{recommendations} .card-actions button").ClickAsync(new());
+
+        Assert.Equal((JobCards.Verb, "Reply"), (Assert.Single(handler.Requests).Verb, handler.Requests[0].Data["id"]));
+        Assert.Equal("Followed up on Reply", tab.Find($"{recommendations} .card-action-status").TextContent);
+
+        // Only invalid cards keep the plain list exactly as before.
+        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext(
+            [done with { Recommendations = [done.Recommendations[1]] }], null, default, default, OwnerId: OwnerId)));
+        Assert.Equal("Old newsletters.", tab.Find($"{recommendations} .control-list__text").TextContent);
+        Assert.Empty(tab.FindAll($"{recommendations} .adaptive-card"));
+    }
+
     private static BunitContext CreateContext(FakeCalendars? calendars = null, FakeInbox? inbox = null,
         FakeOrchestrator? orchestrator = null, string zone = "UTC", TodayPaneFeatures? features = null)
     {

@@ -1,16 +1,30 @@
 @* A Copilot summary job for one message, marked as generated and kept apart from the message's own text. *@
 <div class="message-summary" role="status">
     <CopilotOutput>
-        @if (Job.Status == WorkItemStatus.Completed && Job.Summaries.FirstOrDefault() is { } result)
+        @if (Job.Status == WorkItemStatus.Completed && (_cards.Read(Job.ResultCardJson) is not null || Job.Summaries.Count > 0))
         {
-            <p class="generated-summary">@result.Value</p>
+            @if (_cards.Read(Job.ResultCardJson) is { } resultCard)
+            {
+                <CardView Context="Context" Model="resultCard" Actions="Actions" />
+            }
+            else
+            {
+                <p class="generated-summary">@Job.Summaries[0].Value</p>
+            }
             @if (Job.Recommendations.Count > 0)
             {
                 <strong>Suggested next steps</strong>
                 <ul class="generated-recommendations">
                     @foreach (var next in Job.Recommendations)
                     {
-                        <li @key="next.Id"><span>@next.Title</span> <span class="recommendation-rationale">Why: @next.Description</span></li>
+                        @if (_cards.Read(next.CardJson) is { } card)
+                        {
+                            <li @key="next.Id" class="generated-recommendations__card"><CardView Context="Context" Model="card" Actions="Actions" /></li>
+                        }
+                        else
+                        {
+                            <li @key="next.Id"><span>@next.Title</span> <span class="recommendation-rationale">Why: @next.Description</span></li>
+                        }
                     }
                 </ul>
             }
@@ -36,5 +50,11 @@
 </div>
 
 @code {
+    private readonly StoredCards _cards = new();
+
+    [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
     [Parameter, EditorRequired] public WorkItemProgress Job { get; set; } = default!;
+
+    /// <summary>The pane's dispatch for card actions. Without it, submit actions are disabled.</summary>
+    [Parameter] public PaneCardActions? Actions { get; set; }
 }

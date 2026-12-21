@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TayOs.Cards;
 
 namespace TayOs.Models;
 
@@ -105,7 +106,18 @@ public record RecommendationItem(
     string Title,
     string Description,
     int Priority = 0,
-    string Source = "dashboard");
+    string Source = "dashboard")
+{
+    /// <summary>
+    /// Optional Adaptive Card JSON shown in place of <see cref="Title"/> and <see cref="Description"/>, which stay the
+    /// fallback when the card is missing or fails validation. Set it with <see cref="WithCard"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CardJson { get; init; }
+
+    /// <summary>A copy of this recommendation that shows <paramref name="card"/>, built with <see cref="Card.Create"/>.</summary>
+    public RecommendationItem WithCard(Card card) => this with { CardJson = CardWriter.Write(card) };
+}
 
 public sealed record TabWorkRequest(
     string Id,
@@ -145,6 +157,9 @@ public sealed record WorkItemProgress(
     int SuccessfulSteps = 0,
     int FailedSteps = 0)
 {
+    /// <summary>The job result's optional Adaptive Card JSON, shown in place of <see cref="Summaries"/> when it passes validation.</summary>
+    public string? ResultCardJson { get; init; }
+
     public DateTimeOffset? CalendarPreviewExpires { get; init; }
     public Guid? ConfirmedCalendarPreviewId { get; init; }
 

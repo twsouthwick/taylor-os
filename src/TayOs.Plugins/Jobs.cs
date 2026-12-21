@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using TayOs.Cards;
 using TayOs.Models;
 using TayOs.Plugins;
 
@@ -24,6 +25,16 @@ public sealed record JobResult(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public InboxBriefing? InboxBriefing { get; init; }
+
+    /// <summary>
+    /// Optional Adaptive Card JSON shown in place of <see cref="Summaries"/>, which stay the fallback when the card is missing
+    /// or fails validation. Set it with <see cref="WithCard"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CardJson { get; init; }
+
+    /// <summary>A copy of this result that shows <paramref name="card"/>, built with <see cref="Card.Create"/>.</summary>
+    public JobResult WithCard(Card card) => this with { CardJson = CardWriter.Write(card) };
 
     /// <summary>Other named result sections, saved as top-level JSON properties. Use <see cref="GetSection{T}"/> and <see cref="WithSection{T}"/>.</summary>
     [JsonExtensionData]
