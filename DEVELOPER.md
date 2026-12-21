@@ -114,7 +114,10 @@ it registers, as a C# extension block in that class's file:
 When a registration depends on what plugins add, use the `ITayOsBuilder` hooks that run for
 items added both before and after the call. `AddConnectedAccounts()` uses
 `ConfigureAccountProviders()` and `ConfigureProviderHttpClients()` to enable each provider's OAuth
-scheme and HTTP policy, so the providers can be registered in any order. The database migrator
+scheme and HTTP policy, so the providers can be registered in any order. It reads the account
+settings (`TAYOS_CONNECTED_ACCOUNTS_ORIGIN`, `GRAPH_*`, `GOOGLE_*`) from the host configuration, once
+per key, so the OAuth schemes and the Accounts pane always agree. Tests supply them with in-memory
+configuration rather than environment variables. The database migrator
 inserts itself ahead of every hosted service, wherever it's registered.
 
 ### Durable jobs

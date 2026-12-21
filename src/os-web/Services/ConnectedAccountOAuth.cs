@@ -30,10 +30,10 @@ internal static class ConnectedAccountOAuth
     {
         /// <summary>
         /// Enables the OAuth connect flow for each configured account provider and removes the providers that aren't
-        /// configured. Providers can be registered before or after this call; <paramref name="read"/> defaults to the
-        /// environment. Later calls do nothing.
+        /// configured, using the settings in <see cref="IHostApplicationBuilder.Configuration"/>. Providers can be registered
+        /// before or after this call. Later calls do nothing.
         /// </summary>
-        public IHostApplicationBuilder AddConnectedAccounts(Func<string, string?>? read = null)
+        public IHostApplicationBuilder AddConnectedAccounts()
         {
             var services = builder.Services;
             if (services.Any(d => d.ServiceType == typeof(ConnectedAccountSettings)))
@@ -42,9 +42,9 @@ internal static class ConnectedAccountOAuth
             }
 
             // Scheme registration and the settings singleton must see the same values, so each setting is read once.
-            var source = read ?? Environment.GetEnvironmentVariable;
+            var configuration = builder.Configuration;
             var values = new ConcurrentDictionary<string, string?>(StringComparer.Ordinal);
-            read = name => values.GetOrAdd(name, source);
+            Func<string, string?> read = name => values.GetOrAdd(name, key => configuration[key]);
             services.AddSingleton(sp => new ConnectedAccountSettings(sp.GetServices<AccountProviderDefinition>(), read));
             services.AddOptions<ConnectedAccountScopeOptions>();
             services.TryAddSingleton<ConnectedAccountScopes>();
