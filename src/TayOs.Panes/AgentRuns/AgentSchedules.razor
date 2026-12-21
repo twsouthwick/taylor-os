@@ -1,386 +1,231 @@
-@namespace TayOs.Components.Panes.AgentRuns
-@using Microsoft.AspNetCore.Components.Web
-@using Microsoft.Extensions.Logging
-@using TayOs.Components.Panes.Layout
-@using TayOs.Models
-@inherits PaneComponent
-@inject IAgentSchedulesPaneSource Schedules
-@inject IPaneFailures Failures
-@inject ILogger<AgentSchedules> Logger
+@inherits PaneControlComponent<AgentSchedulesData>
 
-<section aria-label="Schedules">
+<AgentRunsRegion Label="Schedules">
     <h3>Schedules</h3>
-    @if (_loadError is { } error)
-    {
-        <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="LoadAsync">@error</PaneState>
-    }
-    else if (_page is null)
-    {
-        <PaneState Kind="PaneStateKind.Loading">Loading schedules…</PaneState>
-    }
-    else
+    @if (Model.Page is { } page)
     {
         <p>Scheduled runs use standard five-field cron (minute hour day-of-month month day-of-week) in the time zone you choose.
             A local time skipped by a daylight saving change doesn't run; a repeated local time runs once.</p>
-        <button type="button" disabled="@(_busy || _draft is not null || _page.Agents.Count == 0)" @onclick="Create">New schedule</button>
-        @if (_page.Schedules.Count == 0)
+        @if (Model.Draft is { } draft)
         {
-            <p>No schedules yet.</p>
+            @ScheduleEditor(page, draft)
         }
         else
         {
-            <ul aria-label="Agent schedules" class="schedule-list">
-                @foreach (var schedule in _page.Schedules)
+            <div class="agent-actions">
+                <button type="button" class="button-primary" disabled="@(Model.Busy || page.Agents.Count == 0)" @onclick="Model.OnCreate">New schedule</button>
+                @if (page.Agents.Count == 0)
                 {
-                    <li @key="schedule.Draft.Id" data-schedule-id="@schedule.Draft.Id">
-                        <strong>@schedule.AgentTitle</strong>
-                        <StatusChip Tone="@(schedule.Enabled ? StatusTone.Success : StatusTone.Neutral)">@(schedule.Enabled ? "Enabled" : "Paused")</StatusChip>
-                        <span class="schedule-facts"><code>@schedule.Draft.Cron</code> · @schedule.Draft.TimeZone</span>
+                    <p class="agent-hint">No agents are available to schedule.</p>
+                }
+            </div>
+        }
+        @if (page.Schedules.Count == 0)
+        {
+            <PaneState State="no-schedules">No schedules yet.</PaneState>
+        }
+        else
+        {
+            <ul aria-label="Agent schedules" class="agent-card-list">
+                @foreach (var schedule in page.Schedules)
+                {
+                    <li class="agent-card" @key="schedule.Draft.Id" data-schedule-id="@schedule.Draft.Id">
+                        <div class="agent-actions">
+                            <h4>@schedule.AgentTitle</h4>
+                            <StatusChip Tone="@(schedule.Enabled ? StatusTone.Success : StatusTone.Neutral)">@(schedule.Enabled ? "Enabled" : "Paused")</StatusChip>
+                        </div>
+                        <p class="agent-hint"><code>@schedule.Draft.Cron</code> · @schedule.Draft.TimeZone</p>
                         <dl class="schedule-times">
                             <dt>@(schedule.Enabled ? "Next run" : "Next run once enabled")</dt>
                             <dd>@(schedule.Upcoming.FirstOrDefault() ?? "None")</dd>
                             <dt>Last dispatch</dt>
-                            <dd>
-                                @(schedule.LastDispatch ?? "Never")
-                                @if (schedule.LastRunId is { } run)
-                                {
-                                    <button type="button" disabled="@_busy" @onclick="() => OnShowRun.InvokeAsync(run)">Show run</button>
-                                }
-                            </dd>
+                            <dd>@(schedule.LastDispatch ?? "Never")</dd>
                         </dl>
+                        @if (schedule.LastRunId is { } run)
+                        {
+                            <div class="agent-actions">
+                                <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnShowRun.InvokeAsync(run)">Show run</button>
+                            </div>
+                        }
                         @if (schedule.Error is { } problem)
                         {
-                            <p role="alert">@problem</p>
+                            <PaneState Kind="PaneStateKind.Error">@problem</PaneState>
                         }
-                        @if (_enabling == schedule.Draft.Id)
+                        @if (Model.Enabling == schedule.Draft.Id)
                         {
-                            <div class="schedule-enable">
-                                <p>Upcoming local times:</p>
+                            <fieldset class="schedule-enable" disabled="@Model.Busy">
+                                <legend>Review and enable</legend>
+                                <p class="agent-hint">Upcoming local times:</p>
                                 <ul aria-label="Upcoming times">
                                     @foreach (var time in schedule.Upcoming)
                                     {
                                         <li>@time</li>
                                     }
                                 </ul>
-                                @if (_page.RunBlocked is { } reason)
+                                @if (page.RunBlocked is { } reason)
                                 {
-                                    <p role="status">@reason <a href="settings/agent-data">Agent data settings</a></p>
+                                    <PaneState Kind="PaneStateKind.Notice">@reason</PaneState>
                                 }
-                                <label>
-                                    <input type="checkbox" @bind="_approved" disabled="@(_busy || _page.RunBlocked is not null)" />
-                                    At each scheduled time, send this agent's instructions and the selected source data to hosted GitHub Copilot.
+                                <label class="agent-choice">
+                                    <input type="checkbox" checked="@Model.Approved" disabled="@(Model.Busy || page.RunBlocked is not null)"
+                                           @onchange="args => Model.OnApprove.InvokeAsync(args.Value is true)" />
+                                    <span>At each scheduled time, send this agent's instructions and the selected source data to hosted GitHub Copilot.</span>
                                 </label>
-                                <button type="button" disabled="@(_busy || !_approved || _page.RunBlocked is not null)"
-                                        @onclick="() => EnableAsync(schedule.Draft)">Enable schedule</button>
-                                <button type="button" disabled="@_busy" @onclick="() => _enabling = null">Not now</button>
-                            </div>
+                                <div class="agent-actions">
+                                    <button type="button" class="button-primary" disabled="@(Model.Busy || !Model.Approved || page.RunBlocked is not null)"
+                                            @onclick="() => Model.OnEnable.InvokeAsync(schedule.Draft)">Enable schedule</button>
+                                    <button type="button" disabled="@Model.Busy" @onclick="Model.OnCancelEnable">Not now</button>
+                                </div>
+                            </fieldset>
                         }
-                        else if (_removing == schedule.Draft.Id)
+                        else if (Model.Removing == schedule.Draft.Id)
                         {
-                            <p>Remove this schedule? Runs it already started keep running and stay in history.</p>
-                            <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(schedule.Draft)">Confirm removal</button>
-                            <button type="button" disabled="@_busy" @onclick="() => _removing = null">Keep schedule</button>
+                            <PaneState Kind="PaneStateKind.Notice">Remove this schedule? Runs it already started keep running and stay in history.</PaneState>
+                            <div class="agent-actions">
+                                <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnRemove.InvokeAsync(schedule.Draft)">Confirm removal</button>
+                                <button type="button" disabled="@Model.Busy" @onclick="Model.OnCancelRemove">Keep schedule</button>
+                            </div>
                         }
                         else
                         {
-                            <div class="schedule-actions">
+                            <div class="agent-actions">
                                 @if (schedule.Enabled)
                                 {
-                                    <button type="button" disabled="@_busy" @onclick="() => PauseAsync(schedule.Draft)">Pause schedule</button>
+                                    <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnPause.InvokeAsync(schedule.Draft)">Pause schedule</button>
                                 }
                                 else
                                 {
-                                    <button type="button" disabled="@(_busy || _draft is not null)" @onclick="() => StartEnable(schedule.Draft)">Review and enable</button>
+                                    <button type="button" disabled="@(Model.Busy || Model.Draft is not null)"
+                                            @onclick="() => Model.OnStartEnable.InvokeAsync(schedule.Draft)">Review and enable</button>
                                 }
-                                <button type="button" disabled="@(_busy || _draft is not null)" @onclick="() => Edit(schedule.Draft)">Edit schedule</button>
-                                <button type="button" disabled="@_busy" @onclick="() => StartRemove(schedule.Draft)">Remove schedule</button>
+                                <button type="button" disabled="@(Model.Busy || Model.Draft is not null)"
+                                        @onclick="() => Model.OnEdit.InvokeAsync(schedule.Draft)">Edit schedule</button>
+                                <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnStartRemove.InvokeAsync(schedule.Draft)">Remove schedule</button>
                             </div>
                         }
                     </li>
                 }
             </ul>
         }
-        @if (_draft is { } draft)
-        {
-            <fieldset disabled="@_busy" class="schedule-editor">
-                <legend>@(draft.Id is null ? "New schedule" : "Edit schedule")</legend>
-                <p>Saving pauses the schedule. Review its upcoming times and enable it afterwards.</p>
-                <label>
-                    Agent
-                    <select value="@draft.AgentKey" @onchange="args => SetAgent(args.Value as string)">
-                        <option value="">Choose an agent</option>
-                        @foreach (var agent in _page.Agents)
-                        {
-                            <option value="@agent.Key">@agent.Title</option>
-                        }
-                    </select>
-                </label>
-                @if (_page.Agents.FirstOrDefault(agent => agent.Key == draft.AgentKey) is { Sources.Count: > 0 } chosen)
-                {
-                    <fieldset>
-                        <legend>Sources for scheduled runs</legend>
-                        @foreach (var source in chosen.Sources)
-                        {
-                            <div @key="source.Id" class="schedule-source">
-                                <label>
-                                    @source.Label (@(source.Required ? "required" : "optional"))
-                                    @if (source.IsNamed)
-                                    {
-                                        <input maxlength="512" value="@draft.Sources.GetValueOrDefault(source.Id)" placeholder="Source key"
-                                               @onchange="args => SetSource(source.Id, args.Value as string)" />
-                                    }
-                                    else
-                                    {
-                                        <select value="@(draft.Sources.GetValueOrDefault(source.Id) ?? "")"
-                                                @onchange="args => SetSource(source.Id, args.Value as string)">
-                                            <option value="">Not selected</option>
-                                            @foreach (var option in source.Options)
-                                            {
-                                                <option value="@option.Value">@option.Label</option>
-                                            }
-                                        </select>
-                                    }
-                                </label>
-                                @if (source.EmptyHint is { } hint)
-                                {
-                                    <p>@hint</p>
-                                }
-                            </div>
-                        }
-                    </fieldset>
-                }
-                <label>
-                    Cron expression
-                    <input maxlength="120" placeholder="0 7 * * 1-5" value="@draft.Cron" @onchange="args => SetCron(args.Value as string)" />
-                </label>
-                <label>
-                    Time zone
-                    <input maxlength="64" list="schedule-time-zones" value="@draft.TimeZone" @onchange="args => SetTimeZone(args.Value as string)" />
-                </label>
-                <datalist id="schedule-time-zones">
-                    @foreach (var zone in _page.TimeZones)
-                    {
-                        <option value="@zone"></option>
-                    }
-                </datalist>
-                <button type="button" @onclick="PreviewAsync">Preview times</button>
-                @if (_preview is { } preview)
-                {
-                    @if (preview.Error is { } invalid)
-                    {
-                        <p role="alert">@invalid</p>
-                    }
-                    else
-                    {
-                        <ul aria-label="Preview times">
-                            @foreach (var time in preview.Upcoming)
-                            {
-                                <li>@time</li>
-                            }
-                        </ul>
-                    }
-                }
-                <button type="button" disabled="@(string.IsNullOrEmpty(draft.AgentKey))" @onclick="SaveAsync">Save schedule</button>
-                <button type="button" @onclick="CancelEdit">Cancel</button>
-            </fieldset>
-        }
     }
-    @if (_notice is not null)
-    {
-        <p role="status">@_notice</p>
-    }
-</section>
+</AgentRunsRegion>
 
 @code {
-    [Parameter] public EventCallback<Guid> OnShowRun { get; set; }
+    private ElementReference _editorAgent;
 
-    private readonly CancellationTokenSource _lifetime = new();
-    private AgentSchedulesPage? _page;
-    private AgentScheduleDraft? _draft;
-    private AgentSchedulePreview? _preview;
-    private Guid? _enabling;
-    private Guid? _removing;
-    private string? _loadError;
-    private string? _notice;
-    private int _loadVersion;
-    private bool _approved;
-    private bool _busy;
-
-    protected override Task OnInitializedAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        Watch(ChangeTopic.AgentSchedules, LoadAsync);
-        Watch(ChangeTopic.AgentDefinitions, LoadAsync);
-        Watch(ChangeTopic.Jobs, LoadAsync);
-        return LoadAsync();
-    }
-
-    private async Task LoadAsync()
-    {
-        var version = ++_loadVersion;
-        try
+        if (Model is { Draft: not null, Page: not null } && Model.EditorFocus?.Take() == true)
         {
-            var page = await Schedules.LoadAsync(_lifetime.Token);
-            if (version == _loadVersion)
-            {
-                var before = Find(_page, _enabling);
-                var after = Find(page, _enabling);
-                if (after?.Draft.Revision != before?.Draft.Revision || _page?.RunBlocked != page.RunBlocked)
-                {
-                    _approved = false;
-                }
-                if (after is not { Enabled: false })
-                {
-                    _enabling = null;
-                }
-                _page = page;
-                _loadError = null;
-            }
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (AgentSchedulePaneException error)
-        {
-            if (version == _loadVersion) _loadError = error.Message;
-        }
-        catch (Exception error) when (Failures.IsTransient(error))
-        {
-            Logger.LogWarning("Could not load agent schedules ({ExceptionType}).", error.GetType().Name);
-            if (version == _loadVersion) _loadError = "Schedules are temporarily unavailable.";
+            await _editorAgent.FocusAsync();
         }
     }
 
-    private static AgentScheduleCard? Find(AgentSchedulesPage? page, Guid? id) =>
-        id is null ? null : page?.Schedules.FirstOrDefault(schedule => schedule.Draft.Id == id);
+    private Task Change(Func<AgentScheduleDraft, AgentScheduleDraft> change) => Model.OnDraftChanged.InvokeAsync(change);
 
-    private void Create() => Edit(new(null, null, "", "", "UTC", new Dictionary<string, string>()));
+    private Task SetAgent(string? key) =>
+        Change(draft => draft with { AgentKey = key ?? "", Sources = new Dictionary<string, string>() });
 
-    private void Edit(AgentScheduleDraft draft)
+    private Task SetCron(string? cron) => Change(draft => draft with { Cron = cron ?? "" });
+
+    private Task SetTimeZone(string? zone) => Change(draft => draft with { TimeZone = zone ?? "" });
+
+    private Task SetSource(string id, string? value) => Change(draft =>
     {
-        _draft = draft;
-        _preview = null;
-        _enabling = _removing = null;
-        _approved = false;
-        _notice = null;
-    }
-
-    private void CancelEdit()
-    {
-        _draft = null;
-        _preview = null;
-    }
-
-    private void StartEnable(AgentScheduleDraft draft)
-    {
-        _enabling = draft.Id;
-        _removing = null;
-        _approved = false;
-        _notice = null;
-    }
-
-    private void StartRemove(AgentScheduleDraft draft)
-    {
-        _removing = draft.Id;
-        _enabling = null;
-        _approved = false;
-        _notice = null;
-    }
-
-    private void SetAgent(string? key)
-    {
-        if (_draft is { } draft) _draft = draft with { AgentKey = key ?? "", Sources = new Dictionary<string, string>() };
-    }
-
-    private void SetSource(string id, string? value)
-    {
-        if (_draft is not { } draft) return;
         var sources = draft.Sources.Where(item => item.Key != id).ToDictionary();
         if (!string.IsNullOrEmpty(value)) sources[id] = value;
-        _draft = draft with { Sources = sources };
-    }
-
-    private void SetCron(string? cron)
-    {
-        if (_draft is { } draft) _draft = draft with { Cron = cron ?? "" };
-        _preview = null;
-    }
-
-    private void SetTimeZone(string? zone)
-    {
-        if (_draft is { } draft) _draft = draft with { TimeZone = zone ?? "" };
-        _preview = null;
-    }
-
-    private Task PreviewAsync() => PerformAsync(async ct =>
-    {
-        if (_draft is { } draft) _preview = await Schedules.PreviewAsync(draft.Cron, draft.TimeZone, ct);
+        return draft with { Sources = sources };
     });
 
-    private Task SaveAsync() => PerformAsync(async ct =>
-    {
-        if (_draft is not { } draft) return;
-        await Schedules.SaveAsync(draft, ct);
-        _draft = null;
-        _preview = null;
-        _notice = "Schedule saved and paused. Review its times and enable it to start scheduled runs.";
-        await LoadAsync();
-    });
-
-    private Task EnableAsync(AgentScheduleDraft draft) => PerformAsync(async ct =>
-    {
-        var approved = _approved;
-        _approved = false;
-        await Schedules.EnableAsync(draft.Id!.Value, draft.Revision!.Value, approved, ct);
-        _enabling = null;
-        _notice = "Schedule enabled.";
-        await LoadAsync();
-    });
-
-    private Task PauseAsync(AgentScheduleDraft draft) => PerformAsync(async ct =>
-    {
-        await Schedules.PauseAsync(draft.Id!.Value, draft.Revision!.Value, ct);
-        _notice = "Schedule paused. Runs it already started can still be cancelled in run history.";
-        await LoadAsync();
-    });
-
-    private Task RemoveAsync(AgentScheduleDraft draft) => PerformAsync(async ct =>
-    {
-        await Schedules.RemoveAsync(draft.Id!.Value, draft.Revision!.Value, ct);
-        _removing = null;
-        _notice = "Schedule removed.";
-        await LoadAsync();
-    });
-
-    private async Task PerformAsync(Func<CancellationToken, Task> action)
-    {
-        if (_busy) return;
-        _busy = true;
-        _notice = null;
-        try
-        {
-            await action(_lifetime.Token);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (AgentSchedulePaneException error)
-        {
-            _notice = error.Message;
-        }
-        catch (Exception error) when (Failures.IsTransient(error))
-        {
-            Logger.LogWarning("Could not confirm schedule operation ({ExceptionType}).", error.GetType().Name);
-            _notice = "Couldn't confirm the operation. Refresh the schedules before trying again.";
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        _lifetime.Cancel();
-        _lifetime.Dispose();
-    }
+    private RenderFragment ScheduleEditor(AgentSchedulesPage page, AgentScheduleDraft draft) =>
+        @<fieldset disabled="@Model.Busy" class="schedule-editor">
+            <legend>@(draft.Id is null ? "New schedule" : "Edit schedule")</legend>
+            <p class="agent-hint">Saving pauses the schedule. Review its upcoming times and enable it afterwards.</p>
+            <label class="agent-field">
+                Agent
+                <select @ref="_editorAgent" value="@draft.AgentKey"
+                        @onchange="args => SetAgent(args.Value as string)">
+                    <option value="">Choose an agent</option>
+                    @foreach (var agent in page.Agents)
+                    {
+                        <option value="@agent.Key">@agent.Title</option>
+                    }
+                </select>
+            </label>
+            @if (page.Agents.FirstOrDefault(agent => agent.Key == draft.AgentKey) is { Sources.Count: > 0 } chosen)
+            {
+                <fieldset>
+                    <legend>Sources for scheduled runs</legend>
+                    @foreach (var source in chosen.Sources)
+                    {
+                        <div @key="source.Id" class="schedule-source">
+                            <label class="agent-field">
+                                @source.Label (@(source.Required ? "required" : "optional"))
+                                @if (source.IsNamed)
+                                {
+                                    <input maxlength="512" value="@draft.Sources.GetValueOrDefault(source.Id)" placeholder="Source key"
+                                           @onchange="args => SetSource(source.Id, args.Value as string)" />
+                                }
+                                else
+                                {
+                                    var saved = draft.Sources.GetValueOrDefault(source.Id);
+                                    <select value="@(saved ?? "")" @onchange="args => SetSource(source.Id, args.Value as string)">
+                                        <option value="">Not selected</option>
+                                        @if (saved is not null && !source.Options.Any(option => option.Value == saved))
+                                        {
+                                            <option value="@saved" disabled>Saved source unavailable</option>
+                                        }
+                                        @foreach (var option in source.Options)
+                                        {
+                                            <option value="@option.Value" disabled="@option.Disabled">@option.Label</option>
+                                        }
+                                    </select>
+                                }
+                            </label>
+                            @if (source.EmptyHint is { } hint)
+                            {
+                                <p class="agent-hint">@hint</p>
+                            }
+                        </div>
+                    }
+                </fieldset>
+            }
+            <label class="agent-field">
+                Cron expression
+                <input maxlength="120" placeholder="0 7 * * 1-5" value="@draft.Cron"
+                       @onchange="args => SetCron(args.Value as string)" />
+            </label>
+            <label class="agent-field">
+                Time zone
+                <input maxlength="64" list="schedule-time-zones" value="@draft.TimeZone"
+                       @onchange="args => SetTimeZone(args.Value as string)" />
+            </label>
+            <datalist id="schedule-time-zones">
+                @foreach (var zone in page.TimeZones)
+                {
+                    <option value="@zone"></option>
+                }
+            </datalist>
+            @if (Model.Preview is { } preview)
+            {
+                @if (preview.Error is { } invalid)
+                {
+                    <PaneState Kind="PaneStateKind.Error">@invalid</PaneState>
+                }
+                else
+                {
+                    <ul aria-label="Preview times">
+                        @foreach (var time in preview.Upcoming)
+                        {
+                            <li>@time</li>
+                        }
+                    </ul>
+                }
+            }
+            <div class="agent-actions">
+                <button type="button" class="button-primary" disabled="@(string.IsNullOrEmpty(draft.AgentKey))" @onclick="Model.OnSave">Save schedule</button>
+                <button type="button" @onclick="Model.OnPreview">Preview times</button>
+                <button type="button" @onclick="Model.OnCancelEdit">Cancel</button>
+            </div>
+        </fieldset>;
 }

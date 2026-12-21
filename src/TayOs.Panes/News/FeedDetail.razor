@@ -1,67 +1,54 @@
+@inherits PaneControlComponent<FeedDetailData>
+
 <PaneDetail Title="@Feed?.Title" EmptyText="Select a subscription to edit it or manage its access." ActionsLabel="Subscription actions"
-            Meta="@Meta" Actions="@(Feed is null || Editing || Removing ? null : Actions)">
+            Meta="@Meta" Actions="@(Feed is null || Model.Editing || Model.Removing ? null : Actions)">
     @if (Feed is { } feed)
     {
         @if (feed.RefreshError is not null)
         {
             <p class="news-error">Last refresh failed: @feed.RefreshError</p>
         }
-        @if (ListTitle is not null && !Editing)
+        @* A feed added by a followed OPML list can't be removed on its own. *@
+        @if (Model.ListTitle is not null && !Model.Editing)
         {
-            <p class="news-list-source">Added by the OPML list "@ListTitle". To stop following this feed, remove it from that list or unfollow the list.</p>
+            <p class="news-list-source">Added by the OPML list "@Model.ListTitle". To stop following this feed, remove it from that list or unfollow the list.</p>
         }
-        @if (Editing)
+        @if (Model.Editing)
         {
-            @EditForm
+            <FeedEditForm Feed="feed" Busy="Model.Busy" OnSave="Model.OnSaveEdit" OnCancel="Model.OnCancelEdit" />
         }
-        else if (Removing)
+        else if (Model.Removing)
         {
             <div class="news-confirm" role="group" aria-label="Confirm removal">
                 <span>Remove this feed from future digests?</span>
-                <button type="button" disabled="@Busy" @onclick="OnConfirmRemoval">Confirm removal</button>
-                <button type="button" disabled="@Busy" @onclick="OnCancelRemoval">Cancel removal</button>
+                <button type="button" disabled="@Model.Busy" @onclick="Model.OnConfirmRemoval">Confirm removal</button>
+                <button type="button" disabled="@Model.Busy" @onclick="Model.OnCancelRemoval">Cancel removal</button>
             </div>
         }
         else
         {
-            @Access
+            <FeedAccess Feed="feed" Busy="Model.Busy" Open="Model.AccessOpen" FeedCredential="Model.FeedCredential"
+                        ArticleCredential="Model.ArticleCredential" CredentialForm="@CredentialForm"
+                        OnStartCredential="Model.OnStartCredential" OnRevoke="Model.OnRevoke" OnConsent="Model.OnConsent" />
         }
     }
 </PaneDetail>
 
 @code {
-    [Parameter] public NewsSubscriptionView? Feed { get; set; }
+    private NewsSubscriptionView? Feed => Model.Feed;
 
-    [Parameter] public bool Editing { get; set; }
-
-    [Parameter] public bool Removing { get; set; }
-
-    [Parameter] public bool Busy { get; set; }
-
-    /// <summary>The followed OPML list that manages this feed, if any. Such feeds can't be removed on their own.</summary>
-    [Parameter] public string? ListTitle { get; set; }
-
-    /// <summary>The edit form, shown while <see cref="Editing"/>.</summary>
-    [Parameter] public RenderFragment? EditForm { get; set; }
-
-    /// <summary>The feed's access and credentials, shown when not editing or removing.</summary>
-    [Parameter] public RenderFragment? Access { get; set; }
-
-    [Parameter] public EventCallback OnEdit { get; set; }
-
-    [Parameter] public EventCallback OnStartRemoval { get; set; }
-
-    [Parameter] public EventCallback OnConfirmRemoval { get; set; }
-
-    [Parameter] public EventCallback OnCancelRemoval { get; set; }
+    private RenderFragment? CredentialForm => Model.CredentialForm is { } form
+        ? @<CredentialForm @key="form.FormKey" Use="form.Use" Target="@form.Target" TargetLocked="form.TargetLocked"
+                           Scheme="form.Scheme" Busy="form.Busy" OnSave="form.OnSave" OnCancel="form.OnCancel" />
+        : null;
 
     private RenderFragment Meta => __builder =>
     {
         <StatusChip Tone="@NewsLabels.FeedTone(Feed!)">@NewsLabels.FeedStatus(Feed!)</StatusChip>
         <span>Last successful refresh: @NewsLabels.RefreshTime(Feed!)</span>
-        @if (ListTitle is not null)
+        @if (Model.ListTitle is not null)
         {
-            <span>From list: @ListTitle</span>
+            <span>From list: @Model.ListTitle</span>
         }
         @if (Feed!.Group is not null)
         {
@@ -75,10 +62,10 @@
 
     private RenderFragment Actions => __builder =>
     {
-        <button type="button" disabled="@Busy" @onclick="OnEdit">Edit subscription</button>
-        @if (ListTitle is null)
+        <button type="button" disabled="@Model.Busy" @onclick="Model.OnEdit">Edit subscription</button>
+        @if (Model.ListTitle is null)
         {
-            <button type="button" disabled="@Busy" @onclick="OnStartRemoval">Remove feed</button>
+            <button type="button" disabled="@Model.Busy" @onclick="Model.OnStartRemoval">Remove feed</button>
         }
     };
 }

@@ -1,0 +1,28 @@
+@inherits PaneControlComponent<MailFiltersData>
+
+<div class="inbox-filters" role="search" aria-label="Filter messages">
+    <label>Search <input type="search" @bind="Filter.Search" @bind:event="oninput" @bind:after="ChangedAsync" placeholder="Sender or subject" /></label>
+    <label>Mailbox
+        <select @bind="Filter.Mailbox" @bind:after="ChangedAsync">
+            <option value="">All mailboxes</option>
+            @foreach (var mailbox in Model.Mailboxes)
+            {
+                <option value="@mailbox.Alias" disabled="@(!mailbox.CanReadMail)">@mailbox.DisplayName@(!mailbox.CanReadMail ? " (no read mail access)" : "")</option>
+            }
+        </select>
+    </label>
+    <label>Sort
+        <select @bind="Filter.Sort" @bind:after="ChangedAsync">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="sender">Sender</option>
+            <option value="subject">Subject</option>
+        </select>
+    </label>
+    <label class="unread-filter"><input type="checkbox" @bind="Filter.UnreadOnly" @bind:after="ChangedAsync" /> Unread only</label>
+</div>
+
+@code {
+    private MailInboxFilter Filter => Model.Filter;
+    private Task ChangedAsync() => Model.OnChanged.InvokeAsync();
+}

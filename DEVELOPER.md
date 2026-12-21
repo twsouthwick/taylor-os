@@ -35,16 +35,15 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Rss` | RSS and OPML feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
-| `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
-| `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
+| `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.Data`'s owner-scoped session store. |
-| `src/TayOs.Panes/AgentRuns` | The Agent runs pane lists built-in and private agents, lets the owner configure private definitions, start runs and schedule them with cron, and shows owner-scoped history, results and cancellation. |
-| `src/TayOs.Panes/Accounts` | The Accounts pane (components, descriptor and scoped styles) in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. |
+| `src/TayOs.Panes/AgentRuns` | The Agent runs pane opens to owner-scoped run history and results. Its navigation separates built-in agents, private definitions and cron schedules, preserving open drafts when switching between views. |
+| `src/TayOs.Panes/Accounts` | The Accounts pane (components, descriptor and scoped styles) in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. When calendar is enabled, each account with saved calendars lists them with checkboxes that change the owner-scoped calendar selection through `ICalendarPaneSource`; this is the only place to choose calendars. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. |
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
-| `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. |
-| `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. Like Today, it reads saved calendars through the host's `ICalendarPaneSource` adapter for Core's `ICalendarAgenda`. It queues import and clear jobs, for accounts whose provider supports calendar changes (Outlook today), through Core's `IAgentOrchestratorService`. |
+| `src/TayOs.Panes/Today` | The default pane. It shows job attention and recommendations even when mail and calendar are disabled. With calendar enabled, it reads the selected calendars through `ICalendarPaneSource` and builds the agenda with Core's `CalendarAgenda` and the device time zone. With mail enabled, it reads and marks Needs you mail through `ITodayPaneInbox`. It queues refreshes for enabled sources through Core's `IAgentOrchestratorService`. Legacy `overview` destinations open Today. |
+| `src/TayOs.Panes/Calendar` | A read-only week/day hour grid over `ICalendarPaneSource` (events placed by time, overlaps side by side, sized by `calendar.js` to fill the viewport), with a read-only color legend and on-demand sync through `IAgentOrchestratorService`. It shows only the calendars selected in Accounts, the same selection Today and agents use. Calendar change jobs remain in Queue. |
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, and passes resource references and connection settings to the host. |
 | `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web`. |
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
@@ -53,15 +52,14 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail and calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
-| `tests/TayOs.Panes.Tests/Overview` | bUnit tests that render the Overview pane from synthetic work items. No Aspire, database or credentials. |
-| `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render the Workstreams pane from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
+| `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render Queue from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Tests/CopilotSessions` | bUnit tests for the session list order and filter, event rendering as plain text, live updates with `FakeTimeProvider`, paging, not-found, loading, empty and error states using fake pane inputs. No Aspire, database or credentials. |
-| `tests/TayOs.Panes.Tests/Accounts` | bUnit tests for connected and disconnected states, account actions, and antiforgery form fields using fake pane inputs. No Aspire, database or credentials. |
+| `tests/TayOs.Panes.Tests/Accounts` | bUnit tests for connected and disconnected states, account actions, calendar selection, and antiforgery form fields using fake pane inputs. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Tests/Mail` | bUnit tests for Inbox groups and filters, mark handled, mailbox selection and job queueing using fake pane inputs. No Aspire, database, credentials or mailbox account. |
 | `tests/TayOs.Panes.Tests/News` | bUnit tests for subscriptions and the digest, feed refresh, adding feeds, OPML preview and import, following OPML lists, edit conflicts and removal using fake pane inputs. No Aspire, database, network requests or credentials. |
 | `tests/TayOs.Panes.Tests/Messages` | bUnit tests for the thread list and its order, sync freshness, and the no-account, reconnect-needed, no-recent-conversations and load-failure states using fake pane inputs and `FakeTimeProvider`. No Aspire, database, credentials or mailbox account. |
-| `tests/TayOs.Panes.Tests/Today` | bUnit tests for the agenda, conflicts and free time, calendar inclusion, Needs you and mark handled, refresh queueing, Refresh all with its stale highlighting and active jobs using fake pane inputs. No Aspire, database, Outlook or mailbox account, or network requests. |
-| `tests/TayOs.Panes.Tests/Calendar` | bUnit tests using fake calendar inputs to verify that only calendars that support changes are offered, and that Refresh calendars queues calendar syncs, shows the last sync and is disabled while one runs. No Aspire, database or credentials. |
+| `tests/TayOs.Panes.Tests/Today` | bUnit tests for source switches, agenda, selected calendars, Needs you, refresh queueing and freshness, and live job attention, retry and recommendations. No Aspire, database, Outlook or mailbox account, or network requests. |
+| `tests/TayOs.Panes.Tests/Calendar` | bUnit tests over fake saved calendars for read-only event display of selected calendars, the legend, navigation and refresh. No Aspire, database or credentials. |
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
@@ -152,8 +150,8 @@ See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue con
 ### On-demand agent runs
 
 The host's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable
-request ID, definition revision, instructions and typed tool targets. The owner must first opt in under
-**Agent data settings**, which explains what is sent to hosted Copilot and what Taylor OS retains.
+request ID, definition revision, instructions and typed tool targets. Each start is limited to the sources
+selected for it; there is no separate owner opt-in.
 Manual starts, scheduler slots and other entry points use this same path; it does not itself schedule work
 or discover definitions. A replay that passes admission returns the first run without replacing its configuration.
 When an owner approves a schedule, capture `AgentRunService.AuthorizeAsync` with its selected sources and
@@ -166,9 +164,9 @@ publishes the final result only through its lease- and cancellation-checked fini
 
 The handler binds only selected tool IDs and their exact typed job targets in the claimed owner's scope.
 Each selection binds one tool to one resource. Model arguments have no authority to choose an owner,
-account, calendar or feed. The host checks current grants and the approval revision before dispatch, before
-each tool retrieval and again before disclosing a result. Reconnecting an account, pausing a feed, excluding a calendar,
-or revoking inference consent invalidates prior approvals for that source or owner even after access is restored.
+account, calendar or feed. The host checks the owner and current grants before dispatch, before
+each tool retrieval and again before disclosing a result. Reconnecting an account, pausing a feed or excluding a calendar
+invalidates prior approvals for that source even after access is restored.
 No tool is implicitly available.
 
 ### Agent tools
@@ -216,7 +214,7 @@ Copying preserves the declarative definition, not any built-in entry point or it
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
 from every trigger, including cron and explicit retry, but leaves queued runs and history intact. The worker still checks
-current grants and inference consent for each run and read. Archiving also pauses the agent's schedules in the
+current grants for each run and read. Archiving also pauses the agent's schedules in the
 same owner-locked transaction instead of leaving them active to retry rejected starts.
 
 Daily Briefing reads up to five saved records each from the selected Inbox, public feed and included
@@ -264,7 +262,7 @@ on its existing event-driven path.
 The News digest keeps its existing dashboard action, job kind, owner-wide queue lane and coalescing
 key. The new action uses shared agent admission and a protected versioned snapshot. The News entry
 point discloses its fixed, owner-scoped public-article policy; it doesn't expose other tools or let the
-model choose sources. Recheck that policy and inference consent before sending data and before
+model choose sources. Recheck that policy and the operator setting before sending data and before
 returning the result. Keep the existing structured result and publish only at the worker's fenced
 finish so failures and cancellations cannot replace the last good digest. Do not infer schedule
 consent from the existing action. For a cutover that reuses a job kind, document how workers hand off
@@ -340,11 +338,37 @@ Modules that own tables add an `IDbModelBuilderPlugin`, as described in
 
 ## Dashboard panes
 
-1. Put the component, descriptor, and any pane-specific styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Use `PaneComponent` for the shared `Context` and `PaneView<TComponent>` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace.
-2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order is tab order. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
+The shell remembers the browser's compact pane list preference. On narrow screens, the same
+navigation opens as a drawer. For transient action feedback, inject the circuit-scoped
+`PaneNotifications` service and call `ShowAsync` with a `PaneNotification`. A notification can
+include one `NotificationAction` targeting a `PaneDestination`. Keep loading, empty and persistent
+error states in the pane rather than publishing them as toasts.
+
+1. Put the controller, descriptor, and any pane-specific renderers, styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Inherit `ControlPane` for the controller and `ControlPaneView<YourController>, IPaneView` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace.
+2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order controls navigation order within each group. Descriptors in `PaneGroup.Manage` appear below the divider in dashboard navigation. Descriptors with the same `TabGroup` within a pane group share one navigation entry and an in-pane switcher. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
 3. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Add the new namespace segment to the `Panes` set and the descriptor/component pair to the colocation theory in [`PaneNamespaceBoundaryTests`](tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs). Update the host's [`PaneViewRegistrationTests`](tests/os-web.Tests/PaneViewRegistrationTests.cs) for the new tab and its position. No route, `Home.razor`, project, solution, or container changes are needed just to add a pane.
 
-To add a card to Today, return it from the descriptor's `TodayItems` (declared on [`IPaneView`](src/TayOs.Panes/IPaneView.cs)), for example `TodayItem.For<YourCard>("your-card")`. The card component inherits `PaneComponent`. `Top` spans the dashboard, `Primary` is the action area, `Main` is the schedule column, and the default `Side` follows the primary area on wide screens and the schedule on narrow screens. Within a placement, items render in pane registration order and then item order. Today doesn't reference other panes. To open another pane, use the shell's cascaded `PaneNavigation` callback with a `PaneDestination`.
+### Registering controls
+
+- Override `DescribeControls()` on the controller. Return application-authored `PaneControl` records with pane-unique, stable IDs, a `PaneRegion`, and typed data. `DashboardShell` mounts the registered controller for either a dashboard tab or a Settings view; `PaneControlShell` renders its definitions without feature-specific branches or a whole-pane `RenderFragment`. Within each region it uses `Order`, breaking ties by declaration order. Use `Visible` to omit a control. Stable IDs preserve mounted control state on data refresh; changing owner remounts the pane.
+- Use `PaneTextControl` for text and live status, `PaneStateControl` for loading, empty, notice and error states, `PaneButtonControl` for commands and `PaneListControl` for card lists with status and actions. For behavior those don't cover, use `PaneControl.For<YourRenderer, YourModel>(id, region, model)` and inherit `PaneControlComponent<YourModel>`. Keep that renderer scoped to one control, not the pane's layout. `PaneControl.For<YourRenderer>(id, region)` is for self-contained controls with their own scoped inputs.
+- Use `Handle` for typed callbacks or `Bind(input, handler)` for a button with a typed input. Keep handlers and state in the controller or self-contained control, use the existing scoped inputs and approval paths, and pass the controller's `Lifetime` (or a shorter, linked token) to pending operations. Actions do not select an owner. To open another pane, use the cascaded `PaneNavigation` callback with a `PaneDestination`.
+
+  ```csharp
+  protected override IEnumerable<PaneControl> DescribeControls()
+  {
+      yield return new PaneButtonControl("refresh", PaneRegion.CommandActions, new("Refresh", Handle(RefreshAsync)));
+      yield return new PaneTextControl("status", PaneRegion.Main, Status);
+  }
+  ```
+
+- Queue puts its counted filters, virtualized job list and selected job detail in the shell's `Rail`, `Main` and `Detail` regions. Accounts puts its connect forms in `CommandActions`, connection outcomes in `Intro`, and its account cards and permission disclosure in `Main`. Keep HTTP forms in narrow renderers that use the existing antiforgery token and server endpoint; don't replace them with interactive callbacks.
+- Calendar puts loading and errors in `Primary` and its schedule with calendar drawer in `Main`. Messages puts view selection in `Rail`, progress and notices in `Top`, its virtualized conversation or digest content in `Main`, and the selected conversation in `Detail`. The controllers own draft and selection state; leaf renderers dispatch typed callbacks.
+- News puts refresh in the command bar, view and feed filters in `Rail`, refresh and command notices in `Top`, and the stories, subscriptions, publishers or grouped digest in `Main`. The selected story or subscription goes in `Detail`. The controller owns selection, form keys and the grouped digest's state, which it creates when that view opens so each visit reloads the saved digest.
+- In Agent activity, Agent runs puts its view navigation in `Rail`, queued, busy and outcome notices in `Top`, and run history, built-in agents, private agents or schedules in `Main`. The selected run goes in `Detail`, only for run history. The controller owns the selected run, each view's loaded data and unsaved drafts, so switching views keeps drafts and pending actions; it loads each management view when first opened. Copilot sessions puts status filters in `Rail`, its virtualized list in `Main` and the selected session in `Detail`. That detail control is keyed by session, and it stays a narrow renderer that streams output and shows the JSON viewer for tool data and for JSON in prompts and replies.
+- Mail puts Inbox filters in `CommandInfo`, folders and mailbox commands in `Rail`, notices in `Top`, and the open view in `Main`. The Inbox list is keyed by folder and refreshes its visible rows without remounting on a data reload. Its selected message is shown in `Detail` only while browsing folders. Cleanup renders a separate control per mailbox; cleanup and briefing still require explicit approval through the existing owner-scoped job handlers.
+- To contribute a control to Today, return it from the descriptor's `IPaneView.TodayControls`, for example `PaneControl.For<YourCard>("your-card", PaneRegion.Side)`. Contributions with equal `Order` follow pane registration order and then declaration order. `Top` spans the overview, `Primary` is the action area, `Main` is the schedule column, and `Side` follows primary on wide screens and main on narrow screens. Today doesn't reference other pane namespaces.
+- Exercise the controller through the shared shell in bUnit using fake inputs. Assert the rendered regions and order, drive actions through the rendered controls, and verify the relevant state across refresh. For composition, see [`PaneViewCompositionTests`](tests/os-web.Tests/PaneViewCompositionTests.cs), which registers a fake Settings view and checks its custom control, action routing, error isolation and owner remount. [`TodayTabTests`](tests/TayOs.Panes.Tests/Today/TodayTabTests.cs) shows how to register fake contributors and verify their placement and order without changes to Today.
 
 ### Pane layout components
 
@@ -352,19 +376,21 @@ Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace
 
 | Component | Use |
 |---|---|
-| `PaneLayout` | Shell with `CommandBar`, `Rail`, main content and `Detail` slots. The detail pane stacks below the main content under 64rem, and the rail stacks above it under 48rem. |
+| `PaneLayout` | Underlying shell with `CommandBar`, `Rail`, main content and `Detail` slots. The detail pane stacks below the main content under 64rem, and the rail stacks above it under 48rem. `PaneControlShell` fills these slots and owns the control layout. |
 | `PaneCommandBar` | `role="toolbar"` header with a title, an optional badge, filters (child content) and `Actions`. |
 | `PaneRail`, `PaneRailSection`, `PaneRailItem` | Navigation between views or filters, with `aria-current`, counts and an optional footer. |
 | `PaneDetail` | Detail or reading pane for the selected item, with a placeholder when nothing is selected and an actions toolbar. |
 | `PaneState` | Empty, loading, notice and error messages with the right ARIA role, a `data-state` value and an optional retry action. |
+| `PaneCard` | Card landmark with a labelled, focusable fragment destination, optional count, and opt-in body collapse. Use a stable `HeadingId` to remember its state in the browser. |
+| `PaneCardList` | Renders the first five items by default (override with `Limit`) and offers Show all / Show fewer when needed. Give it a stable `ListId` for its separate browser preference. |
 | `CopilotOutput` | Container that marks content as generated by Copilot. |
 | `StatusChip`, `StatusTones` | Status pills, plus one tone per job status. |
 
-Keep components small and single-purpose. The pane component composes the layout and owns rendering and lifecycle. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put async workflow state in a plain class owned by the component (for example [`InboxBriefingState`](src/TayOs.Panes/Mail/InboxBriefingState.cs)); track selection changes and cancel obsolete work on input changes or disposal. Test those transitions with fake inputs and use bUnit for the rendered behavior. Use CSS isolation per component and `Virtualize` for long lists.
+Keep components small and single-purpose. The controller owns feature data and lifecycle; the shared control shell owns composition, layout, and per-control error boundaries. Presentational components take parameters and `EventCallback`s. Put async workflow state in a plain class owned by the controller or component (for example [`InboxBriefingState`](src/TayOs.Panes/Mail/InboxBriefingState.cs)); track selection changes and cancel obsolete work on input changes or disposal. Use CSS isolation per renderer and `Virtualize` for long lists.
 
 `JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot. It watches only the Jobs topic and re-renders the dashboard only when the snapshot changes. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
 
-Panes reload their own saved data by watching the topics it comes from. Call `PaneComponent.Watch(topic, reload)`, or pass several topics to reload once for any of them, when the pane initializes, usually with a method on its state class. The watch follows the current user's changes, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Workstreams and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. A pane that overrides disposal overrides `Dispose(bool)` rather than implementing `IDisposable` itself.
+Panes reload their own saved data by watching the topics it comes from. In the controller, call `Watch(topic, reload)` during initialization, or pass several topics to reload once for any of them. The watch follows the current user's changes, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Queue and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. Override `DisposeControls()` for additional controller cleanup; `ControlPane` cancels `Lifetime` automatically.
 
 Stores publish through `IOwnerChangePublisher` after the write commits. `ChangeTopic` is a
 case-sensitive name, optionally narrowed to one connection alias. Consumers use the scoped
@@ -385,9 +411,10 @@ loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `
 Inject scoped `ICurrentUser` and read `User` for the `TayOsUser` bound to the current request,
 Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there is no valid owner.
 In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims
-directly. Panes can use `PaneComponent.User`; a circuit stays bound to its original owner and
-rejects activity if that owner changes. In job handlers use `JobExecution.User` when the identity
-itself is needed. Don't accept a caller-provided owner ID to select a user's data.
+directly. Controllers and specialized controls can use their inherited `User` property. A circuit
+stays bound to its original owner and rejects activity if that owner changes. In job handlers use
+`JobExecution.User` when the identity itself is needed. Don't accept a caller-provided owner ID
+to select a user's data.
 
 User stores inject [`IUserDbContextFactory`](src/TayOs.Plugins/TayOsDbContextBase.cs)
 and open and dispose a context per operation. The factory binds the current owner to the context;
@@ -665,7 +692,7 @@ provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProvider
 references Core; neither the host nor tests need access to a provider's internals.
 
 `user.Accounts.GetAsync(alias, ct)` binds an account
-from the current user's stored grant, capabilities and settings, with a token source that refreshes itself.
+from the current user's stored read/write access, with a token source that refreshes itself.
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
 internal `IConnectedAccountBinder.BindAsync(grant, ct)` instead of reading it again. Both apply the
@@ -674,10 +701,17 @@ registered [feature policies](#module-primitives). Read a feature with
 `account.CalendarWrites` or `account.Cleanup`, which return null when the account doesn't have it,
 and `account.Features.Get<T>()` for others. Use `GetRequiredFeature<T>()` only where a missing
 feature is a bug. Where it's expected, check for null and explain the failure from the state that
-decides it. For example, `CalendarChangeJobHandler` asks for a reconnect when a component
+decides it. For example, `CalendarChangeJobHandler` asks the owner to add calendar write access when a component
 registered calendar write scopes that the grant doesn't allow, and otherwise reports that the
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
-check: keep the commit-time checks, such as the Mail module's check of the grant revision and the mailbox's cleanup setting before a move.
+check: keep the commit-time checks, such as the Mail module's check of the grant revision, write access and confirmed preview before a move.
+
+The **Accounts** chooser lists the exact scopes per access area before an antiforgery POST starts OAuth.
+New connections start with all registered areas selected; **Change access** starts with the stored grant.
+The callback records only the selected access that the token response grants. If `scope` is omitted,
+the OAuth request stands in for the response. A write scope includes read in its own area. Earlier
+provider consent never expands a narrower selection. Replacing a grant invalidates previews and prepared
+operations bound to its previous revision. The provider's app permissions page handles revoking its consent separately.
 
 Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
 while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label and
@@ -712,17 +746,16 @@ Calendar code uses two features.
 bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
 once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
 `ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
-(`GraphCalendarWriteFeature`), when the account has the Calendar capability and `AddMicrosoft`
-registered `Calendars.ReadWrite` as part of it; the Calendar
-pane offers changes for accounts that have it bound. Provider failures throw
+(`GraphCalendarWriteFeature`), when the stored account access includes the registered `Calendars.ReadWrite`
+scope. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
 Mail code uses four features. Both providers bind `IInboxChangesFeature` (Graph
 delta or Gmail history from a cursor, read by `SyncInboxJobHandler`) and `IConversationFeature`
 (whole conversations for Inbox triage) when the grant includes mail. A conversation that can't be read
 in full throws `AccountProviderException` with `Incomplete`, which triage records as that thread's error. `IMailMoveFeature` moves one
-confirmed message for cleanup. It's bound only when the owner enabled cleanup, a component
-registered the cleanup scopes and the provider's `IMailboxCleanupWriter` is registered under its
+confirmed message for cleanup. It's bound only when the account has move mail access and the
+provider's `IMailboxCleanupWriter` is registered under its
 provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`
 callback, so the plan, lease and grant are rechecked before every send. Both providers bind
 `IMessageLinkFeature`, which the Mail pane uses to link to the original message.
@@ -732,7 +765,7 @@ Provider extensions compose at three levels:
 1. **App:** Expose an extension block on `ITayOsBuilder` and call it at startup, for example
    `builder.TayOs.AddMicrosoft().AddGoogle().AddRss()`. `builder.TayOs` wraps the `IHostApplicationBuilder` and
    doesn't register services on read. Inside the extension, use `AddAccountProvider<T>` with the kind
-   and configuration reader, `AddAccountScopes` for each capability or feature's consent scopes, and
+   and configuration reader, `AddAccountScopes` to register each read or write area's scopes and the features that use them, and
    `AddProviderHttpClient` to have the host apply its outbound read policy to a named client.
    Feed providers use `AddFeedProvider` and can register their own database model plugins.
 2. **User:** The platform builds an `ITayOsUser` from the current owner in each request, circuit or
@@ -750,7 +783,7 @@ To add a feature:
 
 1. Define its public interface in Core (`TayOs.Mail`, `TayOs.Calendar` or a new area). Its methods
    take no `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
-2. Register the feature's consent requirements with `AddAccountScopes(..., typeof(TFeature), ...)`.
+2. Register the feature's consent requirements with `AddAccountScopes(provider, access, scopes, typeof(TFeature))`.
 3. In each provider that supports it, set it in `BindFeatures` only when `binding.Allows(typeof(TFeature))`
    (or use `AccountProviderBase.Bind`).
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an

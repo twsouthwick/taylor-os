@@ -125,15 +125,19 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     {
         var owner = For(ownerId);
         var store = owner.GetRequiredService<ConnectedAccountStore>();
-        Assert.Equal("connected", await store.SaveAsync(provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
-            new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
-            capabilities: provider == ConnectedAccountSettings.Graph
-                ? ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar : ConnectedAccountCapabilities.Mail));
-        var account = (await store.ListAsync(default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
+        var access = ConnectedAccountAccess.MailRead;
+        if (provider == ConnectedAccountSettings.Graph)
+        {
+            access |= ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.CalendarWrite;
+        }
         if (cleanup)
         {
-            await owner.GetRequiredService<IMailSettings>().SetCleanupEnabledAsync(account.Id, true, null, default);
+            access |= ConnectedAccountAccess.MailWrite;
         }
+        Assert.Equal("connected", await store.SaveAsync(provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
+            new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
+            access: access));
+        var account = (await store.ListAsync(default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
         var mailbox = Provider.Seed(ownerId, subject, $"{subject}@example.test");
         _mailboxes[(ownerId, account.Id)] = mailbox;
         return (account.Id, mailbox);

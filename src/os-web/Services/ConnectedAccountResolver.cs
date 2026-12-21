@@ -26,7 +26,7 @@ internal sealed class ConnectedAccountResolver(
 
     public async Task<IReadOnlyList<ConnectedAccountSummary>> ListAsync(CancellationToken ct) =>
         (await accounts.ListAsync(ct)).Select(account => new ConnectedAccountSummary(
-            account.Id, account.Provider, account.DisplayName, account.Capabilities)).ToArray();
+            account.Id, account.Provider, account.DisplayName, account.Access)).ToArray();
 
     public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct) =>
         (await ResolveAsync(alias, ct)).Account;

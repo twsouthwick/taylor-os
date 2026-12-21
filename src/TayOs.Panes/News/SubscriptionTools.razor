@@ -1,25 +1,12 @@
+@inherits PaneControlComponent<SubscriptionToolsData>
+
 <section class="news-tools" aria-label="Follow feeds">
-    @AddForm
+    <AddFeedForm @key="Model.AddFormKey" Busy="Model.Busy" OnAdd="Model.OnAdd" />
     <div class="news-secondary-actions">
-        <button type="button" disabled="@Busy" @onclick="OnAddPrivate">Add private feed</button>
+        <button type="button" disabled="@Model.Busy" @onclick="Model.OnAddPrivate">Add private feed</button>
         <label class="news-import">Preview OPML import
-            <InputFile @key="FileInputKey" OnChange="OnPreview" accept=".opml,.xml" disabled="@(Busy || PreviewOpen)" />
+            <InputFile @key="Model.FileInputKey" OnChange="Model.OnPreview" accept=".opml,.xml" disabled="@(Model.Busy || Model.PreviewOpen)" />
         </label>
     </div>
     <p class="news-hint">OPML imports take up to 100 entries and 1 MiB. URLs with user information or query strings aren't imported.</p>
 </section>
-
-@code {
-    /// <summary>The add-feed form, keyed by the pane so it clears after a successful add.</summary>
-    [Parameter] public RenderFragment? AddForm { get; set; }
-
-    [Parameter] public bool Busy { get; set; }
-
-    [Parameter] public bool PreviewOpen { get; set; }
-
-    [Parameter] public int FileInputKey { get; set; }
-
-    [Parameter] public EventCallback OnAddPrivate { get; set; }
-
-    [Parameter] public EventCallback<InputFileChangeEventArgs> OnPreview { get; set; }
-}

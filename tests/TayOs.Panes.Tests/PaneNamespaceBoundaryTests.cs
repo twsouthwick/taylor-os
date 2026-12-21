@@ -8,7 +8,6 @@ using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
-using TayOs.Components.Panes.Overview;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Panes.Tests.BoundaryFixtures;
@@ -28,7 +27,7 @@ public sealed class PaneNamespaceBoundaryTests
     // Concrete panes. Other TayOs.Components.Panes namespaces, such as the root contracts and Layout, are shared.
     private static readonly IReadOnlySet<string> Panes = new HashSet<string>(StringComparer.Ordinal)
     {
-        "Today", "Calendar", "Overview", "Mail", "News", "Messages", "Workstreams", "AgentRuns", "CopilotSessions", "Accounts",
+        "Today", "Calendar", "Mail", "News", "Messages", "Workstreams", "AgentRuns", "CopilotSessions", "Accounts",
     };
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
@@ -69,7 +68,6 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData("Mail", typeof(MailPaneView), typeof(MailTab))]
     [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
-    [InlineData("Overview", typeof(OverviewPaneView), typeof(OverviewTab))]
     [InlineData("Today", typeof(TodayPaneView), typeof(TodayTab))]
     [InlineData("Workstreams", typeof(TasksPaneView), typeof(TasksTab))]
     public void ColocatedPanesAreScannedFromTheSharedPaneAssembly(string pane, Type descriptor, Type component)
@@ -82,11 +80,11 @@ public sealed class PaneNamespaceBoundaryTests
     [Fact]
     public void GeneratedRazorRenderCodeAndInjectedSharedInputsAreScanned()
     {
-        var dependencies = PaneNamespaceBoundary.DependenciesOf(typeof(TodayTab)).ToArray();
+        var dependencies = PaneNamespaceBoundary.DependenciesOf(typeof(MessageList)).ToArray();
 
         Assert.Contains(dependencies, dependency =>
             dependency.Target == typeof(RenderTreeBuilder) && dependency.Via.EndsWith(".BuildRenderTree body", StringComparison.Ordinal));
-        Assert.Contains(dependencies, dependency => dependency.Target == typeof(ICalendarPaneSource));
+        Assert.Contains(PaneNamespaceBoundary.DependenciesOf(typeof(TodayTab)), dependency => dependency.Target == typeof(ICalendarPaneSource));
         Assert.Null(PaneNamespaceBoundary.PaneOf(typeof(ICalendarPaneSource), PaneRoot, Panes));
     }
 

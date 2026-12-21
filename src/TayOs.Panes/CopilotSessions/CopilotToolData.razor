@@ -1,0 +1,36 @@
+@using System.Text.Json
+
+<div class="copilot-tool-data">
+    <CopilotToolDataNode @key="_previousText" Value="_value" PlainText="@_plainText" Label="Tool data" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    private string? _previousText;
+    private JsonElement _value;
+    private string? _plainText;
+
+    protected override void OnParametersSet()
+    {
+        if (Text == _previousText)
+        {
+            return;
+        }
+
+        _previousText = Text;
+        try
+        {
+            _value = JsonElement.Parse(Text, new JsonDocumentOptions { MaxDepth = CopilotJsonText.MaxDepth });
+            _plainText = null;
+        }
+        catch (JsonException)
+        {
+            _value = default;
+            var trimmed = Text.AsSpan().TrimStart();
+            _plainText = CopilotJsonText.IsTruncated(Text) && trimmed[0] is '[' or '{' or '"'
+                ? CopilotJsonText.EscapedPadding.Replace(Text, "")
+                : Text;
+        }
+    }
+}

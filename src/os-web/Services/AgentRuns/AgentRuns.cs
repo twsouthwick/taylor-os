@@ -164,7 +164,7 @@ internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgent
         }
         else if (input.Trigger == AgentRunTrigger.Cron)
         {
-            throw AgentRunToolBindings.ConsentChanged();
+            throw AgentRunToolBindings.NotAuthorized();
         }
         else
         {
@@ -279,7 +279,7 @@ internal static class AgentRunRegistration
             services.TryAddScoped<AgentRunToolBindings>();
             services.TryAddScoped<AgentRunAdmission>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
-            return builder.AddAgentInferenceConsent().AddAgentSourceAccess().AddBuiltInAgentCatalog().AddPrivateAgentStore()
+            return builder.AddAgentSourceAccess().AddBuiltInAgentCatalog().AddPrivateAgentStore()
                 .AddAgentSchedules()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));

@@ -1,18 +1,34 @@
 @* A connected mailbox's sync status with its Sync and Classify commands. *@
+@using TayOs.Accounts
+
 <li class="detail-card inbox-mailbox">
-    <strong>@Mailbox.DisplayName</strong>
-    <span>@Mailbox.ProviderLabel · @Freshness</span>
-    @if (Mailbox.SyncFailed)
-    {
-        <span class="sync-error">@Mailbox.LastError
-            @(Mailbox.LastSuccessAtUtc is null ? "" : " Showing the last successful sync.")</span>
-    }
-    <div class="mailbox-actions">
-        <button @onclick="OnSync" disabled="@(RequestPending || Syncing)">@(Syncing ? "Syncing…" : "Sync now")</button>
-        <button @onclick="OnClassify" disabled="@(RequestPending || Classifying || Mailbox.LastSuccessAtUtc is null)">
-            @(Classifying ? "Classifying…" : "Classify with Copilot")
-        </button>
+    <div class="inbox-mailbox__title">
+        <strong>@Mailbox.DisplayName</strong>
+        @if (Mailbox.CanReadMail)
+        {
+            <PaneRefreshButton Label="@($"Sync {Mailbox.DisplayName}")" Tooltip="@(Syncing ? "Syncing…" : null)" Busy="Syncing"
+                               Disabled="RequestPending" OnClick="OnSync" />
+        }
     </div>
+    @if (!Mailbox.CanReadMail)
+    {
+        <span>Taylor OS can't read mail for this account.</span>
+        <MissingAccountAccess Alias="@Mailbox.Alias" Access="ConnectedAccountAccess.MailRead" />
+    }
+    else
+    {
+        <span>@Mailbox.ProviderLabel · @Freshness</span>
+        @if (Mailbox.SyncFailed)
+        {
+            <span class="sync-error">@Mailbox.LastError
+                @(Mailbox.LastSuccessAtUtc is null ? "" : " Showing the last successful sync.")</span>
+        }
+        <div class="mailbox-actions">
+            <button @onclick="OnClassify" disabled="@(RequestPending || Classifying || Mailbox.LastSuccessAtUtc is null)">
+                @(Classifying ? "Classifying…" : "Classify with Copilot")
+            </button>
+        </div>
+    }
 </li>
 
 @code {

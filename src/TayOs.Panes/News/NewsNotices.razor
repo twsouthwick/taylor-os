@@ -1,26 +1,18 @@
-@if (Status is not null)
+@inherits PaneControlComponent<NewsNoticesData>
+
+@if (Model.Status is not null)
 {
-    <p class="news-notice" role="status">@Status</p>
+    <p class="news-notice" role="status">@Model.Status</p>
 }
-@if (Error is not null)
+@if (Model.Error is not null)
 {
-    <p class="news-notice news-notice--error" role="alert">@Error</p>
+    <p class="news-notice news-notice--error" role="alert">@Model.Error</p>
 }
-@if (ActiveRefresh is { } active)
+@if (Model.ActiveRefresh is { } active)
 {
-    <p class="news-refresh" role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Workstreams for progress or to cancel.</p>
+    <p class="news-refresh" role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Queue for progress or to cancel.</p>
 }
-else if (LatestRefresh is { } latest)
+else if (Model.LatestRefresh is { } latest)
 {
     <p class="news-refresh">@latest.Message</p>
-}
-
-@code {
-    [Parameter] public string? Status { get; set; }
-
-    [Parameter] public string? Error { get; set; }
-
-    [Parameter] public WorkItemProgress? ActiveRefresh { get; set; }
-
-    [Parameter] public WorkItemProgress? LatestRefresh { get; set; }
 }

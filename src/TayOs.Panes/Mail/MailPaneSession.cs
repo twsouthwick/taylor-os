@@ -6,7 +6,7 @@ namespace TayOs.Components.Panes.Mail;
 
 /// <summary>The scoped services and live job list that the Mail pane's state classes share.</summary>
 public sealed class MailPaneSession(IAgentOrchestratorService orchestrator, IMailPaneInbox inbox, IMailPaneCleanup cleanup,
-    IPaneFailures failures, TimeProvider time, ILogger logger, bool signedIn)
+    IPaneFailures failures, TimeProvider time, ILogger logger, bool signedIn, CancellationToken lifetime)
 {
     public IAgentOrchestratorService Orchestrator { get; } = orchestrator;
     public IMailPaneInbox Inbox { get; } = inbox;
@@ -15,6 +15,7 @@ public sealed class MailPaneSession(IAgentOrchestratorService orchestrator, IMai
     public TimeProvider Time { get; } = time;
     public ILogger Logger { get; } = logger;
     public bool SignedIn { get; } = signedIn;
+    public CancellationToken Lifetime { get; } = lifetime;
 
     public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
 

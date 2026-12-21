@@ -1,0 +1,12 @@
+@if (Value is { UtcDateTime: var utc })
+{
+    <time datetime="@utc.ToString("O")">@utc.ToString("u")</time>
+}
+else
+{
+    <span>—</span>
+}
+
+@code {
+    [Parameter] public DateTimeOffset? Value { get; set; }
+}

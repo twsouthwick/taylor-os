@@ -93,11 +93,124 @@ public sealed class HomeTests
         Assert.Equal("workstreams", shell.Find("nav [aria-current=true]").TextContent.Trim());
     }
 
+    [Fact]
+    public async Task DashboardNavigationSwitchesAcrossGroupsWithoutMovingDesktopFocus()
+    {
+        await using var ui = new BunitContext();
+        var focus = ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        var navigation = RegisterManagementTestServices(ui);
+        var home = ui.Render<Home>();
+
+        Assert.Single(home.FindAll("nav"));
+        Assert.Equal(["Today", "Agent activity", "Queue", "Accounts"],
+            home.FindAll("#pane-list button").Select(button => button.TextContent.Trim()));
+        await home.FindAll("#pane-list button").Single(button => button.TextContent.Trim() == "Agent activity").ClickAsync(new());
+        Assert.Equal("Dashboard", home.Find("h1").TextContent);
+        Assert.Equal("Agent runs", home.Find("main [aria-label='Agent activity'] [aria-current=page]").TextContent);
+
+        var sessionsLink = home.Find("main [aria-label='Agent activity'] a:not([aria-current])");
+        await home.InvokeAsync(() => navigation.NavigateTo(sessionsLink.GetAttribute("href")!));
+        Assert.Equal("Agent activity", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Equal("Copilot sessions", home.Find("main [aria-label='Agent activity'] [aria-current=page]").TextContent);
+        Assert.Equal("copilot-sessions", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Single(home.FindAll("nav"));
+
+        await home.FindAll("#pane-list button").Single(button => button.TextContent.Trim() == "Queue").ClickAsync(new());
+        Assert.Equal("Queue", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Empty(home.FindAll("main [aria-label='Agent activity']"));
+        Assert.Equal("workstreams", home.FindComponent<OwnerPane>().Instance.Id);
+
+        await home.Find("#pane-list button").ClickAsync(new());
+        Assert.Equal("today", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Empty(focus.Invocations);
+    }
+
+    [Theory]
+    [InlineData("Retry", "success", "Retry is recorded in Queue.", "success", "replacement")]
+    [InlineData("Cancel", "success", "Cancellation requested.", "success", "original")]
+    [InlineData("Retry", "refused", "This job cannot be retried.", "error", null)]
+    [InlineData("Cancel", "refused", "This job is no longer cancellable.", "error", null)]
+    [InlineData("Retry", "unconfirmed", "The action could not be confirmed. Check the job status before trying again.", "warning", null)]
+    public async Task JobActionPublishesAToastInsteadOfInlineStatus(string action, string outcome, string message,
+        string severity, string? queueJob)
+    {
+        await using var ui = new BunitContext();
+        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        var job = Job("original");
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { job });
+        orchestrator.CancelAsync(job.Id, Arg.Any<CancellationToken>()).Returns(outcome == "success");
+        orchestrator.RetryAsync(job.Id, Arg.Any<CancellationToken>()).Returns(_ => outcome switch
+        {
+            "success" => Task.FromResult<WorkItemProgress?>(job with { Id = "replacement" }),
+            "unconfirmed" => Task.FromException<WorkItemProgress?>(new Npgsql.NpgsqlException("Unavailable", new TimeoutException())),
+            _ => Task.FromResult<WorkItemProgress?>(null)
+        });
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
+            [new OwnerPaneView("today"), new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage)]);
+        var home = ui.Render<Home>();
+
+        await home.FindAll("main button").Single(button => button.TextContent == action).ClickAsync(new());
+
+        Assert.Empty(home.FindAll("p[role=status]"));
+        Assert.Equal(message, home.Find($".toast[data-severity='{severity}'] > span").TextContent);
+        if (queueJob is not null)
+        {
+            await home.FindAll(".toast button").Single(button => button.TextContent == "View in Queue").ClickAsync(new());
+            Assert.Equal("Dashboard", home.Find("h1").TextContent);
+            Assert.Equal("Queue", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+            Assert.Equal(queueJob, home.FindComponent<OwnerPane>().Instance.ItemId);
+        }
+        else
+        {
+            Assert.Single(home.FindAll(".toast button"));
+        }
+    }
+
+    [Theory]
+    [InlineData("?pane=queue", "workstreams", null)]
+    [InlineData("?pane=workstreams", "workstreams", null)]
+    [InlineData("?pane=agent-runs", "agent-runs", null)]
+    [InlineData("?pane=copilot-sessions", "copilot-sessions", null)]
+    [InlineData("?pane=accounts", "accounts", null)]
+    [InlineData("?accounts=cleanup-enabled", "accounts", "cleanup-enabled")]
+    public async Task LegacyManagementLinksOpenTheirPaneOnTheDashboard(string query, string pane, string? accountsOutcome)
+    {
+        await using var ui = new BunitContext();
+        RegisterManagementTestServices(ui).NavigateTo(query);
+
+        var home = ui.Render<Home>();
+
+        Assert.Equal("Dashboard", home.Find("h1").TextContent);
+        Assert.Single(home.FindAll("#pane-list [aria-label=Manage] [aria-current=true]"));
+        var activePane = home.FindComponent<OwnerPane>().Instance;
+        Assert.Equal(pane, activePane.Id);
+        Assert.Equal(accountsOutcome, activePane.Context.AccountsOutcome);
+    }
+
+    private static NavigationManager RegisterManagementTestServices(BunitContext ui)
+    {
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
+        [
+            new OwnerPaneView("today", "Today"),
+            new OwnerPaneView("agent-runs", "Agent runs", PaneGroup.Manage, "Agent activity"),
+            new OwnerPaneView("copilot-sessions", "Copilot sessions", PaneGroup.Manage, "Agent activity"),
+            new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage),
+            new OwnerPaneView("accounts", "Accounts", PaneGroup.Manage)
+        ]);
+        return ui.Services.GetRequiredService<NavigationManager>();
+    }
+
     private static void RegisterServices(BunitContext ui, IAgentOrchestratorService orchestrator, FakeTimeProvider time,
         IPaneView[]? panes = null)
     {
         ui.Services.AddSingleton(orchestrator);
         ui.Services.AddSingleton<TimeProvider>(time);
+        ui.AddDashboardShell();
         ui.Services.AddOwnerChanges();
         // Home watches the signed-in user's job changes; the circuit binds that user.
         ui.Services.AddSingleton(TestUsers.User(Guid.NewGuid()));
@@ -117,19 +230,33 @@ public sealed class HomeTests
     private static WorkItemProgress Job(string id) =>
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);
 
-    private sealed class OwnerPaneView(string id) : PaneView<OwnerPane>, IPaneView
+    private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null)
+        : ControlPaneView<OwnerPane>, IPaneView
     {
         public override string Id => id;
-        public override string Title => id;
+        public override string Title => title ?? id;
         public override string Icon => "";
+        public PaneGroup Group => group;
+        public string? TabGroup => tabGroup;
     }
 
-    private sealed class OwnerPane : PaneComponent
+    private sealed class OwnerPane : ControlPane
     {
         [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
 
+        public string? Id => Navigation?.Current.PaneId;
+        public string? ItemId => Navigation?.Current.ItemId;
         public Guid? Owner { get; private set; }
 
         protected override async Task OnInitializedAsync() => Owner = OwnerIdentity.GetOwnerId((await Authentication).User);
+
+        protected override IEnumerable<PaneControl> DescribeControls()
+        {
+            if (Context.WorkItems.FirstOrDefault() is { } job)
+            {
+                yield return new PaneButtonControl("retry", PaneRegion.Main, new("Retry", Bind(job, Context.Retry.InvokeAsync)));
+                yield return new PaneButtonControl("cancel", PaneRegion.Main, new("Cancel", Bind(job, Context.Cancel.InvokeAsync)));
+            }
+        }
     }
 }

@@ -1,0 +1,37 @@
+<fieldset class="account-calendars" disabled="@Busy">
+    <legend>Calendars</legend>
+    @if (Account.Snapshot is not { } snapshot)
+    {
+        <p class="account-calendars__empty">Calendars appear here after the first refresh.</p>
+    }
+    else if (snapshot.Calendars.Length == 0)
+    {
+        <p class="account-calendars__empty">No calendars found.</p>
+    }
+    else
+    {
+        <p class="account-calendars__hint">Only selected calendars appear in Calendar, Today and agent runs.</p>
+        <div class="account-calendars__choices">
+            @foreach (var calendar in snapshot.Calendars)
+            {
+                <label @key="calendar.Id">
+                    <input type="checkbox" checked="@(!Account.Excluded.Contains(calendar.Id))"
+                           @onchange="args => OnChange.InvokeAsync(new(Account.Id, calendar.Id, args.Value is true))" />
+                    <CalendarSwatch Color="CalendarColors.Of(Account.Id, calendar.Id)" />
+                    <span>@calendar.Name</span>
+                </label>
+            }
+        </div>
+    }
+    @if (Error is { } error)
+    {
+        <p class="account-calendars__error" role="status">@error</p>
+    }
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public CalendarAccount Account { get; set; } = default!;
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public EventCallback<AccountCalendarChange> OnChange { get; set; }
+}

@@ -1,70 +1,79 @@
-<div class="today-sources">
-    <TodayCard Title="Calendars" HeadingId="today-calendars-heading">
-        @if (CalendarError is not null)
-        {
-            <p role="status">@CalendarError</p>
-        }
-        @if (Accounts is { } accounts)
-        {
-            @if (accounts.Length == 0)
+@inherits PaneControlComponent<TodaySourcesData>
+
+<section id="today-sources" aria-label="Sources" class="today-sources">
+    @if (Model.Features.Calendar)
+    {
+        <PaneCard Title="Calendars" HeadingId="today-calendars-heading" Collapsible>
+            <HeaderActions>
+                @foreach (var account in Model.Accounts ?? [])
+                {
+                    <PaneRefreshButton @key="account.Id" Label="@($"Refresh calendars for {account.Name}")" Disabled="Model.Busy"
+                                       Busy="@(TodayPaneState.LatestSync(Model.Jobs, CalendarJobKinds.SyncCalendar, account.Id) is { IsTerminal: false })"
+                                       OnClick="() => Model.RefreshCalendar.InvokeAsync(account)" />
+                }
+            </HeaderActions>
+            <ChildContent>
+            @if (Model.CalendarError is not null)
             {
-                <p class="today-card__empty">Connect an account with calendar access in Accounts to see your agenda.</p>
+                <p role="status">@Model.CalendarError</p>
             }
-            @foreach (var account in accounts)
+            @if (Model.Accounts is { } accounts)
             {
-                <CalendarSource @key="account.Id" Account="account" Time="Time" Busy="Busy"
-                                Job="TodayPaneState.LatestSync(Jobs, CalendarJobKinds.SyncCalendar, account.Id)"
-                                MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Jobs)"
-                                OnRefresh="() => OnRefreshCalendar.InvokeAsync(account)"
-                                OnIncludeChanged="change => OnIncludeChanged.InvokeAsync((account.Id, change.Calendar, change.Included))" />
+                @if (accounts.Length == 0)
+                {
+                    <p class="pane-card__empty">Connect an account with calendar access in Accounts to see your agenda.</p>
+                }
+                <PaneCardList ListId="today-calendar-sources" Items="accounts" Context="visible">
+                    @foreach (var account in visible)
+                    {
+                        <CalendarSource @key="account.Id" Account="account" Time="Model.Time"
+                                        Job="TodayPaneState.LatestSync(Model.Jobs, CalendarJobKinds.SyncCalendar, account.Id)"
+                                        MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Model.Jobs)" />
+                    }
+                </PaneCardList>
             }
-        }
-        else if (CalendarError is null)
-        {
-            <TodaySkeleton Label="Loading calendar sources" />
-        }
-    </TodayCard>
-    <TodayCard Title="Inbox refresh" HeadingId="today-inbox-heading">
-        @if (InboxError is not null)
-        {
-            <p role="status">@InboxError</p>
-        }
-        @if (Inbox is { } inbox)
-        {
-            @if (inbox.Mailboxes.Count == 0)
+            else if (Model.CalendarError is null)
             {
-                <p class="today-card__empty">Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
+                <TodaySkeleton Label="Loading calendar sources" />
             }
-            @foreach (var mailbox in inbox.Mailboxes)
+            </ChildContent>
+        </PaneCard>
+    }
+    @if (Model.Features.Mail)
+    {
+        <PaneCard Title="Inbox refresh" HeadingId="today-inbox-heading" Collapsible>
+            <HeaderActions>
+                @foreach (var mailbox in Model.Inbox?.Mailboxes.Where(mailbox => mailbox.CanReadMail) ?? [])
+                {
+                    var active = TodayPaneState.LatestSync(Model.Jobs, MailJobKinds.SyncInbox, mailbox.Alias) is { IsTerminal: false };
+                    <PaneRefreshButton @key="mailbox.Alias" Label="@($"Refresh Inbox for {mailbox.DisplayName}")" Disabled="Model.Busy"
+                                       Tooltip="@(active ? $"Refreshing Inbox for {mailbox.DisplayName}…" : null)" Busy="active"
+                                       OnClick="() => Model.RefreshInbox.InvokeAsync(mailbox)" />
+                }
+            </HeaderActions>
+            <ChildContent>
+            @if (Model.InboxError is not null)
             {
-                <InboxSource @key="mailbox.Alias" Mailbox="mailbox" Time="Time" Busy="Busy"
-                             Active="@(TodayPaneState.LatestSync(Jobs, MailJobKinds.SyncInbox, mailbox.Alias) is { IsTerminal: false })"
-                             OnRefresh="() => OnRefreshInbox.InvokeAsync(mailbox)" />
+                <p role="status">@Model.InboxError</p>
             }
-        }
-        else if (InboxError is null)
-        {
-            <TodaySkeleton Label="Loading Inbox sources" />
-        }
-    </TodayCard>
-</div>
-
-@code {
-    [Parameter] public CalendarAccount[]? Accounts { get; set; }
-
-    [Parameter] public PaneInboxToday? Inbox { get; set; }
-    [Parameter] public string? CalendarError { get; set; }
-    [Parameter] public string? InboxError { get; set; }
-
-    [Parameter] public IReadOnlyList<WorkItemProgress> Jobs { get; set; } = [];
-
-    [Parameter] public bool Busy { get; set; }
-
-    [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
-
-    [Parameter] public EventCallback<CalendarAccount> OnRefreshCalendar { get; set; }
-
-    [Parameter] public EventCallback<PaneInboxMailbox> OnRefreshInbox { get; set; }
-
-    [Parameter] public EventCallback<(string Account, string Calendar, bool Included)> OnIncludeChanged { get; set; }
-}
+            @if (Model.Inbox is { } inbox)
+            {
+                @if (inbox.Mailboxes.Count == 0)
+                {
+                    <p class="pane-card__empty">Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
+                }
+                <PaneCardList ListId="today-inbox-sources" Items="inbox.Mailboxes" Context="visible">
+                    @foreach (var mailbox in visible)
+                    {
+                        <InboxSource @key="mailbox.Alias" Mailbox="mailbox" Time="Model.Time" />
+                    }
+                </PaneCardList>
+            }
+            else if (Model.InboxError is null)
+            {
+                <TodaySkeleton Label="Loading Inbox sources" />
+            }
+            </ChildContent>
+        </PaneCard>
+    }
+</section>

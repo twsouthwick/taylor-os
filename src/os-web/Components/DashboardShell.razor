@@ -1,5 +1,10 @@
 @using TayOs.Models
 @using TayOs.Components.Panes
+@implements IAsyncDisposable
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>Dashboard</PageTitle>
 
 @if (Tabs.Count == 0)
 {
@@ -10,37 +15,88 @@
 }
 else
 {
-    <div class="dashboard-shell">
+    <div class="dashboard-shell @(_compact ? "compact" : null) @(_navigationReady ? "navigation-ready" : null)">
         <header class="dashboard-header">
-            <h1>Dashboard</h1>
+            <h1 tabindex="-1" @ref="_heading">Dashboard</h1>
             <div class="header-status">
                 <span class="status-dot" aria-hidden="true"></span>
                 @StatusText
             </div>
         </header>
 
-        <nav class="tab-bar" aria-label="Dashboard navigation">
-            @foreach (var tab in Tabs)
-            {
-                <button type="button"
-                        class="@GetTabClass(tab.Id)"
-                        aria-current="@(tab.Id == SelectedTabId ? "true" : null)"
-                        @onclick="() => SelectTab(tab.Id)">
-                    @tab.Title
-                </button>
-            }
-        </nav>
+        <div class="pane-sidebar" @onkeydown="HandleNavigationKey">
+            <button type="button" class="pane-list-toggle" @ref="_toggle" aria-expanded="@(Expanded ? "true" : "false")"
+                    aria-controls="pane-list" aria-label="@ToggleLabel" title="@ToggleLabel" disabled="@(!_navigationReady)"
+                    @onclick="TogglePaneList">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    @if (_narrow)
+                    {
+                        <path d="M4 6h16M4 12h16M4 18h16" />
+                    }
+                    else
+                    {
+                        <rect x="3" y="4" width="18" height="16" rx="2" />
+                        <path d="M9 4v16" />
+                        <path d="@(_compact ? "m13 9 3 3-3 3" : "m16 9-3 3 3 3")" />
+                    }
+                </svg>
+            </button>
+            <nav id="pane-list" class="tab-bar" aria-label="Dashboard navigation"
+                 hidden="@(_narrow && !_drawerOpen)">
+                @{
+                    var hasMainPanes = Tabs.Any(tab => tab.Group == PaneGroup.Main);
+                }
+                @if (hasMainPanes)
+                {
+                    <div class="pane-group" role="group" aria-label="Main panes">
+                        @NavigationEntries(PaneGroup.Main)
+                    </div>
+                }
+                @if (Tabs.Any(tab => tab.Group == PaneGroup.Manage))
+                {
+                    <div class="pane-group" role="group" aria-label="Manage">
+                        @if (hasMainPanes)
+                        {
+                            <div class="pane-divider" aria-hidden="true"><span>Manage</span></div>
+                        }
+                        @NavigationEntries(PaneGroup.Manage)
+                    </div>
+                }
+            </nav>
+        </div>
 
         <main class="tab-panel">
-            @if (ShowActivePane && CurrentTab is not null)
+            @if (CurrentTab is { TabGroup: { } groupName } current
+                && Tabs.Where(tab => tab.Group == current.Group && tab.TabGroup == groupName).ToArray() is { Length: > 1 } groupTabs)
             {
+                <div class="pane-switcher" role="group" aria-label="@groupName">
+                    @foreach (var tab in groupTabs)
+                    {
+                        var selected = tab.Id == SelectedTabId;
+                        <a class="@GetTabClass(selected)" href="@GetPaneHref(tab.Id)"
+                           aria-current="@(selected ? "page" : null)">@tab.Title</a>
+                    }
+                </div>
+            }
+
+            @if (ShowActivePane && CurrentTab is { } activeTab)
+            {
+                var page = activeTab.ControlPage;
                 <CascadingValue @key="ActivePaneKey" Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
-                    @CurrentTab.Content
+                    <DynamicComponent @key="(activeTab.Id, page.Context.OwnerId)" Type="page.ControllerType"
+                                      Parameters="@(new Dictionary<string, object>
+                                      {
+                                          [nameof(ControlPane.Title)] = activeTab.Title,
+                                          [nameof(PaneComponent.Context)] = page.Context
+                                      })" />
                 </CascadingValue>
             }
         </main>
     </div>
 }
+
+<DashboardToasts OnNavigate="SelectDestination" OwnerKey="@ActivePaneKey" />
 
 @code {
     [Parameter]
@@ -59,7 +115,45 @@ else
     public bool ShowActivePane { get; set; } = true;
 
     private object? _activePaneKey;
+    private string? _requestedTabId;
     private PaneDestination _destination = new(string.Empty);
+    private ElementReference _heading;
+    private ElementReference _toggle;
+    private bool _collapsed;
+    private bool _compact => !_narrow && _collapsed;
+    private bool _narrow;
+    private bool _drawerOpen;
+    private bool _navigationReady;
+    private bool _focusHeading;
+    private bool _disposed;
+    private IJSObjectReference? _browser;
+    private DotNetObjectReference<DashboardShell>? _browserCallback;
+    private bool Expanded => _narrow ? _drawerOpen : !_collapsed;
+    private string ToggleLabel => _narrow
+        ? (_drawerOpen ? "Close pane list" : "Open pane list")
+        : (_collapsed ? "Expand pane list" : "Collapse pane list");
+
+    private string? CompactLabel(string label) => _compact ? label : null;
+
+    private RenderFragment Entry(string label, string icon) => @<text>@if (_compact)
+        {
+            <span aria-hidden="true">@icon</span>
+        }<span class="pane-list-label">@label</span></text>;
+
+    private RenderFragment NavigationEntries(PaneGroup group) => @<text>
+        @foreach (var entry in Tabs.Where(tab => tab.Group == group)
+            .GroupBy(tab => (tab.TabGroup, Id: tab.TabGroup is null ? tab.Id : null)))
+        {
+            var first = entry.First();
+            var label = first.TabGroup ?? first.Title;
+            var selected = entry.Any(tab => tab.Id == SelectedTabId);
+            <button @key="first.Id" type="button" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
+                    aria-label="@CompactLabel(label)" title="@CompactLabel(label)" @onclick="() => SelectDestination(new(first.Id))">
+                @Entry(label, first.Icon)
+            </button>
+        }
+    </text>;
+
     private string SelectedTabId => _destination.PaneId;
 
     private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
@@ -76,31 +170,157 @@ else
             _destination = new(SelectedTabId);
         }
 
-        if (string.IsNullOrWhiteSpace(SelectedTabId) && !string.IsNullOrWhiteSpace(DefaultTabId))
+        if (_requestedTabId != DefaultTabId)
         {
-            _destination = new(DefaultTabId);
+            _requestedTabId = DefaultTabId;
+            var requested = NormalizeDestination(new(DefaultTabId));
+            if (requested.PaneId != SelectedTabId)
+            {
+                _destination = requested;
+            }
         }
 
-        if (string.IsNullOrWhiteSpace(SelectedTabId) && Tabs.Count > 0)
+        if (CurrentTab is null)
         {
-            _destination = new(Tabs[0].Id);
-        }
-
-        if (Tabs.Count > 0 && Tabs.All(tab => tab.Id != SelectedTabId))
-        {
-            _destination = new(Tabs[0].Id);
+            _destination = new(Tabs.FirstOrDefault()?.Id ?? string.Empty);
         }
     }
 
-    private void SelectTab(string tabId) => SelectDestination(new(tabId));
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusHeading && Tabs.Count > 0)
+        {
+            _focusHeading = false;
+            await _heading.FocusAsync();
+        }
+
+        if (!_disposed && _browserCallback is null && Tabs.Count > 0)
+        {
+            _browserCallback = DotNetObjectReference.Create(this);
+            try
+            {
+                await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-navigation.js");
+                _browser = await module.InvokeAsync<IJSObjectReference>("connect", _browserCallback);
+                if (_disposed)
+                {
+                    await DisposeAsync();
+                    return;
+                }
+
+                var preferences = await _browser.InvokeAsync<NavigationPreferences>("read");
+                _narrow = preferences.Narrow;
+                _collapsed = preferences.Collapsed;
+                _navigationReady = true;
+                StateHasChanged();
+            }
+            catch (JSDisconnectedException)
+            {
+                // The circuit ended before browser preferences could be read.
+            }
+        }
+    }
+
+    [JSInvokable]
+    public Task SetNarrowLayout(bool narrow, bool focusWasInList) => InvokeAsync(async () =>
+    {
+        _narrow = narrow;
+        _drawerOpen = false;
+        StateHasChanged();
+        if (narrow && focusWasInList)
+        {
+            await _toggle.FocusAsync();
+        }
+    });
+
+    private async Task TogglePaneList()
+    {
+        if (_narrow)
+        {
+            _drawerOpen = !_drawerOpen;
+        }
+        else
+        {
+            _collapsed = !_collapsed;
+            if (_browser is not null)
+            {
+                try
+                {
+                    await _browser.InvokeVoidAsync("save", _collapsed);
+                }
+                catch (JSDisconnectedException)
+                {
+                    // There is no browser to update after the circuit disconnects.
+                }
+            }
+        }
+    }
+
+    private async Task HandleNavigationKey(KeyboardEventArgs args)
+    {
+        if (_drawerOpen && args.Key == "Escape")
+        {
+            _drawerOpen = false;
+            await _toggle.FocusAsync();
+        }
+    }
+
+    private void CloseDrawerForNavigation()
+    {
+        if (_drawerOpen)
+        {
+            _drawerOpen = false;
+            _focusHeading = true;
+        }
+    }
 
     private void SelectDestination(PaneDestination destination)
     {
+        destination = NormalizeDestination(destination);
         if (Tabs.Any(tab => tab.Id == destination.PaneId))
         {
+            CloseDrawerForNavigation();
             _destination = destination;
+            var href = GetPaneHref(destination.PaneId);
+            if (Navigation.ToAbsoluteUri(href).AbsoluteUri != Navigation.Uri)
+            {
+                Navigation.NavigateTo(href);
+            }
         }
     }
 
-    private string GetTabClass(string tabId) => tabId == SelectedTabId ? "tab-button active" : "tab-button";
+    private static PaneDestination NormalizeDestination(PaneDestination destination) => destination.PaneId switch
+    {
+        "overview" => destination with { PaneId = "today" },
+        "queue" => destination with { PaneId = "workstreams" },
+        _ => destination
+    };
+
+    private static string GetPaneHref(string tabId) =>
+        $"./?pane={Uri.EscapeDataString(tabId == "workstreams" ? "queue" : tabId)}";
+
+    private static string GetTabClass(bool selected) => selected ? "tab-button active" : "tab-button";
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        try
+        {
+            if (_browser is { } browser)
+            {
+                _browser = null;
+                await browser.InvokeVoidAsync("disconnect");
+                await browser.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // Interop is unavailable after the circuit disconnects.
+        }
+        finally
+        {
+            _browserCallback?.Dispose();
+        }
+    }
+
+    internal sealed record NavigationPreferences(bool Narrow, bool Collapsed);
 }

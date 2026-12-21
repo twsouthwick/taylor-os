@@ -61,13 +61,13 @@ public sealed class CopilotSessionsTabTests
     }
 
     [Fact]
-    public async Task SelectingASessionShowsItsEventsInOrderAsPlainText()
+    public async Task SelectingASessionShowsItsEventsInOrderWithEncodedContent()
     {
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         source.Add(Alice, session,
             Entry(1, CopilotSessionEntryKind.UserMessage, "<script>alert('x')</script> **bold**"),
-            Entry(2, CopilotSessionEntryKind.ToolCall, "{\n  \"query\": \"<img src=https://example.test/x.png>\"\n}", "search"),
+            Entry(2, CopilotSessionEntryKind.ToolCall, """{"<em>query</em>":"<img src=https://example.test/x.png>","limit":2,"flags":[true,null]}""", "search"),
             Entry(3, CopilotSessionEntryKind.ToolResult, "[]", "search"),
             Entry(4, CopilotSessionEntryKind.ToolFailed, "tool_timeout", "search"),
             Entry(5, CopilotSessionEntryKind.AssistantMessage, "[link](javascript:alert(1)) done"),
@@ -82,13 +82,202 @@ public sealed class CopilotSessionsTabTests
         Assert.Equal(["Prompt", "Tool call · search", "Tool result · search", "Tool failed · search", "Reply", "Run failed", "Reply"],
             events.Select(e => e.QuerySelector(".copilot-session-event__heading strong")!.TextContent));
         Assert.Equal("<script>alert('x')</script> **bold**", events[0].QuerySelector("pre")!.TextContent);
+        Assert.Equal("\"<em>query</em>\":", events[1].QuerySelector(".tool-data__key")!.TextContent);
+        Assert.Equal("\"<img src=https://example.test/x.png>\"", events[1].QuerySelector(".tool-data__value")!.TextContent);
+        Assert.Equal(["string", "number"], events[1].QuerySelectorAll(".tool-data__type").Select(type => type.TextContent));
+        Assert.Contains("Array (0 items)", events[2].TextContent);
+        Assert.Equal("tool_timeout", events[3].QuerySelector("pre")!.TextContent);
         Assert.Equal("This event can no longer be read.", events[6].QuerySelector(".copilot-session-event__unreadable")!.TextContent);
         var detail = tab.Find(".pane-layout__detail");
-        Assert.Empty(detail.QuerySelector("[role=log]")!.QuerySelectorAll("script, img, a, strong:not(.copilot-session-event__heading strong)"));
-        Assert.Empty(detail.QuerySelectorAll("script, img"));
+        Assert.Empty(detail.QuerySelector("[role=log]")!.QuerySelectorAll("script, img, em, a, strong:not(.copilot-session-event__heading strong)"));
         Assert.Contains("&lt;script&gt;", detail.InnerHtml);
         Assert.Contains("Job done (attempt 1)", detail.TextContent);
         Assert.Equal("Completed", detail.QuerySelector(".pane-detail__meta .status-chip")!.TextContent);
+
+        var flagsSelector = ".tool-data__children > li > .tool-data__toggle";
+        Assert.Equal("false", tab.Find(flagsSelector).GetAttribute("aria-expanded"));
+        tab.Find(flagsSelector).Click();
+        Assert.Equal("true", tab.Find(flagsSelector).GetAttribute("aria-expanded"));
+        Assert.Equal(["string", "number", "boolean", "null"],
+            tab.FindAll(".tool-data__type").Select(type => type.TextContent));
+        Assert.Equal(["\"<img src=https://example.test/x.png>\"", "2", "true", "null"],
+            tab.FindAll(".tool-data__value").Select(value => value.TextContent));
+        tab.Find(flagsSelector).Click();
+        Assert.Equal("false", tab.Find(flagsSelector).GetAttribute("aria-expanded"));
+        Assert.Equal(2, tab.FindAll(".tool-data__value").Count);
+    }
+
+    [Fact]
+    public async Task PromptsAndRepliesShowTheirJsonInTheViewerAndKeepTheirTextReadable()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.UserMessage, """  {"task":"<b>sort</b>","ids":[1,2]}  """ + "\n"),
+            Entry(2, CopilotSessionEntryKind.AssistantMessage, """[{"done":true}]"""),
+            Entry(3, CopilotSessionEntryKind.AssistantMessage, "Here is the plan:\n```json\n{\"steps\":2}\n```\nThen <i>wait</i>."),
+            Entry(4, CopilotSessionEntryKind.UserMessage, "Use these:\n[\"a\", \"b\"]\nand\n  {\"limit\": 3}\n[1] is a note."),
+            Entry(5, CopilotSessionEntryKind.AssistantMessage, "Result: {\"a\": 1\n{\"unclosed\": <img src=x>\n```json\n{bad}\n```"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        var events = tab.FindAll(".copilot-session-event");
+        Assert.Empty(events[0].QuerySelectorAll("pre"));
+        Assert.Equal("▾ Object (2 properties)", Normalize(events[0].QuerySelector(".tool-data__toggle")!.TextContent));
+        Assert.Equal(["\"task\":", "\"ids\":"], events[0].QuerySelectorAll(".tool-data__key").Select(key => key.TextContent));
+        Assert.Equal("\"<b>sort</b>\"", events[0].QuerySelector(".tool-data__value")!.TextContent);
+
+        Assert.Empty(events[1].QuerySelectorAll("pre"));
+        Assert.Contains("Array (1 item)", events[1].TextContent);
+
+        Assert.Equal(["Here is the plan:", "Then <i>wait</i>."], events[2].QuerySelectorAll("pre").Select(text => text.TextContent));
+        Assert.Equal("\"steps\":", events[2].QuerySelector(".tool-data__key")!.TextContent);
+        Assert.Equal("2", events[2].QuerySelector(".tool-data__value")!.TextContent);
+        Assert.DoesNotContain("```", events[2].TextContent);
+
+        Assert.Equal(["Use these:", "and", "[1] is a note."], events[3].QuerySelectorAll("pre").Select(text => text.TextContent));
+        Assert.Equal(["▾ Array (2 items)", "▾ Object (1 property)"],
+            events[3].QuerySelectorAll(".copilot-tool-data > .tool-data__toggle").Select(toggle => Normalize(toggle.TextContent)));
+        Assert.Equal(["\"a\"", "\"b\"", "3"], events[3].QuerySelectorAll(".tool-data__value").Select(value => value.TextContent));
+
+        Assert.Empty(events[4].QuerySelectorAll(".copilot-tool-data"));
+        Assert.Equal("Result: {\"a\": 1\n{\"unclosed\": <img src=x>\n```json\n{bad}\n```", events[4].QuerySelector("pre")!.TextContent);
+
+        Assert.Empty(tab.Find("[role=log]").QuerySelectorAll("b, i, img"));
+        Assert.Contains("&lt;b&gt;sort&lt;/b&gt;", tab.Markup);
+    }
+
+    [Fact]
+    public async Task TruncatedRepliesHidePaddingLikeToolData()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        var escapes = string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60));
+        var raw = string.Concat(Enumerable.Repeat("\u034F\u200B", 60));
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.AssistantMessage, $"Found:\n[\"Preview{escapes}[TRUNCATED]"),
+            Entry(2, CopilotSessionEntryKind.UserMessage, $"Literal {escapes} and{raw} padding"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        Assert.Equal(["Found:\n[\"Preview[TRUNCATED]", $"Literal {escapes} and padding"], tab.FindAll("pre").Select(text => text.TextContent));
+    }
+
+    [Fact]
+    public async Task SerializedToolResultDecodesStringsAndRemovesInvisiblePaddingWithoutChangingPlainTextFallback()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        // The source supplies the contents of a stored string as-is, including any embedded JSON escapes.
+        var serialized = """[{"subject":"Caf\u00E9","body":"Preview\u06DD""" + string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60)) + "\"}]";
+        var invalid = """{unclosed: <img src=x> **bold**""";
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.ToolResult, serialized, "search"),
+            Entry(2, CopilotSessionEntryKind.ToolCall, invalid, "search"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+        tab.FindAll(".tool-data__toggle").Single(toggle => toggle.TextContent.Contains("[0]")).Click();
+
+        Assert.Equal(["\"Café\"", "\"Preview\u06DD\"", invalid], tab.FindAll(".tool-data__value").Select(value => value.TextContent));
+        Assert.DoesNotContain(@"\u034F", tab.Markup);
+        Assert.DoesNotContain("\u034F", tab.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u200B", tab.Markup, StringComparison.Ordinal);
+        Assert.Empty(tab.FindAll(".copilot-tool-data img, .copilot-tool-data strong"));
+    }
+
+    [Fact]
+    public async Task TruncatedJsonHidesRepeatedEscapedPaddingButLeavesOrdinaryPlainTextAlone()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        var escapes = string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60));
+        var plain = $"Literal example: {escapes}";
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.ToolResult, $"[\"Preview{escapes}[TRUNCATED]", "search"),
+            Entry(2, CopilotSessionEntryKind.ToolResult, plain, "search"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        Assert.Equal("[\"Preview[TRUNCATED]", tab.Find(".tool-data__value").TextContent);
+        Assert.Equal(plain, tab.Find(".tool-data__long-value pre").TextContent);
+    }
+
+    [Fact]
+    public async Task LongKeysCanBeReadInFullWithoutInterpretingMarkup()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        var prefix = new string('a', 130);
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.ToolCall, $$$"""{"{{{prefix}}}<em>scalar</em>":1,"{{{prefix}}}<em>object</em>":{}}""", "search"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        var disclosures = tab.FindAll(".tool-data__key-disclosure");
+        Assert.Equal(2, disclosures.Count);
+        Assert.All(disclosures, disclosure => Assert.False(disclosure.HasAttribute("open")));
+        Assert.Equal([$"\"{prefix}<em>scalar</em>\"", $"\"{prefix}<em>object</em>\""],
+            disclosures.Select(disclosure => disclosure.QuerySelector("pre")!.TextContent));
+        Assert.Empty(tab.FindAll(".copilot-tool-data em"));
+    }
+
+    [Fact]
+    public async Task LargeToolArraysAndLongValuesStartCollapsed()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        var longValue = new string('a', 400);
+        var payload = $"[\"{longValue}\",{string.Join(",", Enumerable.Range(1, 30))}]";
+        source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.ToolResult, payload, "search"));
+        await using var ui = CreateContext(source, out _);
+        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+        var array = tab.Find(".tool-data__toggle");
+        Assert.Equal("false", array.GetAttribute("aria-expanded"));
+        Assert.Empty(tab.FindAll(".tool-data__children"));
+
+        array.Click();
+        Assert.Equal(24, tab.FindAll(".tool-data__value").Count);
+        var longText = tab.Find(".tool-data__long-value");
+        Assert.False(longText.HasAttribute("open"));
+        Assert.DoesNotContain(longValue, longText.QuerySelector("summary")!.TextContent);
+        Assert.Equal($"\"{longValue}\"", longText.QuerySelector("pre")!.TextContent);
+        tab.FindAll(".tool-data__toggle").Single(toggle => toggle.TextContent.Contains("Show more")).Click();
+        Assert.Equal(30, tab.FindAll(".tool-data__value").Count);
+        Assert.Equal("25", tab.Find(".tool-data__children > li[tabindex='-1'] .tool-data__value").TextContent);
+        ui.JSInterop.VerifyInvoke("Blazor._internal.domWrapper.focus");
+    }
+
+    [Fact]
+    public async Task DeepToolDataRendersOnlyExpandedLevels()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        var payload = new string('[', 80) + "42" + new string(']', 80);
+        source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.ToolResult, payload, "search"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+        Assert.Equal(2, tab.FindAll(".tool-data__toggle").Count);
+        for (var i = 0; i < 79; i++)
+        {
+            tab.Find(".tool-data__toggle[aria-expanded=false]").Click();
+        }
+
+        Assert.Equal("42", tab.Find(".tool-data__value").TextContent);
     }
 
     [Fact]
@@ -275,9 +464,32 @@ public sealed class CopilotSessionsTabTests
         Assert.Equal("First prompt", host.Find(".copilot-session-event pre").TextContent);
     }
 
+    [Fact]
+    public async Task AFailedRefreshKeepsTheListAndTheSelectedSessionsOutput()
+    {
+        var source = new FakeSessions();
+        source.Add(Alice, Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now),
+            Entry(1, CopilotSessionEntryKind.UserMessage, "Hello"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+        tab.Find(".copilot-session-row").Click();
+        var reads = source.Reads;
+
+        source.Failure = new TimeoutException();
+        tab.Render(parameters => parameters.Add(t => t.Context, Jobs(WorkItemStatus.Completed)));
+
+        Assert.Equal("Showing the last loaded sessions; they couldn't be refreshed.",
+            tab.Find("[aria-label=Highlights] [data-state=stale]").TextContent.Trim());
+        Assert.NotNull(tab.Find(".pane-layout__rail nav[aria-label='Session filters']"));
+        Assert.Equal("true", tab.Find(".pane-layout__main .copilot-session-row").GetAttribute("aria-current"));
+        Assert.Equal("Hello", tab.Find(".pane-layout__detail .copilot-session-event pre").TextContent);
+        Assert.Equal(reads, source.Reads);
+    }
+
     private static void Host(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, PaneNavigation navigation,
         PaneViewContext context) =>
-        parameters.Add(c => c.Value, navigation).AddChildContent<CopilotSessionsTab>(tab => tab.Add(t => t.Context, context));
+        parameters.Add(c => c.Value, navigation).AddChildContent<CopilotSessionsTab>(tab => tab
+            .Add(t => t.Title, "Copilot sessions").Add(t => t.Context, context));
 
     private static PaneNavigation Destination(CopilotSessionSummary session) =>
         new(new PaneDestination(CopilotSessionsPaneView.PaneId, ItemId: session.Id.ToString()), default);
@@ -330,7 +542,9 @@ public sealed class CopilotSessionsTabTests
     }
 
     private static IRenderedComponent<CopilotSessionsTab> Render(BunitContext ui) =>
-        ui.Render<CopilotSessionsTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+        ui.Render<CopilotSessionsTab>(parameters => parameters
+            .Add(t => t.Title, "Copilot sessions")
+            .Add(t => t.Context, new PaneViewContext([], null, default, default)));
 
     private sealed class FakeFailures : IPaneFailures
     {
@@ -348,7 +562,7 @@ public sealed class CopilotSessionsTabTests
 
         /// <summary>Holds the response of list call <paramref name="call"/> until the returned source completes.</summary>
         public TaskCompletionSource Gate(int call) => _gates[call] = new TaskCompletionSource();
-        public Exception? Failure { get; init; }
+        public Exception? Failure { get; set; }
         public Exception? ReadFailure { get; set; }
         /// <summary>The signed-in user the real source is scoped to.</summary>
         public Guid CurrentUser { get; init; } = Alice;

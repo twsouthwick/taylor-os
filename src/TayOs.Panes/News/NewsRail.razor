@@ -1,42 +1,30 @@
+@inherits PaneControlComponent<NewsRailData>
+
 <PaneRail Label="News navigation">
     <PaneRailSection Title="Read">
-        <PaneRailItem Text="Grouped digest" Selected="@(View.Kind == NewsViewKind.GroupedDigest)"
-                      OnSelected="() => ViewChanged.InvokeAsync(new(NewsViewKind.GroupedDigest))" />
-        <PaneRailItem Text="All stories" Count="@Digest.Count" Selected="@(View == NewsView.AllStories)"
-                      OnSelected="() => ViewChanged.InvokeAsync(NewsView.AllStories)" />
-        @foreach (var feed in Feeds)
+        <PaneRailItem Text="Grouped digest" Selected="@(Model.View.Kind == NewsViewKind.GroupedDigest)"
+                      OnSelected="() => Model.ViewChanged.InvokeAsync(new(NewsViewKind.GroupedDigest))" />
+        <PaneRailItem Text="All stories" Count="@Model.Digest.Count" Selected="@(Model.View == NewsView.AllStories)"
+                      OnSelected="() => Model.ViewChanged.InvokeAsync(NewsView.AllStories)" />
+        @foreach (var feed in Model.Feeds)
         {
-            var count = Digest.Count(entry => entry.SubscriptionId == feed.Id);
+            var count = Model.Digest.Count(entry => entry.SubscriptionId == feed.Id);
             if (count > 0)
             {
                 var view = new NewsView(NewsViewKind.Stories, feed.Id);
-                <PaneRailItem @key="feed.Id" Text="@feed.Title" Count="@count" Selected="@(View == view)"
-                              OnSelected="() => ViewChanged.InvokeAsync(view)" />
+                <PaneRailItem @key="feed.Id" Text="@feed.Title" Count="@count" Selected="@(Model.View == view)"
+                              OnSelected="() => Model.ViewChanged.InvokeAsync(view)" />
             }
         }
     </PaneRailSection>
     <PaneRailSection Title="Manage">
-        <PaneRailItem Text="Subscriptions" Count="@Feeds.Count" Selected="@(View.Kind == NewsViewKind.Subscriptions)"
-                      OnSelected="() => ViewChanged.InvokeAsync(new(NewsViewKind.Subscriptions))" />
-        @if (ShowPublishers || PublisherCount > 0)
+        <PaneRailItem Text="Subscriptions" Count="@Model.Feeds.Count" Selected="@(Model.View.Kind == NewsViewKind.Subscriptions)"
+                      OnSelected="() => Model.ViewChanged.InvokeAsync(new(NewsViewKind.Subscriptions))" />
+        @* ShowPublishers keeps Publishers visible when the list is empty, so the owner can add one. *@
+        @if (Model.ShowPublishers || Model.PublisherCount > 0)
         {
-            <PaneRailItem Text="Publishers" Count="@PublisherCount" Selected="@(View.Kind == NewsViewKind.Publishers)"
-                          OnSelected="() => ViewChanged.InvokeAsync(new(NewsViewKind.Publishers))" />
+            <PaneRailItem Text="Publishers" Count="@Model.PublisherCount" Selected="@(Model.View.Kind == NewsViewKind.Publishers)"
+                          OnSelected="() => Model.ViewChanged.InvokeAsync(new(NewsViewKind.Publishers))" />
         }
     </PaneRailSection>
 </PaneRail>
-
-@code {
-    [Parameter] public IReadOnlyList<NewsSubscriptionView> Feeds { get; set; } = [];
-
-    [Parameter] public IReadOnlyList<NewsDigestEntry> Digest { get; set; } = [];
-
-    [Parameter] public int PublisherCount { get; set; }
-
-    /// <summary>Shows Publishers even when the list is empty, so the owner can add one.</summary>
-    [Parameter] public bool ShowPublishers { get; set; }
-
-    [Parameter] public NewsView View { get; set; }
-
-    [Parameter] public EventCallback<NewsView> ViewChanged { get; set; }
-}

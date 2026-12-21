@@ -1,4 +1,6 @@
 @* The latest cleanup plan: a preview to review and confirm, or the results of the last applied cleanup. *@
+@using TayOs.Accounts
+
 <div class="cleanup-plan" data-status="@Plan.Status">
     @switch (Plan.Status)
     {
@@ -33,9 +35,9 @@
                     </li>
                 }
             </ul>
-            @if (!Mailbox.CleanupEnabled)
+            @if (!Mailbox.CanMoveMail)
             {
-                <span>Enable cleanup in Accounts to apply a preview.</span>
+                <MissingAccountAccess Alias="@Mailbox.Alias" Access="ConnectedAccountAccess.MailWrite" />
             }
             else if (State.Confirming == Plan.Id)
             {
@@ -50,21 +52,21 @@
                     <span>This changes your mailbox. Each message is checked again first; anything that changed or now needs you is skipped. Nothing is sent or permanently deleted.</span>
                     <span class="cleanup-unsubscribe">Unsubscribe isn't available yet, so no unsubscribe request is sent.</span>
                     <div class="mailbox-actions">
-                        <button class="confirm-cleanup" @onclick="() => State.ApplyAsync(Mailbox, Plan)" disabled="@State.Applying">Confirm and apply</button>
-                        <button @onclick="() => State.Confirming = null">Back</button>
+                        <button class="confirm-cleanup" @onclick="() => OnApply.InvokeAsync(Plan)" disabled="@State.Applying">Confirm and apply</button>
+                        <button @onclick="() => OnReview.InvokeAsync(null)">Back</button>
                     </div>
                 </div>
             }
             else
             {
-                <button class="review-cleanup" @onclick="() => State.Confirming = Plan.Id" disabled="@(Plan.Included == 0)">Review and apply</button>
+                <button class="review-cleanup" @onclick="() => OnReview.InvokeAsync(Plan.Id)" disabled="@(Plan.Included == 0)">Review and apply</button>
             }
             break;
         case PaneCleanupStatus.Expired:
             <p>The last preview expired or the account changed. Prepare a new preview.</p>
             break;
         case PaneCleanupStatus.Confirmed or PaneCleanupStatus.Applying:
-            <p>Applying confirmed cleanup. Progress is in Workstreams.</p>
+            <p>Applying confirmed cleanup. Progress is in Queue.</p>
             break;
         default:
             <p>Last cleanup results:</p>
@@ -85,4 +87,6 @@
     [Parameter, EditorRequired] public PaneInboxMailbox Mailbox { get; set; } = default!;
     [Parameter, EditorRequired] public PaneCleanupPlan Plan { get; set; } = default!;
     [Parameter, EditorRequired] public MailCleanupState State { get; set; } = default!;
+    [Parameter] public EventCallback<Guid?> OnReview { get; set; }
+    [Parameter] public EventCallback<PaneCleanupPlan> OnApply { get; set; }
 }

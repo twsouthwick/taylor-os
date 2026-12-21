@@ -1,0 +1,10 @@
+@inherits PaneControlComponent<AccountListData>
+
+<ul class="account-grid" aria-label="Connected accounts">
+    @foreach (var account in Model.Accounts)
+    {
+        <AccountCard @key="account.RemoveAction" Account="account" Calendars="Model.Calendars.GetValueOrDefault(account.Alias)"
+                     CalendarBusy="Model.CalendarBusy" CalendarError="@(Model.CalendarError is { } error && error.Alias == account.Alias ? error : null)"
+                     OnCalendarChange="Model.SetIncluded" />
+    }
+</ul>

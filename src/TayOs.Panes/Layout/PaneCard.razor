@@ -1,0 +1,80 @@
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@inject ILogger<PaneCard> Logger
+
+<section class="pane-card @Class" aria-labelledby="@HeadingId">
+    @if (Collapsible)
+    {
+        <div class="pane-card__header">
+            @Heading
+            @Actions
+            <button type="button" class="pane-card__toggle" aria-expanded="@Expanded" aria-controls="@BodyId"
+                    aria-label="@ToggleLabel" title="@ToggleLabel" disabled="@(!_body.Ready)"
+                    @onclick="() => _body.ToggleAsync(JS, Logger, BodyId)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="@(_body.Expanded ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6")" />
+                </svg>
+            </button>
+        </div>
+        <div id="@BodyId" class="pane-card__body" hidden="@(!_body.Expanded)">
+            @ChildContent
+        </div>
+    }
+    else if (HeaderActions is not null)
+    {
+        <div class="pane-card__header">
+            @Heading
+            @Actions
+        </div>
+        @ChildContent
+    }
+    else
+    {
+        @Heading
+        @ChildContent
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    /// <summary>Id of the heading, unique in the pane.</summary>
+    [Parameter, EditorRequired] public string HeadingId { get; set; } = "";
+
+    /// <summary>Optional count shown after the title; zero hides it.</summary>
+    [Parameter] public int? Count { get; set; }
+
+    [Parameter] public string? Class { get; set; }
+
+    /// <summary>Enable a browser-remembered body toggle. Use a stable HeadingId.</summary>
+    [Parameter] public bool Collapsible { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Optional actions, such as refresh icons, shown next to the title. They stay visible when the card is collapsed.</summary>
+    [Parameter] public RenderFragment? HeaderActions { get; set; }
+
+    private readonly PaneDisclosurePreference _body = new(initiallyExpanded: true);
+    private string BodyId => $"{HeadingId}-body";
+    private string Expanded => _body.Expanded ? "true" : "false";
+    private string ToggleLabel => $"{(_body.Expanded ? "Collapse" : "Expand")} {Title}";
+
+    private RenderFragment? Actions => HeaderActions is null ? null : @<div class="pane-card__actions">@HeaderActions</div>;
+
+    private RenderFragment Heading => @<h3 id="@HeadingId" tabindex="-1">@Title @if (Count is > 0)
+        {
+            <span class="pane-card__count">@Count</span>
+        }
+    </h3>;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Collapsible)
+        {
+            await _body.RestoreAsync(JS, Logger, BodyId);
+            StateHasChanged();
+        }
+    }
+}

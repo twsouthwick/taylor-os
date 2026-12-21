@@ -1,0 +1,45 @@
+<div class="drawer">
+    <div class="drawer__title">
+        <h3>Calendars</h3>
+        @if (Model.Synced is not null)
+        {
+            <PaneRefreshButton Label="Refresh calendars" Tooltip="@(Model.Refreshing ?? $"Refresh calendars. {Model.Synced}")"
+                               Busy="@(Model.Refreshing is not null)" Disabled="@Model.RefreshDisabled" OnClick="Model.Refresh" />
+        }
+    </div>
+    @foreach (var missing in Model.MissingAccess)
+    {
+        <p @key="missing.Alias">Taylor OS can't read calendars for @missing.DisplayName.
+            <MissingAccountAccess Alias="@missing.Alias" Access="missing.Access" />
+        </p>
+    }
+    @foreach (var group in Model.Groups)
+    {
+        <section class="legend" aria-label="@group.Name">
+            <h4>@group.Name</h4>
+            <ul>
+                @foreach (var calendar in group.Calendars)
+                {
+                    <li @key="calendar.Key">
+                        <CalendarSwatch Color="calendar.Color" />
+                        <span>@calendar.Calendar.Name</span>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+    @if (Model.Synced is { } synced)
+    {
+        <div class="sync">
+            <small>@synced</small>
+            @if (Model.Refreshing is { } refreshing)
+            {
+                <small role="status">@refreshing</small>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CalendarDrawerData Model { get; set; } = default!;
+}

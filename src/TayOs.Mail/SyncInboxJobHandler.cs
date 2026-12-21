@@ -28,7 +28,10 @@ internal sealed class SyncInboxJobHandler(
             var grant = await accounts.GetGrantAsync(alias, ct)
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             fence = fence with { GrantRevision = grant.Revision };
-            // An unknown provider, or a grant without mail, has no Inbox to read until the owner reconnects.
+            if (!grant.Access.HasFlag(ConnectedAccountAccess.MailRead))
+            {
+                throw new JobFailedException("mail_read_access_required", "Add read mail access for this account before syncing its Inbox.");
+            }
             var changes = (await accounts.ResolveAsync(alias, ct))?.Inbox
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 

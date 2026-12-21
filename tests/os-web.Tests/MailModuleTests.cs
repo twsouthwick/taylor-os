@@ -58,42 +58,29 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task MovesNeedCleanupTurnedOnAndAReconnectTurnsItOffAndRevokesPreparedOperations()
+    public async Task RemovingMoveAccessRevokesPreparedOperationsWithoutAffectingOtherOwners()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
-        var settings = test.Alice.GetRequiredService<IMailSettings>();
-        Assert.Null(await MoveFeatureAsync(test, alias));
-
-        Assert.True(await settings.SetCleanupEnabledAsync(alias, true, null, default));
-        Assert.False(await test.Bob.GetRequiredService<IMailSettings>().SetCleanupEnabledAsync(alias, true, null, default));
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob", cleanup: true);
         Assert.NotNull(await MoveFeatureAsync(test, alias));
         var operations = test.Alice.GetRequiredService<IMailboxOperationStore>();
         var prepared = Read(await operations.PrepareReviewAsync(alias, "Inbox", 1), "operationId");
 
         var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
-        async Task<ConnectedAccountSave> ReconnectAsync()
-        {
-            var target = await accounts.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default);
-            return await accounts.SaveGrantAsync(ConnectedAccountSettings.Google, target,
-                new ProviderAccount("alice", "alice@example.test"),
-                new DelegatedTokens("synthetic-access-alice", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1),
-                    InboxDatabaseTest.GoogleClientId), default, capabilities: ConnectedAccountCapabilities.Mail);
-        }
-        var validated = await ReconnectAsync();
-        Assert.Equal("reconnected", validated.Outcome);
-
-        Assert.DoesNotContain(alias, await settings.CleanupEnabledAsync(default));
+        var target = await accounts.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default);
+        var profile = new ProviderAccount("alice", "alice@example.test");
+        var tokens = new DelegatedTokens("synthetic-access-alice", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1),
+            InboxDatabaseTest.GoogleClientId);
+        Assert.Equal("connection-changed", await test.Bob.GetRequiredService<ConnectedAccountStore>()
+            .SaveAsync(ConnectedAccountSettings.Google, target, profile, tokens, default, ConnectedAccountAccess.MailRead));
+        Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountSettings.Google, target, profile, tokens, default,
+            ConnectedAccountAccess.MailRead));
+        Assert.Equal(ConnectedAccountAccess.MailRead, (await accounts.GetGrantAsync(alias, default))!.Access);
         Assert.Null(await MoveFeatureAsync(test, alias));
         Assert.Equal("not-found", Read(await operations.ConfirmReviewAsync(prepared, alias, dryRun: true), "status"));
-
-        // Cleanup is turned on only for the grant whose write permission was checked, not a newer reconnect's.
-        Assert.Equal("reconnected", (await ReconnectAsync()).Outcome);
-        Assert.False(await settings.SetCleanupEnabledAsync(alias, true, validated.Revision, default));
-        Assert.DoesNotContain(alias, await settings.CleanupEnabledAsync(default));
-        var current = await accounts.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default);
-        Assert.True(await settings.SetCleanupEnabledAsync(alias, true, current!.Revision, default));
-        Assert.Contains(alias, await settings.CleanupEnabledAsync(default));
+        Assert.NotNull((await test.Bob.GetRequiredService<ITayOsUser>().Accounts.GetAsync(otherAlias, default))?.Cleanup);
+        Assert.Empty(test.Provider.AttemptedWrites);
     }
 
     [PostgresFact]

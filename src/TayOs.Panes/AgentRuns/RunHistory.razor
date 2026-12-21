@@ -1,0 +1,67 @@
+@inherits PaneControlComponent<RunHistoryData>
+
+<AgentRunsRegion Label="Run history">
+    <h3 class="history-heading" tabindex="-1" @ref="_heading">Run history</h3>
+    @if (Model.Page is { } page)
+    {
+        @if (page.Runs.Count == 0)
+        {
+            <PaneState State="@(Model.Newest ? "no-runs" : "no-older-runs")">
+                @(Model.Newest ? "No agent runs yet. Start one from Built-in agents or My agents." : "No older runs are still retained.")
+            </PaneState>
+        }
+        else
+        {
+            <ul class="run-list" aria-label="Run history">
+                @foreach (var run in page.Runs)
+                {
+                    <li @key="run.Id">
+                        <button type="button" @ref="_rows[run.Id]" data-run-id="@run.Id" aria-controls="agent-run-detail"
+                                aria-current="@(run.Id == Model.Selected ? "true" : null)"
+                                @onclick="() => Model.OnSelected.InvokeAsync(run.Id)">
+                            <strong>@(run.Definition ?? "Unknown definition")</strong>
+                            <StatusChip Tone="@StatusTones.For(run.Status)">@run.StatusLabel()</StatusChip>
+                            <span class="run-facts">
+                                Revision @(run.Revision ?? "unavailable") · @(run.Trigger ?? "Unknown trigger") · <RunTime Value="run.CreatedAt" />
+                            </span>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+    }
+    @if (!Model.Newest || Model.Page?.NextCursor is not null)
+    {
+        <div class="run-actions" role="group" aria-label="Run history pages">
+            @if (!Model.Newest)
+            {
+                <button type="button" @onclick="() => Model.OnPage.InvokeAsync(null)">Newest runs</button>
+            }
+            @if (Model.Page?.NextCursor is { } next)
+            {
+                <button type="button" @onclick="() => Model.OnPage.InvokeAsync(next)">Older runs</button>
+            }
+        </div>
+    }
+</AgentRunsRegion>
+
+@code {
+    private readonly Dictionary<Guid, ElementReference> _rows = [];
+    private ElementReference _heading;
+
+    protected override void OnParametersSet()
+    {
+        foreach (var id in _rows.Keys.Where(id => Model.Page?.Runs.Any(run => run.Id == id) != true).ToArray())
+        {
+            _rows.Remove(id);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Model.Focus?.Take() == true)
+        {
+            await (Model.Selected is { } id && _rows.TryGetValue(id, out var row) ? row : _heading).FocusAsync();
+        }
+    }
+}

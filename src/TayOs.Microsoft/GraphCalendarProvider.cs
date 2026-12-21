@@ -73,7 +73,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
     }
 
     private static readonly string[] EventFields =
-        ["id", "iCalUId", "subject", "start", "end", "originalStartTimeZone", "isAllDay", "isCancelled", "showAs", "responseStatus", "webLink"];
+        ["id", "iCalUId", "subject", "start", "end", "originalStartTimeZone", "isAllDay", "isCancelled", "showAs", "responseStatus", "webLink", "location"];
 
     private static void PreferUtc(RequestHeaders headers) =>
         headers.Add("Prefer", "outlook.timezone=\"UTC\"");
@@ -114,8 +114,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
             {
                 continue;
             }
-            var valid = Uri.TryCreate(next, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri)
-                && uri.Fragment.Length == 0;
+            var valid = Uri.TryCreate(next, UriKind.Absolute, out var uri) && GraphSdkSession.IsCalendarPagingEndpoint(uri);
             var samePath = valid && GraphSdkSession.CalendarPagingPath(uri!.AbsolutePath) == path;
             if (!samePath || !visited.Add(path + uri!.Query))
             {
@@ -142,7 +141,8 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
             item.IsCancelled ?? throw new CalendarPayloadException(Events, $"{ItemPath}.isCancelled"))
         {
             HasUnknownAllDayDates = allDay && !hasAllDayDates,
-            WebLink = item.WebLink
+            WebLink = item.WebLink,
+            Location = string.IsNullOrWhiteSpace(item.Location?.DisplayName) ? null : item.Location.DisplayName.Trim()
         };
     }
 

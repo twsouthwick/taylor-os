@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Accounts;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Models;
@@ -14,13 +15,22 @@ namespace TayOs.Panes.Tests.Accounts;
 public sealed class AccountsTabTests
 {
     private static readonly Guid OwnerId = Guid.NewGuid();
+    internal static readonly AccountProvider Outlook = new("Outlook", "/fake/connect/outlook",
+        [new(ConnectedAccountAccess.MailRead, ["Mail.Read"]), new(ConnectedAccountAccess.MailWrite, ["Mail.ReadWrite"]),
+         new(ConnectedAccountAccess.CalendarRead, ["Calendars.Read"]), new(ConnectedAccountAccess.CalendarWrite, ["Calendars.ReadWrite"])],
+        ["openid", "profile", "email", "offline_access"]);
+    internal static readonly AccountProvider Gmail = new("Gmail", "/fake/connect/gmail",
+        [new(ConnectedAccountAccess.MailRead, ["https://www.googleapis.com/auth/gmail.readonly"]),
+         new(ConnectedAccountAccess.MailWrite, ["https://www.googleapis.com/auth/gmail.modify"]),
+         new(ConnectedAccountAccess.CalendarRead, ["https://www.googleapis.com/auth/calendar.readonly"])],
+        ["openid", "profile", "email"], "https://myaccount.google.com/connections");
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task DisconnectedOwnerCanConnectOnlyToConfiguredProviders(bool configured)
     {
-        var source = new FakeAccounts(configured ? [new("Outlook", "/fake/connect/outlook"), new("Gmail", "/fake/connect/gmail")] : [], []);
+        var source = new FakeAccounts(configured ? [Outlook, Gmail] : [], []);
         await using var component = CreateContext(source);
 
         var tab = Render(component);
@@ -29,8 +39,14 @@ public sealed class AccountsTabTests
         Assert.Empty(tab.FindAll(".account-card"));
         if (configured)
         {
-            AssertPost(tab, "/fake/connect/outlook", "Connect Outlook");
-            AssertPost(tab, "/fake/connect/gmail", "Connect Gmail");
+            AssertPost(tab, Outlook.ConnectAction, "Continue to Outlook");
+            AssertPost(tab, Gmail.ConnectAction, "Continue to Gmail");
+            Assert.Equal(4, tab.FindAll($"form[action='{Outlook.ConnectAction}'] input[name=access][checked]").Count);
+            Assert.Equal(3, tab.FindAll($"form[action='{Gmail.ConnectAction}'] input[name=access][checked]").Count);
+            Assert.Contains("Mail.ReadWrite", tab.Find($"form[action='{Outlook.ConnectAction}']").TextContent);
+            Assert.Contains("offline_access", tab.Find($"form[action='{Outlook.ConnectAction}']").TextContent);
+            Assert.Contains("https://www.googleapis.com/auth/gmail.modify", tab.Find($"form[action='{Gmail.ConnectAction}']").TextContent);
+            Assert.DoesNotContain("Change calendar", tab.Find($"form[action='{Gmail.ConnectAction}']").TextContent);
             Assert.Equal(2, tab.FindAll("form").Count);
             Assert.DoesNotContain("No providers are configured", tab.Markup);
         }
@@ -42,12 +58,12 @@ public sealed class AccountsTabTests
     }
 
     [Fact]
-    public async Task ConnectedOwnerCanReconnectAnEnabledAccountAndRemoveEitherAccount()
+    public async Task ConnectedOwnerCanChangeAccessForAnEnabledAccountAndRemoveEitherAccount()
     {
-        var source = new FakeAccounts([new("Gmail", "/fake/connect/gmail")],
+        var source = new FakeAccounts([Gmail],
             [
-                new("Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal"),
-                new("Work mail", "Outlook", null, "/fake/remove/work")
+                new("personal", "Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal", ConnectedAccountAccess.MailRead, Gmail),
+                new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead)
             ]);
         await using var component = CreateContext(source);
 
@@ -59,79 +75,54 @@ public sealed class AccountsTabTests
             {
                 Assert.Equal("Personal mail", card.QuerySelector(".account-card__name")?.TextContent);
                 Assert.Equal("Gmail", card.QuerySelector(".account-card__provider")?.TextContent);
-                Assert.Equal(["Mail", "Cleanup off"], Chips(card));
+                Assert.Contains("Mail: read · Calendar: none", card.TextContent);
+                Assert.Contains("Change access", card.QuerySelector("summary")?.TextContent);
+                Assert.NotNull(card.QuerySelector($"a[href='{Gmail.PermissionsUrl}']"));
                 Assert.Equal(2, card.QuerySelectorAll("form").Length);
             },
             card =>
             {
                 Assert.Equal("Work mail", card.QuerySelector(".account-card__name")?.TextContent);
-                Assert.Equal(["Mail", "Cleanup off"], Chips(card));
+                Assert.Contains("Mail: none · Calendar: read", card.TextContent);
                 Assert.Single(card.QuerySelectorAll("form"));
             });
-        AssertPost(tab, "/fake/reconnect/personal", "Reconnect");
+        AssertPost(tab, "/fake/reconnect/personal", "Continue to Gmail");
+        Assert.Equal("1", Assert.Single(tab.FindAll("form[action='/fake/reconnect/personal'] input[name=access][checked]")).GetAttribute("value"));
         AssertPost(tab, "/fake/remove/personal", "Remove");
         AssertPost(tab, "/fake/remove/work", "Remove");
-        AssertPost(tab, "/fake/connect/gmail", "Connect Gmail");
+        AssertPost(tab, Gmail.ConnectAction, "Continue to Gmail");
         Assert.DoesNotContain("No accounts connected.", tab.Markup);
     }
 
     [Fact]
-    public async Task CleanupIsAnExplicitPerAccountScopeUpgrade()
+    public async Task LegacyOutcomeIsNeutralAndThereAreNoPresetForms()
     {
-        var source = new FakeAccounts([],
-            [
-                new("Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal", "/fake/enable-cleanup/personal"),
-                new("Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work", "/fake/enable-cleanup/work", CleanupEnabled: true)
-            ]);
+        var source = new FakeAccounts([Gmail],
+            [new("personal", "Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal", ConnectedAccountAccess.MailRead, Gmail)]);
         await using var component = CreateContext(source);
 
         var tab = Render(component, "cleanup-enabled");
 
-        Assert.Contains("gmail.modify", tab.Find(".cleanup-scope").TextContent);
-        AssertPost(tab, "/fake/enable-cleanup/personal", "Enable cleanup");
-        Assert.Empty(tab.FindAll("form[action='/fake/enable-cleanup/work']"));
-        Assert.Equal(["Mail", "Cleanup on"], Chips(tab.FindAll(".account-card")[1]));
-        Assert.Contains("never sends or permanently deletes mail", tab.Find("[role=status]").TextContent);
+        Assert.Equal("Account access updated.", tab.Find("[role=status]").TextContent.Trim());
+        Assert.Empty(tab.FindAll("form[action*='-mail'], form[action*='enable-cleanup']"));
+        Assert.DoesNotContain("Cleanup off", tab.Markup);
     }
 
     [Fact]
-    public async Task AnAccountWithoutCalendarAccessOffersOneReconnectThatEnablesCalendar()
+    public async Task AddAccessOpensOnlyTheTargetAccountAndKeepsExistingAccess()
     {
         var source = new FakeAccounts([],
             [
-                new("Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal",
-                    EnableCalendarAction: "/fake/enable-calendar/personal", ReconnectMailOnlyAction: "/fake/reconnect-mail/personal"),
-                new("Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work", CalendarEnabled: true)
+                new("personal", "Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal", ConnectedAccountAccess.MailRead, Gmail),
+                new("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work", ConnectedAccountAccess.CalendarRead, Outlook)
             ]);
         await using var component = CreateContext(source);
 
-        var tab = Render(component);
+        var tab = Render(component, "change", changeAlias: "personal", addAccess: ConnectedAccountAccess.CalendarRead);
 
-        var cards = tab.FindAll(".account-card");
-        Assert.Equal(["Mail", "Cleanup off"], Chips(cards[0]));
-        Assert.Contains("Calendar isn't enabled", cards[0].QuerySelector("[role=status]")?.TextContent);
-        AssertPost(tab, "/fake/enable-calendar/personal", "Reconnect to enable calendar");
-        // Owners who can't grant calendar access can still renew mail.
-        AssertPost(tab, "/fake/reconnect-mail/personal", "Reconnect mail only");
-        Assert.Empty(tab.FindAll("form[action='/fake/reconnect/personal']"));
-        Assert.Equal(["Mail and calendar", "Cleanup off"], Chips(cards[1]));
-        Assert.Null(cards[1].QuerySelector("[role=status]"));
-        AssertPost(tab, "/fake/reconnect/work", "Reconnect");
-        Assert.Empty(cards[1].QuerySelectorAll("form[action*='reconnect-mail']"));
-    }
-
-    [Fact]
-    public async Task ProvidersWithOptionalScopesOfferAMailOnlyConnection()
-    {
-        await using var component = CreateContext(new FakeAccounts(
-            [new("Outlook", "/fake/connect/graph", "/fake/connect-mail/graph"), new("Gmail", "/fake/connect/google")], []));
-
-        var tab = Render(component);
-
-        AssertPost(tab, "/fake/connect/graph", "Connect Outlook");
-        AssertPost(tab, "/fake/connect-mail/graph", "Connect Outlook (mail only)");
-        AssertPost(tab, "/fake/connect/google", "Connect Gmail");
-        Assert.DoesNotContain("Connect Gmail (mail only)", tab.Markup);
+        var chooser = Assert.Single(tab.FindAll(".account-access[open]"));
+        Assert.Equal("/fake/reconnect/personal", chooser.QuerySelector("form")?.GetAttribute("action"));
+        Assert.Equal(["1", "2"], chooser.QuerySelectorAll("input[name=access][checked]").Select(input => input.GetAttribute("value")));
     }
 
     [Theory]
@@ -158,9 +149,6 @@ public sealed class AccountsTabTests
         Assert.DoesNotContain("No accounts connected.", tab.Markup);
     }
 
-    private static string[] Chips(AngleSharp.Dom.IElement card) =>
-        [.. card.QuerySelectorAll(".account-card__chips > *").Select(chip => chip.TextContent.Trim())];
-
     [Fact]
     public async Task ReloadsWhenTheOwnersAccountsChange()
     {
@@ -168,8 +156,8 @@ public sealed class AccountsTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var component = CreateContext(source);
         component.Services.AddSingleton<IOwnerChanges>(changes);
-        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        var tab = Render(component, owner: OwnerId);
+        var about = tab.FindComponent<AccountsAbout>().Instance;
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("personal")));
         await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Account("personal")));
@@ -177,13 +165,15 @@ public sealed class AccountsTabTests
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("personal")));
         Assert.Equal(2, source.Requests);
+        Assert.Same(about, tab.FindComponent<AccountsAbout>().Instance);
     }
 
     [Fact]
     public async Task AnOlderReadFinishingLastDoesNotReplaceANewerOne()
     {
-        var initial = new TaskCompletionSource<PaneAccount[]>();
-        var source = new QueuedAccounts(initial.Task, Task.FromResult<PaneAccount[]>([new("Work", "Outlook", null, "/remove")]));
+        var initial = new TaskCompletionSource<PaneAccount[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new QueuedAccounts(initial.Task, Task.FromResult<PaneAccount[]>(
+            [new("work", "Work", "Outlook", null, "/remove", ConnectedAccountAccess.MailRead)]));
         var changes = new FakeOwnerChanges(OwnerId);
         await using var component = new BunitContext();
         component.Services.AddSingleton<IAccountsPaneSource>(source);
@@ -192,17 +182,111 @@ public sealed class AccountsTabTests
         component.Services.AddSingleton<IOwnerChanges>(changes);
         component.Services.AddLogging();
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
-        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        var tab = Render(component, owner: OwnerId);
+        Assert.Equal("Loading connected accounts…", tab.Find("[data-state=loading-accounts][role=status]").TextContent.Trim());
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("work")));
         tab.WaitForAssertion(() => Assert.Contains("Work", tab.Find(".account-card").TextContent));
+        Assert.Empty(tab.FindAll("[data-state=loading-accounts]"));
         await tab.InvokeAsync(() => initial.SetResult([]));
 
         Assert.Single(tab.FindAll(".account-card"));
     }
 
-    internal static BunitContext CreateContext(FakeAccounts source)
+    [Fact]
+    public async Task ChoosesCalendarsOnEachAccountWithSavedCalendars()
+    {
+        var source = new FakeAccounts([],
+            [
+                new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead),
+                new("personal", "Personal mail", "Gmail", null, "/fake/remove/personal", ConnectedAccountAccess.MailRead)
+            ]);
+        var work = new CalendarAccount("work", "Work mail", new(default, default,
+            [new("primary", "Primary", []), new("holidays", "Holidays", [])]), ["holidays"], null);
+        var calendars = new FakeCalendars([work]);
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(calendars);
+
+        var tab = Render(component);
+
+        var cards = tab.FindAll(".account-card");
+        Assert.Empty(cards[1].QuerySelectorAll(".account-calendars"));
+        var labels = cards[0].QuerySelectorAll(".account-calendars label");
+        Assert.Equal(["Primary", "Holidays"], labels.Select(label => label.TextContent.Trim()));
+        Assert.Equal([true, false], labels.Select(label => label.QuerySelector("input")!.HasAttribute("checked")));
+        Assert.Equal(CalendarColors.Of("work", "primary").ToString(),
+            labels[0].QuerySelector(".calendar-swatch")!.GetAttribute("data-color"));
+
+        await tab.InvokeAsync(() => tab.FindAll(".account-calendars input")[0].Change(false));
+
+        Assert.Equal(("work", "primary", false), Assert.Single(calendars.Changes));
+        Assert.False(tab.FindAll(".account-calendars input")[0].HasAttribute("checked"));
+        Assert.Empty(tab.FindAll(".account-calendars [role=status]"));
+    }
+
+    [Fact]
+    public async Task AFailedCalendarChangeRestoresTheSavedSelection()
+    {
+        var source = new FakeAccounts([],
+            [new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead)]);
+        var calendars = new FakeCalendars([new CalendarAccount("work", "Work mail", new(default, default,
+            [new("primary", "Primary", [])]), [], null)]) { Result = false };
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(calendars);
+        var tab = Render(component);
+
+        await tab.InvokeAsync(() => tab.Find(".account-calendars input").Change(false));
+
+        Assert.Equal("This calendar is no longer available.", tab.Find(".account-calendars [role=status]").TextContent);
+        Assert.True(tab.Find(".account-calendars input").HasAttribute("checked"));
+    }
+
+    [Fact]
+    public async Task AFailedCalendarLoadSaysSoAndCanBeRetried()
+    {
+        var source = new FakeAccounts([],
+            [new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead)]);
+        var calendars = new FakeCalendars([new CalendarAccount("work", "Work mail", new(default, default,
+            [new("primary", "Primary", [])]), [], null)]) { ReadFailures = 1 };
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(calendars);
+        var tab = Render(component);
+
+        Assert.Contains("Calendar settings are temporarily unavailable.", tab.Markup);
+        Assert.Empty(tab.FindAll(".account-calendars"));
+        await tab.InvokeAsync(() => tab.FindAll("button").Single(button => button.TextContent == "Try again").Click());
+
+        Assert.DoesNotContain("Calendar settings are temporarily unavailable.", tab.Markup);
+        Assert.Single(tab.FindAll(".account-calendars input"));
+    }
+
+    [Fact]
+    public async Task AnUnsyncedAccountExplainsWhenItsCalendarsAppear()
+    {
+        var source = new FakeAccounts([],
+            [new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.CalendarRead)]);
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(new FakeCalendars([new CalendarAccount("work", "Work mail", null, [], null)]));
+
+        var tab = Render(component);
+
+        Assert.Contains("Calendars appear here after the first refresh.", tab.Find(".account-calendars").TextContent);
+        Assert.Empty(tab.FindAll(".account-calendars input"));
+    }
+
+    [Fact]
+    public async Task DisposingThePaneCancelsItsPendingAccountRead()
+    {
+        var source = new PendingAccounts();
+        await using var component = CreateContext(source);
+        Render(component);
+
+        Assert.False(source.Token.IsCancellationRequested);
+        await component.DisposeComponentsAsync();
+        Assert.True(source.Token.IsCancellationRequested);
+    }
+
+    internal static BunitContext CreateContext(IAccountsPaneSource source)
     {
         var component = new BunitContext();
         component.Services.AddSingleton<IAccountsPaneSource>(source);
@@ -213,8 +297,11 @@ public sealed class AccountsTabTests
         return component;
     }
 
-    private static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null) =>
-        component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], outcome, default, default)));
+    internal static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null, Guid? owner = null,
+        string? changeAlias = null, ConnectedAccountAccess? addAccess = null) =>
+        component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts")
+            .Add(t => t.Context, new PaneViewContext([], outcome, default, default, OwnerId: owner)
+                { ChangeAccessAlias = changeAlias, AddAccess = addAccess }));
 
     internal static void AssertPost<T>(IRenderedComponent<T> tab, string action, string label) where T : Microsoft.AspNetCore.Components.IComponent
     {
@@ -238,11 +325,46 @@ public sealed class AccountsTabTests
         }
     }
 
+    private sealed class FakeCalendars(CalendarAccount[] accounts) : ICalendarPaneSource
+    {
+        public bool Result { get; init; } = true;
+        public int ReadFailures { get; set; }
+        public List<(string, string, bool)> Changes { get; } = [];
+
+        public Task<CalendarAccount[]> ReadAsync(CancellationToken ct) => ReadFailures-- > 0
+            ? Task.FromException<CalendarAccount[]>(new TimeoutException())
+            : Task.FromResult(accounts.Select(account => account with { Excluded = [.. account.Excluded] }).ToArray());
+
+        public Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
+        {
+            Changes.Add((alias, calendarId, included));
+            if (Result)
+            {
+                var excluded = accounts.Single(account => account.Id == alias).Excluded;
+                if (included) excluded.Remove(calendarId); else excluded.Add(calendarId);
+            }
+            return Task.FromResult(Result);
+        }
+    }
+
     private sealed class QueuedAccounts(params Task<PaneAccount[]>[] reads) : IAccountsPaneSource
     {
         private readonly Queue<Task<PaneAccount[]>> _reads = new(reads);
         public IReadOnlyList<AccountProvider> EnabledProviders => [];
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => _reads.Dequeue();
+    }
+
+    private sealed class PendingAccounts : IAccountsPaneSource
+    {
+        public IReadOnlyList<AccountProvider> EnabledProviders => [];
+        public CancellationToken Token { get; private set; }
+
+        public async Task<PaneAccount[]> ListAsync(CancellationToken ct)
+        {
+            Token = ct;
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return [];
+        }
     }
 
     internal sealed class FakeFailures : IPaneFailures

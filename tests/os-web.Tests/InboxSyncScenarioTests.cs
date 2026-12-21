@@ -156,7 +156,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task AMissingGrantOrAnAccountWithoutMailRequiresReconnectWithoutReadingMail()
+    public async Task AMissingGrantRequiresReconnectAndACalendarOnlyAccountDoesNotReadMail()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
@@ -173,15 +173,16 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
         Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountSettings.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
-            capabilities: ConnectedAccountCapabilities.Calendar));
+            access: ConnectedAccountAccess.CalendarRead));
         var calendar = (await accounts.ListAsync(default)).Single(a => a.DisplayName == "Calendar only").Id;
         var generation = await GenerationAsync(test, calendar);
 
-        await Assert.ThrowsAsync<JobReconnectException>(() => test.SyncAsync(test.OwnerId, calendar));
+        var missingAccess = await Assert.ThrowsAsync<JobFailedException>(() => test.SyncAsync(test.OwnerId, calendar));
+        Assert.Contains("Add read mail access", missingAccess.UserMessage);
 
         Assert.Empty(test.Provider.InboxReads);
         Assert.Empty((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages);
-        Assert.Equal(generation + 1, await GenerationAsync(test, calendar));
+        Assert.Equal(generation, await GenerationAsync(test, calendar));
     }
 
     [PostgresFact]
@@ -405,7 +406,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         var target = await accounts.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default);
         Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountSettings.Google, target,
             new ProviderAccount(subject, $"{subject}@example.test"), new DelegatedTokens(accessToken, "synthetic-refresh", expires, GoogleClientId),
-            default, capabilities: ConnectedAccountCapabilities.Mail));
+            default, access: ConnectedAccountAccess.MailRead));
     }
 
     internal static async Task<long> GenerationAsync(InboxDatabaseTest test, string alias) =>

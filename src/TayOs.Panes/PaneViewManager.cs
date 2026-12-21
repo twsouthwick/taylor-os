@@ -8,8 +8,10 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             Id = pane.Id,
             Title = pane.Title,
             Icon = pane.Icon,
-            Content = pane.Render(context)
+            Group = pane.Group,
+            TabGroup = pane.TabGroup,
+            ControlPage = new(pane.ControlPaneType, context)
         }).ToArray();
 
-    public IReadOnlyList<TodayItem> TodayItems() => panes.SelectMany(pane => pane.TodayItems).ToArray();
+    public IEnumerable<PaneControl> TodayControls() => panes.SelectMany(pane => pane.TodayControls);
 }

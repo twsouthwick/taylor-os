@@ -2,7 +2,7 @@ using TayOs.Models;
 
 namespace TayOs.Components.Panes.Workstreams;
 
-/// <summary>A Workstreams rail view.</summary>
+/// <summary>A Queue rail view.</summary>
 public enum JobFilter
 {
     All,

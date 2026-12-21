@@ -32,6 +32,7 @@ internal sealed class ConnectedAccountConfiguration : IEntityTypeConfiguration<C
         entity.Property(a => a.ProviderAccountId).HasMaxLength(255).UseCollation("C");
         entity.Property(a => a.ConnectionId).HasMaxLength(64);
         entity.Property(a => a.ProtectedTokens).IsRequired();
+        entity.Property<int>("Capabilities");
         entity.HasOne(a => a.Mailbox).WithOne()
             .HasForeignKey<ConnectedAccount>(a => new { a.OwnerId, a.ConnectionId })
             .OnDelete(DeleteBehavior.Cascade);

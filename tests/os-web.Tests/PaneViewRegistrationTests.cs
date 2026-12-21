@@ -1,6 +1,8 @@
+using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.AgentRuns;
@@ -9,11 +11,11 @@ using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
-using TayOs.Components.Panes.Overview;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Services.News;
 using TayOs.Data;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -34,8 +36,8 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(OverviewPaneView), typeof(MailPaneView), typeof(NewsPaneView),
-                typeof(MessagesPaneView), typeof(TasksPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(AccountsPaneView)],
+            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+                typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(TasksPaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
@@ -62,21 +64,64 @@ public sealed class PaneViewRegistrationTests
         Assert.Same(inbox, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailPaneInbox)).ImplementationInstance);
     }
 
-    [Fact]
-    public void ComposesTheHostTabsInDashboardOrder()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar)
     {
-        var services = new ServiceCollection().AddPaneViews();
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        var tabs = scope.ServiceProvider.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+        await using var context = new BunitContext();
+        context.AddDashboardShell();
+        var services = context.Services.AddPaneViews(includeMail: mail, includeCalendar: calendar);
+        var manager = context.Services.GetRequiredService<PaneViewManager>();
+        var tabs = manager.Compose(new([], null, default, default));
 
+        List<(string, string)> expectedTabs = [("today", "Today")];
+        if (calendar) expectedTabs.Add(("calendar", "Calendar"));
+        if (mail) expectedTabs.Add(("mail", "Mail"));
+        expectedTabs.Add(("news", "News"));
+        if (mail) expectedTabs.Add(("messages", "Messages"));
+        Assert.Equal(expectedTabs, tabs.Where(tab => tab.Group == PaneGroup.Main).Select(tab => (tab.Id, tab.Title)));
         Assert.Equal(
-            [("today", "Today"), ("calendar", "Calendar"), ("overview", "Overview"), ("mail", "Mail"), ("news", "News"), ("messages", "Messages"),
-                ("workstreams", "Workstreams"), ("agent-runs", "Agent runs"), ("copilot-sessions", "Copilot sessions"), ("accounts", "Accounts")],
-            tabs.Select(tab => (tab.Id, tab.Title)).ToArray());
+            [("agent-runs", "Agent runs", "Agent activity"), ("copilot-sessions", "Copilot sessions", "Agent activity"),
+                ("workstreams", "Queue", null), ("accounts", "Accounts", null)],
+            tabs.Where(tab => tab.Group == PaneGroup.Manage).Select(tab => (tab.Id, tab.Title, tab.TabGroup)));
+        var shell = context.Render<DashboardShell>(parameters => parameters
+            .Add(component => component.Tabs, tabs)
+            .Add(component => component.ShowActivePane, false));
+        Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agent activity", "Queue", "Accounts"]),
+            shell.FindAll("nav[aria-label='Dashboard navigation'] button").Select(entry => entry.TextContent.Trim()));
+        Assert.Equal(["Main panes", "Manage"],
+            shell.FindAll("#pane-list > [role=group]").Select(group => group.GetAttribute("aria-label")));
+        Assert.Equal("true", shell.Find("#pane-list [aria-label=Manage] > :first-child.pane-divider").GetAttribute("aria-hidden"));
+        Assert.Equal("◷", tabs[0].Icon);
 
-        Assert.Equal([("today-now-next", TodayItemPlacement.Top), ("today-needs-you", TodayItemPlacement.Primary),
-                ("today-agenda", TodayItemPlacement.Main), ("inbox-digest", TodayItemPlacement.Side)],
-            scope.ServiceProvider.GetRequiredService<PaneViewManager>().TodayItems().Select(item => (item.Id, item.Placement)).ToArray());
+        Assert.Equal(mail, services.Any(descriptor => descriptor.ServiceType == typeof(ITodayPaneInbox)));
+        Assert.Equal(calendar, services.Any(descriptor => descriptor.ServiceType == typeof(ICalendarPaneSource)));
+
+        List<Type> expectedControllers = [typeof(TodayTab)];
+        if (calendar) expectedControllers.Add(typeof(CalendarTab));
+        if (mail) expectedControllers.Add(typeof(MailTab));
+        expectedControllers.Add(typeof(NewsTab));
+        if (mail) expectedControllers.Add(typeof(MessagesTab));
+        expectedControllers.AddRange([typeof(AgentRunsTab), typeof(CopilotSessionsTab), typeof(TasksTab), typeof(AccountsTab)]);
+        Assert.Equal(expectedControllers, tabs.Select(tab => tab.ControlPage.ControllerType));
+        Assert.Equal(mail ? [("inbox-digest", PaneRegion.Side)] : [], manager.TodayControls().Select(item => (item.Id, item.Region)));
+    }
+
+    [Fact]
+    public async Task LegacyOverviewSelectionOpensTodayEvenWhenItIsNotFirst()
+    {
+        await using var context = new BunitContext();
+        context.AddDashboardShell();
+        context.Services.AddPaneViews(includeMail: false, includeCalendar: false);
+        var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+        var shell = context.Render<DashboardShell>(parameters => parameters
+            .Add(component => component.Tabs, new[] { tabs[1], tabs[0] })
+            .Add(component => component.DefaultTabId, "overview")
+            .Add(component => component.ShowActivePane, false));
+
+        Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
     }
 }

@@ -1,6 +1,11 @@
 .today-sources {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-    gap: 1rem;
+    gap: 1.125rem;
     align-items: start;
+}
+
+.today-sources ::deep .pane-card {
+    gap: 0.875rem;
+    padding: 1.125rem;
 }

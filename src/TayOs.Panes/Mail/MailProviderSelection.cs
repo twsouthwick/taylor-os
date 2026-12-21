@@ -41,7 +41,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         _updatingSelection = true;
         try
         {
-            Mailbox = await store.LoadAsync(default);
+            Mailbox = await store.LoadAsync(session.Lifetime);
             SelectedAlias = Mailbox?.Alias ?? "Not selected";
             StatusMessage = Mailbox?.Status ?? "Choose a mailbox to continue.";
         }
@@ -61,7 +61,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         _updatingSelection = true;
         try
         {
-            Mailbox = await store.SelectAsync(alias, session.Time.GetUtcNow(), default);
+            Mailbox = await store.SelectAsync(alias, session.Time.GetUtcNow(), session.Lifetime);
             SelectedAlias = Mailbox.Alias;
             _version++;
             JobMessage = null;
@@ -88,13 +88,13 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         try
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(
-                Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias));
-            message = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
+                Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias), session.Lifetime);
+            message = $"{job.Title}: {job.StatusLabel}. See Queue for details.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while queueing dashboard job {Kind}.", kind);
-            message = "Job submission could not be confirmed. Check Workstreams before trying again.";
+            message = "Job submission could not be confirmed. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {
@@ -106,7 +106,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
             Submitting = false;
         }
 
-        // The job still runs for the mailbox it was queued for and appears in Workstreams; only the
+        // The job still runs for the mailbox it was queued for and appears in Queue; only the
         // inline status is dropped when the user has since switched mailboxes.
         if (version == _version)
         {

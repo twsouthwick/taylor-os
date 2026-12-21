@@ -264,12 +264,10 @@ Google. Calendar sync also requests `calendar.readonly`, a **sensitive** scope: 
 screen, and complete Google's sensitive-scope verification for public production use. Taylor OS only reads
 Google calendars; it never imports into or clears them.
 
-Cleanup needs one more delegated scope, requested only when the owner chooses **Enable cleanup**
-for an account in Accounts: Outlook `Mail.ReadWrite`, Gmail `gmail.modify` (also restricted).
-Declare both in the registration and consent screen. Connecting or reconnecting asks only for the
-read scopes and turns cleanup off for that connection; the enable-cleanup callback must return the
-extra scope or nothing is saved. `gmail.modify` can't permanently delete mail, and Taylor OS never
-sends a DELETE or send request with either grant (see [Inbox cleanup](#inbox-cleanup)).
+The **Move mail** option requires Outlook `Mail.ReadWrite` or Gmail `gmail.modify` (also restricted).
+Declare the scope in the provider registration and consent screen. It allows preparation of cleanup
+previews, not unreviewed moves. `gmail.modify` can't permanently delete mail, and Taylor OS never
+sends or permanently deletes mail with either grant (see [Inbox cleanup](#inbox-cleanup)).
 
 Consent uses authorization code + S256 PKCE, protected short-lived state, a correlation cookie,
 and the same Taylor OS session on return. A stable subject from the provider's UserInfo API,
@@ -284,29 +282,21 @@ Remove deletes the local connection and associated state without updating mail o
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
 settings if the user wants to revoke access there too.
 
-Delegated scopes aren't fixed in the provider configuration. Each provider declares what its features
-need with `AddAccountScopes` when it is added to the builder: Inbox sync requires
-`Mail.Read` / `gmail.readonly`, calendar sync and calendar changes add optional `Calendars.Read` and
-`Calendars.ReadWrite` (Outlook) and `calendar.readonly` (Google), and cleanup adds `Mail.ReadWrite` / `gmail.modify` for its explicit enable flow.
-`ConnectedAccountScopes` combines them, so connecting an account requests every registered feature's
-scopes in one consent and a single connection enables mail and calendar. Required scopes must be
-granted; optional ones are not. Each connection records what its latest grant allows
-(`connected_accounts.Capabilities`: mail, calendar or both), and every reconnect replaces it. A grant
-without a capability's scopes (for example, a consent where the user unchecked calendar access, or a
-connection made before a component requested them) still connects mail, and Accounts shows
-**Reconnect to enable calendar** for it. Some consent prompts, such as Microsoft Entra's, can't be
-partly declined: declining returns no grant at all. For owners who can't grant calendar access,
-Accounts also offers **Connect Outlook (mail only)** / **Connect Gmail (mail only)** and, on a connection without calendar,
-**Reconnect mail only**. These request only the sign-in and required scopes and never enable calendar.
-When the upgrade adds capabilities, existing connections keep calendar only if their calendars had
-refreshed successfully (Outlook connections with a recorded calendar refresh); every other connection
-starts mail-only and shows the reconnect.
+Each provider declares the read and write scopes its features need with `AddAccountScopes`.
+**Accounts** shows the exact scopes and starts with all supported areas selected. At least one area
+must be selected; write includes read for that area. Google supports mail read and move, and
+calendar read only. Outlook also supports calendar changes. A calendar-only grant doesn't sync mail.
+Taylor OS records the selected access that the token response grants. Some providers let the owner
+decline individual scopes; the connection is saved if any usable access remains.
+**Change access** starts with the stored grant. Unticking an area stops Taylor OS from using it even
+if the provider retains past consent. To revoke consent there too, follow the provider permissions
+link. Existing grants keep their prior access without reconnecting, including move access for
+accounts that previously had cleanup enabled.
 Mail sync starts with the next [Inbox sync](#inbox-sync) schedule pass. The account sync scheduler
 also queues a `SyncCalendar` job for each connection whose bound features include calendar reads, at
 the agenda refresh interval, so a new connection or a reconnect that newly grants calendar gets its
 refresh within a minute. A calendar refresh for a connection that already has one queued or running
-returns that job instead of adding another. Today also refreshes the agenda when it's shown. Outlook and Gmail connections both get calendar access; only
-Outlook calendars can be changed from the Calendar pane.
+returns that job instead of adding another. Today also refreshes the agenda when it's shown.
 If Outlook returns a shifted all-day event with an unrecognized original time zone, the agenda
 uses the event's supplied start and end instants rather than guessing the original dates. It still
 doesn't block free time.
@@ -410,8 +400,8 @@ suggestions are never applied.
 
 ## Inbox cleanup
 
-Cleanup is off for a connection until the owner chooses **Enable cleanup** in Accounts, which
-reconnects it with the extra write scope (see [Connected Outlook and Gmail accounts](#connected-outlook-and-gmail-accounts)).
+Cleanup is available for a mailbox with **Move mail** access. If it's missing, **Add move mail access**
+opens that account's chooser with the access preselected. Granting it does not move any mail.
 In Mail, **Prepare cleanup preview** queues `BuildCleanupPreview` for one mailbox. It saves a
 `cleanup_plans` row (the plan id is the preview job's id) with up to 200 of the oldest unhandled
 messages Copilot suggested archiving or deleting, in `cleanup_plan_items`. Needs you, handled mail
@@ -437,7 +427,7 @@ or `messages/{id}/trash` after a read confirms the message still has the `INBOX`
 deletes. A moved message leaves the local Inbox copy. Throttling, a rejected grant, a reconnect, cancellation
 or an ambiguous response (a timeout or server error) stops the run; the remaining items are recorded as skipped and an interrupted
 attempt as unknown, so the job ends as a partial failure. Results per group (moved, skipped, failed,
-unknown) appear in Mail and Workstreams.
+unknown) appear in Mail and Queue.
 
 Keep rules are per mailbox in `inbox_sender_preferences`. **Always keep sender** keeps that sender's mail
 out of Suggested cleanup and previews. Skipping a sender in two separate previews teaches Taylor OS to keep it
@@ -499,7 +489,7 @@ same flow as any preview: the owner skips groups and confirms the exact digest, 
 `ApplyCleanupPlan` job moves mail, after revalidating each item (for agent plans, that its destination still matches
 its action rather than the classifier's suggestion). A turn never moves, deletes, labels or sends anything.
 
-Each tool call is recorded in the job's progress and result in Workstreams as its name and counts only (for example
+Each tool call is recorded in the job's progress and result in Queue as its name and counts only (for example
 "Listed 12 of 40 messages filtered by sender."), never message text. The reply (at most 600 characters) is labelled
 "Generated by Copilot". The job is replay-safe: a retry returns the preview it already saved.
 
@@ -567,7 +557,7 @@ Refresh is manual only.
   last good digest in place. Removing a connection removes its summaries.
 - **Tab.** The digest is labeled **Generated by Copilot** and shown apart from the conversation list. Each
   summary links to its thread's card. The tab shows Queued, Running, failed and Reconnect states, and keeps
-  the last digest visible meanwhile. Progress and cancel are in Workstreams.
+  the last digest visible meanwhile. Progress and cancel are in Queue.
 - **Action items** ([#167](https://github.com/twsouthwick/taylor-os/issues/167)). The same reply and schema carry
   `actions:[{thread, action, askedOf, due, dueText}]`, so a refresh makes no second Copilot call. Only threads sent with
   their previews (`summarize: true`) may have items, at most 5 each; `InputReferences.AllWithin` checks every ref.
@@ -588,7 +578,7 @@ Refresh is manual only.
   follow open ones and dismissed items are tucked away with **Restore**. Every item, dismissed or not, links to its
   thread's card. Digest threads that aren't among the recent conversations listed (the list shows 50, the digest up to
   100) get cards under **Older conversations in your digest**; a thread no longer synced links to its digest entry.
-  Action items appear only in the Messages tab, not Today or Overview.
+  These action items appear only in the Messages tab, not Today.
 
 ## Copilot job handlers
 
@@ -760,13 +750,13 @@ session types. Agents created outside a job aren't recorded.
   (`null` when it can no longer be decrypted). Events are read and written 500 at a time, so a long
   session isn't held in memory; an active session exports the events recorded so far.
 
-### Workstreams job logs
+### Queue job logs
 
 Each worker attempt gets its own `JobExecution.Log` (`ILogger`). Use it only for application-authored
 diagnostics safe to show in the owner's browser, such as stages and HTTP status codes. Never pass
 provider response bodies, credentials, exception messages, or user content to this logger. It does not
 capture general application logs. It buffers and publishes up to 40 recent entries per attempt to the
-encrypted owner cache, expiring one hour after the last write. Workstreams checks job ownership in
+encrypted owner cache, expiring one hour after the last write. Queue checks job ownership in
 PostgreSQL, shows up to three recent attempts, and updates through the dashboard job signals and polling.
 The durable job outcome is independent of the cache.
 

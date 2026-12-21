@@ -28,7 +28,7 @@ internal sealed class AgentSchedulesPaneSource(AgentScheduleStore schedules, Bui
                     available[tool.ResourceType] = options = [.. (await choices.AvailableAsync(tool.ResourceType, ct)).Select(option => option.View)];
                 }
                 sources.Add(new(tool.Id, AgentSourceChoices.Label(tool), tool.Description, requirement.Required, options,
-                    options.Length == 0 && !tool.HasNamedScope ? AgentSourceChoices.Missing(tool.ResourceType) : null, tool.HasNamedScope));
+                    options.All(option => option.Disabled) && !tool.HasNamedScope ? AgentSourceChoices.Missing(tool.ResourceType) : null, tool.HasNamedScope));
             }
             agents.Add(new(BuiltInKey(definition.Id, definition.Version), $"{definition.Title} (version {definition.Version})", sources));
         }

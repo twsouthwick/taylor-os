@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Models;
 using Xunit;
@@ -54,19 +55,14 @@ public sealed class JobComponentTests
         WorkItemProgress? picked = null;
         WorkItemProgress[] items = [Job("a", WorkItemStatus.Queued), Job("b", WorkItemStatus.Running)];
 
-        var list = ui.Render<JobList>(parameters => parameters
-            .Add(l => l.Items, items)
-            .Add(l => l.SelectedId, "b")
-            .Add(l => l.OnSelected, item => picked = item));
+        var select = EventCallback.Factory.Create<WorkItemProgress>(this, item => picked = item);
+        var list = ui.Render<JobList>(parameters => parameters.Add(l => l.Model, new JobListData(items, "b", select)));
 
         Assert.Equal("Jobs", list.Find("[role=list]").GetAttribute("aria-label"));
         Assert.Equal(2, list.FindAll("[role=listitem] .job-row").Count);
         Assert.Equal(new string?[] { null, "true" }, list.FindAll(".job-row").Select(row => row.GetAttribute("aria-current")).ToArray());
         await list.FindAll(".job-row")[0].ClickAsync(new());
         Assert.Equal("a", picked?.Id);
-
-        var empty = ui.Render<JobList>(parameters => parameters.Add(l => l.Items, []).Add(l => l.EmptyText, "Nothing here."));
-        Assert.Equal("Nothing here.", empty.Find("[data-state=no-jobs]").TextContent.Trim());
     }
 
     [Fact]
@@ -75,10 +71,9 @@ public sealed class JobComponentTests
         await using var ui = new BunitContext();
         JobFilter? chosen = null;
 
-        var rail = ui.Render<JobRail>(parameters => parameters
-            .Add(r => r.Items, [Job("q", WorkItemStatus.Queued), Job("f", WorkItemStatus.Failed)])
-            .Add(r => r.Filter, JobFilter.Active)
-            .Add(r => r.FilterChanged, filter => chosen = filter));
+        var select = EventCallback.Factory.Create<JobFilter>(this, filter => chosen = filter);
+        var rail = ui.Render<JobRail>(parameters => parameters.Add(r => r.Model,
+            new JobRailData([Job("q", WorkItemStatus.Queued), Job("f", WorkItemStatus.Failed)], JobFilter.Active, select)));
 
         Assert.Equal(["2", "1", "1", "0"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent).ToArray());
         Assert.Equal("Active", rail.Find("[aria-current=page] .pane-rail-item__text").TextContent);
@@ -91,14 +86,15 @@ public sealed class JobComponentTests
     {
         await using var ui = new BunitContext();
 
-        var detail = ui.Render<JobDetail>(parameters => parameters.Add(d => d.Item, Job("c", WorkItemStatus.Completed)));
+        var detail = ui.Render<JobDetail>(parameters => parameters.Add(d => d.Model,
+            new JobDetailData(Job("c", WorkItemStatus.Completed), default, default, null)));
 
         Assert.Equal("Job c", detail.Find("h3").TextContent);
         Assert.Equal("Completed", detail.Find(".pane-detail__meta .status-chip").TextContent);
         Assert.Empty(detail.FindAll(".pane-detail__actions"));
         Assert.Empty(detail.FindAll(".job-detail__steps, [aria-label=Summaries], [aria-label=Recommendations]"));
 
-        var none = ui.Render<JobDetail>();
+        var none = ui.Render<JobDetail>(parameters => parameters.Add(d => d.Model, new JobDetailData(null, default, default, null)));
         Assert.NotNull(none.Find("[data-state=no-selection]"));
     }
 }

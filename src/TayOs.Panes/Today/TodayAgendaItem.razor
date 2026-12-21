@@ -1,16 +1,5 @@
-@inherits PaneComponent
+@inherits PaneControlComponent<TodayAgendaData>
 
-<TodayAgenda Agenda="Host.Agenda" Now="Host.Now" Placeholder="@State.AgendaPlaceholder(Context.WorkItems)"
-             Warning="@State.CalendarWarning(Context.WorkItems)" Time="State.Time"
-             Loading="Loading" />
-<TodayWeek Agenda="Host.Agenda" Time="State.Time" Loading="Loading" OnCalendar="OpenCalendarAsync" />
-
-@code {
-    [CascadingParameter] public TodayItemHost Host { get; set; } = default!;
-
-    private TodayPaneState State => Host.State;
-    private bool Loading => State.Accounts is null && State.CalendarError is null
-        || State.Accounts is { Length: > 0 } && State.Time.Zone is null;
-
-    private Task OpenCalendarAsync() => Navigation?.Navigate.InvokeAsync(new("calendar")) ?? Task.CompletedTask;
-}
+<TodayAgenda Agenda="Model.Agenda" Now="Model.Now" Placeholder="@Model.Placeholder" Warning="@Model.Warning"
+             Time="Model.Time" Loading="Model.Loading" MissingAccess="Model.MissingAccess" />
+<TodayWeek Agenda="Model.Agenda" Time="Model.Time" Loading="Model.Loading" OnCalendar="Model.OpenCalendar" />

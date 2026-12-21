@@ -21,7 +21,7 @@ namespace TayOs.Tests;
 public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndWorkstreamsCanCancel()
+    public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndQueueCanCancel()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = await CreateRssContextFactoryAsync(database);
@@ -68,7 +68,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             context.BindCurrentUser(owner);
 
             var pane = new PaneViewContext(await orchestrator.GetAllAsync(), null, default, default);
-            var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, pane));
+            var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context, pane));
             news.WaitForAssertion(() => Assert.Contains("Saved headline", news.Markup));
             // Find and dispatch each click together on the renderer so a re-render can't retire its handler in between.
             await news.InvokeAsync(() => news.FindAll("button")
@@ -88,7 +88,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             Assert.Contains("Saved headline", news.Markup);
             Assert.Contains("Refresh running", news.Markup);
 
-            var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Context, activePane));
+            var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Title, "Queue").Add(p => p.Context, activePane));
             await tasks.InvokeAsync(() => tasks.FindAll(".job-row")
                 .Single(row => row.QuerySelector(".status-chip")!.TextContent == "Running")
                 .ClickAsync(new()));

@@ -22,7 +22,7 @@ internal sealed class PrivateAgentsPaneSource(PrivateAgentStore store, AgentRunT
                     .Select(option => option.View)]);
             }
             toolChoices.Add(new(tool.Id, AgentSourceChoices.Label(tool), tool.Description, Scope(tool), available, tool.HasNamedScope,
-                available.Count == 0 && !tool.HasNamedScope ? AgentSourceChoices.Missing(tool.ResourceType) : null));
+                available.All(option => option.Disabled) && !tool.HasNamedScope ? AgentSourceChoices.Missing(tool.ResourceType) : null));
         }
 
         var byId = toolChoices.ToDictionary(tool => tool.Id, StringComparer.Ordinal);

@@ -23,7 +23,9 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class CalendarSyncTests(PostgresFixture postgres)
 {
-    private const ConnectedAccountCapabilities MailAndCalendar = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar;
+    private const ConnectedAccountAccess MailAndCalendar = ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead;
+    private const ConnectedAccountAccess GraphMailAndCalendar = MailAndCalendar | ConnectedAccountAccess.CalendarWrite;
+
     [PostgresFact]
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
     {
@@ -156,7 +158,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.Services.AddSingleton(calendars(owner));
             ui.Services.AddSingleton<IOwnerChanges>(new CurrentUserChanges(changes, currentUser));
             ui.Services.AddSingleton(settings);
-            ui.Services.AddSharedPaneInputs().AddCalendarPaneInputs().AddTodayPaneInputs().AddPaneView<TodayPaneView>();
+            ui.Services.AddSharedPaneInputs().AddCalendarPaneInputs().AddTodayPaneInputs(includeMail: true, includeCalendar: true)
+                .AddPaneView<TodayPaneView>();
             // No mailbox is connected; Today shows only the agenda.
             var inbox = Substitute.For<IMailInbox>();
             inbox.GetTodayAsync(default).ReturnsForAnyArgs(new InboxToday([], new(InboxGroup.NeedsYou, 0, [])));
@@ -170,6 +173,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
             ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
             ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
+            ui.SetupCardPreferences();
             var tab = ui.Render<TodayTab>(parameters =>
                 parameters.Add(component => component.Context, new PaneViewContext([], null, default, default, OwnerId: owner)));
             // The zone shows in the command bar before the calendars finish loading, so wait for the agenda itself.
@@ -178,13 +182,14 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             Assert.Contains("First", tab.Markup);
             Assert.Contains("Second account", tab.Markup);
             Assert.DoesNotContain("Other owner", tab.Markup);
-            await tab.Find(".today-sources-toggle").ClickAsync(new());
-            var personal = Assert.Single(tab.FindAll("label.calendar-inclusion"),
-                label => label.TextContent.Contains("Include Personal", StringComparison.Ordinal));
-            await personal.QuerySelector("input")!.ChangeAsync(new ChangeEventArgs { Value = false });
-            await tab.Find(".today-sources-toggle").ClickAsync(new());
-            Assert.DoesNotContain("First", tab.Markup);
-            Assert.Contains("Second account", tab.Markup);
+            // Deselecting a calendar (in Settings > Accounts) hides it from an open Today without a reload.
+            Assert.True(await tab.InvokeAsync(() => ui.Services.GetRequiredService<ICalendarPaneSource>()
+                .SetIncludedAsync(graphAlias, "same-calendar-id", false, default)));
+            tab.WaitForAssertion(() =>
+            {
+                Assert.DoesNotContain("First", tab.Markup);
+                Assert.Contains("Second account", tab.Markup);
+            });
         }
         Assert.Empty((await ReadCalendarAccountAsync(graphAlias)).Included!.Calendars);
         Assert.Single((await ReadCalendarAccountAsync(secondAlias)).Included!.Calendars);
@@ -206,7 +211,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var target = await connections(owner).GetReconnectTargetAsync(ConnectedAccountSettings.Graph, graphAlias, default);
         Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, target, new("outlook", "outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            capabilities: MailAndCalendar));
+            access: GraphMailAndCalendar));
         var reconnected = await ReadCalendarAccountAsync(graphAlias);
         Assert.Null(reconnected.Snapshot);
         Assert.Equal(now, reconnected.SyncedAt);
@@ -224,7 +229,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, secondTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            capabilities: MailAndCalendar));
+            access: GraphMailAndCalendar));
         var calendarJobs = (await orchestrator.GetAllAsync(default))
             .Where(job => job.Kind == CalendarJobKinds.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
         Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
@@ -235,8 +240,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, mailOnlyTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
-        Assert.Equal(ConnectedAccountCapabilities.Mail,
-            Assert.Single(await connections(owner).ListAsync(default), a => a.Id == secondAlias).Capabilities);
+        Assert.Equal(ConnectedAccountAccess.MailRead,
+            Assert.Single(await connections(owner).ListAsync(default), a => a.Id == secondAlias).Access);
         Assert.DoesNotContain(await calendars(owner).ReadAsync(default), account => account.Id == secondAlias);
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, secondAlias));
 
@@ -252,11 +257,11 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             return id;
         }
 
-        async Task<string> ConnectAsync(Guid id, string providerName, string subject, ConnectedAccountCapabilities? capabilities = null)
+        async Task<string> ConnectAsync(Guid id, string providerName, string subject, ConnectedAccountAccess? capabilities = null)
         {
             Assert.Equal("connected", await connections(id).SaveAsync(providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            capabilities: capabilities ?? (providerName == ConnectedAccountSettings.Graph ? MailAndCalendar : ConnectedAccountCapabilities.Mail)));
+                access: capabilities ?? (providerName == ConnectedAccountSettings.Graph ? GraphMailAndCalendar : ConnectedAccountAccess.MailRead)));
             return Assert.Single(await connections(id).ListAsync(default),
                 a => a.Provider == providerName && a.DisplayName == subject).Id;
         }

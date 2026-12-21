@@ -1,19 +1,14 @@
-@if (Providers.Count == 0)
+@inherits PaneControlComponent<IReadOnlyList<AccountProvider>>
+
+@if (Model.Count == 0)
 {
     <span class="connect-actions__none">No providers are configured for new connections.</span>
 }
 else
 {
-    @foreach (var provider in Providers)
+    @foreach (var provider in Model)
     {
-        <AccountActionForm @key="provider.ConnectAction" Action="@provider.ConnectAction" Label="@($"Connect {provider.Label}")" Kind="AccountActionKind.Primary" />
-        @if (provider.ConnectMailOnlyAction is { } connectMailOnly)
-        {
-            <AccountActionForm Action="@connectMailOnly" Label="@($"Connect {provider.Label} (mail only)")" />
-        }
+        <AccountAccessChooser @key="provider.ConnectAction" Provider="provider" Action="@provider.ConnectAction"
+                              Label="@($"Connect {provider.Label}")" Initial="@ConnectedAccountAccess.All" />
     }
-}
-
-@code {
-    [Parameter, EditorRequired] public IReadOnlyList<AccountProvider> Providers { get; set; } = [];
 }

@@ -1,4 +1,4 @@
-<TodayCard Title="Needs you" HeadingId="today-needs-you-heading" Class="today-needs-you" Count="@Inbox?.NeedsYou.Total">
+<PaneCard Title="Needs you" HeadingId="today-needs-you-heading" Class="today-needs-you" Count="@Inbox?.NeedsYou.Total" Collapsible>
     @if (Error is not null)
     {
         <p class="today-card__warning" role="status">@Error</p>
@@ -10,7 +10,7 @@
     @if (UndoLabel is not null)
     {
         <div class="today-undo" role="status">
-            @UndoLabel <button type="button" disabled="@Busy" @onclick="OnUndo">Undo</button>
+            @UndoLabel <button type="button" disabled="@Busy" @onclick="() => OnUndo.InvokeAsync()">Undo</button>
         </div>
     }
     @if (Inbox is null)
@@ -26,19 +26,26 @@
         {
             <p class="today-card__warning">An Inbox couldn't be refreshed. See Sources for details.</p>
         }
+        @foreach (var mailbox in Inbox.Mailboxes.Where(mailbox => !mailbox.CanReadMail))
+        {
+            <p @key="mailbox.Alias">Taylor OS can't read mail for @mailbox.DisplayName.
+                <MissingAccountAccess Alias="@mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailRead" />
+            </p>
+        }
         @if (Inbox.Mailboxes.Count == 0)
         {
-            <p class="today-card__empty">Connect a mailbox in Accounts to get started.</p>
+            <p class="pane-card__empty">Connect a mailbox in Accounts to get started.</p>
         }
-        else if (Inbox.NeedsYou.Messages.Count == 0)
+        else if (Inbox.NeedsYou.Messages.Count == 0 && Inbox.Mailboxes.Any(mailbox => mailbox.CanReadMail))
         {
-            <p class="today-card__empty">Nothing needs your attention.</p>
+            <p class="pane-card__empty">Nothing needs your attention.</p>
         }
         else
         {
             var messages = Inbox.NeedsYou.Messages.Take(PaneInboxToday.DisplayLimit).ToArray();
-            <ul class="today-messages">
-                @foreach (var message in messages)
+            <PaneCardList ListId="today-needs-you-messages" Items="messages" Context="visible">
+              <ul class="today-messages">
+                @foreach (var message in visible)
                 {
                     <li class="today-message" @key="(message.MailboxAlias, message.MessageId)">
                         <div class="today-message__text">
@@ -60,14 +67,15 @@
                         </details>
                     </li>
                 }
-            </ul>
+              </ul>
+            </PaneCardList>
             @if (Inbox.NeedsYou.Total > messages.Length)
             {
                 <div><button type="button" class="today-mail-link" @onclick="() => OnMail.InvokeAsync(PaneDestination.MailNeedsYou())">View all @Inbox.NeedsYou.Total in Mail</button></div>
             }
         }
     }
-</TodayCard>
+</PaneCard>
 
 @code {
     [Parameter] public PaneInboxToday? Inbox { get; set; }

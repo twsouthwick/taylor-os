@@ -6,14 +6,13 @@ using TayOs.Data;
 namespace TayOs.Services.AgentRuns;
 
 internal sealed record AgentSourceApproval(AgentRunToolSelection Selection, AgentSourceRevision Revision);
-internal sealed record AgentRunAuthorization(Guid OwnerId, Guid InferenceRevision, AgentSourceApproval[] Sources)
+internal sealed record AgentRunAuthorization(Guid OwnerId, AgentSourceApproval[] Sources)
 {
-    internal bool Matches(AgentRunToolSelection[] selections) => OwnerId != Guid.Empty && InferenceRevision != Guid.Empty
+    internal bool Matches(AgentRunToolSelection[] selections) => OwnerId != Guid.Empty
         && Sources is not null && Sources.Select(source => source?.Selection).SequenceEqual(selections);
 }
 
-internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUser user, IAgentSourceAccess access,
-    IAgentInferenceConsent consent)
+internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUser user, IAgentSourceAccess access)
 {
     internal sealed record Binding(AgentToolRegistration Tool, AgentSourceApproval Approval, AgentToolResource Resource);
 
@@ -29,29 +28,25 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
     public async Task<AgentRunAuthorization> AuthorizeAsync(AgentRunToolSelection[] selections, CancellationToken ct)
     {
         var owner = user.User.Id;
-        var revision = await consent.ReadAsync(ct).WaitAsync(ct);
-        if (owner == Guid.Empty || revision is null || revision == Guid.Empty)
+        if (owner == Guid.Empty)
         {
-            throw ConsentChanged();
+            throw AccessChanged();
         }
         var bindings = new List<AgentSourceApproval>(selections.Length);
         foreach (var selection in selections)
         {
             bindings.Add((await BindAsync(owner, selection, ct)).Approval);
         }
-        await RequireConsentAsync(owner, revision.Value, ct);
-        return new(owner, revision.Value, [.. bindings]);
+        return new(owner, [.. bindings]);
     }
 
     public async Task<Binding[]> BindApprovedAsync(AgentRunAuthorization authorization, CancellationToken ct)
     {
-        await RequireConsentAsync(authorization.OwnerId, authorization.InferenceRevision, ct);
         var bindings = new List<Binding>(authorization.Sources.Length);
         foreach (var approval in authorization.Sources)
         {
             bindings.Add(await BindApprovedAsync(authorization.OwnerId, approval, ct));
         }
-        await RequireConsentAsync(authorization.OwnerId, authorization.InferenceRevision, ct);
         return [.. bindings];
     }
 
@@ -59,16 +54,6 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
     {
         var binding = await BindAsync(owner, approval.Selection, ct);
         return binding.Approval == approval ? binding : throw AccessChanged();
-    }
-
-    public async Task RequireConsentAsync(Guid owner, Guid revision, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (owner == Guid.Empty || user.User.Id != owner || revision == Guid.Empty
-            || await consent.ReadAsync(ct).WaitAsync(ct) != revision)
-        {
-            throw ConsentChanged();
-        }
     }
 
     private async Task<Binding> BindAsync(Guid owner, AgentRunToolSelection selection, CancellationToken ct)
@@ -123,8 +108,8 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
     internal static JobFailedException AccessChanged() => new("agent_target_access",
         "The agent no longer has access to a selected source. Check the source and its permissions, then start a new run.");
 
-    internal static JobFailedException ConsentChanged() => new("agent_inference_not_authorized",
-        "Hosted inference approval is missing or has changed. Check your agent data settings and start a new run.");
+    internal static JobFailedException NotAuthorized() => new("agent_run_not_authorized",
+        "This run's source approval is missing or doesn't match the agent. Start a new run.");
 }
 
 internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToolBindings bindings,
@@ -235,7 +220,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
                 TransientJobException { ErrorCode: "agent_run_database" } => AgentRunJobHandler.AccessUnavailable(),
                 _ when TransientDatabaseFailure.IsTransient(exception) => AgentRunJobHandler.AccessUnavailable(),
                 JobFailedException { ErrorCode: "agent_target_access" } => AgentRunToolBindings.AccessChanged(),
-                JobFailedException { ErrorCode: "agent_inference_not_authorized" } => AgentRunToolBindings.ConsentChanged(),
+                JobFailedException { ErrorCode: "agent_run_not_authorized" } => AgentRunToolBindings.NotAuthorized(),
                 JobFailedException { ErrorCode: "agent_inference_disabled" } => AgentRunJobHandler.InferenceDisabled(),
                 JobFailedException { ErrorCode: "agent_target_unavailable" } => new JobFailedException("agent_target_unavailable",
                     "A selected tool could not check access to its source."),
@@ -256,13 +241,11 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
         async Task RecheckAsync()
         {
             requireInference();
-            await bindings.RequireConsentAsync(authorization.OwnerId, authorization.InferenceRevision, token);
             var current = await bindings.BindApprovedAsync(authorization.OwnerId, selected.Approval, token);
             if (current.Resource != selected.Resource)
             {
                 throw AgentRunToolBindings.AccessChanged();
             }
-            await bindings.RequireConsentAsync(authorization.OwnerId, authorization.InferenceRevision, token);
             requireInference();
         }
     }

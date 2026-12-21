@@ -99,7 +99,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
         var sources = Read(schedule).Sources;
         if (!run.Authorization.Matches(run.Definition.Tools) || run.Authorization.OwnerId != schedule.OwnerId)
         {
-            throw AgentRunToolBindings.ConsentChanged();
+            throw AgentRunToolBindings.NotAuthorized();
         }
         schedule.Enabled = true;
         schedule.NextDueUtc = cron.Next(time.GetUtcNow())?.ToUniversalTime()
@@ -359,8 +359,8 @@ internal sealed class AgentScheduleDispatcher(AgentScheduleStore schedules, Agen
 
     private static string Message(JobFailedException error) => error.ErrorCode switch
     {
-        "agent_inference_not_authorized" =>
-            "Paused because hosted inference approval changed. Check Agent data settings, then enable the schedule again to approve it.",
+        "agent_run_not_authorized" =>
+            "Paused because the saved source approval doesn't match this schedule. Enable the schedule again to approve it.",
         "agent_target_access" =>
             "Paused because the agent no longer has access to a selected source. Check the source and its permissions, then enable the schedule again.",
         "agent_definition_stale" => "Paused because the agent changed. Review its current revision, then enable the schedule again.",

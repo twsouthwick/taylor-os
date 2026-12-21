@@ -27,6 +27,7 @@ internal static class DashboardRegistration
                 .AddCircuitCurrentUser()
                 .AddOwnerCircuitFilter()
                 .AddDashboardOrigins()
+                .AddPaneNotifications()
                 .AddPaneViews(includeMail, includeCalendar);
             return builder;
         }

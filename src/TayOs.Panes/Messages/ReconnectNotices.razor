@@ -1,11 +1,9 @@
-@foreach (var connection in Connections.Where(connection => connection.State != MessageConnectionState.Connected))
+@inherits PaneControlComponent<IReadOnlyList<PaneMessageConnection>>
+
+@foreach (var connection in Model.Where(connection => connection.State != MessageConnectionState.Connected))
 {
     <p role="status" class="messages-reconnect" data-state="reconnect" @key="connection.Alias">
         @MessagesText.Describe(connection) @(connection.State == MessageConnectionState.Disconnected ? "is no longer connected" : "needs reconnecting").
         Reconnect it in Accounts. Conversations from its last sync are still shown.
     </p>
-}
-
-@code {
-    [Parameter, EditorRequired] public IReadOnlyList<PaneMessageConnection> Connections { get; set; } = [];
 }

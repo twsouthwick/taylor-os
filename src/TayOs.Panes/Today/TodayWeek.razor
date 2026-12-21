@@ -1,8 +1,9 @@
-<TodayCard Title="This week" HeadingId="today-week-heading">
+<PaneCard Title="This week" HeadingId="today-week-heading" Collapsible>
     @if (Agenda is { } agenda)
     {
-        <ul class="week-strip">
-            @foreach (var day in agenda.Days)
+        <PaneCardList ListId="today-week-days" Items="agenda.Days" Context="days">
+          <ul class="week-strip">
+            @foreach (var day in days)
             {
                 var (busy, conflict) = TodaySchedule.Load(day);
                 <li @key="day.Date">
@@ -18,12 +19,13 @@
                     </button>
                 </li>
             }
-        </ul>
+          </ul>
+        </PaneCardList>
         <div id="today-week-detail">
             @if (agenda.Days.FirstOrDefault(day => day.Date == _selected) is { } selected)
             {
                 <strong>@selected.Date.ToString("dddd, MMM d")</strong>
-                <AgendaDayView Day="selected" Time="Time" />
+                <AgendaDayView @key="selected.Date" IdPrefix="today-week" Day="selected" Time="Time" />
             }
         </div>
     }
@@ -33,10 +35,10 @@
     }
     else
     {
-        <p class="today-card__empty">No weekly agenda available.</p>
+        <p class="pane-card__empty">No weekly agenda available.</p>
     }
-    <div><button type="button" @onclick="OnCalendar">Open Calendar</button></div>
-</TodayCard>
+    <div><button type="button" @onclick="() => OnCalendar.InvokeAsync()">Open Calendar</button></div>
+</PaneCard>
 
 @code {
     [Parameter] public CalendarAgenda? Agenda { get; set; }

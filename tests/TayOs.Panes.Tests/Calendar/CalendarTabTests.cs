@@ -1,7 +1,7 @@
-using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Accounts;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -17,174 +17,338 @@ namespace TayOs.Panes.Tests.Calendar;
 [Trait("Category", "Unit")]
 public sealed class CalendarTabTests
 {
+    private static readonly DateTimeOffset Now = new(2026, 3, 11, 10, 30, 0, TimeSpan.Zero);
+    private readonly Guid _owner = Guid.NewGuid();
+    private readonly ICalendarPaneSource _source = Substitute.For<ICalendarPaneSource>();
+    private readonly IPaneFailures _failures = Substitute.For<IPaneFailures>();
+    private readonly IAgentOrchestratorService _orchestrator = Substitute.For<IAgentOrchestratorService>();
+    private BunitJSModuleInterop? _module;
+
     [Fact]
-    public async Task OnlyCalendarsThatSupportChangesAreOffered()
+    public async Task ShowsAllDayAndMultiDayEntriesInEachDayAndKeepsOverlapsReadable()
     {
-        var owner = Guid.NewGuid();
-        var snapshot = new CalendarSnapshot(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(7), []);
-        var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
-        [
-            new("outlook", "Work", snapshot with { Calendars = [new("work-calendar", "Calendar", [])] }, [], null) { SupportsChanges = true },
-            new("gmail", "Personal", snapshot with { Calendars = [new("primary", "Google calendar", [])] }, [], null)
-        ]);
-        await using var ui = new BunitContext();
-        ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
-        ui.Services.AddSingleton(source);
-        ui.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
-        ui.Services.AddSingleton(TimeProvider.System);
-        ui.Services.AddSingleton<ILogger<CalendarTab>>(NullLogger<CalendarTab>.Instance);
-        ui.AddCurrentUser(owner);
-
-        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context, new PaneViewContext([], null, default, default)));
-
-        tab.WaitForAssertion(() =>
+        var allDay = Event("Conference", -24, 48) with
         {
-            Assert.Contains("Work / Calendar", tab.Markup);
-            Assert.DoesNotContain("Google calendar", tab.Markup);
+            AllDayStart = new(2026, 3, 10), AllDayEnd = new(2026, 3, 13)
+        };
+        var overnight = Event("On call", -12, 8);
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            Account("outlook", "Work", "primary", allDay, overnight, Event("Planning", -.5, .5) with { Location = "Room 4" },
+                Event("Pairing", -.25, 1), Event("Cancelled", 1, 2) with { IsCancelled = true })
         });
+        var preview = new WorkItemProgress("preview", "Calendar", "Review Outlook calendar import",
+            WorkItemStatus.Completed, 100, "Ready", Now, [], [], CalendarJobKinds.PreviewCalendarChanges);
+        await using var ui = CreateContext();
+        var tab = Render(ui, [preview]);
+
+        Assert.Equal(7, tab.FindAll(".calendar-day").Count);
+        Assert.Equal(3, tab.FindAll(".all-day button").Count(e => e.TextContent.Contains("Conference")));
+        Assert.Equal(2, tab.FindAll(".all-day button").Count(e => e.TextContent.Contains("On call")));
+        var today = tab.Find("[data-today=true]");
+        var overnightTime = $"{overnight.Start:MMM d}, {overnight.Start:t} – {overnight.End:MMM d}, {overnight.End:t}";
+        var onCall = today.QuerySelectorAll(".all-day button").Single(e => e.TextContent.Contains("On call"));
+        Assert.Contains(overnightTime, onCall.TextContent);
+        Assert.Contains(overnightTime, onCall.GetAttribute("aria-label"));
+        await onCall.ClickAsync(new());
+        Assert.Contains(overnightTime, tab.Find("#calendar-event-detail").TextContent);
+        Assert.DoesNotContain("Location", tab.Find("#calendar-event-detail").TextContent);
+        Assert.Equal(["Planning", "Pairing"], today.QuerySelectorAll(".timed button strong").Select(e => e.TextContent));
+        Assert.Contains("Now", today.QuerySelector(".calendar-now")!.TextContent);
+        Assert.DoesNotContain("Cancelled", tab.Markup);
+        Assert.DoesNotContain("Preview changes", tab.Markup);
+        Assert.DoesNotContain("Review Outlook calendar import", tab.Markup);
+        Assert.DoesNotContain("Cancel operation", tab.Markup);
+        var planning = today.QuerySelector(".timed button")!;
+        Assert.Matches("Planning, .+ – .+, primary, Work", planning.GetAttribute("aria-label")!);
+        await planning.ClickAsync(new());
+        Assert.Contains("busy", tab.Find("#calendar-event-detail").TextContent);
+        Assert.Contains("LocationRoom 4", tab.Find("#calendar-event-detail").TextContent);
+        Assert.Contains("primary · Work", tab.Find("#calendar-event-detail").TextContent);
+        Assert.Empty(_orchestrator.ReceivedCalls());
     }
 
     [Fact]
-    public async Task RefreshCalendarsQueuesEveryAccountAndIsDisabledWhileRunning()
+    public async Task PlacesTimedEventsOnAnHourGridWithOverlapsSideBySide()
     {
-        var owner = Guid.NewGuid();
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 3, 9, 8, 0, 0, TimeSpan.Zero));
-        var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
-        [
-            new("outlook", "Work", null, [], clock.GetUtcNow().AddMinutes(-10)) { SupportsChanges = true },
-            new("gmail", "Personal", null, [], clock.GetUtcNow().AddHours(-2)),
-        ]);
-        var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        var jobsChanged = 0;
-        await using var ui = CreateContext(owner, source, orchestrator, clock);
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            Account("outlook", "Work", "primary",
+                Event("Review", -1.5, 0), Event("Sync", -1, .5), Event("Lunch", .5, 1.5),
+                Event("Check-in", 2, 2.1), Event("Call", 2.25, 3), Event("Late", 13, 13.5))
+        });
+        await using var ui = CreateContext(narrow: true);
+        var tab = Render(ui);
 
-        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
-            new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++))));
+        Assert.Equal(Enumerable.Range(1, 23).Select(hour => new TimeOnly(hour, 0).ToString("t")),
+            tab.FindAll(".calendar-gutter .hours span").Select(e => e.TextContent));
+        var slots = tab.FindAll(".timed .slot").ToDictionary(e => e.QuerySelector("strong")!.TextContent, e => e.GetAttribute("style"));
+        // 9:00–10:30 and 9:30–11:00 overlap; 11:00 starts a new cluster as both end.
+        Assert.Equal("--start: 540; --length: 90; --column: 0; --columns: 2", slots["Review"]);
+        Assert.Equal("--start: 570; --length: 90; --column: 1; --columns: 2", slots["Sync"]);
+        Assert.Equal("--start: 660; --length: 60; --column: 0; --columns: 1", slots["Lunch"]);
+        // A 6-minute event takes half an hour of space, so the 12:45 event sits beside it.
+        Assert.Equal("--start: 750; --length: 6; --column: 0; --columns: 2", slots["Check-in"]);
+        Assert.Equal("--start: 765; --length: 45; --column: 1; --columns: 2", slots["Call"]);
+        Assert.Equal("--start: 1410; --length: 30; --column: 0; --columns: 1", slots["Late"]);
+        Assert.Equal("true", tab.FindAll(".slot").Single(e => e.TextContent.Contains("Check-in")).GetAttribute("data-short"));
+        Assert.Null(tab.FindAll(".slot").Single(e => e.TextContent.Contains("Call")).GetAttribute("data-short"));
+        Assert.Equal("--start: 630", tab.Find(".calendar-now").GetAttribute("style"));
 
-        tab.WaitForAssertion(() => Assert.Equal("Calendars last synced 2 h ago.", tab.Find(".calendar-refresh__synced").TextContent));
-        Assert.DoesNotContain("in Today", tab.Markup);
-        await tab.InvokeAsync(() => RefreshButton(tab).Click());
+        var review = tab.FindAll(".slot button").Single(e => e.TextContent.Contains("Review"));
+        Assert.Equal("calendar-event-detail", review.GetAttribute("commandfor"));
+        Assert.Matches("Review, .+ – .+, primary, Work", review.GetAttribute("aria-label")!);
+        await review.ClickAsync(new());
+        Assert.Contains("Review", tab.Find("#calendar-event-detail h3").TextContent);
+    }
 
-        Assert.Equal(1, jobsChanged);
-        var queued = orchestrator.ReceivedCalls().Select(call => (TabWorkRequest)call.GetArguments()[0]!);
-        Assert.Equal([("Calendar", CalendarJobKinds.SyncCalendar, "outlook"), ("Calendar", CalendarJobKinds.SyncCalendar, "gmail")],
-            queued.Select(q => (q.Source, q.Kind, q.ConnectionAlias!)));
+    [Theory]
+    [InlineData(10.5, 480)]
+    [InlineData(20, 1140)]
+    [InlineData(.5, 0)]
+    public async Task OpensAtWorkingHoursOrAtTheCurrentTimeOutsideThem(double hour, int minutes)
+    {
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { Account("outlook", "Work", "primary") });
+        await using var ui = CreateContext(narrow: true);
+        ((FakeTimeProvider)ui.Services.GetRequiredService<TimeProvider>()).SetUtcNow(new DateTimeOffset(Now.Date, TimeSpan.Zero).AddDays(1).AddHours(hour));
+        var tab = Render(ui);
+        var module = _module!;
+        Assert.Equal(minutes, module.Invocations["layout"][^1].Arguments[1]);
 
-        tab.Render(parameters => parameters.Add(c => c.Context, new PaneViewContext(
-            [new("sync", "Today", "Refresh calendars: Work", WorkItemStatus.Running, 0, "Running", clock.GetUtcNow(), [], [],
-                CalendarJobKinds.SyncCalendar, "outlook")], null, default, default)));
-
-        var refresh = RefreshButton(tab);
-        Assert.True(refresh.HasAttribute("disabled"));
-        Assert.Equal("Refreshing calendars", refresh.GetAttribute("aria-label"));
-        Assert.Contains("Refreshing 1 calendar account…", tab.Find(".calendar-refresh [role=status]").TextContent);
+        tab.Find("[aria-label='Next day']").Click();
+        Assert.Equal(480, module.Invocations["layout"][^1].Arguments[1]);
+        tab.Render(parameters => parameters.Add(c => c.Context, View()));
+        Assert.Null(module.Invocations["layout"][^1].Arguments[1]);
     }
 
     [Fact]
-    public async Task RefreshCalendarsQueuesTheRemainingAccountsAndReportsOnesThatCannotBeQueued()
+    public async Task ShowsOnlySelectedCalendarsWithAReadOnlyLegend()
     {
-        var owner = Guid.NewGuid();
-        var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
-            [new CalendarAccount("outlook", "Work", null, [], null), new CalendarAccount("gmail", "Personal", null, [], null)]);
-        var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        orchestrator.QueueAsync(Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "outlook"), Arg.Any<CancellationToken>())
+        var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
+        work.Excluded.Add("primary");
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            work, Account("other", "Personal", "primary", Event("Personal event", 0, 1))
+        });
+        await using var ui = CreateContext();
+        PaneDestination? selected = null;
+        var navigation = new PaneNavigation(new("calendar"),
+            EventCallback.Factory.Create<PaneDestination>(this, destination => selected = destination));
+        var tab = ui.Render<CalendarTab>(p => p.AddCascadingValue(navigation).Add(c => c.Context, View()));
+
+        Assert.Equal(["Personal"], tab.FindAll(".desktop-drawer h4").Select(e => e.TextContent));
+        Assert.DoesNotContain("Work", tab.Find(".desktop-drawer").TextContent);
+        Assert.DoesNotContain("Work event", tab.Markup);
+        Assert.Contains("Personal event", tab.Markup);
+        Assert.Empty(tab.FindAll(".drawer input"));
+        Assert.Equal(tab.Find(".desktop-drawer .calendar-swatch").GetAttribute("data-color"),
+            tab.Find(".event-card").GetAttribute("data-color"));
+        Assert.Empty(tab.FindAll(".desktop-drawer .choose-calendars"));
+        Assert.Null(selected);
+        await _source.DidNotReceiveWithAnyArgs().SetIncludedAsync(default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task DeselectingACalendarClosesItsOpenEventDetails()
+    {
+        var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            work, Account("other", "Personal", "primary", Event("Personal event", 0, 1))
+        });
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+        await tab.InvokeAsync(() => tab.FindAll(".event-card").Single(e => e.TextContent.Contains("Work event")).Click());
+        Assert.Contains("Work event", tab.Find("#calendar-event-detail").TextContent);
+
+        work.Excluded.Add("primary");
+        var changes = (FakeOwnerChanges)ui.Services.GetRequiredService<IOwnerChanges>();
+        await tab.InvokeAsync(() => changes.Publish(_owner, CalendarChangeTopics.Calendar("outlook")));
+
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Work event", tab.Markup));
+        Assert.Contains("Personal event", tab.Markup);
+    }
+
+    [Fact]
+    public async Task NoSelectedCalendarsShowsAnEmptyStateWithoutAShortcut()
+    {
+        var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
+        work.Excluded.Add("primary");
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { work });
+        await using var ui = CreateContext();
+        PaneDestination? selected = null;
+        var navigation = new PaneNavigation(new("calendar"),
+            EventCallback.Factory.Create<PaneDestination>(this, destination => selected = destination));
+        var tab = ui.Render<CalendarTab>(p => p.AddCascadingValue(navigation).Add(c => c.Context, View()));
+
+        Assert.Contains("No calendars are selected", tab.Find("[data-state=calendars-unselected]").TextContent);
+        Assert.DoesNotContain("Work event", tab.Markup);
+        Assert.Empty(tab.FindAll(".drawer h4"));
+        Assert.Empty(tab.FindAll("[data-state=calendars-unselected] button"));
+        Assert.Null(selected);
+    }
+
+    [Fact]
+    public async Task NarrowDefaultsToDayAndNavigatesBetweenDayWeekAndToday()
+    {
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            Account("outlook", "Work", "primary", Event("Today event", 0, 1))
+        });
+        await using var ui = CreateContext(narrow: true);
+        var tab = Render(ui);
+        Assert.Single(tab.FindAll("[data-view=day] .calendar-day"));
+        tab.Find("[aria-label='Next day']").Click();
+        Assert.DoesNotContain("Today event", tab.Markup);
+        tab.Find("[aria-label='Previous day']").Click();
+        Assert.Contains("Today event", tab.Markup);
+        tab.Find("[aria-label='Next day']").Click();
+        tab.FindAll("[aria-label='Navigate calendar'] button").Single(e => e.TextContent == "Today").Click();
+        Assert.Contains("Today event", tab.Markup);
+        tab.FindAll("[aria-label='Calendar view'] button").Single(e => e.TextContent == "Week").Click();
+        Assert.Equal(7, tab.FindAll("[data-view=week] .calendar-day").Count);
+    }
+
+    [Fact]
+    public async Task LoadingTransitionsToEmptyAndCanOpenAccounts()
+    {
+        var pending = new TaskCompletionSource<CalendarAccount[]>();
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(pending.Task);
+        await using var ui = CreateContext();
+        PaneDestination? selected = null;
+        var navigation = new PaneNavigation(new("calendar"),
+            EventCallback.Factory.Create<PaneDestination>(this, destination => selected = destination));
+        var tab = ui.Render<CalendarTab>(p => p.AddCascadingValue(navigation).Add(c => c.Context, View()));
+        Assert.Contains("Loading saved calendars", tab.Find("[role=status]").TextContent);
+
+        pending.SetResult([]);
+        tab.WaitForAssertion(() => Assert.Contains("Connect Outlook", tab.Find("[data-state=calendar-empty]").TextContent));
+        await tab.InvokeAsync(() => tab.Find("[data-state=calendar-empty] button").Click());
+        Assert.Equal(new PaneDestination("accounts"), selected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectsMissingCalendarAccessFromTheDrawer(bool hasReadableCalendar)
+    {
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(hasReadableCalendar ? [Account("readable", "Readable", "work")] : []);
+        IReadOnlyList<PaneAccessGap> gaps = [new("outlook", "Work Outlook", ConnectedAccountAccess.CalendarRead)];
+        _source.ReadMissingReadAccessAsync(Arg.Any<CancellationToken>()).Returns(gaps);
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+
+        var links = tab.FindAll(".drawer a");
+        Assert.NotEmpty(links);
+        Assert.All(links, link =>
+        {
+            Assert.Equal("Add read calendar access", link.TextContent);
+            Assert.Equal("/?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
+        });
+        Assert.Contains("can't read calendars for Work Outlook", tab.Markup);
+        Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer .pane-refresh").Count > 0);
+    }
+
+    [Fact]
+    public async Task TemporaryLoadFailureCanBeRetried()
+    {
+        var failure = new InvalidOperationException();
+        _failures.IsTransient(failure).Returns(true);
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<CalendarAccount[]>(failure), Task.FromResult<CalendarAccount[]>([]));
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+        var alert = tab.Find("[role=alert]");
+        Assert.Contains("temporarily unavailable", alert.TextContent);
+        alert.QuerySelector("button")!.Click();
+        Assert.Empty(tab.FindAll("[role=alert]"));
+        Assert.Single(tab.FindAll("[data-state=calendar-empty]"));
+    }
+
+    [Fact]
+    public async Task RefreshQueuesConnectedAccountsAndIsDisabledWhileRunning()
+    {
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            Account("outlook", "Work", "primary") with { SyncedAt = Now.AddHours(-2) },
+            Account("other", "Personal", "primary")
+        });
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+        Assert.Contains("Last synced 2 h ago.", tab.Find(".desktop-drawer").TextContent);
+        await tab.Find(".desktop-drawer .pane-refresh").ClickAsync(new());
+        var queued = _orchestrator.ReceivedCalls().Select(call => (TabWorkRequest)call.GetArguments()[0]!);
+        Assert.Equal([(CalendarJobKinds.SyncCalendar, "outlook"), (CalendarJobKinds.SyncCalendar, "other")],
+            queued.Select(request => (request.Kind, request.ConnectionAlias)));
+
+        tab.Render(parameters => parameters.Add(c => c.Context, View([
+            new("sync", "Today", "Refresh calendars: Work", WorkItemStatus.Running, 0, "Running", Now, [], [],
+                CalendarJobKinds.SyncCalendar, "outlook")
+        ])));
+        Assert.True(tab.Find(".desktop-drawer .pane-refresh").HasAttribute("disabled"));
+        Assert.Contains("Refreshing 1 calendar account", tab.Find(".desktop-drawer [role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task UnsyncedAccountsCanRefreshAndAFailedAccountDoesNotBlockTheRest()
+    {
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            new CalendarAccount("outlook", "Work", null, [], null),
+            new CalendarAccount("other", "Personal", null, [], null)
+        });
+        _orchestrator.QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "outlook"), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<WorkItemProgress>(new InvalidOperationException("Disconnected.")));
-        var jobsChanged = 0;
-        await using var ui = CreateContext(owner, source, orchestrator, TimeProvider.System);
-        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
-            new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++))));
-        tab.WaitForAssertion(() => Assert.False(RefreshButton(tab).HasAttribute("disabled")));
-
-        await tab.InvokeAsync(() => RefreshButton(tab).Click());
-
-        Assert.Equal(1, jobsChanged);
-        await orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "gmail"), Arg.Any<CancellationToken>());
-        Assert.Equal("Work couldn't be refreshed. Check Accounts, then try again.", tab.Find("[role=alert]").TextContent);
+        await using var ui = CreateContext();
+        var refreshes = 0;
+        var tab = ui.Render<CalendarTab>(p => p.Add(c => c.Context, View() with
+        {
+            JobsChanged = EventCallback.Factory.Create(this, () => refreshes++)
+        }));
+        Assert.Contains("Calendars aren't synced yet.", tab.Markup);
+        await tab.FindAll("button").Single(e => e.GetAttribute("aria-label") == "Refresh calendars").ClickAsync(new());
+        Assert.Equal(1, refreshes);
+        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "other"), Arg.Any<CancellationToken>());
+        Assert.Contains("Work couldn't be refreshed", tab.Find("[role=alert]").TextContent);
     }
 
     [Fact]
-    public async Task EmptyStateOffersRefreshHereWhenNoCalendarsAreSaved()
+    public async Task OlderReadDoesNotReplaceCalendarsReloadedAfterAnAccountChange()
     {
-        var owner = Guid.NewGuid();
-        var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
-            [new CalendarAccount("outlook", "Work", null, [], null) { SupportsChanges = true }]);
-        await using var ui = CreateContext(owner, source, Substitute.For<IAgentOrchestratorService>(), TimeProvider.System);
-
-        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context, new PaneViewContext([], null, default, default)));
-
-        tab.WaitForAssertion(() => Assert.Contains("then use Refresh calendars", tab.Markup));
-        Assert.DoesNotContain("in Today", tab.Markup);
-        Assert.Equal("Calendars aren't synced yet.", tab.Find(".calendar-refresh__synced").TextContent);
-        Assert.False(RefreshButton(tab).HasAttribute("disabled"));
-    }
-
-    [Fact]
-    public async Task ReloadsSavedCalendarsWhenTheOwnersCalendarsOrAccountsChange()
-    {
-        var owner = Guid.NewGuid();
-        var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
-            [new CalendarAccount("outlook", "Work", null, [], null) { SupportsChanges = true }]);
-        var changes = new FakeOwnerChanges(owner);
-        await using var ui = CreateContext(owner, source, Substitute.For<IAgentOrchestratorService>(), TimeProvider.System);
-        ui.Services.AddSingleton<IOwnerChanges>(changes);
-        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
-            new PaneViewContext([], null, default, default, OwnerId: owner)));
-
-        // Job progress, other topics and other owners don't re-read the calendars.
-        tab.Render(parameters => parameters.Add(c => c.Context, new PaneViewContext(
-            [new("sync", "Calendar", "Refresh", WorkItemStatus.Running, 0, "Running", DateTimeOffset.UnixEpoch, [], [])],
-            null, default, default, OwnerId: owner)));
-        await tab.InvokeAsync(() => changes.Publish(owner, MailChangeTopics.Inbox("outlook")));
-        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), CalendarChangeTopics.Calendar("outlook")));
-        await source.Received(1).ReadAsync(Arg.Any<CancellationToken>());
-
-        await tab.InvokeAsync(() => changes.Publish(owner, CalendarChangeTopics.Calendar("outlook")));
-        await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Account("outlook")));
-        await source.Received(3).ReadAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task AnOlderReadFinishingLastDoesNotReplaceANewerOne()
-    {
-        var owner = Guid.NewGuid();
-        var snapshot = new CalendarSnapshot(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(7), []);
-        var initial = new TaskCompletionSource<CalendarAccount[]>();
-        var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(initial.Task, Task.FromResult<CalendarAccount[]>(
-            [new("outlook", "Work", snapshot with { Calendars = [new("new", "Reconnected", [])] }, [], null) { SupportsChanges = true }]));
-        var changes = new FakeOwnerChanges(owner);
-        await using var ui = CreateContext(owner, source, Substitute.For<IAgentOrchestratorService>(), TimeProvider.System);
-        ui.Services.AddSingleton<IOwnerChanges>(changes);
-        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
-            new PaneViewContext([], null, default, default, OwnerId: owner)));
-
-        await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Account("outlook")));
-        await tab.InvokeAsync(() => initial.SetResult(
-            [new("outlook", "Work", snapshot with { Calendars = [new("old", "Removed", [])] }, [], null) { SupportsChanges = true }]));
-
+        var pending = new TaskCompletionSource<CalendarAccount[]>();
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(pending.Task,
+            Task.FromResult<CalendarAccount[]>([Account("outlook", "Work", "Reconnected")]));
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+        var changes = (FakeOwnerChanges)ui.Services.GetRequiredService<IOwnerChanges>();
+        await tab.InvokeAsync(() => changes.Publish(_owner, ChangeTopic.Account("outlook")));
+        await tab.InvokeAsync(() => pending.SetResult([Account("outlook", "Work", "Removed")]));
         tab.WaitForAssertion(() =>
         {
-            Assert.Contains("Work / Reconnected", tab.Markup);
-            Assert.DoesNotContain("Work / Removed", tab.Markup);
+            Assert.Contains("Reconnected", tab.Markup);
+            Assert.DoesNotContain("Removed", tab.Markup);
         });
     }
 
-    private static BunitContext CreateContext(Guid owner, ICalendarPaneSource source, IAgentOrchestratorService orchestrator, TimeProvider clock)
+    private IRenderedComponent<CalendarTab> Render(BunitContext ui, IReadOnlyList<WorkItemProgress>? jobs = null) =>
+        ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context, View(jobs)));
+
+    private PaneViewContext View(IReadOnlyList<WorkItemProgress>? jobs = null) =>
+        new(jobs ?? [], null, default, default, OwnerId: _owner);
+
+    private BunitContext CreateContext(bool narrow = false)
     {
         var ui = new BunitContext();
-        ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
-        ui.Services.AddSingleton(source);
-        ui.Services.AddSingleton(orchestrator);
-        ui.Services.AddSingleton(clock);
+        ui.Services.AddSingleton(_failures);
+        ui.Services.AddSingleton(_source);
+        ui.Services.AddSingleton(_orchestrator);
+        ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(_owner));
+        ui.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.Services.AddSingleton<ILogger<CalendarTab>>(NullLogger<CalendarTab>.Instance);
-        ui.AddCurrentUser(owner);
+        ui.AddCurrentUser(_owner);
+        var module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/calendar.js");
+        module.Setup<CalendarDevice>("getDevice").SetResult(new("UTC", narrow));
+        module.SetupVoid("layout", _ => true);
+        module.SetupVoid("release", _ => true);
+        _module = module;
         return ui;
     }
 
-    private static AngleSharp.Dom.IElement RefreshButton(IRenderedComponent<CalendarTab> tab) => tab.Find(".calendar-refresh button");
+    private static CalendarAccount Account(string alias, string name, string id, params CalendarEvent[] events) =>
+        new(alias, name, new(Now.AddDays(-10), Now.AddDays(10), [new(id, id, events)]), [], Now);
+
+    private static CalendarEvent Event(string title, double start, double end) =>
+        new(title, null, title, Now.AddHours(start), Now.AddHours(end), null, null, "busy", "accepted", false);
 }

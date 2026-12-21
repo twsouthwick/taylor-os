@@ -1,0 +1,71 @@
+.pane-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.pane-card h3 {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin: 0;
+    font-size: 1rem;
+}
+
+.pane-card__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.pane-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-inline-end: auto;
+}
+
+.pane-card__body:not([hidden]) {
+    display: contents;
+}
+
+.pane-card__toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    min-inline-size: 2.75rem;
+    padding: 0;
+    border-color: transparent;
+    background: var(--surface-muted);
+    color: var(--text-muted);
+}
+
+.pane-card__toggle:enabled:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.pane-card__toggle svg {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+}
+
+.pane-card__count {
+    padding: 0 0.45rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.8125rem;
+}
+
+.pane-card ::deep .pane-card__empty {
+    margin: 0;
+    color: var(--text-muted);
+}

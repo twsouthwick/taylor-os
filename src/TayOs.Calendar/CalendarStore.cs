@@ -123,7 +123,7 @@ internal sealed class CalendarStore(IUserDbContextFactory contexts, IConnectedAc
     }
 
     private IQueryable<ConnectedAccountState> WithCalendar(TayOsDbContextBase db) =>
-        accounts.Query(db).Where(account => (account.Capabilities & ConnectedAccountCapabilities.Calendar) != 0);
+        accounts.Query(db).Where(account => (account.Access & ConnectedAccountAccess.CalendarRead) != 0);
 
     private static Task<CalendarSettingsRow?> FindSettingsAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
         db.CalendarSettings.SingleOrDefaultAsync(row => row.ConnectionAlias == alias, ct);

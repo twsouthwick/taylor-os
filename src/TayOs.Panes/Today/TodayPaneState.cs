@@ -9,7 +9,7 @@ namespace TayOs.Components.Panes.Today;
 /// Loads the owner's saved calendars and Inbox for Today, queues due background calendar refreshes and runs the
 /// pane's actions. Inbox dispositions change only Taylor OS state.
 /// </summary>
-public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbox inbox, IAgentOrchestratorService orchestrator,
+public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInbox? inbox, IAgentOrchestratorService orchestrator,
     IPaneFailures failures, TimeProvider clock, ILogger logger, Task<AuthenticationState> authentication) : IAsyncDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
@@ -20,6 +20,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     private (PaneInboxDismissal Action, Func<CancellationToken, Task<bool>> Apply)? _undo;
 
     public CalendarAccount[]? Accounts { get; private set; }
+    public IReadOnlyList<PaneAccessGap> MissingCalendarAccess { get; private set; } = [];
 
     public PaneInboxToday? Inbox { get; private set; }
 
@@ -52,20 +53,28 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
 
     public async Task LoadAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
     {
-        var owner = await OwnerIdentity.RequireOwnerAsync(authentication);
-        await Task.WhenAll(LoadCalendarsAsync(owner, jobs, jobsChanged), LoadInboxAsync());
+        if (calendars is null && inbox is null) return;
+        await OwnerIdentity.RequireOwnerAsync(authentication);
+        await Task.WhenAll(LoadCalendarsCoreAsync(jobs, jobsChanged), LoadInboxAsync());
     }
 
     /// <summary>Reloads the saved calendars after they change, queueing any refresh that's now due.</summary>
-    public async Task LoadCalendarsAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged) =>
-        await LoadCalendarsAsync(await OwnerIdentity.RequireOwnerAsync(authentication), jobs, jobsChanged);
+    public async Task LoadCalendarsAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
+    {
+        await OwnerIdentity.RequireOwnerAsync(authentication);
+        await LoadCalendarsCoreAsync(jobs, jobsChanged);
+    }
 
-    /// <summary>Reloads the saved Inbox after it changes.</summary>
     /// <summary>The seven-day agenda of included calendars, once the time zone is known.</summary>
     public CalendarAgenda? CreateAgenda(DateTimeOffset now) => Accounts is { Length: > 0 } accounts && Time.Zone is { } zone
-        && accounts.Any(account => account.Snapshot is not null)
+        && accounts.Any(account => account.Snapshot is not null) && !NoCalendarsSelected
         ? CalendarAgenda.Create(accounts.Select(account => account.Included), now, zone)
         : null;
+
+    /// <summary>Whether the owner has saved calendars but selected none of them in Accounts.</summary>
+    public bool NoCalendarsSelected => Accounts is { } accounts
+        && accounts.Any(account => account.Snapshot is { Calendars.Length: > 0 })
+        && accounts.All(account => account.Snapshot is null || account.Snapshot.Calendars.All(calendar => account.Excluded.Contains(calendar.Id)));
 
     /// <summary>Why there's no agenda to show, or null when there is one.</summary>
     public string? AgendaPlaceholder(IReadOnlyList<WorkItemProgress> jobs) => Accounts switch
@@ -76,6 +85,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         var accounts when accounts.All(account => account.Snapshot is null) =>
             accounts.Select(account => MissingAgendaStatus(account, jobs)).FirstOrDefault(status => status is not null)
                 ?? "Choose Refresh to see your agenda.",
+        _ when NoCalendarsSelected => "No calendars are selected. Choose the calendars to show in Accounts.",
         _ => null,
     };
 
@@ -87,16 +97,17 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     public (string Label, bool Warning) Freshness(IReadOnlyList<WorkItemProgress> jobs)
     {
         var now = Now;
-        var calendars = Accounts ?? [];
-        var mailboxes = Inbox?.Mailboxes ?? [];
-        var stamps = calendars.Select(a => a.SyncedAt).Concat(mailboxes.Select(m => m.LastSuccessAtUtc)).ToArray();
+        var accounts = Accounts ?? [];
+        var mailboxes = Inbox?.Mailboxes.Where(mailbox => mailbox.CanReadMail).ToArray() ?? [];
+        var stamps = accounts.Select(a => a.SyncedAt).Concat(mailboxes.Select(m => m.LastSuccessAtUtc)).ToArray();
         var warning = CalendarWarning(jobs) is not null || InboxError is not null
-            || calendars.Any(a => a.Snapshot is null || a.RefreshKey is not null || now - a.SyncedAt >= TimeSpan.FromMinutes(15))
+            || accounts.Any(a => a.Snapshot is null || a.RefreshKey is not null || now - a.SyncedAt >= TimeSpan.FromMinutes(15))
             || mailboxes.Any(m => m.SyncFailed || m.LastError is not null || now - m.LastSuccessAtUtc >= TimeSpan.FromHours(1))
             || stamps.Contains(null);
         var oldest = stamps.OfType<DateTimeOffset>().Order().Select(stamp => (DateTimeOffset?)stamp).FirstOrDefault();
+        var loading = calendars is not null && Accounts is null || inbox is not null && Inbox is null;
         var label = oldest is { } synced ? $"Synced {TodayTime.Age(now - synced)}"
-            : warning ? "Not synced" : Accounts is null || Inbox is null ? "Checking sync…" : "Sources";
+            : warning ? "Not synced" : loading ? "Checking sync…" : "Sources";
         return (label, warning);
     }
 
@@ -108,7 +119,8 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
 
     /// <summary>Every loaded calendar account and mailbox that the command bar's Refresh updates.</summary>
     public IReadOnlyList<RefreshSource> RefreshSources =>
-        [.. (Accounts ?? []).Select(RefreshSource.Calendar), .. (Inbox?.Mailboxes ?? []).Select(RefreshSource.Mailbox)];
+        [.. (Accounts ?? []).Select(RefreshSource.Calendar),
+            .. (Inbox?.Mailboxes ?? []).Where(mailbox => mailbox.CanReadMail).Select(RefreshSource.Mailbox)];
 
     /// <summary>Whether Refresh can run: sources are loaded, no action is in progress and none is already refreshing.</summary>
     public bool CanRefreshAll(IReadOnlyList<WorkItemProgress> jobs) =>
@@ -156,7 +168,8 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         var (message, action) = change;
         var key = (message.MailboxAlias, message.MessageId);
         _pendingDismissal = key;
-        var undo = await inbox.DismissAsync(message, action, ct);
+        var store = inbox ?? throw new InvalidOperationException("Inbox is disabled.");
+        var undo = await store.DismissAsync(message, action, ct);
         if (undo is not null)
         {
             _undo = (action, undo);
@@ -212,28 +225,18 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         }
     }
 
-    public Task SetIncludedAsync(string account, string calendar, bool included) => RunAsync(async (owner, ct) =>
+    private async Task LoadCalendarsCoreAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
     {
-        var changed = await calendars.SetIncludedAsync(account, calendar, included, ct);
-        if (changed && Accounts?.SingleOrDefault(value => value.Id == account) is { } current)
-        {
-            // Ignore earlier in-flight reads that may still contain the previous setting.
-            _calendarLoadVersion++;
-            if (included) current.Excluded.Remove(calendar);
-            else current.Excluded.Add(calendar);
-        }
-        return changed ? "Calendar inclusion updated." : "This calendar is no longer available.";
-    });
-
-    private async Task LoadCalendarsAsync(Guid owner, IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
-    {
+        if (calendars is null) return;
         var version = ++_calendarLoadVersion;
         try
         {
             var accounts = await calendars.ReadAsync(_lifetime.Token);
+            var missingAccess = await calendars.ReadMissingReadAccessAsync(_lifetime.Token);
             if (version == _calendarLoadVersion)
             {
                 Accounts = accounts;
+                MissingCalendarAccess = missingAccess;
                 CalendarError = null;
                 await QueueDueRefreshesAsync(accounts, jobs, jobsChanged);
             }
@@ -251,8 +254,10 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         }
     }
 
+    /// <summary>Reloads the saved Inbox after it changes.</summary>
     public async Task LoadInboxAsync()
     {
+        if (inbox is null) return;
         var version = ++_inboxLoadVersion;
         try
         {
@@ -327,7 +332,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         catch (Exception ex) when (ex is InvalidOperationException || failures.IsTransient(ex))
         {
             logger.LogWarning(ex, "Could not confirm the Today action.");
-            Notice = "The action could not be confirmed. Check Today or Workstreams before trying again.";
+            Notice = "The action could not be confirmed. Check Today or Queue before trying again.";
         }
         finally
         {

@@ -1,11 +1,15 @@
 @using Microsoft.Extensions.Logging
-@implements IDisposable
+@inherits PaneControlComponent<CopilotSessionDetailData>
 @inject ICopilotSessionsPaneSource Sessions
 @inject IPaneFailures Failures
 @inject TimeProvider Clock
 @inject ILogger<CopilotSessionDetail> Logger
 
-@if (_session is not { } session)
+@if (Model.SessionId is null)
+{
+    <PaneDetail EmptyText="Select a session to see its output." />
+}
+else if (_session is not { } session)
 {
     <article class="pane-detail" aria-label="Copilot session">
         @if (_notFound)
@@ -65,8 +69,18 @@ else
                         }
                         else if (entry.Text is { } text)
                         {
-                            @* Session content is untrusted: it is only ever rendered as encoded text. *@
-                            <pre class="copilot-session-event__text">@text</pre>
+                            @if (entry.Kind is CopilotSessionEntryKind.ToolCall or CopilotSessionEntryKind.ToolResult)
+                            {
+                                <CopilotToolData Text="@text" />
+                            }
+                            else if (entry.Kind is CopilotSessionEntryKind.UserMessage or CopilotSessionEntryKind.AssistantMessage)
+                            {
+                                <CopilotMessage Text="@text" />
+                            }
+                            else
+                            {
+                                <pre class="copilot-session-event__text">@text</pre>
+                            }
                         }
                     </li>
                 }
@@ -84,7 +98,8 @@ else
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 
 
-    [Parameter, EditorRequired] public Guid SessionId { get; set; }
+    // The shell keys this control by session, so the session doesn't change while it is shown.
+    private Guid SessionId => Model.SessionId!.Value;
 
     private readonly CancellationTokenSource _lifetime = new();
     private readonly List<CopilotSessionEntry> _entries = [];
@@ -108,7 +123,7 @@ else
         <a class="copilot-session-download" href="@Sessions.DownloadUrl(SessionId)" download>Download JSONL</a>
     };
 
-    protected override Task OnInitializedAsync() => LoadFirstAsync();
+    protected override Task OnInitializedAsync() => Model.SessionId is null ? Task.CompletedTask : LoadFirstAsync();
 
     private async Task RetryAsync()
     {
@@ -219,7 +234,7 @@ else
         return true;
     }
 
-    public void Dispose()
+    protected override void Dispose(bool disposing)
     {
         _lifetime.Cancel();
         _lifetime.Dispose();

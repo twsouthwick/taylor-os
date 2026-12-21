@@ -1,0 +1,8 @@
+.drawer { display: grid; gap: 1rem; }
+.drawer__title { display: flex; align-items: center; gap: .5rem; }
+h3 { margin: 0; font-size: 1rem; }
+.legend { min-width: 0; }
+h4 { margin: 0 0 .25rem; color: var(--text-muted); font-size: .8rem; font-weight: 650; }
+ul { margin: 0; padding: 0; list-style: none; }
+li { display: flex; gap: .55rem; align-items: center; padding: .35rem 0; overflow-wrap: anywhere; }
+.sync { display: grid; gap: .25rem; color: var(--text-muted); }

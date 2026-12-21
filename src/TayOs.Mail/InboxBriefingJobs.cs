@@ -136,7 +136,7 @@ internal sealed class PrepareBriefingCleanupJobHandler(MailAccounts accounts, Cl
             throw result switch
             {
                 CleanupBuildResult.BriefingChanged => new JobFailedException("briefing_changed", "The briefing changed. Open a new review."),
-                CleanupBuildResult.CleanupNotEnabled => new JobFailedException("cleanup_not_enabled", "Enable cleanup for this account in Accounts."),
+                CleanupBuildResult.CleanupNotEnabled => new JobFailedException("cleanup_not_enabled", "Add move mail access for this account in Accounts."),
                 CleanupBuildResult.ConnectionChanged => new JobFailedException("connection_changed", "The account changed. Refresh the briefing."),
                 _ => new OperationCanceledException("The cleanup preview was cancelled or lost its lease.")
             };

@@ -1,0 +1,4 @@
+button[data-pill="true"] { border-radius: 999px; }
+button[data-accent="true"] { color: var(--accent); }
+button[data-warning="true"]:not(:disabled) { color: var(--warning); border-color: currentColor; }
+button:has(> span) { display: inline-flex; align-items: center; gap: 0.375rem; }

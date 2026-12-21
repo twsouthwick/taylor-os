@@ -1,0 +1,99 @@
+using Microsoft.AspNetCore.Components;
+using TayOs.Components.Panes.Layout;
+
+namespace TayOs.Components.Panes.AgentRuns;
+
+public enum AgentRunsView
+{
+    History,
+    BuiltIn,
+    Private,
+    Schedules,
+}
+
+/// <summary>Asks a renderer to move keyboard focus once, after its next render. Remounting doesn't repeat the move.</summary>
+public sealed class FocusRequest
+{
+    private bool _taken;
+
+    public bool Take()
+    {
+        var first = !_taken;
+        _taken = true;
+        return first;
+    }
+}
+
+public sealed record AgentRunsRailData(AgentRunsView View, EventCallback<AgentRunsView> ViewChanged);
+
+/// <param name="Newest">Whether the page is the newest runs rather than an older page.</param>
+/// <param name="Focus">Focuses the selected run's row, or the heading when that row isn't shown.</param>
+public sealed record RunHistoryData(AgentRunPage? Page, bool Newest, Guid? Selected, FocusRequest? Focus,
+    EventCallback<Guid> OnSelected, EventCallback<long?> OnPage);
+
+public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool Loading, bool Failed, FocusRequest? Focus)
+{
+    public bool Cancelling { get; init; }
+    public string? CancelNotice { get; init; }
+    public PaneStateKind CancelNoticeKind { get; init; }
+    public EventCallback OnBack { get; init; }
+    public EventCallback OnRetry { get; init; }
+    public EventCallback<Guid> OnCancel { get; init; }
+}
+
+/// <param name="Page">The loaded catalog, or null while it loads or after it fails.</param>
+/// <param name="CanStart">Whether the selected agent can run with the current sources and approval.</param>
+/// <param name="HasSources">Whether the required sources for the selected agent are chosen.</param>
+public sealed record BuiltInAgentsData(BuiltInAgentsPage? Page, BuiltInAgentCard? Selected, int SelectedIndex,
+    IReadOnlyDictionary<string, string> Sources, bool Approved, bool Starting, bool CanStart, bool HasSources)
+{
+    public EventCallback OnRefresh { get; init; }
+    public EventCallback<int> OnSelect { get; init; }
+    public EventCallback<(string Id, string? Value)> OnSource { get; init; }
+    public EventCallback<bool> OnApprove { get; init; }
+    public EventCallback OnStart { get; init; }
+    public EventCallback OnCopy { get; init; }
+}
+
+/// <param name="Page">The loaded agents and tools, or null while they load or after they fail.</param>
+/// <param name="Focus">Focuses the view, such as after a built-in agent is copied into a draft.</param>
+public sealed record PrivateAgentsData(PrivateAgentsPage? Page, PrivateAgentDraft? Draft, PrivateAgentCard? Selected, bool Approved,
+    bool ConfirmArchive, bool Busy, FocusRequest? Focus)
+{
+    public EventCallback OnCreate { get; init; }
+    public EventCallback OnRefresh { get; init; }
+    public EventCallback<Guid> OnSelect { get; init; }
+    public EventCallback<PrivateAgentDraft> OnDuplicate { get; init; }
+    public EventCallback<PrivateAgentDraft> OnEdit { get; init; }
+    /// <summary>Applies a field change to the current draft, so changes sent before the next render all apply.</summary>
+    public EventCallback<Func<PrivateAgentDraft, PrivateAgentDraft>> OnDraftChanged { get; init; }
+    public EventCallback OnSave { get; init; }
+    public EventCallback OnCancelEdit { get; init; }
+    public EventCallback<bool> OnApprove { get; init; }
+    public EventCallback<bool> OnConfirmArchive { get; init; }
+    public EventCallback<PrivateAgentDraft> OnArchive { get; init; }
+    public EventCallback<PrivateAgentDraft> OnStart { get; init; }
+}
+
+/// <param name="Page">The loaded schedules, or null while they load or after they fail.</param>
+/// <param name="EditorFocus">Focuses the editor's agent choice when the editor opens.</param>
+public sealed record AgentSchedulesData(AgentSchedulesPage? Page, AgentScheduleDraft? Draft, AgentSchedulePreview? Preview,
+    Guid? Enabling, Guid? Removing, bool Approved, bool Busy, FocusRequest? EditorFocus)
+{
+    public EventCallback OnCreate { get; init; }
+    public EventCallback<AgentScheduleDraft> OnEdit { get; init; }
+    /// <summary>Applies a field change to the current draft, so changes sent before the next render all apply.</summary>
+    public EventCallback<Func<AgentScheduleDraft, AgentScheduleDraft>> OnDraftChanged { get; init; }
+    public EventCallback OnCancelEdit { get; init; }
+    public EventCallback OnPreview { get; init; }
+    public EventCallback OnSave { get; init; }
+    public EventCallback<AgentScheduleDraft> OnStartEnable { get; init; }
+    public EventCallback OnCancelEnable { get; init; }
+    public EventCallback<bool> OnApprove { get; init; }
+    public EventCallback<AgentScheduleDraft> OnEnable { get; init; }
+    public EventCallback<AgentScheduleDraft> OnPause { get; init; }
+    public EventCallback<AgentScheduleDraft> OnStartRemove { get; init; }
+    public EventCallback OnCancelRemove { get; init; }
+    public EventCallback<AgentScheduleDraft> OnRemove { get; init; }
+    public EventCallback<Guid> OnShowRun { get; init; }
+}

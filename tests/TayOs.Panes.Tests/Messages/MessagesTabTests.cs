@@ -86,14 +86,21 @@ public sealed class MessagesTabTests
         var tab = Render(context);
 
         await Navigate(tab, "Needs you");
-        var row = Assert.Single(tab.FindAll(".thread-row"));
+        Assert.Equal("Messages", tab.Find("[role=toolbar] h2").TextContent);
+        Assert.NotNull(tab.Find("[aria-label='Views and filters'] nav[aria-label='Messages navigation']"));
+        var row = Assert.Single(tab.FindAll("[aria-label='Main content'] .thread-row"));
         await row.ClickAsync(new());
 
         Assert.Equal("true", tab.Find(".thread-row").GetAttribute("aria-current"));
-        var detail = tab.Find(".pane-detail");
+        var detail = tab.Find("[aria-label=Details] .pane-detail");
         Assert.Equal("Budget review", detail.QuerySelector("h3")?.TextContent);
         Assert.Equal("Outlook · Work mail", detail.QuerySelector(".thread-source")?.TextContent);
         Assert.Contains("isn't in your digest", detail.TextContent);
+
+        await Navigate(tab, "Digest");
+        Assert.Empty(tab.FindAll("[aria-label=Details]"));
+        await Navigate(tab, "Recent");
+        Assert.Equal("Budget review", tab.Find(".thread-row[aria-current=true] .thread-row__subject").TextContent);
     }
 
     [Theory]
@@ -220,18 +227,20 @@ public sealed class MessagesTabTests
         Assert.Equal("Dana needs budget approval by Friday.", tab.Find(".pane-detail .copilot-output .digest-summary").TextContent);
     }
 
-    [Fact]
-    public async Task OwnerWithoutADigestIsInvitedToRefresh()
+    [Theory]
+    [InlineData(false, "digest-none", "No digest yet.")]
+    [InlineData(true, "digest-empty", "The last digest found no conversations in the last 7 days.")]
+    public async Task DigestAndActionViewsExplainMissingOrEmptyDigests(bool generated, string state, string message)
     {
-        await using var context = CreateContext(new FakeSource(OneThread));
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(generated ? new(Now, []) : null));
         var tab = Render(context);
 
         await Navigate(tab, "Digest");
 
-        Assert.Contains("No digest yet.", tab.Find("[data-state=digest-none]").TextContent);
+        Assert.Contains(message, tab.Find($"[data-state={state}]").TextContent);
         Assert.Empty(tab.FindAll(".digest-generated"));
         await Navigate(tab, "Action items");
-        Assert.NotNull(tab.Find("[data-state=digest-none]"));
+        Assert.Contains(message, tab.Find($"[data-state={state}]").TextContent);
     }
 
     [Fact]
@@ -613,6 +622,31 @@ public sealed class MessagesTabTests
         Assert.Equal(digests + 1, digest.RequestedOwners.Count);
     }
 
+    [Fact]
+    public async Task AccountChangesDiscardPreviouslyVisibleDigestEvenIfTheReloadFails()
+    {
+        var source = new FakeSource(OneThread);
+        var digest = new FakeDigest(DigestWithActions);
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(source, digest);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        await Navigate(tab, "Action items");
+        Assert.NotEmpty(tab.FindAll(".action-item"));
+
+        var pending = new TaskCompletionSource<PaneMessageDigest?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        digest.PendingRead = pending.Task;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("work")));
+
+        Assert.Empty(tab.FindAll(".action-item"));
+        Assert.Equal(2, source.RequestedOwners.Count);
+        Assert.Equal(2, digest.RequestedOwners.Count);
+        pending.SetException(new TimeoutException());
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-state=digest-load-failed]")));
+        Assert.Empty(tab.FindAll(".action-item"));
+    }
+
     private static BunitContext CreateContext(FakeSource source, FakeDigest? digest = null, FakeOrchestrator? orchestrator = null)
     {
         var context = new BunitContext();
@@ -627,7 +661,8 @@ public sealed class MessagesTabTests
     }
 
     private static IRenderedComponent<MessagesTab> Render(BunitContext context, IReadOnlyList<WorkItemProgress>? jobs = null) =>
-        context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext(jobs ?? [], null, default, default)));
+        context.Render<MessagesTab>(parameters => parameters.Add(t => t.Title, "Messages")
+            .Add(t => t.Context, new PaneViewContext(jobs ?? [], null, default, default)));
 
     private static string Text(AngleSharp.Dom.IElement element) =>
         string.Join(' ', element.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -659,6 +694,7 @@ public sealed class MessagesTabTests
     {
         public PaneMessageDigest? Result { get; set; } = result;
         public Exception? Failure { get; set; }
+        public Task<PaneMessageDigest?>? PendingRead { get; set; }
         public List<Guid> RequestedOwners { get; } = [];
 
         public List<(Guid Owner, string Key, PaneActionItemState State)> Marks { get; } = [];
@@ -668,7 +704,7 @@ public sealed class MessagesTabTests
         public Task<PaneMessageDigest?> ReadAsync(CancellationToken ct)
         {
             RequestedOwners.Add(OwnerId);
-            return Failure is not null ? Task.FromException<PaneMessageDigest?>(Failure) : Task.FromResult(Result);
+            return PendingRead ?? (Failure is not null ? Task.FromException<PaneMessageDigest?>(Failure) : Task.FromResult(Result));
         }
 
         public Task<bool> SetActionItemStateAsync(string itemKey, PaneActionItemState state, CancellationToken ct)

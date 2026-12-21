@@ -31,7 +31,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
-        var page = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias
+        var page = await InboxQueries.ReadableMessages(db, platform).Where(m => m.MailboxAlias == alias
                 && (after == null || string.Compare(m.ProviderMessageId, after) > 0))
             .OrderBy(m => m.ProviderMessageId).Take(32)
             .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject, m.Preview })
@@ -90,6 +90,10 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
         {
             throw new OperationCanceledException("Embedding job lost its lease or was cancelled.");
         }
+        if (!await platform.Mailboxes(db).AnyAsync(account => account.Alias == alias, ct))
+        {
+            throw new JobFailedException("mail_read_required", "Add read mail access for this account before indexing its Inbox.");
+        }
         for (var i = 0; i < pending.Count; i++)
         {
             var message = pending[i];
@@ -140,7 +144,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
         var rows = await db.MessageEmbeddings.AsNoTracking()
             .Where(e => e.MailboxAlias == alias && ids.Contains(e.ProviderMessageId)
                 && e.Model == source.Model && e.Dimensions == source.Dimensions)
-            .Join(db.InboxMessages.Where(m => m.MailboxAlias == alias), e => new { e.MailboxAlias, e.ProviderMessageId, e.ContentVersion },
+            .Join(InboxQueries.ReadableMessages(db, platform).Where(m => m.MailboxAlias == alias), e => new { e.MailboxAlias, e.ProviderMessageId, e.ContentVersion },
                 m => new { m.MailboxAlias, m.ProviderMessageId, m.ContentVersion },
                 (e, m) => new { m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc, e.Vector })
             .ToListAsync(ct);
@@ -151,9 +155,9 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
             .OfType<SimilarMessage>().OrderBy(m => order[m.MessageId]).ToList();
     }
 
-    private static IQueryable<MessageEmbedding> Current(TayOsDbContextBase db, string alias)
+    private IQueryable<MessageEmbedding> Current(TayOsDbContextBase db, string alias)
     {
-        var messages = db.InboxMessages;
+        var messages = InboxQueries.ReadableMessages(db, platform);
         return db.MessageEmbeddings.AsNoTracking().Where(e => e.MailboxAlias == alias
             && messages.Any(m => m.MailboxAlias == e.MailboxAlias && m.ProviderMessageId == e.ProviderMessageId
                 && m.ContentVersion == e.ContentVersion));

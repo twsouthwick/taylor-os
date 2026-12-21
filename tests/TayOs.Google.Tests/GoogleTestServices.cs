@@ -30,7 +30,7 @@ internal static class GoogleTestServices
             new("alias", ConnectedAccountProviders.Google, "subject", Guid.Empty,
                 new(accessToken, "refresh", DateTimeOffset.UnixEpoch,
                     isCurrentClient ? ClientId : "previous.apps.googleusercontent.com"), [],
-                Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar),
+                Access: ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead),
             new Tokens(accessToken), client, _ => true, services, isCurrentClient), features);
         return Assert.IsAssignableFrom<TFeature>(features.Get<TFeature>());
     }

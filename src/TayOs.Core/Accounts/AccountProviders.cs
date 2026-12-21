@@ -4,13 +4,27 @@ using TayOs.Services;
 
 namespace TayOs.Accounts;
 
-/// <summary>What a connection's grant lets Taylor OS read. Stored as an integer; never renumber.</summary>
+/// <summary>What a connection grants Taylor OS. Stored as an integer; never renumber.</summary>
 [Flags]
-public enum ConnectedAccountCapabilities
+public enum ConnectedAccountAccess
 {
     None = 0,
-    Mail = 1,
-    Calendar = 2,
+    MailRead = 1,
+    CalendarRead = 2,
+    MailWrite = 4,
+    CalendarWrite = 8,
+
+    All = MailRead | CalendarRead | MailWrite | CalendarWrite,
+}
+
+public static class ConnectedAccountAccessExtensions
+{
+    extension(ConnectedAccountAccess access)
+    {
+        public ConnectedAccountAccess IncludingReads() =>
+            access | (access.HasFlag(ConnectedAccountAccess.MailWrite) ? ConnectedAccountAccess.MailRead : 0)
+                | (access.HasFlag(ConnectedAccountAccess.CalendarWrite) ? ConnectedAccountAccess.CalendarRead : 0);
+    }
 }
 
 /// <summary>A connection's delegated tokens and the app registration they were issued to.</summary>
@@ -22,10 +36,10 @@ public sealed record DelegatedTokens(string AccessToken, string RefreshToken, Da
 /// <summary>The signed-in provider account: its stable subject and a display name. Untrusted provider text.</summary>
 public sealed record ProviderAccount(string Id, string DisplayName);
 
-/// <summary>A connected account's stored grant: its provider identity, tokens and granted capabilities.</summary>
+/// <summary>A connected account's stored grant: its provider identity, tokens and granted access.</summary>
 public sealed record AccountGrant(
     string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
-    ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail,
+    ConnectedAccountAccess Access,
     string? DisplayName = null)
 {
     public override string ToString() => $"{nameof(AccountGrant)} {{ {Provider} }}";
@@ -41,6 +55,9 @@ public sealed record AccountProviderRegistration(
     string AuthorizationEndpoint, string TokenEndpoint, string UserInfoEndpoint,
     IReadOnlyList<string> SignInScopes, IReadOnlyDictionary<string, string> AuthorizationParameters)
 {
+    public string? PermissionsUrl { get; init; }
+    public string? PersonalPermissionsUrl { get; init; }
+
     // Never print the client secret.
     public override string ToString() => $"{nameof(AccountProviderRegistration)} {{ {Kind} }}";
 }

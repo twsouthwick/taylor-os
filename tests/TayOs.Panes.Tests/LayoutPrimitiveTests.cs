@@ -10,6 +10,31 @@ namespace TayOs.Panes.Tests;
 public sealed class LayoutPrimitiveTests
 {
     [Fact]
+    public async Task RefreshButtonNamesItsActionAndIgnoresClicksWhileBusy()
+    {
+        await using var ui = new BunitContext();
+        var clicks = 0;
+        var button = ui.Render<PaneRefreshButton>(parameters => parameters
+            .Add(b => b.Label, "Refresh digest")
+            .Add(b => b.OnClick, EventCallback.Factory.Create(this, () => clicks++)));
+
+        var element = button.Find("button.pane-refresh");
+        Assert.Equal("Refresh digest", element.GetAttribute("aria-label"));
+        Assert.Equal("Refresh digest", element.GetAttribute("title"));
+        Assert.False(element.HasAttribute("aria-busy"));
+        await element.ClickAsync(new());
+        Assert.Equal(1, clicks);
+
+        button.Render(parameters => parameters.Add(b => b.Busy, true).Add(b => b.Tooltip, "Running: Generating digest."));
+        element = button.Find("button");
+        Assert.Equal("true", element.GetAttribute("aria-busy"));
+        Assert.Equal("Running: Generating digest.", element.GetAttribute("title"));
+        Assert.True(element.HasAttribute("disabled"));
+        await element.ClickAsync(new());
+        Assert.Equal(1, clicks);
+    }
+
+    [Fact]
     public async Task LayoutRendersOnlyTheSuppliedSlotsAndNamesItsColumns()
     {
         await using var ui = new BunitContext();
@@ -44,14 +69,14 @@ public sealed class LayoutPrimitiveTests
         await using var ui = new BunitContext();
 
         var bar = ui.Render<PaneCommandBar>(parameters => parameters
-            .Add(command => command.Title, "Workstreams")
+            .Add(command => command.Title, "Queue")
             .Add(command => command.Badge, "2 in flight")
             .Add(command => command.Actions, (RenderFragment)(b => b.AddMarkupContent(0, "<button>Refresh</button>")))
             .AddChildContent("<input type=\"search\" />"));
 
         var toolbar = bar.Find("[role=toolbar]");
-        Assert.Equal("Workstreams", toolbar.GetAttribute("aria-label"));
-        Assert.Equal("Workstreams", bar.Find("h2").TextContent);
+        Assert.Equal("Queue", toolbar.GetAttribute("aria-label"));
+        Assert.Equal("Queue", bar.Find("h2").TextContent);
         Assert.Equal("2 in flight", bar.Find(".pane-command-bar__badge").TextContent);
         Assert.NotNull(bar.Find(".pane-command-bar__filters input[type=search]"));
         Assert.Equal("Refresh", bar.Find(".pane-command-bar__actions button").TextContent);

@@ -1,4 +1,5 @@
-@* Settings: the mailbox Copilot tools use, plus the Copilot review and its mailbox-wide jobs. *@
+@inherits PaneControlComponent<MailSettingsData>
+
 <section class="settings-view" aria-labelledby="settings-heading">
     <div class="list-header">
         <h3 id="settings-heading">Settings</h3>
@@ -6,21 +7,21 @@
     <div class="detail-card settings-group mailbox-status">
         <div class="list-header">
             <strong>Mailbox for Copilot tools</strong>
-            <span class="pill">@Selection.SelectedAlias</span>
+            <span class="pill">@Model.SelectedAlias</span>
         </div>
-        <p>@Selection.StatusMessage</p>
+        <p>@Model.StatusMessage</p>
         <div class="mailbox-actions">
-            <button @onclick='() => Selection.SelectAsync("workiq")' disabled="@(!Selection.CanSelect || Selection.SelectedAlias == "workiq")">Use WorkIQ</button>
-            <button @onclick='() => Selection.SelectAsync("personal")' disabled="@(!Selection.CanSelect || Selection.SelectedAlias == "personal")">Use personal</button>
+            <button @onclick="Model.OnSelectWorkIQ" disabled="@(!Model.CanSelect || Model.SelectedAlias == "workiq")">Use WorkIQ</button>
+            <button @onclick="Model.OnSelectPersonal" disabled="@(!Model.CanSelect || Model.SelectedAlias == "personal")">Use personal</button>
         </div>
     </div>
     <div class="detail-card settings-group copilot-review">
         <div class="list-header">
             <strong>Copilot and cleanup review</strong>
-            <span class="pill">@Recommendations.Count suggestions</span>
+            <span class="pill">@Model.Recommendations.Count suggestions</span>
         </div>
         <ul class="detail-list">
-            @foreach (var recommendation in Recommendations)
+            @foreach (var recommendation in Model.Recommendations)
             {
                 <li>
                     <div class="detail-card">
@@ -38,18 +39,12 @@
         </ul>
         <span>Classify and Summarize run through Copilot and never change your mailbox. Cleanup for connected accounts is under Cleanup.</span>
         <div class="mailbox-actions">
-            <button @onclick='() => Selection.QueueAsync(MailJobKinds.ClassifyMessages, "Sync and classify mail")' disabled="@(!Selection.CanSelect || Selection.Mailbox is null || Selection.Submitting)">Sync and classify</button>
-            <button @onclick='() => Selection.QueueAsync(MailJobKinds.SummarizeMessages, "Summarize mail")' disabled="@(!Selection.CanSelect || Selection.Mailbox is null || Selection.Submitting)">Summarize</button>
+            <button @onclick="Model.OnClassify" disabled="@(!Model.CanQueue)">Sync and classify</button>
+            <button @onclick="Model.OnSummarize" disabled="@(!Model.CanQueue)">Summarize</button>
         </div>
-        @if (Selection.JobMessage is not null)
+        @if (Model.JobMessage is not null)
         {
-            <p role="status">@Selection.JobMessage</p>
+            <p role="status">@Model.JobMessage</p>
         }
     </div>
 </section>
-
-@code {
-    [Parameter, EditorRequired] public MailProviderSelection Selection { get; set; } = default!;
-
-    private IReadOnlyList<RecommendationItem> Recommendations => Selection.Recommendations;
-}

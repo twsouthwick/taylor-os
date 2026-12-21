@@ -152,7 +152,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         {
             return (CleanupBuildResult.ConnectionChanged, null, null);
         }
-        if (!account.CleanupEnabled)
+        if (!account.CanMoveMail)
         {
             return (CleanupBuildResult.CleanupNotEnabled, null, null);
         }

@@ -17,7 +17,20 @@ public sealed class MailTabTests
     private static readonly Guid OwnerId = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
     private static readonly PaneInboxMailbox Gmail = new("gmail-1", "Alice Gmail", "Gmail", Now.AddMinutes(-5), null, false, false);
-    private static readonly PaneInboxMailbox CleanupGmail = Gmail with { CleanupEnabled = true };
+    private static readonly PaneInboxMailbox CleanupGmail = Gmail with { CanMoveMail = true };
+
+    [Fact]
+    public async Task CalendarOnlyAccountOffersReadMailAccessInsteadOfMailboxActions()
+    {
+        var overview = Overview() with { Mailboxes = [Gmail with { CanReadMail = false }] };
+        await using var context = CreateContext(new FakeInbox(overview));
+        var tab = Render(context);
+
+        var mailbox = tab.Find(".inbox-mailbox");
+        Assert.Contains("can't read mail", mailbox.TextContent);
+        Assert.Equal("/?accounts=change&account=gmail-1&addAccess=1", mailbox.QuerySelector("a")?.GetAttribute("href"));
+        Assert.Empty(mailbox.QuerySelectorAll("button"));
+    }
 
     [Fact]
     public async Task DigestKeepsRefreshAndCleanupReviewScopedToTheSelectedMailbox()
@@ -35,10 +48,10 @@ public sealed class MailTabTests
         await digest.Find("select").ChangeAsync(new ChangeEventArgs { Value = "gmail-1" });
         Assert.Empty(digest.FindAll(".digest-counts"));
         Assert.Contains("No saved briefing yet.", digest.Markup);
-        await digest.FindAll("button")[0].ClickAsync(new());
+        await digest.Find(".digest-actions button").ClickAsync(new());
         Assert.Equal(PaneDestination.MailBriefing("gmail-1"), selected);
         Assert.Empty(orchestrator.Requests);
-        await digest.FindAll("button")[1].ClickAsync(new());
+        await digest.Find("button[aria-label='Refresh briefing']").ClickAsync(new());
         var request = Assert.Single(orchestrator.Requests);
         Assert.Equal((OwnerId, "gmail-1", MailJobKinds.DigestInboxBriefing), (request.OwnerId, request.Request.ConnectionAlias, request.Request.Kind));
     }
@@ -232,13 +245,13 @@ public sealed class MailTabTests
 
         var tab = Render(context);
 
-        // The pane is built from the shared layout: a labelled command bar, rail and detail beside the message list.
-        Assert.Equal("Mail", tab.Find("section.pane-layout.mail-pane").GetAttribute("aria-label"));
+        Assert.NotNull(tab.FindComponent<TayOs.Components.Panes.Layout.PaneControlShell>());
+        Assert.Equal("Mail", tab.Find("section.pane-layout").GetAttribute("aria-label"));
         Assert.Equal("Inbox commands", tab.Find(".pane-command-bar[role=toolbar]").GetAttribute("aria-label"));
         Assert.Equal("Mail navigation", tab.Find("nav.pane-rail").GetAttribute("aria-label"));
         Assert.Equal(["Folders", "Tools", "Mailboxes"], tab.FindAll(".pane-rail-section__title").Select(title => title.TextContent));
-        Assert.NotNull(tab.Find(".pane-layout__main .message-list"));
-        Assert.NotNull(tab.Find(".pane-layout__detail .pane-detail"));
+        Assert.NotNull(tab.Find("[aria-label='Main content'] .message-list"));
+        Assert.NotNull(tab.Find("[aria-label=Details] .pane-detail"));
 
         // Filters sit in the command bar; account commands and navigation in the rail; settings and cleanup aren't on screen.
         Assert.NotNull(tab.Find(".pane-command-bar input[type=search]"));
@@ -294,6 +307,60 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task InboxRefreshUpdatesVisibleRowsWithoutReplacingTheFolderControl()
+    {
+        var before = Message("a", "Before refresh", "Take action");
+        var current = before;
+        var inbox = new FakeInbox(PaneInboxOverview.Empty)
+        {
+            Respond = _ => Overview((PaneInboxGroup.NeedsYou, [current]))
+        };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(inbox, changes: changes);
+        var tab = Render(context);
+        var list = tab.FindComponent<MessageList>().Instance;
+        Open(tab, PaneInboxGroup.NeedsYou, before.Subject);
+
+        current = before with { Subject = "After refresh" };
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox(Gmail.Alias)));
+
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Same(list, tab.FindComponent<MessageList>().Instance);
+            Assert.Contains(current.Subject, tab.Find(".message-row[aria-current=true]").TextContent);
+            Assert.Equal(current.Subject, tab.Find(".pane-detail__header h3").TextContent);
+        });
+
+        ShowFolder(tab, PaneInboxGroup.LeftAlone);
+        Assert.NotSame(list, tab.FindComponent<MessageList>().Instance);
+        Assert.Contains("Select a message", tab.Find(".pane-detail__empty").TextContent);
+    }
+
+    [Fact]
+    public async Task DisposingTheMailControllerCancelsAnInFlightReadingAction()
+    {
+        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [Message("a", "Pending message", "Take action")])));
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        inbox.OnHandled = async ct =>
+        {
+            started.TrySetResult(ct);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return true;
+        };
+        await using var context = CreateContext(inbox);
+        var tab = Render(context);
+        Open(tab, PaneInboxGroup.NeedsYou, "Pending message");
+
+        var pending = PaneButton(tab, "Mark handled").ClickAsync(new());
+        var token = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(token.IsCancellationRequested);
+        await context.DisposeComponentsAsync();
+        Assert.True(token.IsCancellationRequested);
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(inbox.Queries);
+    }
+
+    [Fact]
     public async Task AnInboxLoadThatFinishesAfterANewerOneIsDiscarded()
     {
         var older = new TaskCompletionSource<PaneInboxOverview>();
@@ -301,7 +368,7 @@ public sealed class MailTabTests
         var pending = new Queue<TaskCompletionSource<PaneInboxOverview>>([older, newer]);
         var inbox = new FakeInbox(PaneInboxOverview.Empty) { Pending = pending };
         var session = new MailPaneSession(new FakeOrchestrator(), inbox, new FakeCleanup(), new FakeFailures(), new FixedTime(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true);
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true, lifetime: CancellationToken.None);
         var state = new MailInboxState(session, _ => Task.CompletedTask);
 
         var olderLoad = state.LoadAsync();
@@ -460,7 +527,8 @@ public sealed class MailTabTests
         var restored = new TaskCompletionSource<MailboxSelection?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var store = new FakeSelection(null) { PendingLoad = restored.Task };
         var session = new MailPaneSession(new FakeOrchestrator(), new FakeInbox(PaneInboxOverview.Empty), new FakeCleanup(),
-            new FakeFailures(), new FixedTime(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true);
+            new FakeFailures(), new FixedTime(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true,
+            lifetime: CancellationToken.None);
         var state = new MailProviderSelection(session, store);
 
         var loading = state.LoadAsync();
@@ -483,7 +551,8 @@ public sealed class MailTabTests
         var store = new FakeSelection(new("workiq", "Selected workiq.")) { Pending = saved.Task };
         var jobs = new FakeOrchestrator();
         var session = new MailPaneSession(jobs, new FakeInbox(PaneInboxOverview.Empty), new FakeCleanup(), new FakeFailures(),
-            new FixedTime(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true);
+            new FixedTime(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true,
+            lifetime: CancellationToken.None);
         var state = new MailProviderSelection(session, store);
         await state.LoadAsync();
 
@@ -521,7 +590,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(inbox, orchestrator: orchestrator, changes: changes);
         var tab = Render(context);
 
-        await tab.InvokeAsync(() => Button(tab, "Sync now").Click());
+        await tab.InvokeAsync(() => Button(tab, "Sync Alice Gmail").Click());
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
@@ -534,7 +603,8 @@ public sealed class MailTabTests
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
             Job("sync", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Running))));
         Assert.Equal(loads, inbox.Queries.Count);
-        Assert.True(Button(tab, "Syncing…").HasAttribute("disabled"));
+        Assert.True(Button(tab, "Sync Alice Gmail").HasAttribute("disabled"));
+        Assert.Equal("Syncing…", Button(tab, "Sync Alice Gmail").GetAttribute("title"));
         await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("gmail-1")));
         tab.WaitForAssertion(() => Assert.Equal(loads + 1, inbox.Queries.Count));
     }
@@ -553,7 +623,7 @@ public sealed class MailTabTests
         var tab = Render(context);
         ShowView(tab, "Cleanup");
 
-        Assert.Contains("Cleanup is off", tab.Find(".cleanup-mailbox").TextContent);
+        Assert.Equal("Add move mail access", tab.Find(".cleanup-mailbox a").TextContent);
         Assert.Empty(tab.FindAll("button.prepare-cleanup"));
         Assert.Empty(tab.FindAll("button.review-cleanup"));
         // Keep rules are Taylor OS state, so they can still be forgotten or reset while cleanup is off.
@@ -846,7 +916,7 @@ public sealed class MailTabTests
     }
 
     private static IRenderedComponent<MailTab> Render(BunitContext context, PaneViewContext? paneContext = null) =>
-        context.Render<MailTab>(parameters => parameters.Add(p => p.Context, paneContext ?? PaneContext()));
+        context.Render<MailTab>(parameters => parameters.Add(p => p.Title, "Mail").Add(p => p.Context, paneContext ?? PaneContext()));
 
     private static PaneViewContext PaneContext(params WorkItemProgress[] items) => new(items, null, default, default, OwnerId: OwnerId);
 
@@ -875,7 +945,7 @@ public sealed class MailTabTests
         tab.FindAll(".pane-detail__actions button").Single(button => button.TextContent.Trim() == text);
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<MailTab> tab, string text) =>
-        tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == text || button.GetAttribute("aria-label") == text);
 
 
     private static PaneInboxMessage Message(string id, string subject, string status) =>
@@ -901,6 +971,7 @@ public sealed class MailTabTests
         public Queue<TaskCompletionSource<PaneInboxOverview>>? Pending { get; init; }
         public List<(Guid OwnerId, PaneInboxQuery Query)> Queries { get; } = [];
         public List<(Guid, string, string, bool)> Handled { get; } = [];
+        public Func<CancellationToken, Task<bool>>? OnHandled { get; set; }
         public IReadOnlyList<PaneSimilarMessage>? Similar { get; init; }
         public List<(Guid, string, string)> SimilarLookups { get; } = [];
 
@@ -925,7 +996,7 @@ public sealed class MailTabTests
         public Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct)
         {
             Handled.Add((OwnerId, alias, messageId, handled));
-            return Task.FromResult(true);
+            return OnHandled?.Invoke(ct) ?? Task.FromResult(true);
         }
     }
 

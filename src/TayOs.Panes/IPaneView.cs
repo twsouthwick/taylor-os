@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace TayOs.Components.Panes;
@@ -8,10 +7,12 @@ public interface IPaneView
     string Id { get; }
     string Title { get; }
     string Icon { get; }
-    RenderFragment Render(PaneViewContext context);
+    PaneGroup Group => PaneGroup.Main;
+    string? TabGroup => null;
+    Type ControlPaneType { get; }
 
-    /// <summary>Cards this pane contributes to the Today dashboard.</summary>
-    IEnumerable<TodayItem> TodayItems => [];
+    /// <summary>Controls this pane contributes to Today, in declaration order.</summary>
+    IEnumerable<PaneControl> TodayControls => [];
 
     static virtual void RegisterServices(IServiceCollection services) { }
 }

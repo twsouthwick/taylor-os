@@ -1,5 +1,5 @@
 @using Microsoft.Extensions.Logging
-@inherits PaneComponent
+@inherits PaneControlComponent<InboxBriefingData>
 @inject IInboxBriefingInputs Inputs
 @inject IAgentOrchestratorService Jobs
 @inject IPaneFailures Failures
@@ -7,7 +7,21 @@
 
 <section class="inbox-briefing" aria-labelledby="inbox-briefing-title">
     <header>
-        <h3 id="inbox-briefing-title">Inbox briefing</h3>
+        <div class="briefing-title">
+            <h3 id="inbox-briefing-title">Inbox briefing</h3>
+            @if (_state.Mailboxes.Count > 0)
+            {
+                @if (_state.Triage?.Enabled == true)
+                {
+                    <PaneRefreshButton Label="Sync Inbox" Busy="@_state.Active(MailJobKinds.SyncInbox)" Disabled="@_state.Busy" OnClick="RefreshAsync" />
+                }
+                else if (_state.Briefing?.Automatic != true)
+                {
+                    <PaneRefreshButton Label="Refresh briefing" Busy="@_state.Active(MailJobKinds.DigestInboxBriefing)" Disabled="@_state.Busy"
+                                       OnClick="RefreshAsync" />
+                }
+            }
+        </div>
         @if (_state.Mailboxes.Count > 0)
         {
             <select aria-label="Briefing mailbox" value="@_state.Alias" @onchange="e => _state.ChangeMailboxAsync(e.Value?.ToString())" disabled="@_state.Busy">
@@ -16,14 +30,6 @@
                     <option value="@mailbox.Alias">@mailbox.DisplayName (@mailbox.ProviderLabel)</option>
                 }
             </select>
-            @if (_state.Triage?.Enabled == true)
-            {
-                <button type="button" @onclick="RefreshAsync" disabled="@(_state.Busy || _state.Active(MailJobKinds.SyncInbox))">Sync Inbox now</button>
-            }
-            else if (_state.Briefing?.Automatic != true)
-            {
-                <button type="button" @onclick="RefreshAsync" disabled="@(_state.Busy || _state.Active(MailJobKinds.DigestInboxBriefing))">Refresh briefing</button>
-            }
         }
     </header>
     @if (_state.Mailboxes.Count > 0)
@@ -155,8 +161,15 @@
             <button type="button" disabled="@(!_state.CanReview || !junk.Any(m => m.CanMove))" @onclick="() => ReviewAsync(BriefingCleanupScope.Junk)">Review junk deletion</button>
         }
         <footer class="briefing-apply">
-            <span>@(_state.Mailbox?.CleanupEnabled == true ? "Nothing changes in your mailbox until you apply a review."
-                : "Enable cleanup for this mailbox in Accounts to review changes.")</span>
+            @if (_state.Mailbox is { CanMoveMail: false } mailbox)
+            {
+                <span>This account doesn't allow Taylor OS to move mail.</span>
+                <MissingAccountAccess Alias="@mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailWrite" />
+            }
+            else
+            {
+                <span>Nothing changes in your mailbox until you apply a review.</span>
+            }
             <button type="button" disabled="@(!_state.CanReview || !briefing.Messages.Any(m => m.CanMove))"
                 @onclick="() => ReviewAsync(BriefingCleanupScope.All)">Apply all</button>
         </footer>
@@ -192,19 +205,16 @@
 </section>
 
 @code {
-    [Parameter] public string? InitialMailbox { get; set; }
-    [Parameter] public EventCallback AttentionChanged { get; set; }
-
     private InboxBriefingState _state = default!;
     private string _fyiAction = "Archive";
 
     protected override void OnInitialized() => _state = new(Inputs, Jobs, Failures, Logger);
 
-    protected override Task OnParametersSetAsync() => _state.SetInputsAsync(Context.OwnerId, InitialMailbox, Context.WorkItems);
+    protected override Task OnParametersSetAsync() => _state.SetInputsAsync(Context.OwnerId, Model.InitialMailbox, Context.WorkItems);
 
     private Task RefreshAsync() => _state.RefreshAsync(() => Context.JobsChanged.InvokeAsync());
     private Task EditAsync(BriefingEditKind kind, string[] ids, int? index = null) =>
-        _state.EditAsync(new(kind, ids, index), () => AttentionChanged.InvokeAsync());
+        _state.EditAsync(new(kind, ids, index), () => Model.AttentionChanged.InvokeAsync());
     private Task ReviewAsync(BriefingCleanupScope scope) =>
         _state.ReviewAsync(scope, _fyiAction == "Delete", () => Context.JobsChanged.InvokeAsync());
     private Task ApplyAsync() => _state.ApplyAsync(() => Context.JobsChanged.InvokeAsync());

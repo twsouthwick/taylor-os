@@ -79,6 +79,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
 
         await using var context = new BunitContext();
+        context.AddDashboardShell();
         NewsRefreshTests.AddQueueServices(context.Services, factory);
         context.Services.AddSingleton(fetcher);
         context.Services.AddPaneViews();

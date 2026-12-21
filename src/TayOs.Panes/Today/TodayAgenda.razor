@@ -1,7 +1,13 @@
-<TodayCard Title="Today’s timeline" HeadingId="today-agenda-heading">
+<PaneCard Title="Today’s timeline" HeadingId="today-agenda-heading" Collapsible>
     @if (Warning is not null)
     {
         <p class="today-agenda__warning" role="status">@Warning</p>
+    }
+    @foreach (var missing in MissingAccess)
+    {
+        <p @key="missing.Alias">Taylor OS can't read calendars for @missing.DisplayName.
+            <MissingAccountAccess Alias="@missing.Alias" Access="missing.Access" />
+        </p>
     }
     @if (Loading)
     {
@@ -11,12 +17,12 @@
     {
         @if (Placeholder is not null && Placeholder != Warning)
         {
-            <p class="today-card__empty" data-state="no-agenda">@Placeholder</p>
+            <p class="pane-card__empty" data-state="no-agenda">@Placeholder</p>
         }
     }
     else
     {
-        <AgendaDayView Day="days[0]" Time="Time" Now="Now" />
+        <AgendaDayView @key="days[0].Date" IdPrefix="today-agenda" Day="days[0]" Time="Time" Now="Now" />
         @if (days.Length > 1)
         {
             var tomorrow = days[1].Events;
@@ -28,10 +34,11 @@
             </p>
         }
     }
-</TodayCard>
+</PaneCard>
 
 @code {
     [Parameter] public CalendarAgenda? Agenda { get; set; }
+    [Parameter] public IReadOnlyList<PaneAccessGap> MissingAccess { get; set; } = [];
     [Parameter] public DateTimeOffset Now { get; set; }
     [Parameter] public string? Placeholder { get; set; }
     [Parameter] public string? Warning { get; set; }

@@ -55,9 +55,9 @@ public sealed class MailCleanupState(MailPaneSession session)
         foreach (var mailbox in mailboxes)
         {
             // Keep rules and saved results are Taylor OS state, shown even while cleanup is off.
-            _plans[mailbox.Alias] = await session.Cleanup.GetLatestPlanAsync(mailbox.Alias, CancellationToken.None);
-            _preferences[mailbox.Alias] = await session.Cleanup.ListPreferencesAsync(mailbox.Alias, CancellationToken.None);
-            _instructions[mailbox.Alias] = await session.Cleanup.ListInstructionsAsync(mailbox.Alias, CancellationToken.None);
+            _plans[mailbox.Alias] = await session.Cleanup.GetLatestPlanAsync(mailbox.Alias, session.Lifetime);
+            _preferences[mailbox.Alias] = await session.Cleanup.ListPreferencesAsync(mailbox.Alias, session.Lifetime);
+            _instructions[mailbox.Alias] = await session.Cleanup.ListInstructionsAsync(mailbox.Alias, session.Lifetime);
         }
     }
 
@@ -91,14 +91,15 @@ public sealed class MailCleanupState(MailPaneSession session)
         try
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"Prepare cleanup for {mailbox.DisplayName}", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: mailbox.Alias));
+                $"Prepare cleanup for {mailbox.DisplayName}", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: mailbox.Alias),
+                session.Lifetime);
             Confirming = null;
             Message = $"{job.Title}: {job.StatusLabel}.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while queueing a cleanup preview.");
-            Message = "The preview could not be confirmed. Check Workstreams before trying again.";
+            Message = "The preview could not be confirmed. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {
@@ -116,7 +117,7 @@ public sealed class MailCleanupState(MailPaneSession session)
     {
         try
         {
-            var updated = await session.Cleanup.ExcludeGroupAsync(plan.Id, group.Key, keepSender, CancellationToken.None);
+            var updated = await session.Cleanup.ExcludeGroupAsync(plan.Id, group.Key, keepSender, session.Lifetime);
             Confirming = null;
             Message = updated is null ? "This preview can no longer be changed. Prepare a new preview."
                 : keepSender ? "Skipped, and Taylor OS will always keep this sender's mail in this mailbox."
@@ -143,13 +144,13 @@ public sealed class MailCleanupState(MailPaneSession session)
             // The digest binds the confirmation to exactly the preview shown; any change since rejects it.
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest($"apply:{plan.Id:N}", "mail",
                 $"Apply cleanup for {mailbox.DisplayName}", Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: mailbox.Alias,
-                PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest));
-            Message = $"{job.Title}: {job.StatusLabel}. See Workstreams for progress.";
+                PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest), session.Lifetime);
+            Message = $"{job.Title}: {job.StatusLabel}. See Queue for progress.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while confirming cleanup.");
-            Message = "The confirmation could not be saved. Check Workstreams before trying again.";
+            Message = "The confirmation could not be saved. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {
@@ -168,7 +169,7 @@ public sealed class MailCleanupState(MailPaneSession session)
     {
         try
         {
-            await session.Cleanup.ForgetSenderAsync(mailbox.Alias, preference.Sender, CancellationToken.None);
+            await session.Cleanup.ForgetSenderAsync(mailbox.Alias, preference.Sender, session.Lifetime);
             Message = "Forgotten, including what Taylor OS learned from that sender's mail. It can be suggested for cleanup again.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
@@ -183,7 +184,7 @@ public sealed class MailCleanupState(MailPaneSession session)
     {
         try
         {
-            var removed = await session.Cleanup.ResetPreferencesAsync(mailbox.Alias, CancellationToken.None);
+            var removed = await session.Cleanup.ResetPreferencesAsync(mailbox.Alias, session.Lifetime);
             Message = $"Reset {removed} kept or learned {(removed == 1 ? "sender" : "senders")} for {mailbox.DisplayName}.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
@@ -210,7 +211,7 @@ public sealed class MailCleanupState(MailPaneSession session)
                 $"Ask Copilot to clean up {mailbox.DisplayName}", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: mailbox.Alias)
             {
                 CleanupChat = new CleanupChatTurn(text, history)
-            });
+            }, session.Lifetime);
             turns.Add(new MailCleanupChatTurn(job.Id, text));
             _drafts[mailbox.Alias] = string.Empty;
             Confirming = null;
@@ -219,7 +220,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while queueing a cleanup chat turn.");
-            Message = "Your request could not be confirmed. Check Workstreams before trying again.";
+            Message = "Your request could not be confirmed. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {
@@ -243,7 +244,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         try
         {
             var name = text.Length <= 80 ? text : text[..80];
-            var result = await session.Cleanup.SaveInstructionAsync(allMailboxes ? null : mailbox.Alias, name, text, CancellationToken.None);
+            var result = await session.Cleanup.SaveInstructionAsync(allMailboxes ? null : mailbox.Alias, name, text, session.Lifetime);
             Message = result switch
             {
                 PaneCleanupInstructionResult.Saved => allMailboxes
@@ -270,7 +271,7 @@ public sealed class MailCleanupState(MailPaneSession session)
     {
         try
         {
-            Message = await session.Cleanup.DeleteInstructionAsync(instruction.Id, CancellationToken.None)
+            Message = await session.Cleanup.DeleteInstructionAsync(instruction.Id, session.Lifetime)
                 ? "Deleted. Copilot won't follow that instruction any more." : "That instruction was already deleted.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))

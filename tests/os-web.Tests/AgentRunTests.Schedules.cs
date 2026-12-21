@@ -16,7 +16,7 @@ public sealed partial class AgentRunTests
     private const string Pacific = "America/Los_Angeles";
 
     [PostgresFact]
-    public async Task SchedulesDispatchEachDueTickOnceAcrossSchedulersAndStopAfterEditsPausesAndRevokedConsent()
+    public async Task SchedulesDispatchEachDueTickOnceAcrossSchedulersAndStopAfterEditsPausesAndRevokedAccess()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
@@ -40,8 +40,6 @@ public sealed partial class AgentRunTests
         var owner = aliceScope.ServiceProvider;
         var schedules = owner.GetRequiredService<IAgentSchedulesPaneSource>();
         var history = owner.GetRequiredService<IAgentRunsPaneSource>();
-        var consent = owner.GetRequiredService<IAgentInferenceConsent>();
-        await consent.SetAsync(true, default);
 
         var page = await schedules.LoadAsync(default);
         var choice = Assert.Single(page.Agents);
@@ -129,16 +127,15 @@ public sealed partial class AgentRunTests
         Assert.Equal(0, await first.DispatchDueAsync(default));
         Assert.True(await history.CancelAsync(active.LastRunId!.Value, default));
 
-        // Revoking and restoring inference consent invalidates the saved approval and pauses with an actionable error.
+        // Replacing a source grant invalidates the saved approval and pauses with an actionable error.
         var paused = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         await schedules.EnableAsync(id, paused.Draft.Revision!.Value, true, default);
-        await consent.SetAsync(false, default);
-        await consent.SetAsync(true, default);
+        access.Revision = Guid.NewGuid();
         clock.Advance(TimeSpan.FromDays(1));
         Assert.Equal(0, await first.DispatchDueAsync(default));
         var revoked = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.False(revoked.Enabled);
-        Assert.Contains("hosted inference approval changed", revoked.Error);
+        Assert.Contains("no longer has access to a selected source", revoked.Error);
         Assert.Equal(3, (await history.ListAsync(null, default)).Runs.Count);
 
         await schedules.RemoveAsync(id, revoked.Draft.Revision!.Value, default);
@@ -164,7 +161,6 @@ public sealed partial class AgentRunTests
         });
         await using var scope = services.CreateUserScope(alice);
         var owner = scope.ServiceProvider;
-        await owner.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
         var schedules = owner.GetRequiredService<IAgentSchedulesPaneSource>();
         var choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
         await schedules.SaveAsync(new(null, null, choice.Key, "0 9 * * *", Pacific,
@@ -223,7 +219,6 @@ public sealed partial class AgentRunTests
             configure: builder => builder.Services.AddSingleton<TimeProvider>(clock));
         await using var scope = services.CreateUserScope(alice);
         var owner = scope.ServiceProvider;
-        await owner.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
         var agents = owner.GetRequiredService<IPrivateAgentsPaneSource>();
         await agents.SaveAsync(new(null, null, "Mine", "Read my feed.", [new(TestAgentTools.Feed, true, feed.ToString())]), default);
         var agent = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;

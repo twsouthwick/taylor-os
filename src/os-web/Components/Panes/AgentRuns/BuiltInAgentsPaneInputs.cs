@@ -29,7 +29,8 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
                         [.. (await choices.AvailableAsync(tool.ResourceType, ct)).Select(option => option.View)];
                 }
                 sources.Add(new(tool.Id, AgentSourceChoices.Label(tool), tool.Description, requirement.Required, available,
-                    available.Length == 0 && !tool.HasNamedScope ? AgentSourceChoices.Missing(tool.ResourceType) : null, tool.HasNamedScope));
+                    available.All(option => option.Disabled) && !tool.HasNamedScope
+                        ? AgentSourceChoices.Missing(tool.ResourceType) : null, tool.HasNamedScope));
             }
             cards.Add(new(definition.Id, definition.Version, definition.Title, definition.Description, sources,
                 definition.Id == DailyBriefing.Id && definition.Version == DailyBriefing.Version ? 1 : 0)
@@ -77,19 +78,18 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
     }
 }
 
-internal sealed class AgentSourceChoices(IAgentInferenceConsent consent, IOptionsMonitor<AgentRunOptions> options,
+internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> options,
     IAgentSourceAccess access, NewsSubscriptionStore news, IServiceProvider services)
 {
-    public async Task<string?> BlockerAsync(CancellationToken ct) => !options.CurrentValue.AllowHostedInference
-        ? AgentRunJobHandler.InferenceDisabled().UserMessage
-        : await consent.ReadAsync(ct) is null ? "Enable hosted inference in Agent data settings before starting." : null;
+    public Task<string?> BlockerAsync(CancellationToken ct) => Task.FromResult(options.CurrentValue.AllowHostedInference
+        ? null : AgentRunJobHandler.InferenceDisabled().UserMessage);
 
     public async Task<AgentRunTarget> ResolveAsync(AgentToolRegistration tool, string value, CancellationToken ct)
     {
         var target = tool.HasNamedScope
             ? value is { Length: > 0 and <= 512 } && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl)
                 ? new AgentNamedTarget(value) : null
-            : (await AvailableAsync(tool.ResourceType, ct)).FirstOrDefault(option => option.View.Value == value)?.Target;
+            : (await AvailableAsync(tool.ResourceType, ct)).FirstOrDefault(option => option.View.Value == value && !option.View.Disabled)?.Target;
         return target ?? throw new JobFailedException("agent_target_access",
             $"{Label(tool)}: this source is no longer available. {Missing(tool.ResourceType)}");
     }
@@ -118,6 +118,15 @@ internal sealed class AgentSourceChoices(IAgentInferenceConsent consent, IOption
         var choices = new List<SourceOption>();
         if (scope == typeof(AgentAccountResource) && services.GetService<IInboxBriefings>() is { } inbox)
         {
+            var accounts = services.GetRequiredService<ITayOsUser>().Accounts;
+            foreach (var account in await accounts.ListAsync(ct))
+            {
+                if (!account.Access.HasFlag(ConnectedAccountAccess.MailRead))
+                {
+                    choices.Add(new(new(account.Alias, $"{account.DisplayName} (no read mail access)") { Disabled = true },
+                        new AgentAccountTarget(account.Alias)));
+                }
+            }
             foreach (var mailbox in await inbox.MailboxesAsync(ct))
             {
                 var target = new AgentAccountTarget(mailbox.Alias);
@@ -159,7 +168,7 @@ internal sealed class AgentSourceChoices(IAgentInferenceConsent consent, IOption
     };
 
     public static string Missing(Type scope) => scope == typeof(AgentAccountResource)
-        ? "Connect or reconnect a mailbox in Accounts, then sync it in Mail."
+        ? "Connect a mailbox or add read mail access in Accounts, then sync it in Mail."
         : scope == typeof(AgentFeedResource) ? "Add or resume a public feed in News, then refresh it."
         : scope == typeof(AgentCalendarResource) ? "Connect a calendar in Accounts, then refresh and include it in Calendar."
         : "Check the source key and its permissions.";

@@ -1,87 +1,56 @@
-@namespace TayOs.Components.Panes.AgentRuns
-@using Microsoft.AspNetCore.Components.Web
-@using Microsoft.Extensions.Logging
-@using TayOs.Components.Panes.Layout
-@using TayOs.Models
-@inherits PaneComponent
-@inject IPrivateAgentsPaneSource Agents
-@inject IPaneFailures Failures
-@inject ILogger<PrivateAgents> Logger
+@inherits PaneControlComponent<PrivateAgentsData>
 
-<section aria-label="My agents">
+<AgentRunsRegion Label="My agents" Focusable="true" Focus="@Model.Focus">
     <h3>My agents</h3>
-    @if (_loadError is { } error)
+    @if (Model.Page is { } page)
     {
-        <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="LoadAsync">@error</PaneState>
-    }
-    else if (_page is null)
-    {
-        <PaneState Kind="PaneStateKind.Loading">Loading your agents...</PaneState>
-    }
-    else
-    {
-        <button type="button" disabled="@(_busy || _draft is not null)" @onclick="Create">New private agent</button>
-        <button type="button" disabled="@_busy" @onclick="LoadAsync">Refresh my agents and sources</button>
-        @if (_page.Agents.Count == 0)
+        <div class="agent-actions">
+            @if (Model.Draft is null)
+            {
+                <button type="button" class="button-primary" disabled="@Model.Busy" @onclick="Model.OnCreate">New private agent</button>
+            }
+            <button type="button" disabled="@Model.Busy" @onclick="Model.OnRefresh">Refresh my agents and sources</button>
+        </div>
+        @if (Model.Draft is { } draft)
         {
-            <p>No private agents yet.</p>
-        }
-        else
-        {
-            <ul aria-label="Private definitions">
-                @foreach (var agent in _page.Agents)
-                {
-                    <li @key="agent.Draft.Id">
-                        <button type="button" disabled="@(_busy || _draft is not null)" aria-current="@(agent.Draft.Id == _selected ? "true" : null)"
-                                @onclick="() => Select(agent.Draft.Id)">
-                            @($"{agent.Draft.Title} (revision {agent.Draft.Revision}{(agent.Archived ? ", archived" : "")})")
-                        </button>
-                    </li>
-                }
-            </ul>
-        }
-        @if (_draft is { } draft)
-        {
-            <fieldset disabled="@_busy">
+            <fieldset disabled="@Model.Busy">
                 <legend>@(draft.Id is null ? "New private agent" : $"Edit revision {draft.Revision}")</legend>
-                <div>
-                    <label>Agent name <input required maxlength="160" @bind:get="draft.Title" @bind:set="SetTitle" /></label>
-                </div>
-                <div>
-                    <label>Instructions <textarea required maxlength="16000" rows="6" @bind:get="draft.Instructions" @bind:set="SetInstructions"></textarea></label>
-                    <p>Use plain instructions. Don't include credentials or secrets.</p>
-                </div>
+                <label class="agent-field">Agent name <input required maxlength="160" value="@draft.Title"
+                        @onchange="args => SetTitle(args.Value as string)" /></label>
+                <label class="agent-field">Instructions <textarea required maxlength="16000" rows="6" value="@draft.Instructions"
+                        @onchange="args => SetInstructions(args.Value as string)"></textarea></label>
+                <p class="agent-hint">Use plain instructions. Don't include credentials or secrets.</p>
                 <fieldset>
                     <legend>Allowed tools and sources</legend>
-                    @foreach (var missing in draft.Tools.Where(tool => !_page.Tools.Any(choice => choice.Id == tool.Id)))
+                    @foreach (var missing in draft.Tools.Where(tool => !page.Tools.Any(choice => choice.Id == tool.Id)))
                     {
                         <div @key="missing.Id">
                             <p>@missing.Id is no longer installed.</p>
                             <button type="button" @onclick="() => SetAllowed(missing.Id, false)">Remove @missing.Id</button>
                         </div>
                     }
-                    @foreach (var tool in _page.Tools)
+                    @foreach (var tool in page.Tools)
                     {
                         var saved = draft.Tools.FirstOrDefault(item => item.Id == tool.Id);
                         <div @key="tool.Id" class="private-tool">
-                            <label>
+                            <label class="agent-choice">
                                 <input type="checkbox" checked="@(saved is not null)"
                                        @onchange="args => SetAllowed(tool.Id, args.Value is true)" />
-                                @tool.Label (@tool.Scope)
+                                <span>@tool.Label (@tool.Scope)</span>
                             </label>
-                            <p>@tool.Description</p>
+                            <p class="agent-hint">@tool.Description</p>
                             @if (saved is not null)
                             {
-                                <label>
+                                <label class="agent-field">
                                     @tool.Label source
                                     @if (tool.IsNamed)
                                     {
                                         <input maxlength="512" value="@saved.Source" placeholder="Plugin source key"
-                                               @onchange="args => SetTool(saved with { Source = args.Value as string })" />
+                                               @onchange="args => SetSource(tool.Id, args.Value as string)" />
                                     }
                                     else
                                     {
-                                        <select value="@(saved.Source ?? "")" @onchange="args => SetTool(saved with { Source = args.Value as string })">
+                                        <select value="@(saved.Source ?? "")" @onchange="args => SetSource(tool.Id, args.Value as string)">
                                             <option value="">No source</option>
                                             @if (!string.IsNullOrEmpty(saved.Source) && !tool.Options.Any(option => option.Value == saved.Source))
                                             {
@@ -89,262 +58,143 @@
                                             }
                                             @foreach (var option in tool.Options)
                                             {
-                                                <option value="@option.Value">@option.Label</option>
+                                                <option value="@option.Value" disabled="@option.Disabled">@option.Label</option>
                                             }
                                         </select>
                                     }
                                 </label>
-                                <label>
+                                <label class="agent-choice">
                                     <input type="checkbox" checked="@saved.Required"
-                                           @onchange="args => SetTool(saved with { Required = args.Value is true })" />
-                                    Require a source for @tool.Label
+                                           @onchange="args => SetRequired(tool.Id, args.Value is true)" />
+                                    <span>Require a source for @tool.Label</span>
                                 </label>
                                 @if (tool.EmptyHint is { } hint)
                                 {
-                                    <p>@hint</p>
+                                    <p class="agent-hint">@hint</p>
                                 }
                             }
                         </div>
                     }
                 </fieldset>
-                <button type="button" @onclick="SaveAsync">Save revision</button>
-                <button type="button" @onclick="CancelEdit">Cancel editing</button>
+                <div class="agent-actions">
+                    <button type="button" class="button-primary" @onclick="Model.OnSave">Save revision</button>
+                    <button type="button" @onclick="Model.OnCancelEdit">Cancel editing</button>
+                </div>
             </fieldset>
-        }
-        else if (Selected is { Draft: { Id: { } id, Revision: { } revision } definition } card)
-        {
-            <h4>@definition.Title</h4>
-            <details>
-                <summary>Saved instructions</summary>
-                <pre>@definition.Instructions</pre>
-            </details>
-            <ul aria-label="Saved sources">
-                @foreach (var tool in definition.Tools)
-                {
-                    <li @key="tool.Id">
-                        @Label(tool.Id): @(card.UnavailableTools.Contains(tool.Id) ? "Source unavailable or access revoked" : SourceLabel(tool))
-                    </li>
-                }
-            </ul>
-            <button type="button" disabled="@_busy" @onclick="() => Duplicate(definition)">Duplicate</button>
-            @if (!card.Archived)
-            {
-                <button type="button" disabled="@_busy" @onclick="() => Edit(definition)">Edit</button>
-                @if (_confirmArchive)
-                {
-                    <p>Archive this agent? It won't accept new runs. Existing runs and their history are kept.</p>
-                    <button type="button" disabled="@_busy" @onclick="() => ArchiveAsync(id, revision)">Confirm archive</button>
-                    <button type="button" disabled="@_busy" @onclick="() => _confirmArchive = false">Keep agent</button>
-                }
-                else
-                {
-                    <button type="button" disabled="@_busy" @onclick="() => _confirmArchive = true">Archive</button>
-                }
-                @if (_page.RunBlocked is { } reason)
-                {
-                    <p role="status">@reason <a href="settings/agent-data">Agent data settings</a></p>
-                }
-                <label>
-                    <input type="checkbox" @bind="_approved" disabled="@(_busy || card.UnavailableTools.Count > 0 || _page.RunBlocked is not null)" />
-                    Send this revision's instructions and the selected source data to hosted GitHub Copilot for this run.
-                </label>
-                <button type="button" disabled="@(_busy || !_approved || card.UnavailableTools.Count > 0 || _page.RunBlocked is not null)"
-                        @onclick="() => StartAsync(id, revision)">Run private agent</button>
-            }
-            else
-            {
-                <p>Archived agents can't start new runs.</p>
-            }
-        }
-    }
-    @if (_notice is not null)
-    {
-        <p role="status">@_notice</p>
-    }
-</section>
-
-@code {
-    [Parameter] public EventCallback<Guid> OnStarted { get; set; }
-
-    private readonly CancellationTokenSource _lifetime = new();
-    private PrivateAgentsPage? _page;
-    private PrivateAgentDraft? _draft;
-    private Guid? _selected;
-    private string? _loadError;
-    private string? _notice;
-    private int _loadVersion;
-    private bool _approved;
-    private bool _confirmArchive;
-    private bool _busy;
-
-    private PrivateAgentCard? Selected => _page?.Agents.FirstOrDefault(agent => agent.Draft.Id == _selected);
-
-    protected override Task OnInitializedAsync()
-    {
-        Watch(ChangeTopic.AgentDefinitions, LoadAsync);
-        return LoadAsync();
-    }
-
-    public async Task CopyAsync(BuiltInAgentCopy copy)
-    {
-        if (_draft is not null)
-        {
-            _notice = "Save or cancel the current draft before copying another agent.";
         }
         else
         {
-            await PerformAsync(async ct => Edit(await Agents.PrepareCopyAsync(copy, ct)));
-        }
-        StateHasChanged();
-    }
-
-    private async Task LoadAsync()
-    {
-        var version = ++_loadVersion;
-        try
-        {
-            var page = await Agents.LoadAsync(_lifetime.Token);
-            if (version == _loadVersion)
+            @if (page.Agents.Count == 0)
             {
-                var previous = Selected;
-                var priorBlocker = _page?.RunBlocked;
-                _page = page;
-                _loadError = null;
-                if (previous?.Draft.Revision != Selected?.Draft.Revision || Selected is { Archived: true })
-                {
-                    _approved = _confirmArchive = false;
-                }
-                if (priorBlocker != page.RunBlocked || Selected is { UnavailableTools.Count: > 0 })
-                {
-                    _approved = false;
-                }
+                <PaneState State="no-private-agents">No private agents yet. Create one or copy a built-in agent.</PaneState>
+            }
+            else
+            {
+                <ul class="agent-card-list" aria-label="Private definitions">
+                    @foreach (var agent in page.Agents)
+                    {
+                        <li @key="agent.Draft.Id">
+                            <button type="button" disabled="@Model.Busy" aria-current="@(agent.Draft.Id == Model.Selected?.Draft.Id ? "true" : null)"
+                                    @onclick="() => Model.OnSelect.InvokeAsync(agent.Draft.Id!.Value)">
+                                @($"{agent.Draft.Title} (revision {agent.Draft.Revision}{(agent.Archived ? ", archived" : "")})")
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+            @if (Model.Selected is { Draft: { Id: not null, Revision: not null } definition } card)
+            {
+                var blocked = Model.Busy || card.UnavailableTools.Count > 0 || page.RunBlocked is not null;
+                <article class="agent-card">
+                    <h4>@definition.Title</h4>
+                    <details>
+                        <summary>Saved instructions</summary>
+                        <pre>@definition.Instructions</pre>
+                    </details>
+                    @if (definition.Tools.Count > 0)
+                    {
+                        <ul aria-label="Saved sources">
+                            @foreach (var tool in definition.Tools)
+                            {
+                                <li @key="tool.Id">
+                                    @Label(page, tool.Id): @(card.UnavailableTools.Contains(tool.Id) ? "Source unavailable or access revoked" : SourceLabel(page, tool))
+                                </li>
+                            }
+                        </ul>
+                    }
+                    <div class="agent-actions">
+                        <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnDuplicate.InvokeAsync(definition)">Duplicate</button>
+                        @if (!card.Archived)
+                        {
+                            <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnEdit.InvokeAsync(definition)">Edit</button>
+                            @if (!Model.ConfirmArchive)
+                            {
+                                <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnConfirmArchive.InvokeAsync(true)">Archive</button>
+                            }
+                        }
+                    </div>
+                    @if (Model.ConfirmArchive && !card.Archived)
+                    {
+                        <PaneState Kind="PaneStateKind.Notice">Archive this agent? It won't accept new runs. Existing runs and their history are kept.</PaneState>
+                        <div class="agent-actions">
+                            <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnArchive.InvokeAsync(definition)">Confirm archive</button>
+                            <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnConfirmArchive.InvokeAsync(false)">Keep agent</button>
+                        </div>
+                    }
+                    @if (card.Archived)
+                    {
+                        <PaneState Kind="PaneStateKind.Notice">Archived agents can't start new runs.</PaneState>
+                    }
+                    else
+                    {
+                        @if (page.RunBlocked is { } reason)
+                        {
+                            <PaneState Kind="PaneStateKind.Notice">@reason</PaneState>
+                        }
+                        @if (card.UnavailableTools.Count > 0)
+                        {
+                            <p class="agent-hint">Edit the unavailable sources before running this agent.</p>
+                        }
+                        <label class="agent-choice">
+                            <input type="checkbox" checked="@Model.Approved" disabled="@blocked"
+                                   @onchange="args => Model.OnApprove.InvokeAsync(args.Value is true)" />
+                            <span>Send this revision's instructions and the selected source data to hosted GitHub Copilot for this run.</span>
+                        </label>
+                        <div class="agent-actions">
+                            <button type="button" class="button-primary" disabled="@(blocked || !Model.Approved)"
+                                    @onclick="() => Model.OnStart.InvokeAsync(definition)">Run private agent</button>
+                        </div>
+                    }
+                </article>
             }
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (PrivateAgentPaneException error)
-        {
-            if (version == _loadVersion) _loadError = error.Message;
-        }
-        catch (Exception error) when (Failures.IsTransient(error))
-        {
-            Logger.LogWarning("Could not load private agents ({ExceptionType}).", error.GetType().Name);
-            if (version == _loadVersion) _loadError = "Your agents are temporarily unavailable.";
-        }
     }
+</AgentRunsRegion>
 
-    private void Select(Guid? id)
+@code {
+    private Task Change(Func<PrivateAgentDraft, PrivateAgentDraft> change) => Model.OnDraftChanged.InvokeAsync(change);
+
+    private Task SetTitle(string? title) => Change(draft => draft with { Title = title ?? "" });
+
+    private Task SetInstructions(string? instructions) => Change(draft => draft with { Instructions = instructions ?? "" });
+
+    private Task SetSource(string id, string? source) => SetTool(id, tool => tool with { Source = source });
+
+    private Task SetRequired(string id, bool required) => SetTool(id, tool => tool with { Required = required });
+
+    private Task SetAllowed(string id, bool allowed) => Change(draft =>
     {
-        _selected = id;
-        _approved = _confirmArchive = false;
-        _notice = null;
-    }
+        if (draft.Tools.Any(tool => tool.Id == id) == allowed) return draft;
+        return draft with { Tools = allowed ? [.. draft.Tools, new(id, false, null)] : [.. draft.Tools.Where(tool => tool.Id != id)] };
+    });
 
-    private void Create() => Edit(new(null, null, "", "", []));
+    private Task SetTool(string id, Func<PrivateAgentToolDraft, PrivateAgentToolDraft> change) =>
+        Change(draft => draft with { Tools = [.. draft.Tools.Select(item => item.Id == id ? change(item) : item)] });
 
-    private void Duplicate(PrivateAgentDraft draft) => Edit(draft with { Id = null, Revision = null });
+    private static string Label(PrivateAgentsPage page, string id) => page.Tools.FirstOrDefault(tool => tool.Id == id)?.Label ?? id;
 
-    private void Edit(PrivateAgentDraft draft)
-    {
-        _draft = draft;
-        _approved = _confirmArchive = false;
-        _notice = null;
-    }
-
-    private void CancelEdit()
-    {
-        _draft = null;
-        _notice = null;
-    }
-
-    private void SetTitle(string? title)
-    {
-        if (_draft is { } draft) _draft = draft with { Title = title ?? "" };
-    }
-
-    private void SetInstructions(string? instructions)
-    {
-        if (_draft is { } draft) _draft = draft with { Instructions = instructions ?? "" };
-    }
-
-    private void SetAllowed(string id, bool allowed)
-    {
-        if (_draft is not { } draft) return;
-        var remaining = draft.Tools.Where(tool => tool.Id != id);
-        _draft = draft with { Tools = allowed ? [.. remaining, new(id, false, null)] : [.. remaining] };
-    }
-
-    private void SetTool(PrivateAgentToolDraft tool)
-    {
-        if (_draft is { } draft)
-            _draft = draft with { Tools = [.. draft.Tools.Select(item => item.Id == tool.Id ? tool : item)] };
-    }
-
-    private string Label(string id) => _page?.Tools.FirstOrDefault(tool => tool.Id == id)?.Label ?? id;
-
-    private string SourceLabel(PrivateAgentToolDraft tool) => tool.Source is { Length: > 0 } source
-        ? _page?.Tools.FirstOrDefault(choice => choice.Id == tool.Id)?.Options.FirstOrDefault(option => option.Value == source)?.Label
+    private static string SourceLabel(PrivateAgentsPage page, PrivateAgentToolDraft tool) => tool.Source is { Length: > 0 } source
+        ? page.Tools.FirstOrDefault(choice => choice.Id == tool.Id)?.Options.FirstOrDefault(option => option.Value == source)?.Label
             ?? source
         : "Not selected (won't be used)";
-
-    private Task SaveAsync() => PerformAsync(async ct =>
-    {
-        if (_draft is not { } draft) return;
-        await Agents.SaveAsync(draft, ct);
-        _draft = null;
-        _notice = "Private agent revision saved.";
-        await LoadAsync();
-    });
-
-    private Task ArchiveAsync(Guid id, int revision) => PerformAsync(async ct =>
-    {
-        _approved = false;
-        await Agents.ArchiveAsync(id, revision, ct);
-        _confirmArchive = false;
-        _notice = "Agent archived.";
-        await LoadAsync();
-    });
-
-    private Task StartAsync(Guid id, int revision) => PerformAsync(async ct =>
-    {
-        var approved = _approved;
-        _approved = false;
-        var run = await Agents.StartAsync(id, revision, approved, ct);
-        _notice = "Agent run queued.";
-        await OnStarted.InvokeAsync(run);
-    });
-
-    private async Task PerformAsync(Func<CancellationToken, Task> action)
-    {
-        if (_busy) return;
-        _busy = true;
-        _notice = null;
-        try
-        {
-            await action(_lifetime.Token);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (PrivateAgentPaneException error)
-        {
-            _notice = error.Message;
-        }
-        catch (Exception error) when (Failures.IsTransient(error))
-        {
-            Logger.LogWarning("Could not confirm private agent operation ({ExceptionType}).", error.GetType().Name);
-            _notice = "Couldn't confirm the operation. Refresh your agents and check run history before trying again.";
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        _lifetime.Cancel();
-        _lifetime.Dispose();
-    }
 }

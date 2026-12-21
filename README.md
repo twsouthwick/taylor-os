@@ -20,15 +20,16 @@ Choose where to run Taylor OS:
 Open **Today** for your current or next meeting, next free block, and the Inbox messages that need
 you. **Handled**, **Not for me**, and **Undo** change only Taylor OS state. Open a message directly
 in Mail, or view the full Needs you folder there. Today's timeline and seven-day strip use your
-device's time zone, show overlaps, and show free time from included calendars during weekday
+device's time zone, show overlaps, and show free time from selected calendars during weekday
 working hours (9 AM–5 PM). Today doesn't book or change events.
 
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
-Inbox, see its last successful sync, or change which calendars are included. Today refreshes calendars in
+Inbox and see its last successful sync. Choose which calendars to use on each account in **Accounts**;
+unselected calendars don't appear in Calendar, Today or agent runs. Today refreshes calendars in
 the background every 15 minutes and keeps the last good agenda while it is cached for up to an hour.
-When jobs are active, the **Running** pill opens Workstreams.
+When jobs are active, the **Running** pill opens **Queue**.
 
 In Today's **Inbox digest**, choose a mailbox and open **Set up automatic triage** to review what
 Copilot sees before enabling it. Taylor OS backfills the current Inbox, then checks conversations
@@ -140,18 +141,21 @@ Restarting Taylor OS revokes its locally stored sign-in sessions, which signs ou
 Taylor OS applies database updates automatically when it starts. To pin a version, set
 `TAYLOR_OS_IMAGE` in `.env`, for example `ghcr.io/twsouthwick/taylor-os:1.2.0`.
 
-The dashboard tabs are **Overview**, **Mail**, **News**, **Workstreams**, and **Accounts**. In
-**News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
+The dashboard opens on **Today**, which shows your schedule and Inbox when those features are enabled,
+plus jobs that need attention and up to three recommendations. The other dashboard tabs are
+**Calendar**, **Mail**, **News**, and **Messages**, subject to the enabled features. Below the divider
+are **Agent activity**, **Queue**, and **Accounts**. In **Agent activity**, you can switch between
+**Agent runs** and **Copilot sessions**.
+In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds
 the feeds newly listed and unfollows the ones removed from it. You can rename, group, pause, or remove
 subscriptions; a list's feeds are removed by editing the list or unfollowing it. Active feeds refresh in the background every 15
-minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Workstreams** shows
+minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Queue** shows
 progress and lets you cancel. Select a job to follow its recent log as it runs. Logs expire from the
 cache one hour after the last entry for each attempt. **All stories** shows saved feed excerpts and
 reports source errors separately, without clearing saved entries when a source fails. In **Grouped
 digest**, select **Refresh digest** to ask hosted Copilot to group up to 24 recent saved articles from the
-previous 24 hours. The operator must allow hosted agent inference, and you must opt in under
-**Agent data settings**. Follow or cancel the digest under **Agent runs**; feed refresh is unchanged.
+previous 24 hours. The operator must allow hosted agent inference. Follow or cancel the digest under **Agent runs**; feed refresh is unchanged.
 **What matters** ranks developments by distinct publisher and then latest
 coverage. Each statement links to its sources; conflicting reports and excerpt-only sources are
 labeled. A failed or canceled digest does not replace the last saved one. Under **Your preferences**, boost or
