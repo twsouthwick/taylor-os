@@ -337,7 +337,7 @@ public sealed class TodayTabTests
         Assert.True(Button(tab, "Refresh calendars for Alice Outlook").HasAttribute("disabled"));
         Assert.Equal("true", Button(tab, "Refresh calendars for Alice Outlook").GetAttribute("aria-busy"));
         Assert.True(Button(tab, "Refresh Inbox for Alice Gmail").HasAttribute("disabled"));
-        Assert.Equal("Refreshing Inbox…", Button(tab, "Refresh Inbox for Alice Gmail").GetAttribute("title"));
+        Assert.Equal("Refreshing Inbox for Alice Gmail…", Button(tab, "Refresh Inbox for Alice Gmail").GetAttribute("title"));
         await ToggleSources(tab);
         Assert.Equal("Running · 2", tab.Find(".today-jobs-pill").TextContent.Trim());
         await tab.Find(".today-jobs-pill").ClickAsync(new());

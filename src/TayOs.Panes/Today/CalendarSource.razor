@@ -1,9 +1,5 @@
 <fieldset class="today-source" @key="Account.Id">
-    <legend class="today-source__legend">
-        <span>@Account.Name</span>
-        <PaneRefreshButton Label="@($"Refresh calendars for {Account.Name}")" Busy="@(Job is { IsTerminal: false })" Disabled="Busy"
-                           OnClick="OnRefresh" />
-    </legend>
+    <legend>@Account.Name</legend>
     <p>@(Account.SyncedAt is { } synced ? $"Last successful refresh: {Time.Format(synced, "g")}" : "Not yet synced.")</p>
     @if (MissingStatus is not null)
     {
@@ -23,9 +19,5 @@
 
     [Parameter] public string? MissingStatus { get; set; }
 
-    [Parameter] public bool Busy { get; set; }
-
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
-
-    [Parameter] public EventCallback OnRefresh { get; set; }
 }

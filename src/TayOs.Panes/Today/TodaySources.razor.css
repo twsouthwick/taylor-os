@@ -9,10 +9,3 @@
     gap: 0.875rem;
     padding: 1.125rem;
 }
-
-.today-sources ::deep .today-source__legend {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding-inline: 0.25rem;
-}

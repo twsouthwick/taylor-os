@@ -8,6 +8,7 @@
     {
         <div class="pane-card__header">
             @Heading
+            @Actions
             <button type="button" class="pane-card__toggle" aria-expanded="@Expanded" aria-controls="@BodyId"
                     aria-label="@ToggleLabel" title="@ToggleLabel" disabled="@(!_body.Ready)"
                     @onclick="() => _body.ToggleAsync(JS, Logger, BodyId)">
@@ -20,6 +21,14 @@
         <div id="@BodyId" class="pane-card__body" hidden="@(!_body.Expanded)">
             @ChildContent
         </div>
+    }
+    else if (HeaderActions is not null)
+    {
+        <div class="pane-card__header">
+            @Heading
+            @Actions
+        </div>
+        @ChildContent
     }
     else
     {
@@ -44,10 +53,15 @@
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
+    /// <summary>Optional actions, such as refresh icons, shown next to the title. They stay visible when the card is collapsed.</summary>
+    [Parameter] public RenderFragment? HeaderActions { get; set; }
+
     private readonly PaneDisclosurePreference _body = new(initiallyExpanded: true);
     private string BodyId => $"{HeadingId}-body";
     private string Expanded => _body.Expanded ? "true" : "false";
     private string ToggleLabel => $"{(_body.Expanded ? "Collapse" : "Expand")} {Title}";
+
+    private RenderFragment? Actions => HeaderActions is null ? null : @<div class="pane-card__actions">@HeaderActions</div>;
 
     private RenderFragment Heading => @<h3 id="@HeadingId" tabindex="-1">@Title @if (Count is > 0)
         {

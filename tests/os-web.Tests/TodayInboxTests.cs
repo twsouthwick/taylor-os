@@ -112,8 +112,10 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         Assert.DoesNotContain("bob-gmail", tab.Markup);
         Assert.Single(tab.FindAll("button"), button => button.GetAttribute("aria-label")?.StartsWith("Refresh calendars for ", StringComparison.Ordinal) == true);
 
-        var gmailAccount = Assert.Single(tab.FindAll("fieldset"), account => account.TextContent.Contains("alice-gmail", StringComparison.Ordinal));
-        await gmailAccount.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
+        var gmailRefresh = Assert.Single(tab.FindAll("#today-sources .pane-refresh"), button =>
+            button.GetAttribute("aria-label") is { } label && label.StartsWith("Refresh Inbox for ", StringComparison.Ordinal)
+            && label.Contains("alice-gmail", StringComparison.Ordinal));
+        await gmailRefresh.ClickAsync(new MouseEventArgs());
         Assert.Equal(1, refreshCount);
         var jobs = await test.Orchestrator.GetAllAsync();
         // Earlier syncs that seeded the Inbox have finished; only the refresh is queued.

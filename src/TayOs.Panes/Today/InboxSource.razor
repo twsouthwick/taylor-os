@@ -1,12 +1,5 @@
 <fieldset class="today-source">
-    <legend class="today-source__legend">
-        <span>@Mailbox.DisplayName (@Mailbox.ProviderLabel)</span>
-        @if (Mailbox.CanReadMail)
-        {
-            <PaneRefreshButton Label="@($"Refresh Inbox for {Mailbox.DisplayName}")"
-                               Tooltip="@(Active ? "Refreshing Inbox…" : null)" Busy="Active" Disabled="Busy" OnClick="OnRefresh" />
-        }
-    </legend>
+    <legend>@Mailbox.DisplayName (@Mailbox.ProviderLabel)</legend>
     @if (!Mailbox.CanReadMail)
     {
         <p>Taylor OS can't read mail for this account.
@@ -26,12 +19,5 @@
 @code {
     [Parameter, EditorRequired] public PaneInboxMailbox Mailbox { get; set; } = default!;
 
-    /// <summary>Whether an Inbox refresh for this mailbox is queued or running.</summary>
-    [Parameter] public bool Active { get; set; }
-
-    [Parameter] public bool Busy { get; set; }
-
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
-
-    [Parameter] public EventCallback OnRefresh { get; set; }
 }

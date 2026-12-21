@@ -113,7 +113,7 @@ public sealed class TodayComponentTests
     }
 
     [Fact]
-    public async Task CalendarSourceDisablesRefreshWhileRunningAndOffersNoCalendarSelection()
+    public async Task CalendarSourceShowsTheRunningRefreshAndOffersNoCalendarSelection()
     {
         await using var ui = new BunitContext();
         var account = new CalendarAccount("outlook-1", "Alice Outlook", new CalendarSnapshot(Now, Now.AddDays(7),
@@ -122,25 +122,21 @@ public sealed class TodayComponentTests
         var source = ui.Render<CalendarSource>(parameters => parameters
             .Add(s => s.Account, account).Add(s => s.Time, Utc).Add(s => s.Job, Job("cal", WorkItemStatus.Running)));
 
-        Assert.Equal("Alice Outlook", source.Find("legend span").TextContent);
-        Assert.True(source.Find("button").HasAttribute("disabled"));
+        Assert.Equal("Alice Outlook", source.Find("legend").TextContent);
+        Assert.Contains("Running", source.Markup);
         Assert.Empty(source.FindAll("input"));
     }
 
     [Fact]
-    public async Task InboxSourceShowsTheLastErrorAndActiveRefresh()
+    public async Task InboxSourceShowsTheLastError()
     {
         await using var ui = new BunitContext();
 
         var source = ui.Render<InboxSource>(parameters => parameters
-            .Add(s => s.Mailbox, Gmail with { LastError = "Sync failed." }).Add(s => s.Time, Utc).Add(s => s.Active, true));
+            .Add(s => s.Mailbox, Gmail with { LastError = "Sync failed." }).Add(s => s.Time, Utc));
 
-        Assert.Equal("Alice Gmail (Gmail)", source.Find("legend span").TextContent);
+        Assert.Equal("Alice Gmail (Gmail)", source.Find("legend").TextContent);
         Assert.Contains("Sync failed. Showing the last successful sync.", source.Markup);
-        Assert.Equal("Refresh Inbox for Alice Gmail", source.Find("button").GetAttribute("aria-label"));
-        Assert.Equal("Refreshing Inbox…", source.Find("button").GetAttribute("title"));
-        Assert.Equal("true", source.Find("button").GetAttribute("aria-busy"));
-        Assert.True(source.Find("button").HasAttribute("disabled"));
     }
 
     private static CalendarEvent Event(string title, double start, double end) =>
