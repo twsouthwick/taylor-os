@@ -42,7 +42,7 @@ public sealed class AdaptiveCardTests
     public void UnknownElementsShowPlainFallbackWithoutActivatingMarkup()
     {
         using var ui = new BunitContext();
-        var fallback = Parse("""{"type":"Image","url":"https://example.com/tracker.png"}""");
+        var fallback = Parse("""{"type":"Media","url":"https://example.com/tracker.png"}""");
         var text = Card.Create().Text("&lt;b&gt; [Link](https://example.com) ![Image](https://example.com)").Build();
         var rendered = RenderPane(ui, fallback, text);
 
@@ -151,6 +151,102 @@ public sealed class AdaptiveCardTests
         rendered.Render(parameters => parameters.Add(pane => pane.WithoutActions, true));
 
         Assert.True(rendered.Find(".card-actions button").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public void ColumnsRenderWeightsAndTonesWithoutCardColors()
+    {
+        using var ui = new BunitContext();
+        var rendered = RenderPane(ui, Parse("""
+            {"type":"ColumnSet","columns":[
+                {"width":"auto","items":[{"type":"TextBlock","text":"Icon"}]},
+                {"width":"2.5","style":"attention","backgroundImage":"https://t.test/p.gif","items":[{"type":"TextBlock","text":"**Body**"}]},
+                {"items":[{"type":"Container","items":[{"type":"TextBlock","text":"Nested"}]}]}]}
+            """));
+
+        var columns = rendered.FindAll(".card-columns-frame > .card-columns > .card-column");
+        Assert.Equal(["Icon", "Body", "Nested"], columns.Select(c => c.TextContent.Trim()));
+        Assert.Contains("card-column--auto", columns[0].ClassList);
+        Assert.Null(columns[0].GetAttribute("style"));
+        Assert.Equal(("--card-column-weight: 2.5", true), (columns[1].GetAttribute("style"), columns[1].ClassList.Contains("card-column--danger")));
+        Assert.Equal("--card-column-weight: 1", columns[2].GetAttribute("style"));
+        Assert.NotNull(columns[1].QuerySelector("strong"));
+        Assert.DoesNotContain("t.test", rendered.Markup);
+    }
+
+    [Fact]
+    public void TablesRenderHeaderSemanticsAndPadShortRows()
+    {
+        using var ui = new BunitContext();
+        var rendered = RenderPane(ui,
+            Card.Create().Table(["Name", "Role"], ["Ada", "Engineer"], ["Grace"]).Build(),
+            Parse("""{"type":"Table","firstRowAsHeader":false,"showGridLines":false,"rows":[{"cells":[{"items":[{"type":"TextBlock","text":"Only"}]}]}]}"""));
+
+        var scroll = rendered.FindAll(".card-table-scroll");
+        Assert.Equal(("region", "0", "Table: Name, Role"),
+            (scroll[0].GetAttribute("role"), scroll[0].GetAttribute("tabindex"), scroll[0].GetAttribute("aria-label")));
+        var headers = scroll[0].QuerySelectorAll("thead th");
+        Assert.Equal(["Name", "Role"], headers.Select(th => th.TextContent.Trim()));
+        Assert.All(headers, th => Assert.Equal("col", th.GetAttribute("scope")));
+        Assert.Equal([["Ada", "Engineer"], ["Grace", ""]],
+            scroll[0].QuerySelectorAll("tbody tr").Select(tr => tr.QuerySelectorAll("td").Select(td => td.TextContent.Trim()).ToArray()));
+        Assert.Contains("card-table--lines", scroll[0].QuerySelector("table")!.ClassList);
+
+        Assert.Null(scroll[1].QuerySelector("thead"));
+        Assert.Equal("Only", scroll[1].QuerySelector("tbody td")!.TextContent.Trim());
+        Assert.DoesNotContain("card-table--lines", scroll[1].QuerySelector("table")!.ClassList);
+    }
+
+    [Fact]
+    public void RichTextRendersRunStylesAndTheTextBlockMarkdownSubset()
+    {
+        using var ui = new BunitContext();
+        var rendered = RenderPane(ui, Parse("""
+            {"type":"RichTextBlock","inlines":["Plain *mark* & ",
+                {"type":"TextRun","text":"bold","weight":"bolder","underline":true,"color":"attention","highlight":true},
+                {"type":"TextRun","text":"**x**","fontType":"monospace","strikethrough":true,"isSubtle":true,"italic":true}]}
+            """));
+
+        var paragraph = rendered.Find(".adaptive-card > p.card-text");
+        Assert.Equal("Plain mark & bold**x**", paragraph.TextContent.Trim());
+        Assert.Equal("mark", paragraph.QuerySelector(":scope > em")!.TextContent);
+        Assert.Equal("bold", paragraph.QuerySelector("u > strong")!.TextContent);
+        Assert.Equal("**x**", paragraph.QuerySelector("span.card-text--subtle > s > em > code")!.TextContent);
+        Assert.Empty(rendered.FindAll(".adaptive-card [style]"));
+    }
+
+    [Fact]
+    public void ImagesWithoutAnAllowingPolicyShowAltTextAndLoadNothing()
+    {
+        using var ui = new BunitContext();
+        var rendered = RenderPane(ui, Parse("""{"type":"Image","url":"https://tracker.test/pixel.gif","altText":"Sales chart"}"""));
+
+        Assert.Empty(rendered.FindAll("img"));
+        var alt = rendered.Find(".card-image-alt");
+        Assert.Equal(("Sales chart", "blocked"), (alt.TextContent, alt.GetAttribute("data-state")));
+        Assert.DoesNotContain("tracker.test", rendered.Markup);
+    }
+
+    [Fact]
+    public void AllowedAndProxiedImagesLoadAndBrokenOnesFallBackToAltText()
+    {
+        using var ui = new BunitContext();
+        ui.Services.AddSingleton(new CardImagePolicy(["images.test"], new Uri("https://proxy.test/img")));
+        var rendered = RenderPane(ui,
+            Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed", ImageSize.Small)
+                .Image(new Uri("https://other.test/b.png"), "Proxied").Build());
+
+        var images = rendered.FindAll("img.card-image");
+        Assert.Equal(("https://images.test/a.png", "Allowed", "no-referrer"),
+            (images[0].GetAttribute("src"), images[0].GetAttribute("alt"), images[0].GetAttribute("referrerpolicy")));
+        Assert.Contains("card-image--small", images[0].ClassList);
+        Assert.Equal("https://proxy.test/img?url=https%3A%2F%2Fother.test%2Fb.png", images[1].GetAttribute("src"));
+
+        images[0].TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+
+        Assert.Equal("Proxied", Assert.Single(rendered.FindAll("img")).GetAttribute("alt"));
+        var alt = rendered.Find(".card-image-alt");
+        Assert.Equal(("Allowed", "failed"), (alt.TextContent, alt.GetAttribute("data-state")));
     }
 
     private static RecordingHandler AddHandler(BunitContext ui, Guid owner, bool wait = false)

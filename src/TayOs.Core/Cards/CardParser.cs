@@ -1,5 +1,7 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -19,6 +21,7 @@ public enum CardFailure
     UnsafeUrl,
     InvalidAction,
     InvalidActionData,
+    MissingAltText,
 }
 
 public abstract record CardParseResult
@@ -101,7 +104,8 @@ public static partial class CardParser
     private static Card FallbackCard(string? fallbackText, CardFailure failure) =>
         !string.IsNullOrWhiteSpace(fallbackText) ? new Card([], fallbackText, usesFallback: true) : throw new RejectedCard(failure);
 
-    // Include typed nodes in ignored properties and unselected fallbacks in the input budget.
+    // Include typed nodes in ignored properties and unselected fallbacks in the input budget. Columns, rows, cells
+    // and inlines count even when they omit their type, because each one renders.
     private static void CountTypedNodes(JsonElement value, ref int count)
     {
         if (value.ValueKind == JsonValueKind.Object)
@@ -110,6 +114,15 @@ public static partial class CardParser
             {
                 if (property.NameEquals("type") && ++count > MaxElements)
                     Reject(CardFailure.TooManyElements);
+
+                if (property.Value.ValueKind == JsonValueKind.Array && StructuralArrays.Contains(property.Name))
+                {
+                    foreach (var item in property.Value.EnumerateArray())
+                    {
+                        if ((item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("type", out _)) && ++count > MaxElements)
+                            Reject(CardFailure.TooManyElements);
+                    }
+                }
 
                 CountTypedNodes(property.Value, ref count);
             }
@@ -141,6 +154,8 @@ public static partial class CardParser
 
         return unsupported ? null : elements.ToImmutable();
     }
+
+    private static readonly FrozenSet<string> StructuralArrays = new[] { "columns", "rows", "cells", "inlines" }.ToFrozenSet(StringComparer.Ordinal);
 
     private static (CardElement? Element, bool NeedsParentFallback) ReadElement(JsonElement value, int depth)
     {
@@ -185,19 +200,169 @@ public static partial class CardParser
             ReadBool(value, "isSubtle")),
         "FactSet" => ReadFacts(value),
         "Container" => ReadElements(value, "items", depth + 1) is { } items
-            ? new Container(items, ReadString(value, "style") switch
-            {
-                "emphasis" => ContainerStyle.Emphasis,
-                "accent" => ContainerStyle.Accent,
-                "good" => ContainerStyle.Good,
-                "attention" => ContainerStyle.Attention,
-                "warning" => ContainerStyle.Warning,
-                _ => ContainerStyle.Default,
-            })
+            ? new Container(items, ReadContainerStyle(value))
             : null,
         "ActionSet" => new ActionSet(ReadActions(value, required: true)),
+        "ColumnSet" => ReadColumnSet(value, depth),
+        "Table" => ReadTable(value, depth),
+        "RichTextBlock" => ReadRichText(value),
+        "Image" => ReadImage(value),
         _ => null,
     };
+
+    private static ContainerStyle ReadContainerStyle(JsonElement value) => ReadString(value, "style") switch
+    {
+        "emphasis" => ContainerStyle.Emphasis,
+        "accent" => ContainerStyle.Accent,
+        "good" => ContainerStyle.Good,
+        "attention" => ContainerStyle.Attention,
+        "warning" => ContainerStyle.Warning,
+        _ => ContainerStyle.Default,
+    };
+
+    // A column or cell holding an unsupported element without its own fallback makes the whole set or table unsupported.
+    private static ColumnSet? ReadColumnSet(JsonElement value, int depth)
+    {
+        var columns = ImmutableArray.CreateBuilder<Column>();
+        foreach (var column in ReadParts(value, "columns", "Column"))
+        {
+            if (ReadElements(column, "items", depth + 1, required: false) is not { } items)
+                return null;
+            if (ReadBool(column, "isVisible", defaultValue: true))
+                columns.Add(new Column(items, ReadColumnWidth(column), ReadContainerStyle(column)));
+        }
+
+        return new ColumnSet(columns.ToImmutable());
+    }
+
+    private static ColumnWidth ReadColumnWidth(JsonElement column)
+    {
+        if (!column.TryGetProperty("width", out var width))
+            return ColumnWidth.Stretch;
+
+        var text = width.ValueKind switch
+        {
+            JsonValueKind.Number => width.GetRawText(),
+            JsonValueKind.String => ReadString(column, "width")!.Trim(),
+            _ => throw new RejectedCard(CardFailure.InvalidCard),
+        };
+        if (text == "auto" || text.EndsWith("px", StringComparison.Ordinal))
+            return ColumnWidth.Auto;
+
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var weight)
+            && double.IsFinite(weight) && weight is > 0 and <= ColumnWidth.MaxWeight
+            ? ColumnWidth.Weighted(weight)
+            : ColumnWidth.Stretch;
+    }
+
+    private static Table? ReadTable(JsonElement value, int depth)
+    {
+        // Column definitions only carry widths, which this renderer leaves to the browser.
+        ReadParts(value, "columns", "TableColumnDefinition");
+
+        var rows = ImmutableArray.CreateBuilder<TableRow>();
+        foreach (var row in ReadParts(value, "rows", "TableRow"))
+        {
+            var cells = ImmutableArray.CreateBuilder<TableCell>();
+            foreach (var cell in ReadParts(row, "cells", "TableCell"))
+            {
+                if (ReadElements(cell, "items", depth + 1, required: false) is not { } items)
+                    return null;
+                cells.Add(new TableCell(items));
+            }
+
+            rows.Add(new TableRow(cells.ToImmutable()));
+        }
+
+        return new Table(rows.ToImmutable(), ReadBool(value, "firstRowAsHeader", defaultValue: true),
+            ReadBool(value, "showGridLines", defaultValue: true));
+    }
+
+    private static List<JsonElement> ReadParts(JsonElement parent, string name, string type)
+    {
+        if (!parent.TryGetProperty(name, out var array))
+            return [];
+        if (array.ValueKind != JsonValueKind.Array)
+            Reject(CardFailure.InvalidCard);
+
+        var parts = new List<JsonElement>();
+        foreach (var part in array.EnumerateArray())
+        {
+            if (part.ValueKind != JsonValueKind.Object || ReadString(part, "type") is { } actual && actual != type)
+                Reject(CardFailure.InvalidCard);
+            parts.Add(part);
+        }
+
+        return parts;
+    }
+
+    private static RichTextBlock? ReadRichText(JsonElement value)
+    {
+        if (!value.TryGetProperty("inlines", out var array) || array.ValueKind != JsonValueKind.Array)
+            Reject(CardFailure.InvalidCard);
+
+        var runs = ImmutableArray.CreateBuilder<TextRun>();
+        foreach (var inline in array.EnumerateArray())
+        {
+            if (inline.ValueKind == JsonValueKind.String)
+            {
+                runs.Add(new TextRun(ReadInlineString(inline)));
+                continue;
+            }
+
+            if (inline.ValueKind != JsonValueKind.Object || ReadString(inline, "type") is not { } type)
+                throw new RejectedCard(CardFailure.InvalidCard);
+            // An unknown inline makes the block unsupported, so the element's fallback applies.
+            if (type != "TextRun")
+                return null;
+
+            runs.Add(new TextRun(ReadText(inline, "text")!)
+            {
+                Strong = ReadString(inline, "weight") == "bolder",
+                Emphasis = ReadBool(inline, "italic"),
+                Strikethrough = ReadBool(inline, "strikethrough"),
+                Underline = ReadBool(inline, "underline"),
+                Code = ReadString(inline, "fontType") == "monospace",
+                Subtle = ReadBool(inline, "isSubtle"),
+            });
+        }
+
+        return new RichTextBlock(runs.ToImmutable());
+    }
+
+    private static string ReadInlineString(JsonElement inline)
+    {
+        string text;
+        try
+        {
+            text = inline.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            throw new RejectedCard(CardFailure.InvalidJson);
+        }
+
+        return ContainsHtml(text) ? throw new RejectedCard(CardFailure.HtmlNotAllowed) : text;
+    }
+
+    private static Image ReadImage(JsonElement value)
+    {
+        if (ReadString(value, "url") is not { } url)
+            throw new RejectedCard(CardFailure.InvalidCard);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var source) || !CardActionRules.IsAllowedUrl(source))
+            Reject(CardFailure.UnsafeUrl);
+        if (ReadText(value, "altText", required: false) is not { } altText || string.IsNullOrWhiteSpace(altText))
+            throw new RejectedCard(CardFailure.MissingAltText);
+
+        return new Image(source, altText, ReadString(value, "size") switch
+        {
+            "stretch" => ImageSize.Stretch,
+            "small" => ImageSize.Small,
+            "medium" => ImageSize.Medium,
+            "large" => ImageSize.Large,
+            _ => ImageSize.Auto,
+        });
+    }
 
     private static ImmutableArray<CardAction> ReadActions(JsonElement parent, bool required)
     {

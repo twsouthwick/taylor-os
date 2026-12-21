@@ -49,6 +49,65 @@ public sealed class CardBuilder
         return this;
     }
 
+    /// <summary>Adds equal-width columns, which stack when the card is narrow.</summary>
+    public CardBuilder Columns(params CardBuilder[] columns)
+    {
+        ArgumentNullException.ThrowIfNull(columns);
+        return Columns([.. columns.Select(column => (column, ColumnWidth.Stretch))]);
+    }
+
+    /// <summary>Adds columns sized to their content (<see cref="ColumnWidth.Auto"/>) or by relative weight.</summary>
+    public CardBuilder Columns(params (CardBuilder Items, ColumnWidth Width)[] columns)
+    {
+        ArgumentNullException.ThrowIfNull(columns);
+        _body.Add(new ColumnSet([.. columns.Select(column =>
+        {
+            ArgumentNullException.ThrowIfNull(column.Items);
+            return new Column(column.Items._body.ToImmutable(), column.Width);
+        })]));
+        return this;
+    }
+
+    /// <summary>Adds a table of plain-text cells whose first row is the column headers.</summary>
+    public CardBuilder Table(IReadOnlyList<string> headers, params IReadOnlyList<string>[] rows)
+    {
+        ArgumentNullException.ThrowIfNull(headers);
+        ArgumentNullException.ThrowIfNull(rows);
+        _body.Add(new Table([.. new[] { headers }.Concat(rows).Select(row =>
+        {
+            ArgumentNullException.ThrowIfNull(row);
+            return new TableRow([.. row.Select(text => new TableCell([new TextBlock(ValidateText(text))]))]);
+        })]));
+        return this;
+    }
+
+    public CardBuilder RichText(params TextRun[] inlines)
+    {
+        ArgumentNullException.ThrowIfNull(inlines);
+        foreach (var run in inlines)
+        {
+            ArgumentNullException.ThrowIfNull(run);
+            ValidateText(run.Text);
+        }
+
+        _body.Add(new RichTextBlock([.. inlines]));
+        return this;
+    }
+
+    /// <summary>Adds an image from an <c>https</c> source, which loads only when the app's image policy allows it.</summary>
+    public CardBuilder Image(Uri url, string altText, ImageSize size = ImageSize.Auto)
+    {
+        if (!CardActionRules.IsAllowedUrl(url))
+            throw new ArgumentException("Card images must be absolute https URLs without credentials.", nameof(url));
+        if (string.IsNullOrWhiteSpace(ValidateText(altText)))
+            throw new ArgumentException("Card images need alt text.", nameof(altText));
+        if (!Enum.IsDefined(size))
+            throw new ArgumentOutOfRangeException(nameof(size));
+
+        _body.Add(new Image(url, altText, size));
+        return this;
+    }
+
     public Card Build(string? fallbackText = null)
     {
         if (fallbackText is not null)
@@ -67,11 +126,40 @@ public sealed class CardBuilder
             if (depth > CardParser.MaxElementDepth || ++count > CardParser.MaxElements)
                 throw new InvalidOperationException("The card exceeds the supported depth or element count.");
 
-            if (element is Container container)
-                CheckBounds(container.Items, depth + 1, ref count);
-            else if (element is ActionSet set && (count += set.Actions.Length) > CardParser.MaxElements)
-                throw new InvalidOperationException("The card exceeds the supported depth or element count.");
+            switch (element)
+            {
+                case Container container:
+                    CheckBounds(container.Items, depth + 1, ref count);
+                    break;
+                case ActionSet set:
+                    Count(ref count, set.Actions.Length);
+                    break;
+                case ColumnSet columns:
+                    foreach (var column in columns.Columns)
+                    {
+                        Count(ref count, 1);
+                        CheckBounds(column.Items, depth + 1, ref count);
+                    }
+                    break;
+                case Table table:
+                    foreach (var row in table.Rows)
+                    {
+                        Count(ref count, 1 + row.Cells.Length);
+                        foreach (var cell in row.Cells)
+                            CheckBounds(cell.Items, depth + 1, ref count);
+                    }
+                    break;
+                case RichTextBlock text:
+                    Count(ref count, text.Inlines.Length);
+                    break;
+            }
         }
+    }
+
+    private static void Count(ref int count, int added)
+    {
+        if ((count += added) > CardParser.MaxElements)
+            throw new InvalidOperationException("The card exceeds the supported depth or element count.");
     }
 
     private static string ValidateText(string text)

@@ -1,0 +1,19 @@
+<div class="card-columns-frame">
+    <div class="card-columns">
+        @foreach (var column in Set.Columns)
+        {
+            @* The weight is a validated number, so it's the only value a card can put in a style attribute. *@
+            <div class="card-column card-column--@Tone(column.Style) @(column.Style == ContainerStyle.Emphasis ? "card-column--emphasis" : null) @(column.Width.IsAuto ? "card-column--auto" : null)"
+                 style="@(column.Width.IsAuto ? null : FormattableString.Invariant($"--card-column-weight: {column.Width.Weight}"))">
+                @Items(column.Items)
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ColumnSet Set { get; set; } = default!;
+    [Parameter, EditorRequired] public RenderFragment<IEnumerable<CardElement>> Items { get; set; } = default!;
+
+    private static string Tone(ContainerStyle style) => CardContainerView.ToneOf(style).ToString().ToLowerInvariant();
+}

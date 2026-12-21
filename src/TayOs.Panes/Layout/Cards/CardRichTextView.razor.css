@@ -1,0 +1,8 @@
+.card-text {
+    margin: 0;
+    white-space: pre-wrap;
+}
+
+.card-text ::deep .card-text--subtle {
+    color: var(--text-muted);
+}

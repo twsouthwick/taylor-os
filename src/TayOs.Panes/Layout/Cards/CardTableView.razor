@@ -1,0 +1,43 @@
+@{
+    var width = Math.Max(1, Model.Rows.Select(row => row.Cells.Length).DefaultIfEmpty().Max());
+    var header = Model.FirstRowAsHeader && Model.Rows.Length > 0 ? Model.Rows[0] : null;
+    var body = header is null ? Model.Rows : Model.Rows[1..];
+}
+@* Focusable so keyboard users can scroll a table that's wider than the card. *@
+<div class="card-table-scroll" role="region" aria-label="@Label(header)" tabindex="0">
+    <table class="card-table @(Model.ShowGridLines ? "card-table--lines" : null)">
+        @if (header is not null)
+        {
+            <thead>
+                <tr>
+                    @for (var i = 0; i < width; i++)
+                    {
+                        <th scope="col">@if (i < header.Cells.Length) { @Items(header.Cells[i].Items) }</th>
+                    }
+                </tr>
+            </thead>
+        }
+        <tbody>
+            @foreach (var row in body)
+            {
+                <tr>
+                    @for (var i = 0; i < width; i++)
+                    {
+                        <td>@if (i < row.Cells.Length) { @Items(row.Cells[i].Items) }</td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Table Model { get; set; } = default!;
+    [Parameter, EditorRequired] public RenderFragment<IEnumerable<CardElement>> Items { get; set; } = default!;
+
+    private static string Label(TableRow? header)
+    {
+        var titles = header?.Cells.SelectMany(cell => cell.Items).OfType<TextBlock>().Select(text => text.Text).Take(3).ToArray();
+        return titles is { Length: > 0 } ? "Table: " + string.Join(", ", titles) : "Table";
+    }
+}
