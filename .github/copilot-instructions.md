@@ -50,6 +50,8 @@ All dashboard panes live in the `TayOs.Panes` Razor Class Library, with one fold
 
 To add a control to an existing pane, return it from `DescribeControls()` with a stable ID and named `PaneRegion`. Use `Order` to change its placement within a region; ties keep declaration order. Prefer the built-in text, state, button and list controls. For a specialized control, pair `PaneControl.For<YourRenderer, YourModel>(id, region, model)` with a narrow `PaneControlComponent<YourModel>` renderer. Don't edit the shell or add a feature-name switch. To contribute to Today, return controls from the descriptor's `IPaneView.TodayControls`. Today doesn't reference other panes.
 
+Use `PaneCardControl` for read-only, structured agent, job, or module output. Keep stateful, high-volume, and security-sensitive UI typed. Build authored cards with `Card.Create().Text(…).Facts(…).Build()`; accept card JSON only through `CardParser.Parse` and handle typed failures explicitly. Wrap generated cards in `CopilotOutput`. Test validation in Core and rendering through a fake pane contribution in bUnit. See [Adaptive Cards](../DEVELOPER.md#adaptive-cards) for the supported subset, limits, and fallback behavior.
+
 In bUnit, render the controller with fake inputs and assert the control's visible content and order in its region. Invoke its rendered action and assert the typed input or outcome. For registration and navigation through `DashboardShell`, see `tests/os-web.Tests/PaneViewCompositionTests.cs`.
 
 For Settings examples, see Queue's separate filter, virtualized list and detail controls and Accounts' form controls. Keep existing antiforgery POSTs in narrow renderers, with authorization and approvals enforced by the host endpoints.

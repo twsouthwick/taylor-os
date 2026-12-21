@@ -1,0 +1,25 @@
+@{
+    var offset = 0;
+    foreach (System.Text.RegularExpressions.Match match in InlineFormatting().Matches(Text))
+    {
+        @Text[offset..match.Index]
+        if (match.Groups["strong"].Success)
+        {
+            <strong>@match.Groups["strong"].Value</strong>
+        }
+        else if (match.Groups["emphasis"].Success)
+        {
+            <em>@match.Groups["emphasis"].Value</em>
+        }
+        else
+        {
+            <code>@match.Groups["code"].Value</code>
+        }
+        offset = match.Index + match.Length;
+    }
+    @Text[offset..]
+}
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+}

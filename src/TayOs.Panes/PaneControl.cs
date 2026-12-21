@@ -29,14 +29,20 @@ public abstract record PaneControl(string Id, PaneRegion Region)
     public bool Visible { get; init; } = true;
 
     public static PaneControl For<TComponent>(string id, PaneRegion region) where TComponent : PaneControlComponent =>
-        new ComponentControl(id, region, typeof(TComponent), null);
+        new CustomControl(id, region, typeof(TComponent), null);
 
     public static PaneControl For<TComponent, TModel>(string id, PaneRegion region, TModel model)
         where TComponent : PaneControlComponent<TModel>
-        where TModel : notnull => new ComponentControl(id, region, typeof(TComponent), model);
+        where TModel : notnull => new CustomControl(id, region, typeof(TComponent), model);
 
-    internal sealed record ComponentControl(string Id, PaneRegion Region, Type Type, object? Model)
-        : PaneControl(Id, Region);
+    internal interface ComponentControl
+    {
+        Type Type { get; }
+        object? Model { get; }
+    }
+
+    private sealed record CustomControl(string Id, PaneRegion Region, Type Type, object? Model)
+        : PaneControl(Id, Region), ComponentControl;
 }
 
 public abstract class PaneControlComponent : PaneComponent;

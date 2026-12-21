@@ -1,0 +1,17 @@
+.card-container {
+    --card-tone: var(--line);
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.5rem 0.75rem;
+    border-inline-start: 2px solid var(--card-tone);
+}
+
+.card-container--emphasis {
+    background: var(--surface-muted);
+}
+
+.card-container--accent { --card-tone: var(--accent); }
+.card-container--success { --card-tone: var(--success); }
+.card-container--danger { --card-tone: var(--danger); }
+.card-container--warning { --card-tone: var(--warning); }

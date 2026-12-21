@@ -1,0 +1,41 @@
+@inherits PaneControlComponent<Card>
+
+<ErrorBoundary @key="Model">
+    <ChildContent>
+        @if (Model.UsesFallback)
+        {
+            <div class="adaptive-card adaptive-card--fallback">@Model.FallbackText</div>
+        }
+        else
+        {
+            <div class="adaptive-card">@RenderElements(Model.Body)</div>
+        }
+    </ChildContent>
+    <ErrorContent>
+        <PaneState Kind="PaneStateKind.Error" State="card-error">
+            @(string.IsNullOrWhiteSpace(Model.FallbackText) ? "This card couldn't be shown." : Model.FallbackText)
+        </PaneState>
+    </ErrorContent>
+</ErrorBoundary>
+
+@code {
+    private RenderFragment RenderElements(IEnumerable<CardElement> elements) => @<text>
+        @foreach (var element in elements)
+        {
+            @switch (element)
+            {
+                case TextBlock text:
+                    <CardTextBlockView Block="text" />
+                    break;
+                case FactSet facts:
+                    <CardFactSetView Set="facts" />
+                    break;
+                case Container container:
+                    <CardContainerView Style="container.Style">@RenderElements(container.Items)</CardContainerView>
+                    break;
+                default:
+                    throw new NotSupportedException($"Unsupported card element {element.GetType().Name}.");
+            }
+        }
+    </text>;
+}

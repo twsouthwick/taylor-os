@@ -1,0 +1,15 @@
+.card-facts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 0.25rem 0.75rem;
+    margin: 0;
+    white-space: pre-wrap;
+}
+
+.card-facts dt {
+    font-weight: 600;
+}
+
+.card-facts dd {
+    margin: 0;
+}
