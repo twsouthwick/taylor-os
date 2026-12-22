@@ -66,5 +66,5 @@ public sealed class ClassifyMessagesJobHandlerTests
     private MailJobHost.Job Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
         new(MailJobHost.ForAgent(Owner, agent, mail, _store), MailJobKinds.ClassifyMessages);
 
-    private static JobExecution Execution() => MailJobHost.Execution(Owner, MailJobKinds.ClassifyMessages);
+    private static JobContext Execution() => MailJobHost.Execution(Owner, MailJobKinds.ClassifyMessages);
 }

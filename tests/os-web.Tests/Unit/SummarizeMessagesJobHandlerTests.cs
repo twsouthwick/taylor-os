@@ -97,5 +97,5 @@ public sealed class SummarizeMessagesJobHandlerTests
     private static MailJobHost.Job Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
         new(MailJobHost.ForAgent(Owner, agent, mail), MailJobKinds.SummarizeMessages);
 
-    private static JobExecution Execution() => MailJobHost.Execution(Owner, MailJobKinds.SummarizeMessages);
+    private static JobContext Execution() => MailJobHost.Execution(Owner, MailJobKinds.SummarizeMessages);
 }

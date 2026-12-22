@@ -11,7 +11,7 @@ using static TayOs.Calendar.CalendarChangeSafety;
 
 namespace TayOs.Calendar;
 
-internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, CalendarChangeSafety safety, ITayOsUser user, TimeProvider clock,
+internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, CalendarChangeSafety safety, TimeProvider clock,
     ILogger<CalendarChangeJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
@@ -20,14 +20,14 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
     // The destination's calendar name, such as "Outlook", once its account is bound.
     private string _label = "The calendar provider";
 
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         _label = "The calendar provider";
         try
         {
-            return execution.Kind == CalendarJobKinds.PreviewCalendarChanges
-                ? await PreviewAsync(payload, execution, ct)
-                : await ApplyAsync(payload, execution, ct);
+            return context.Job.Kind == CalendarJobKinds.PreviewCalendarChanges
+                ? await PreviewAsync(payload, context, ct)
+                : await ApplyAsync(payload, context, ct);
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
@@ -41,7 +41,7 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning("Calendar change review failed ({FailureType}).", ex.GetType().Name);
-            if (execution.Kind == CalendarJobKinds.PreviewCalendarChanges)
+            if (context.Job.Kind == CalendarJobKinds.PreviewCalendarChanges)
             {
                 throw new TransientJobException($"{_label} could not be read. No calendar changes were made.", "calendar_unavailable");
             }
@@ -50,10 +50,10 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
         }
     }
 
-    private async Task<JobOutcome> PreviewAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    private async Task<JobOutcome> PreviewAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         var request = payload.CalendarChange ?? throw Stale();
-        if (request.Destination.Connection != execution.ConnectionAlias)
+        if (request.Destination.Connection != context.Job.ConnectionAlias)
         {
             throw Stale();
         }
@@ -61,13 +61,13 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
         var destination = await safety.RequireConnectionAsync(request.Destination.Connection, ct);
         var source = request.Source is null ? null : request.Source.Connection == destination.Alias ? destination
             : await safety.RequireConnectionAsync(request.Source.Connection, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(destination, source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(context.User, destination, source, ct);
         var changes = await destinationCalendar.PreviewAsync(request, sourceCalendar, ct);
-        var plan = new CalendarChangePlan(execution.OwnerId, execution.Id, clock.GetUtcNow() + PreviewLifetime,
+        var plan = new CalendarChangePlan(context.User.Id, context.Job.Id, clock.GetUtcNow() + PreviewLifetime,
             request, destination, source, changes);
-        await plans.SaveAsync(plan, execution.Lease, ct);
+        await plans.SaveAsync(plan, context.Job.Lease, ct);
         var (_, end) = request.GetWindow();
-        var names = (await user.Accounts.ListAsync(ct)).ToDictionary(account => account.Alias, account => account.DisplayName);
+        var names = (await context.User.Accounts.ListAsync(ct)).ToDictionary(account => account.Alias, account => account.DisplayName);
         var destinationLabel = $"{names.GetValueOrDefault(destination.Alias, _label)} / {changes.DestinationName}";
         var scope = source is not null
             ? $"{names.GetValueOrDefault(source.Alias, _label)} / {changes.SourceName} → {destinationLabel}" : destinationLabel;
@@ -82,16 +82,16 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
             changes.Actions.Length == 0 ? "No calendar changes to apply." : $"Review the exact {_label} changes before applying.");
     }
 
-    private async Task<JobOutcome> ApplyAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    private async Task<JobOutcome> ApplyAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        if (payload.CalendarPreviewId is not { } previewId || execution.Checkpoint != 0
-            || await plans.ReadCompletedAsync(previewId, ct) is not { } plan || plan.Owner != execution.OwnerId
-            || plan.Destination.Alias != execution.ConnectionAlias || plan.Expires <= clock.GetUtcNow())
+        if (payload.CalendarPreviewId is not { } previewId || context.Checkpoint != 0
+            || await plans.ReadCompletedAsync(previewId, ct) is not { } plan || plan.Owner != context.User.Id
+            || plan.Destination.Alias != context.Job.ConnectionAlias || plan.Expires <= clock.GetUtcNow())
         {
             throw Stale();
         }
         await RequireCurrentAsync(plan.Destination, plan.Source, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(plan.Destination, plan.Source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(context.User, plan.Destination, plan.Source, ct);
         var current = await destinationCalendar.PreviewAsync(plan.Request, sourceCalendar, ct);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(plan.Changes), JsonSerializer.SerializeToElement(current)))
         {
@@ -155,11 +155,11 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
                 {
                     throw new InvalidOperationException("A reviewed calendar change can only be sent once.");
                 }
-                var guard = await safety.GuardWriteAsync(execution.Lease, plan, token);
+                var guard = await safety.GuardWriteAsync(context.Job.Lease, plan, token);
                 try
                 {
                     summaries[index] = summaries[index] with { Value = "Outcome unconfirmed" };
-                    await execution.ReportAsync(execution.Checkpoint + 1, progress,
+                    await context.ReportAsync(context.Checkpoint + 1, progress,
                         $"Sending a reviewed change to {_label}.", result with { Summaries = summaries }, token);
                     armed = true;
                     return guard;
@@ -176,7 +176,7 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
                 summaries[index] = summaries[index] with { Value = state };
                 result = result with { Summaries = summaries };
                 // The receipt is saved even after cancellation, so only the worker's own attempt can record it.
-                await execution.ReportWriteReceiptAsync(execution.Checkpoint + 1,
+                await context.ReportWriteReceiptAsync(context.Checkpoint + 1,
                     (index + 1) * 99 / summaries.Length, message, result);
             }
         }
@@ -190,15 +190,15 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
         _ => new JobFailedException(failure.ErrorCode, failure.Message)
     };
 
-    private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(
+    private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(ITayOsUser user,
         CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
     {
-        var destinationCalendar = await BindAsync(destination, ct, destination: true);
+        var destinationCalendar = await BindAsync(user, destination, ct, destination: true);
         return (destinationCalendar,
-            source is null ? null : source == destination ? destinationCalendar : await BindAsync(source, ct));
+            source is null ? null : source == destination ? destinationCalendar : await BindAsync(user, source, ct));
     }
 
-    private async Task<ICalendarWriteFeature> BindAsync(CalendarConnection scope, CancellationToken ct,
+    private async Task<ICalendarWriteFeature> BindAsync(ITayOsUser user, CalendarConnection scope, CancellationToken ct,
         bool destination = false)
     {
         // The account has calendar changes only where its provider supports them and the grant includes calendar access.

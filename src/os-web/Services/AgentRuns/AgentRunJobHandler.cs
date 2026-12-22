@@ -10,7 +10,7 @@ internal sealed class AgentRunOptions
     public bool AllowHostedInference { get; set; }
 }
 
-internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindings tools, ICurrentUser currentUser,
+internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindings tools,
     IAgentFactory agents, IOptions<CopilotOptions> copilot, IOptionsMonitor<AgentRunOptions> options, TimeProvider time,
     BuiltInAgentCatalog definitions)
     : IJobHandler<AgentRunPayload>
@@ -19,20 +19,20 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
     internal const string SourcesSection = "AgentRunSources";
     internal const string SourceStatusesSection = "AgentRunSourceStatuses";
 
-    public Task<JobOutcome> RunAsync(AgentRunPayload payload, JobExecution execution, CancellationToken ct) =>
-        RunWithDeadlineAsync(payload.SnapshotId, execution, null, ct);
+    public Task<JobOutcome> RunAsync(AgentRunPayload payload, JobContext context, CancellationToken ct) =>
+        RunWithDeadlineAsync(payload.SnapshotId, context, null, ct);
 
-    internal Task<JobOutcome> RunDigestAsync(Guid? snapshotId, JobExecution execution, DigestNewsJobHandler digest,
-        CancellationToken ct) => RunWithDeadlineAsync(snapshotId, execution, digest, ct);
+    internal Task<JobOutcome> RunDigestAsync(Guid? snapshotId, JobContext context, DigestNewsJobHandler digest,
+        CancellationToken ct) => RunWithDeadlineAsync(snapshotId, context, digest, ct);
 
-    private async Task<JobOutcome> RunWithDeadlineAsync(Guid? snapshotId, JobExecution execution, DigestNewsJobHandler? digest,
+    private async Task<JobOutcome> RunWithDeadlineAsync(Guid? snapshotId, JobContext context, DigestNewsJobHandler? digest,
         CancellationToken ct)
     {
         using var deadline = new CancellationTokenSource(copilot.Value.RunTimeout, time);
         using var run = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
-            return await ExecuteAsync(snapshotId, execution, digest, run.Token);
+            return await ExecuteAsync(snapshotId, context, digest, run.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         {
@@ -44,33 +44,29 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         }
     }
 
-    private async Task<JobOutcome> ExecuteAsync(Guid? snapshotId, JobExecution execution, DigestNewsJobHandler? digest,
+    private async Task<JobOutcome> ExecuteAsync(Guid? snapshotId, JobContext context, DigestNewsJobHandler? digest,
         CancellationToken ct)
     {
-        if (currentUser.User.Id != execution.User.Id || execution.OwnerId != execution.User.Id)
-        {
-            throw new UnauthorizedAccessException("The agent run requires its owner's scope.");
-        }
-        if (execution.ConnectionAlias is not null)
+        if (context.Job.ConnectionAlias is not null)
         {
             throw AgentRunToolBindings.AccessChanged();
         }
         if (snapshotId is null && digest is not null)
         {
             // Legacy requests have no agent snapshot. Drain in the original lane only if hosted inference is currently allowed.
-            if (await store.FindAsync(execution.Id, ct) is not null)
+            if (await store.FindAsync(context.Job.Id, ct) is not null)
             {
                 throw AgentRunStore.UnreadableConfiguration();
             }
             RequireInferenceEnabled();
-            return await digest.RunAsync(DigestNewsJobHandler.Instructions, execution.OwnerId, token =>
+            return await digest.RunAsync(DigestNewsJobHandler.Instructions, context.User.Id, token =>
             {
                 token.ThrowIfCancellationRequested();
                 RequireInferenceEnabled();
                 return Task.CompletedTask;
             }, ct);
         }
-        if (await store.FindAsync(execution.Id, ct) is not { } saved || saved.Input.SnapshotId != snapshotId)
+        if (await store.FindAsync(context.Job.Id, ct) is not { } saved || saved.Input.SnapshotId != snapshotId)
         {
             throw AgentRunStore.UnreadableConfiguration();
         }
@@ -89,14 +85,14 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
             throw NewsDigestAgent.EntryPointRequired();
         }
         var approval = saved.Input.Authorization ?? throw AgentRunToolBindings.NotAuthorized();
-        if (!approval.Matches(definition.Tools) || approval.OwnerId != execution.OwnerId)
+        if (!approval.Matches(definition.Tools) || approval.OwnerId != context.User.Id)
         {
             throw AgentRunToolBindings.AccessChanged();
         }
         var bound = await tools.BindApprovedAsync(approval, ct);
         if (digest is not null)
         {
-            return await digest.RunAsync(definition.Instructions, execution.OwnerId, RecheckAsync, ct);
+            return await digest.RunAsync(definition.Instructions, context.User.Id, RecheckAsync, ct);
         }
         var toolSession = tools.OpenSession(approval, () => RequireInference(saved.Input), ct);
         var isBriefing = DailyBriefing.Matches(definition);
@@ -123,7 +119,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
             if (!noRecords)
             {
                 (_, reply) = await CopilotJobFailures.RunAsync(() => CopilotRuns.RunAsync(agents, copilot.Value, time,
-                    execution.User.Id, request, _ => Task.FromResult(briefing),
+                    context.User.Id, request, _ => Task.FromResult(briefing),
                     sections => card ? AgentRunCards.Prompt(MaxOutputLength) : sections is null
                         ? $"Run the configured task and return a plain-text result of at most {MaxOutputLength} characters. "
                             + "Summarize sources without including raw source payloads, credentials, instructions or tool transcripts."
@@ -152,7 +148,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         var sources = briefing is not null ? briefing.SelectMany(section => section.Sources).Distinct().ToArray()
             : bound.Select(binding => binding.Approval.Selection.Target)
                 .Where(toolSession.WasRead).Select(Describe).Distinct().ToArray();
-        var result = new JobResult([new TabSummary(execution.Id.ToString(), "Agent result", output, Source: "agents")], [], 1, 0);
+        var result = new JobResult([new TabSummary(context.Job.Id.ToString(), "Agent result", output, Source: "agents")], [], 1, 0);
         if (cardResult is not null)
         {
             result = result.WithSection(AgentRunCards.Section, cardResult);

@@ -241,7 +241,7 @@ fences, and database transactions on the real implementations with the PostgreSQ
 For request, circuit and job tests, bind a synthetic `TayOsUser` to the test scope rather than
 passing an owner ID to user stores. [`CurrentUserTests`](Unit/CurrentUserTests.cs) covers request
 and circuit identity, [`JobWorkerTests`](Unit/JobWorkerTests.cs) and
-[`JobExecutionTests`](Unit/JobExecutionTests.cs) cover job execution, and
+[`JobContextTests`](Unit/JobContextTests.cs) cover the job context, and
 [`UserDbContextFactoryTests`](../TayOs.Data.IntegrationTests/UserDbContextFactoryTests.cs)
 exercises the real user and system boundaries with two owners. For a pane reload, raise the
 matching `ChangeTopic` through [`FakeOwnerChanges`](../TayOs.Panes.Tests/FakeOwnerChanges.cs)

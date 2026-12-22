@@ -124,9 +124,10 @@ internal sealed class JobWorker(
                 await using var userScope = await scopes.CreateOwnerScopeAsync(job.OwnerId);
                 services = userScope.ServiceProvider;
                 log = services.GetService<JobLogStore>()?.StartAttempt(job, stoppingToken);
-                var jobExecution = new WorkerJobExecution(job, services.GetRequiredService<ICurrentUser>().User, leases, log);
-                jobExecution.Log.LogInformation("Started.");
-                var outcome = await _handlers[job.Kind].RunAsync(services, job.Payload, jobExecution, execution.Token);
+                var registration = _handlers[job.Kind];
+                var context = new WorkerJobContext(job, services.GetRequiredService<ITayOsUser>(), registration.Connection, leases, log);
+                context.Log.LogInformation("Started.");
+                var outcome = await registration.RunAsync(services, job.Payload, context, execution.Token);
                 result = outcome.Result;
                 status = result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed;
                 message = outcome.Message;

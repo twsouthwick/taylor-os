@@ -12,7 +12,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, IFeedSourceResolver
     private const int MaxParallelValidations = 6;
 
     /// <summary>Returns the IDs of the feeds the list follows after reading it, or none if the read failed.</summary>
-    internal async Task<(Guid[] Feeds, string? Error, bool ErrorIsTransient)> SyncAsync(Guid id, JobExecution execution,
+    internal async Task<(Guid[] Feeds, string? Error, bool ErrorIsTransient)> SyncAsync(Guid id, JobContext context,
         CancellationToken ct)
     {
         var state = await lists.ReadForSyncAsync(id, ct);
@@ -32,7 +32,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, IFeedSourceResolver
             if (source.Features.Get<IFeedListFeature>() is not { } list)
             {
                 var message = $"{source.Kind.Label} sources can't be read.";
-                await lists.FailAsync(execution.Lease, id, message, ct);
+                await lists.FailAsync(context.Job.Lease, id, message, ct);
                 return ([], message, false);
             }
             var read = await list.ReadAsync(ct);
@@ -42,11 +42,11 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, IFeedSourceResolver
         }
         catch (FeedInputException ex)
         {
-            await lists.FailAsync(execution.Lease, id, ex.Message, ct);
+            await lists.FailAsync(context.Job.Lease, id, ex.Message, ct);
             return ([], ex.Message, ex.IsTransient);
         }
 
-        return (await lists.SaveAsync(execution.Lease, id, result, ct), null, false);
+        return (await lists.SaveAsync(context.Job.Lease, id, result, ct), null, false);
     }
 
     private async Task<NewsOpmlSyncResult> ResolveAsync(NewsOpmlSyncState state, string previousTitle, IFeedStateUpdate? update,

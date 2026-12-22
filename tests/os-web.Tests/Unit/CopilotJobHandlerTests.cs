@@ -393,7 +393,7 @@ public sealed class CopilotJobHandlerTests
         Assert.DoesNotContain("synthetic-token", options.ToString());
     }
 
-    private static JobExecution Execution(Guid ownerId, JobKind kind) =>
+    private static JobContext Execution(Guid ownerId, JobKind kind) =>
         TestUsers.Execution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = ownerId, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
 
     private sealed class RecordingClassificationStore : IMailClassificationStore

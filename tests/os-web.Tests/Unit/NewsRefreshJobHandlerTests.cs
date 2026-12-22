@@ -66,7 +66,7 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.DoesNotContain(password, outcome.ToString());
         Assert.Empty(test.Reader.ReceivedCalls());
         await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, null, default!, default);
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, NewsRequestCredential.ReflectedResponse, false,
             Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, false, origin, null));
     }
@@ -111,7 +111,7 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.DoesNotContain(token, outcome.ToString());
         Assert.DoesNotContain(test.Logger.ReceivedCalls().SelectMany(call => call.GetArguments()),
             argument => argument?.ToString()?.Contains(token, StringComparison.Ordinal) == true);
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, NewsCredentialStore.SignInReason, false,
             Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, true, origin, null));
         test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(state with { FeedSignInRequired = true });
@@ -137,7 +137,7 @@ public sealed class NewsRefreshJobHandlerTests
 
         await test.RunAsync(fetcher, test.FeedId);
 
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, Arg.Is<string?>(error => error != NewsCredentialStore.SignInReason), false,
             Arg.Any<CancellationToken>(), Arg.Is<NewsRefreshAccess?>(access => access == null || !access.FeedSignInRequired));
     }
@@ -210,7 +210,7 @@ public sealed class NewsRefreshJobHandlerTests
             Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1),
             Arg.Any<Func<string?, bool>>(), Arg.Any<CancellationToken>());
         await test.Store.ReceivedWithAnyArgs(1).SaveAsync(default, default, default, null, null, null, null, false, default);
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
             Arg.Any<IFeedStateUpdate?>(), Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1),
             Arg.Any<IReadOnlyDictionary<string, SourceArticle>?>(), Arg.Is<string?>(error => error == null), false, Arg.Any<CancellationToken>());
     }
@@ -236,7 +236,7 @@ public sealed class NewsRefreshJobHandlerTests
             Assert.Equal(1, outcome.Result.FailedSteps);
         }
 
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, error, transient, Arg.Any<CancellationToken>());
         await test.Queue.Received(1).CheckpointAsync(test.Job, 1, 90, Arg.Any<string>(),
             Arg.Is<JobResult>(result => result.FailedSteps == 1 && result.SuccessfulSteps == 0), default);
@@ -261,7 +261,7 @@ public sealed class NewsRefreshJobHandlerTests
 
         await test.RunAsync(fetcher, test.FeedId);
 
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
             Arg.Any<IFeedStateUpdate?>(), Arg.Any<IReadOnlyCollection<FeedItem>?>(),
             Arg.Is<IReadOnlyDictionary<string, SourceArticle>?>(articles => articles != null && articles.Count == 1
                 && articles.ContainsKey(candidate.Key) && articles[candidate.Key] == article),
@@ -292,7 +292,7 @@ public sealed class NewsRefreshJobHandlerTests
             .Returns(new[] { excerpt, bare, open });
         test.Reader.ReadAsync(open.Url, open.Excerpt, Arg.Any<CancellationToken>()).Returns(article);
         IReadOnlyDictionary<string, SourceArticle>? saved = null;
-        test.Store.SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId, Arg.Any<IFeedStateUpdate?>(),
+        test.Store.SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId, Arg.Any<IFeedStateUpdate?>(),
             Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Do<IReadOnlyDictionary<string, SourceArticle>?>(value => saved = value),
             Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>(), Arg.Any<NewsRefreshAccess?>())
             .Returns(new NewsRefreshOutcome(1, null, false));
@@ -336,7 +336,7 @@ public sealed class NewsRefreshJobHandlerTests
                 null, CredentialOrigin: origin, AccessDenied: true));
         IReadOnlyDictionary<string, SourceArticle>? saved = null;
         NewsRefreshAccess? access = null;
-        test.Store.SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId, Arg.Any<IFeedStateUpdate?>(),
+        test.Store.SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId, Arg.Any<IFeedStateUpdate?>(),
             Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Do<IReadOnlyDictionary<string, SourceArticle>?>(value => saved = value),
             Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>(), Arg.Do<NewsRefreshAccess?>(value => access = value))
             .Returns(new NewsRefreshOutcome(2, null, false));
@@ -453,7 +453,7 @@ public sealed class NewsRefreshJobHandlerTests
         {
             OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = NewsJobKinds.RefreshNews
         };
-        public JobExecution Execution { get; }
+        public JobContext Execution { get; }
         public bool IsPausedDuringResolution { get; set; }
         public NewsPublisherCatalog? Publishers { get; init; }
         public bool WithoutFeedProvider { get; init; }
@@ -468,7 +468,7 @@ public sealed class NewsRefreshJobHandlerTests
             Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
         }
 
-        public Task<NewsRefreshOutcome?> Save() => Store.SaveAsync(Execution.Lease, Job.ExecutionId, FeedId,
+        public Task<NewsRefreshOutcome?> Save() => Store.SaveAsync(Execution.Job.Lease, Job.ExecutionId, FeedId,
             Arg.Any<IFeedStateUpdate?>(), Arg.Any<IReadOnlyCollection<FeedItem>?>(),
             Arg.Any<IReadOnlyDictionary<string, SourceArticle>?>(), Arg.Any<string?>(), Arg.Any<bool>(),
             Arg.Any<CancellationToken>(), Arg.Any<NewsRefreshAccess?>());

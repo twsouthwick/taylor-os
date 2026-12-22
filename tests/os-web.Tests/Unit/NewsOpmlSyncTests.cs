@@ -35,7 +35,7 @@ public sealed class NewsOpmlSyncTests
         Assert.Empty(feeds);
         Assert.NotNull(error);
         Assert.Equal(transient, isTransient);
-        await test.Store.Received(1).FailAsync(test.Execution.Lease, test.ListId, error, Arg.Any<CancellationToken>());
+        await test.Store.Received(1).FailAsync(test.Execution.Job.Lease, test.ListId, error, Arg.Any<CancellationToken>());
         await test.Store.DidNotReceiveWithAnyArgs().SaveAsync(default, default, null!, default);
     }
 
@@ -77,7 +77,7 @@ public sealed class NewsOpmlSyncTests
             };
         });
         NewsOpmlSyncResult? saved = null;
-        test.Store.SaveAsync(test.Execution.Lease, test.ListId, Arg.Do<NewsOpmlSyncResult>(result => saved = result),
+        test.Store.SaveAsync(test.Execution.Job.Lease, test.ListId, Arg.Do<NewsOpmlSyncResult>(result => saved = result),
             Arg.Any<CancellationToken>()).Returns([test.ListId]);
 
         var (feeds, error, _) = await test.SyncAsync(fetcher);
@@ -113,7 +113,7 @@ public sealed class NewsOpmlSyncTests
 
         await new NewsOpmlSync(test.Store, resolver, null!).SyncAsync(test.ListId, test.Execution, default);
 
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.ListId,
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.ListId,
             NewsOpmlSyncResult.Unchanged(update),
             Arg.Any<CancellationToken>());
     }
@@ -123,7 +123,7 @@ public sealed class NewsOpmlSyncTests
     {
         var test = new Harness();
         var listed = Guid.NewGuid();
-        test.Store.SaveAsync(test.Execution.Lease, test.ListId, Arg.Any<NewsOpmlSyncResult>(), Arg.Any<CancellationToken>())
+        test.Store.SaveAsync(test.Execution.Job.Lease, test.ListId, Arg.Any<NewsOpmlSyncResult>(), Arg.Any<CancellationToken>())
             .Returns([listed]);
         var refresh = Substitute.For<INewsRefreshStore>();
         using var fetcher = NewsFeedTests.FakeFetcher(uri => uri.AbsoluteUri == ListUrl
@@ -156,7 +156,7 @@ public sealed class NewsOpmlSyncTests
         {
             OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = NewsJobKinds.RefreshNews
         };
-        public JobExecution Execution { get; }
+        public JobContext Execution { get; }
 
         public Harness(Func<NewsOpmlSyncState, NewsOpmlSyncState>? configure = null)
         {

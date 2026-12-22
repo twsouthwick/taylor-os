@@ -11,9 +11,9 @@ namespace TayOs.Mail;
 internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, CleanupPlanStore plans,
     MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<DashboardJobPayload>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("A cleanup preview requires a connection.");
+        var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("A cleanup preview requires a connection.");
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
         if (!grant.CanMoveMail)
@@ -21,7 +21,7 @@ internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, Clean
             throw new JobFailedException("cleanup_not_enabled", "Add move mail access for this account in Accounts before preparing a preview.");
         }
 
-        var (result, plan) = await plans.BuildAsync(alias, execution.Id, grant.Revision, execution.Lease, ct,
+        var (result, plan) = await plans.BuildAsync(alias, context.Job.Id, grant.Revision, context.Job.Lease, ct,
             embeddings.Settings?.Cleanup);
         switch (result)
         {
@@ -33,14 +33,14 @@ internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, Clean
                 throw new OperationCanceledException("The cleanup preview was cancelled or lost its lease.");
         }
 
-        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, execution.Lease, ct);
+        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, context.Job.Lease, ct);
         var groups = plan.Groups.GroupBy(g => g.DestinationId)
             .Select(g => $"{g.Sum(x => x.Count)} × {CleanupGrouping.DestinationLabel(g.Key).ToLowerInvariant()}");
         var detail = plan.Included == 0
             ? "Nothing to clean up. Needs you, handled and kept mail is never included."
             : $"{plan.Included} messages in {plan.Groups.Count} groups: {string.Join(", ", groups)}."
                 + (plan.Omitted > 0 ? $" {plan.Omitted} more wait for the next preview." : "");
-        return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-preview", payload.Title, detail, null, payload.Source)], [], 1, 0),
+        return new JobOutcome(new JobResult([new TabSummary($"{context.Job.Id}-preview", payload.Title, detail, null, payload.Source)], [], 1, 0),
             "Preview ready. Review and confirm it in Mail before it expires; nothing was changed.");
     }
 }
@@ -57,11 +57,11 @@ internal sealed class ApplyCleanupPlanJobHandler(
     IOwnerChangePublisher changes,
     ILogger<ApplyCleanupPlanJobHandler> logger) : IJobHandler<DashboardJobPayload>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        var ownerId = execution.User.Id;
-        var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Cleanup requires a connection.");
-        var start = await plans.BeginApplyAsync(execution.Id, execution.Lease, ct);
+        var ownerId = context.User.Id;
+        var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Cleanup requires a connection.");
+        var start = await plans.BeginApplyAsync(context.Job.Id, context.Job.Lease, ct);
         switch (start.Result)
         {
             case CleanupStartResult.NotConfirmed:
@@ -96,13 +96,13 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 if (item.UnsubscribeSelected)
                 {
                     var completed = index;
-                    stop = await UnsubscribeAsync(start, item, execution.Lease, receipt => ReportAsync(completed, receipt), ct);
+                    stop = await UnsubscribeAsync(start, item, context.Job.Lease, receipt => ReportAsync(completed, receipt), ct);
                     if (stop is not null)
                     {
                         break;
                     }
                 }
-                var (outcome, reason, halt) = await MoveAsync(mover!, start, item, execution.Lease, ct);
+                var (outcome, reason, halt) = await MoveAsync(mover!, start, item, context.Job.Lease, ct);
                 if (outcome is null)
                 {
                     stop = halt;
@@ -152,7 +152,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
         var message = stop is null ? $"{counts} {nothingSent}" : $"Cleanup stopped early: {stop} {counts} {nothingSent}";
         // An early stop is an interruption, so the job never reads as a complete apply.
         var failedSteps = failed + unknown + UnsubscribeFailures(included) + (stop is null ? 0 : 1);
-        return new JobOutcome(new JobResult(Summaries(execution, payload, view), [], moved + Unsubscribed(included), failedSteps), message);
+        return new JobOutcome(new JobResult(Summaries(context, payload, view), [], moved + Unsubscribed(included), failedSteps), message);
 
         // Each checkpoint carries per-group results, so Queue shows what moved even if the run is interrupted. A receipt is
         // saved even after cancellation, because an unsubscribe request may already have been sent.
@@ -160,16 +160,16 @@ internal sealed class ApplyCleanupPlanJobHandler(
         {
             var latest = await plans.GetAsync(start.PlanId, receipt ? CancellationToken.None : ct);
             var groups = latest?.Groups.Where(g => !g.Excluded).ToList() ?? [];
-            var result = new JobResult(Summaries(execution, payload, latest), [], moved + Unsubscribed(groups),
+            var result = new JobResult(Summaries(context, payload, latest), [], moved + Unsubscribed(groups),
                 failed + unknown + UnsubscribeFailures(groups));
             var progress = Math.Min(95, complete * 95 / items.Count);
             if (receipt)
             {
-                await execution.ReportWriteReceiptAsync(execution.Checkpoint + 1, progress, $"Moved {moved} of {items.Count}.", result);
+                await context.ReportWriteReceiptAsync(context.Checkpoint + 1, progress, $"Moved {moved} of {items.Count}.", result);
             }
             else
             {
-                await execution.ReportAsync(execution.Checkpoint + 1, progress, $"Moved {moved} of {items.Count}.", result, ct);
+                await context.ReportAsync(context.Checkpoint + 1, progress, $"Moved {moved} of {items.Count}.", result, ct);
             }
         }
     }
@@ -182,8 +182,8 @@ internal sealed class ApplyCleanupPlanJobHandler(
             or CleanupUnsubscribeOutcome.Failed or CleanupUnsubscribeOutcome.Attempting });
 
     // Activity names the signing domain and the outcome only, never the unsubscribe address.
-    private static List<TabSummary> Summaries(JobExecution execution, DashboardJobPayload payload, CleanupPlanView? plan) =>
-        plan?.Groups.Where(g => !g.Excluded).Select(g => new TabSummary($"{execution.Id}-{g.Key}", g.Sender,
+    private static List<TabSummary> Summaries(JobContext context, DashboardJobPayload payload, CleanupPlanView? plan) =>
+        plan?.Groups.Where(g => !g.Excluded).Select(g => new TabSummary($"{context.Job.Id}-{g.Key}", g.Sender,
             $"{(string.IsNullOrEmpty(g.Sender) ? "(unknown sender)" : g.Sender)} · {(string.IsNullOrEmpty(g.Subject) ? "(no subject)" : g.Subject)}"
             + $" → {CleanupGrouping.DestinationLabel(g.DestinationId)}: {g.Moved} moved, {g.Skipped} skipped, {g.Failed} failed"
             + (g.Unknown > 0 ? $", {g.Unknown} unknown" : "")

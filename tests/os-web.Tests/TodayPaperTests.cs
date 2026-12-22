@@ -504,6 +504,7 @@ public sealed class TodayPaperTests
     private sealed class CurationHost
     {
         private readonly TodayPaperCurationJobHandler _handler;
+        private readonly ITayOsUser _user;
         private readonly Guid _owner = Guid.NewGuid();
 
         public CurationHost(TodayPaperEdition edition, string reply, PaperMailStory[] current)
@@ -530,10 +531,11 @@ public sealed class TodayPaperTests
             accounts.GetAsync("office", Arg.Any<CancellationToken>()).Returns(account);
             var userFeatures = new FeatureCollection();
             userFeatures.Set(accounts);
-            var user = Substitute.For<ITayOsUser>();
-            user.Features.Returns(userFeatures);
+            _user = Substitute.For<ITayOsUser>();
+            _user.Id.Returns(_owner);
+            _user.Features.Returns(userFeatures);
             var services = new ServiceCollection().AddSingleton(Inbox).AddSingleton(calendar).BuildServiceProvider();
-            _handler = new(source, chat, services, user, new(true, true), new FakeTimeProvider(Now));
+            _handler = new(source, chat, services, new(true, true), new FakeTimeProvider(Now));
         }
 
         public ISavedTodayInbox Inbox { get; } = Substitute.For<ISavedTodayInbox>();
@@ -542,7 +544,7 @@ public sealed class TodayPaperTests
         public FakeAgentFactory Agents { get; }
 
         public Task<JobOutcome> RunAsync() => _handler.RunAsync(new(Pacific.Id),
-            MailJobHost.Execution(_owner, TodayPaperJobKinds.CurateTodayPaper), default);
+            MailJobHost.Execution(_owner, TodayPaperJobKinds.CurateTodayPaper, alias: null, _user), default);
     }
 
     private static CalendarEvent Event(string title, DateTimeOffset start) =>

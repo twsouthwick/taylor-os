@@ -26,9 +26,9 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
             "properties":{"id":{"type":"string"},"summary":{"type":"string"}}}}}}
         """));
 
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("An Inbox briefing requires a connection.");
+        var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("An Inbox briefing requires a connection.");
         var snapshot = await source.ReadInputsAsync(alias, Limit + 1, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before refreshing the briefing.");
         var rows = snapshot.Messages;
@@ -56,7 +56,7 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
         var messageText = messages.Count == 0 ? "No synced messages to brief." : $"Briefing ready for {messages.Count} messages.";
         return new(new JobResult([], [], 1, 0)
         {
-            InboxBriefing = new(execution.Id, Guid.NewGuid(), snapshot.GrantRevision, clock.GetUtcNow(), messages, summaries, rows.Count - input.Length)
+            InboxBriefing = new(context.Job.Id, Guid.NewGuid(), snapshot.GrantRevision, clock.GetUtcNow(), messages, summaries, rows.Count - input.Length)
             {
                 Corrections = snapshot.Corrections,
                 UsesSavedDispositions = true
@@ -128,14 +128,14 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
 internal sealed class PrepareBriefingCleanupJobHandler(MailAccounts accounts, CleanupPlanStore plans,
     MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<DashboardJobPayload>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("A briefing preview requires a connection.");
+        var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("A briefing preview requires a connection.");
         var request = payload.BriefingCleanup ?? throw new InvalidOperationException("A briefing preview requires a selection.");
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
-        var (result, plan, dropped) = await plans.SaveBriefingAsync(alias, execution.Id,
-            grant.Revision, execution.Lease, request, ct, embeddings.Settings?.Cleanup);
+        var (result, plan, dropped) = await plans.SaveBriefingAsync(alias, context.Job.Id,
+            grant.Revision, context.Job.Lease, request, ct, embeddings.Settings?.Cleanup);
         if (result != CleanupBuildResult.Saved)
         {
             throw result switch
@@ -147,7 +147,7 @@ internal sealed class PrepareBriefingCleanupJobHandler(MailAccounts accounts, Cl
             };
         }
 
-        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, execution.Lease, ct);
+        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, context.Job.Lease, ct);
         var detail = plan.Included == 0 ? "No selected messages are still eligible for cleanup."
             : "Preview ready. Review the exact changes before they expire; nothing was changed.";
         if (dropped > 0)

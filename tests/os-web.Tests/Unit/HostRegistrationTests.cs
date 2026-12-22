@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Google;
 using TayOs.News.Rss;
@@ -136,6 +138,33 @@ public sealed class HostRegistrationTests
 
         Assert.Same(signals, Assert.Single(builder.Services, d => d.ServiceType == typeof(JobSignals)).ImplementationInstance);
         Assert.Contains(builder.Services, d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JobsRequireTheUserTheirHandlersRunAs(bool registered)
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.TayOs.AddJobs();
+        builder.Services.RemoveAll<IHostedService>();
+        if (registered)
+        {
+            builder.Services.AddScoped(_ => TestUsers.Features(Guid.NewGuid()));
+        }
+        using var host = builder.Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync());
+
+        Assert.Equal(registered, failure is null);
+        if (!registered)
+        {
+            Assert.IsType<OptionsValidationException>(failure);
+        }
+        else
+        {
+            await host.StopAsync();
+        }
     }
 
     [Fact]

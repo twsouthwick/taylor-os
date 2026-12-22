@@ -119,7 +119,7 @@ public sealed class CopilotLiveTests
         RunTimeout = TimeSpan.FromMinutes(3)
     });
 
-    private static JobExecution Execution(JobKind kind) =>
+    private static JobContext Execution(JobKind kind) =>
         TestUsers.Execution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
 
     private sealed class CapturingStore : IMailClassificationStore

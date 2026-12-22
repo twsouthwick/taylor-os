@@ -130,8 +130,17 @@ Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `TayOs.Jobs` regi
 `PostgresAgentOrchestrator`, `PostgresJobQueue` and `JobWorker` through `builder.TayOs.AddJobs()`.
 The orchestrator uses the queue for user-scoped enqueue, reads, cancellation and retry. `JobWorker`
 claims work in a system scope, then binds the claimed owner in a separate scope before resolving
-and running the handler. `JobExecution.User` is that same `TayOsUser`, not an identity from the
-payload. Job tables and migrations belong to the `jobs` schema in `TayOs.Jobs`; the worker keeps
+and running the handler. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
+context, ct)`. `context.User` is the owner's `ITayOsUser` from that scope, not an identity from the
+payload, so `context.User.Accounts`, `context.User.Feeds` and the other user features read only
+the job owner's data. `context.Job` has the job's ID, execution ID, kind, attempt, connection
+alias and lease. `context.Connection` resolves the job's connected account from its alias in the
+user's scope with `GetAsync` or `ResolveAsync`. It is null for kinds registered with
+`JobConnection.None`, and its account is null when the connection is missing or its provider is
+unavailable; the handler maps that to its reconnect or failure outcome. Don't inject
+`ICurrentUser` or `ITayOsUser` into a handler, or check the owner yourself:
+`JobRegistration.RunAsync` rejects a context whose user isn't the scope's, and a host that calls
+`AddJobs()` without registering the user features fails at startup. Job tables and migrations belong to the `jobs` schema in `TayOs.Jobs`; the worker keeps
 lease maintenance separate, and progress checkpoints and results are fenced by the lease so an
 expired attempt cannot overwrite a newer one.
 
@@ -337,8 +346,8 @@ require a provider change, and a module never assumes that a provider is configu
 A module (such as `TayOs.Mail` or `TayOs.Calendar`) references only Core and `TayOs.Plugins` and
 registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
 
-- **Jobs.** `AddJob<TPayload, THandler>` as above. A handler gets a `JobExecution` with the
-  owner's `User`, the job's `ConnectionAlias`, its lease and `ReportAsync` for progress, and
+- **Jobs.** `AddJob<TPayload, THandler>` as above. A handler gets a `JobContext` with the
+  owner's `User`, the job's details and lease in `Job`, its `Connection`, and `ReportAsync` for progress, and
   returns a `JobOutcome` with a `JobResult`. Module-specific results go in a named section with
   `JobResult.WithSection` and `GetSection`. Throw `TransientJobException`, `JobReconnectException`
   or `JobFailedException` for the outcomes the worker maps.
@@ -547,7 +556,7 @@ Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there i
 In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims
 directly. Controllers and specialized controls can use their inherited `User` property. A circuit
 stays bound to its original owner and rejects activity if that owner changes. In job handlers use
-`JobExecution.User` when the identity itself is needed. Don't accept a caller-provided owner ID
+`JobContext.User` when the identity itself is needed. Don't accept a caller-provided owner ID
 to select a user's data.
 
 User stores inject [`IUserDbContextFactory`](src/TayOs.Plugins/TayOsDbContextBase.cs)

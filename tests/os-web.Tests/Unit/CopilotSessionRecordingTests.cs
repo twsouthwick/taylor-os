@@ -133,15 +133,16 @@ public sealed class CopilotSessionRecordingTests
         var claims = Substitute.For<IJobClaimStore>();
         claims.ClaimAsync(default).Returns(job);
         var handler = Substitute.For<IJobHandler<DashboardJobPayload>>();
-        handler.RunAsync(Arg.Any<DashboardJobPayload>(), Arg.Any<JobExecution>(), Arg.Any<CancellationToken>())
+        handler.RunAsync(Arg.Any<DashboardJobPayload>(), Arg.Any<JobContext>(), Arg.Any<CancellationToken>())
             .Returns(async call =>
             {
-                var execution = call.ArgAt<JobExecution>(1);
-                var agent = await test.Agents.CreateAsync(execution.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
+                var execution = call.ArgAt<JobContext>(1);
+                var agent = await test.Agents.CreateAsync(execution.User.Id, new AgentRequest("synthetic-agent", "Be brief."), default);
                 await agent.RunAsync("Synthetic prompt.");
                 return new JobOutcome(Done, "Done.");
             });
         var registrations = new ServiceCollection().AddScoped(_ => handler).AddSingleton(queue).AddSingleton(claims);
+        registrations.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id));
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),

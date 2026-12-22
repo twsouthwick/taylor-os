@@ -8,15 +8,15 @@ internal sealed class DigestMessagesJobHandler(IChatClient agents, MessageDigest
     private static readonly AgentRequest Request = new("tayos-messages-digest", MessageDigestWorkflow.Instructions,
         AiReplies.Schema(MessageDigestWorkflow.ResponseSchema));
 
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
-        var ownerId = execution.User.Id;
+        var ownerId = context.User.Id;
         var model = agents.GetService<ChatClientMetadata>()?.DefaultModelId is { Length: > 0 } configured ? configured : DefaultModel;
         var previous = await store.ReadAsync(cancellationToken);
         (MessageDigest Digest, string Message) result;
         try
         {
-            result = await workflow.RefreshAsync(execution.Id, model, previous, GenerateReplyAsync, cancellationToken);
+            result = await workflow.RefreshAsync(context.Job.Id, model, previous, GenerateReplyAsync, cancellationToken);
         }
         catch (InvalidDigestReplyException)
         {
@@ -24,9 +24,9 @@ internal sealed class DigestMessagesJobHandler(IChatClient agents, MessageDigest
         }
 
         var (digest, message) = result;
-        await store.SaveAsync(execution.Lease, digest, cancellationToken);
+        await store.SaveAsync(context.Job.Lease, digest, cancellationToken);
 
-        var summary = new TabSummary($"{execution.Id}-digest", payload.Title, message, Source: payload.Source);
+        var summary = new TabSummary($"{context.Job.Id}-digest", payload.Title, message, Source: payload.Source);
         return new JobOutcome(new JobResult([summary], [], 1, 0), message);
 
         async Task<string?> GenerateReplyAsync(Func<string> buildPrompt, CancellationToken ct)

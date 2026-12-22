@@ -18,7 +18,7 @@ The raw EF factory is reserved for startup migrations, sign-in before a local ow
 shared data protection key ring, system job operations, and system retention.
 `TayOs.Jobs` implements `IJobQueue`, which uses the current-user scope for admission, listing, cancellation, and retry.
 Claim, scheduling, lease renewal, checkpointing, and finalization use an explicit system scope.
-The worker opens a separate user scope bound to `JobExecution.User` for the handler.
+The worker opens a separate user scope bound to `JobContext.User` for the handler.
 User stores take `IUserDbContextFactory` (and `ICurrentUser` when they need the owner ID) rather
 than an owner ID. Plugin stores, such as the `TayOs.Mail` module's, use the same owner scope
 through their own context.
@@ -753,7 +753,7 @@ session types. Agents created outside a job aren't recorded.
 
 ### Queue job logs
 
-Each worker attempt gets its own `JobExecution.Log` (`ILogger`). Use it only for application-authored
+Each worker attempt gets its own `JobContext.Log` (`ILogger`). Use it only for application-authored
 diagnostics safe to show in the owner's browser, such as stages and HTTP status codes. Never pass
 provider response bodies, credentials, exception messages, or user content to this logger. It does not
 capture general application logs. It buffers and publishes up to 40 recent entries per attempt to the
