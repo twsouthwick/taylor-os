@@ -69,7 +69,11 @@ else
                         }
                         else if (entry.Text is { } text)
                         {
-                            @if (entry.Kind is CopilotSessionEntryKind.ToolCall or CopilotSessionEntryKind.ToolResult)
+                            @if (entry.Kind is CopilotSessionEntryKind.ToolResult)
+                            {
+                                <CopilotToolData Text="@text" Context="Context" />
+                            }
+                            else if (entry.Kind is CopilotSessionEntryKind.ToolCall)
                             {
                                 <CopilotToolData Text="@text" />
                             }

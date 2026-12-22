@@ -23,7 +23,7 @@
     }
     @if (Mailbox.CanMoveMail)
     {
-        <CleanupChat Mailbox="Mailbox" State="State" />
+        <CleanupChat Context="Context" Mailbox="Mailbox" State="State" />
     }
     @if (State.Preferences(Mailbox.Alias) is { Count: > 0 } preferences)
     {

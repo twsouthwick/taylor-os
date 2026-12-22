@@ -1,11 +1,34 @@
 @using System.Text.Json
+@using TayOs.Cards
+@using TayOs.Components.Panes.Layout.Cards
 
-<div class="copilot-tool-data">
-    <CopilotToolDataNode @key="_previousText" Value="_value" PlainText="@_plainText" Label="Tool data" />
-</div>
+@if (_card is not null)
+{
+    @* A tool result that already is a valid Adaptive Card. It gets no action dispatch, so its submit actions stay disabled. *@
+    <div class="copilot-tool-data copilot-tool-data--card">
+        <CopilotOutput>
+            <CardView Context="Context" Model="_card" />
+        </CopilotOutput>
+        <details class="copilot-tool-data__source">
+            <summary>Show tool data</summary>
+            <CopilotToolDataNode @key="_previousText" Value="_value" Label="Tool data" />
+        </details>
+    </div>
+}
+else
+{
+    <div class="copilot-tool-data">
+        <CopilotToolDataNode @key="_previousText" Value="_value" PlainText="@_plainText" Label="Tool data" />
+    </div>
+}
 
 @code {
     [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    /// <summary>The pane context. When set, a result that is a valid Adaptive Card shows as that card.</summary>
+    [Parameter] public PaneViewContext? Context { get; set; }
+
+    private Card? _card;
 
     private string? _previousText;
     private JsonElement _value;
@@ -19,10 +42,12 @@
         }
 
         _previousText = Text;
+        _card = null;
         try
         {
             _value = JsonElement.Parse(Text, new JsonDocumentOptions { MaxDepth = CopilotJsonText.MaxDepth });
             _plainText = null;
+            _card = Context is not null && IsAdaptiveCard(_value) ? ValidCard(Text) : null;
         }
         catch (JsonException)
         {
@@ -33,4 +58,14 @@
                 : Text;
         }
     }
+
+    private static bool IsAdaptiveCard(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object
+        && value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+        && type.ValueEquals("AdaptiveCard");
+
+    // Only a card that passes validation as written is shown; a rejected one, or one reduced to its fallback text, keeps
+    // the JSON tree.
+    private static Card? ValidCard(string json) =>
+        CardParser.Parse(json) is CardParseResult.Success { Card: { UsesFallback: false } card } ? card : null;
 }

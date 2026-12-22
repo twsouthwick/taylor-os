@@ -38,6 +38,8 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         Assert.Contains("Be careful.", prompt, StringComparison.Ordinal);
         Assert.Equal("Copilot replied without proposing cleanup. Nothing was changed.", outcome.Message);
         Assert.Equal(("Copilot", "Nothing to clean up."), (outcome.Result.Summaries[0].Title, outcome.Result.Summaries[0].Value));
+        var card = Assert.IsType<TayOs.Cards.CardParseResult.Success>(TayOs.Cards.CardParser.Parse(outcome.Result.CardJson!)).Card;
+        Assert.Equal("Nothing to clean up.", Assert.IsType<TayOs.Cards.TextBlock>(Assert.Single(card.Body)).Text);
         Assert.Null(await Plans(turn.Test).GetLatestAsync(alias, default));
         Assert.Empty(turn.Test.Provider.AttemptedWrites);
     }
@@ -91,6 +93,13 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
             outcome.Result.Summaries[1].Value);
         Assert.Equal(["list_group", "propose_plan", "propose_plan"], outcome.Result.Summaries.Skip(2).Select(s => s.Title));
         Assert.DoesNotContain(outcome.Result.Summaries.Skip(2), s => s.Value.Contains("news", StringComparison.OrdinalIgnoreCase));
+        // Only the reply becomes a card, with facts and no actions; the preview stays the typed cleanup review.
+        var card = Assert.IsType<TayOs.Cards.CardParseResult.Success>(TayOs.Cards.CardParser.Parse(outcome.Result.CardJson!)).Card;
+        Assert.Collection(card.Body,
+            reply => Assert.Equal("Proposed cleaning up 3 messages.", Assert.IsType<TayOs.Cards.TextBlock>(reply).Text),
+            facts => Assert.Equal(
+                [new("Proposed", "2 messages in 2 groups, ready for you to review"), new TayOs.Cards.Fact("Lookups", "3 read-only tool calls")],
+                Assert.IsType<TayOs.Cards.FactSet>(facts).Facts.ToArray()));
         Assert.Empty(turn.Test.Provider.AttemptedWrites);
 
         // The proposal moves mail only after the owner confirms its exact digest, and each item is checked again.
