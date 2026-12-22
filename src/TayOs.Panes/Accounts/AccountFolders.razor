@@ -1,0 +1,27 @@
+@using TayOs.Components.Panes.Layout
+@inherits PaneComponent
+
+<AccountCardSection Alias="@Alias" Section="folders" Title="Folders" Summary="@Summary" ExpandedChanged="OnExpandedAsync">
+    @if (_loadingTree)
+    {
+        <p role="status">Loading folders...</p>
+    }
+    @if (_summaryError is not null)
+    {
+        <p role="status">@_summaryError <button type="button" @onclick="ReloadWatchedAsync">Retry selection</button></p>
+    }
+    @if (_treeError is not null)
+    {
+        <p role="status">@_treeError <button type="button" @onclick="LoadTreeAsync">Retry folders</button></p>
+    }
+    @if (_nodes is { } nodes)
+    {
+        <p>Choose folders to sync in addition to Inbox. Expand a folder to include its children in the name filter.</p>
+        <PaneTree Label="mail folders" Nodes="nodes" CheckedKeys="@_watched" LoadChildren="LoadChildrenAsync"
+                  OnCheckChanged="SetWatchedAsync" />
+    }
+    @if (_saveError is not null)
+    {
+        <p role="status">@_saveError</p>
+    }
+</AccountCardSection>

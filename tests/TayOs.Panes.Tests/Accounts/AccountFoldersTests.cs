@@ -1,0 +1,169 @@
+using AngleSharp.Dom;
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Accounts;
+using TayOs.Components.Panes.Accounts;
+using Xunit;
+
+namespace TayOs.Panes.Tests.Accounts;
+
+[Trait("Category", "Unit")]
+public sealed class AccountFoldersTests
+{
+    [Fact]
+    public async Task ShowsSavedFoldersAndTheirParentsWithoutLoadingUnrelatedBranches()
+    {
+        var folders = new FakeFolders();
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+
+        Assert.Single(tab.FindAll("[data-section=folders]"));
+        Assert.True(tab.Find("[data-section=folders] .account-section__body").HasAttribute("hidden"));
+        Assert.Equal("Inbox + 1 folder", Summary(tab));
+        Assert.Empty(folders.ListedParents);
+
+        await OpenAsync(tab);
+
+        Assert.Equal([null, "projects"], folders.ListedParents);
+        Assert.Equal("mail folders", tab.Find("[role=tree]").GetAttribute("aria-label"));
+        Assert.Equal("true", Row(tab, "Projects").GetAttribute("aria-expanded"));
+        Assert.Equal("false", Row(tab, "Projects").GetAttribute("aria-checked"));
+        Assert.Equal("true", Row(tab, "Builds").GetAttribute("aria-checked"));
+        Assert.Equal("2", Row(tab, "Builds").GetAttribute("aria-level"));
+        Assert.Equal("7", Row(tab, "Builds").QuerySelector(".pane-tree__count")?.TextContent);
+
+        await Row(tab, "Projects").QuerySelector(".pane-tree__chevron")!.ClickAsync(new());
+        Assert.Empty(tab.FindAll("[aria-label=Builds]"));
+        Assert.Contains("Contains checked items.", Row(tab, "Projects").GetAttribute("aria-description"));
+
+        await tab.Find("input[type=search]").InputAsync("build");
+        Assert.Collection(tab.FindAll("[role=treeitem]"),
+            row => Assert.Equal("Projects", row.GetAttribute("aria-label")),
+            row => Assert.Equal("Builds", row.GetAttribute("aria-label")));
+    }
+
+    [Fact]
+    public async Task OnlySavesTheToggledFolderAndKeepsInboxAndSpamDisabled()
+    {
+        var folders = new FakeFolders();
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        Assert.Equal("true", Row(tab, "Inbox").GetAttribute("aria-checked"));
+        Assert.Equal("true", Row(tab, "Inbox").GetAttribute("aria-disabled"));
+        Assert.Contains("always watched", Row(tab, "Inbox").GetAttribute("aria-description"));
+        Assert.Equal("true", Row(tab, "Spam").GetAttribute("aria-disabled"));
+        Assert.Contains("Spam isn't synced.", Row(tab, "Spam").GetAttribute("aria-description"));
+        await ToggleAsync(tab, "Inbox");
+        await ToggleAsync(tab, "Spam");
+        Assert.Empty(folders.Writes);
+
+        await ToggleAsync(tab, "Projects");
+        Assert.Equal([("personal", "projects", true)], folders.Writes);
+        Assert.Equal("Inbox + 2 folders", Summary(tab));
+        Assert.Equal("true", Row(tab, "Projects").GetAttribute("aria-checked"));
+        Assert.Equal("false", Row(tab, "Alerts").GetAttribute("aria-checked"));
+
+        folders.SaveResult = MailFolderWatchResult.FolderNotFound;
+        await ToggleAsync(tab, "Builds");
+        Assert.Equal(("personal", "builds", false), folders.Writes.Last());
+        Assert.Equal("true", Row(tab, "Builds").GetAttribute("aria-checked"));
+        Assert.Contains("This folder is no longer available.", tab.Find("[data-section=folders]").TextContent);
+
+        folders.SaveResult = MailFolderWatchResult.Saved;
+        await ToggleAsync(tab, "Builds");
+        Assert.Equal("false", Row(tab, "Builds").GetAttribute("aria-checked"));
+        Assert.Equal("Inbox + 1 folder", Summary(tab));
+    }
+
+    [Fact]
+    public async Task LoadsChildrenOnExpandAndShowsProgressWhileWaiting()
+    {
+        var folders = new FakeFolders { Archive = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        Assert.DoesNotContain("archive", folders.ListedParents);
+        var expand = Row(tab, "Archive").QuerySelector(".pane-tree__chevron")!.ClickAsync(new());
+        tab.WaitForAssertion(() => Assert.Contains("Loading children", tab.Find(".pane-tree [role=status]").TextContent));
+        folders.Archive.SetResult([new(new("receipts", "Receipts", "archive", false), false)]);
+        await expand;
+
+        tab.WaitForAssertion(() => Assert.Equal("2", Row(tab, "Receipts").GetAttribute("aria-level")));
+        Assert.Equal([null, "projects", "archive"], folders.ListedParents);
+    }
+
+    private static BunitContext CreateContext(FakeFolders folders)
+    {
+        var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([], [
+            new("personal", "Personal mail", "Gmail", null, "/remove/personal", ConnectedAccountAccess.MailRead),
+            new("work", "Work calendar", "Outlook", null, "/remove/work", ConnectedAccountAccess.CalendarRead)
+        ]));
+        context.Services.AddSingleton<IMailFolderSelection>(folders);
+        context.Services.AddSingleton<IAccountFolderAncestors>(folders);
+        return context;
+    }
+
+    private static string Summary(IRenderedComponent<AccountsTab> tab) =>
+        tab.Find("[data-section=folders] .account-section__summary").TextContent;
+
+    private static IElement Row(IRenderedComponent<AccountsTab> tab, string label) =>
+        tab.Find($"[role=treeitem][aria-label='{label}']");
+
+    private static Task OpenAsync(IRenderedComponent<AccountsTab> tab) =>
+        tab.Find("[data-section=folders] .account-section__header").ClickAsync(new());
+
+    private static Task ToggleAsync(IRenderedComponent<AccountsTab> tab, string label) =>
+        Row(tab, label).QuerySelector(".pane-tree__check")!.ClickAsync(new());
+
+    private sealed class FakeFolders : IMailFolderSelection, IAccountFolderAncestors
+    {
+        private readonly HashSet<string> _watched = ["builds"];
+        public List<string?> ListedParents { get; } = [];
+        public List<(string Alias, string Id, bool Watched)> Writes { get; } = [];
+        public TaskCompletionSource<IReadOnlyList<MailFolderEntry>>? Archive { get; init; }
+        public MailFolderWatchResult SaveResult { get; set; } = MailFolderWatchResult.Saved;
+
+        public async Task<IReadOnlyList<MailFolderEntry>?> ListAsync(string alias, string? parentId, CancellationToken ct)
+        {
+            Assert.Equal("personal", alias);
+            ListedParents.Add(parentId);
+            return parentId switch
+            {
+                null => [Entry(new("inbox", "Inbox", null, false, IsInbox: true)),
+                    Entry(new("projects", "Projects", null, true)),
+                    Entry(new("archive", "Archive", null, true)),
+                    Entry(new("spam", "Spam", null, false, CannotWatchReason: "Spam isn't synced."))],
+                "projects" => [Entry(new("builds", "Builds", parentId, false, UnreadCount: 7)),
+                    Entry(new("alerts", "Alerts", parentId, false))],
+                "archive" when Archive is { } pending => await pending.Task.WaitAsync(ct),
+                _ => throw new InvalidOperationException($"Unexpected parent: {parentId}")
+            };
+        }
+
+        public Task<IReadOnlyList<WatchedMailFolder>> GetWatchedAsync(string alias, CancellationToken ct)
+        {
+            Assert.Equal("personal", alias);
+            return Task.FromResult<IReadOnlyList<WatchedMailFolder>>(
+                [.. _watched.Select(id => new WatchedMailFolder(id, id, default, null, null))]);
+        }
+
+        public Task<MailFolderWatchResult> SetWatchedAsync(string alias, string folderId, bool watched, CancellationToken ct)
+        {
+            Writes.Add((alias, folderId, watched));
+            if (SaveResult == MailFolderWatchResult.Saved)
+            {
+                if (watched) _watched.Add(folderId);
+                else _watched.Remove(folderId);
+            }
+            return Task.FromResult(SaveResult);
+        }
+
+        public Task<IReadOnlySet<string>> FindAsync(string alias, IReadOnlySet<string> watched, IReadOnlySet<string> roots,
+            CancellationToken ct) => Task.FromResult<IReadOnlySet<string>>(watched.Contains("builds") ? new HashSet<string> { "projects" } : new HashSet<string>());
+
+        private MailFolderEntry Entry(MailFolder folder) => new(folder, folder.IsInbox || _watched.Contains(folder.Id));
+    }
+}

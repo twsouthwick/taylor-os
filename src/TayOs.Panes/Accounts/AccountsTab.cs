@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
 
@@ -15,6 +16,7 @@ public sealed class AccountsTab : ControlPane
     [Inject] private IServiceProvider Services { get; set; } = default!;
 
     private ICalendarPaneSource? _calendarSource;
+    private bool _hasFolderSelection;
     private PaneAccount[] _accounts = [];
     private Dictionary<string, CalendarAccount> _calendars = [];
     private bool _calendarBusy;
@@ -32,6 +34,7 @@ public sealed class AccountsTab : ControlPane
     {
         // Calendar selection is offered only when the Calendar feature is enabled.
         _calendarSource = Services.GetService<ICalendarPaneSource>();
+        _hasFolderSelection = Services.GetService<IMailFolderSelection>() is not null;
         Watch(ChangeTopic.Account(), LoadAsync);
         if (_calendarSource is not null)
             Watch(CalendarChangeTopics.Calendar(), LoadCalendarsAsync);
@@ -53,7 +56,8 @@ public sealed class AccountsTab : ControlPane
             (_, true, _) => new PaneStateControl("unavailable", PaneRegion.Main, PaneStateKind.Notice, "Connected accounts are temporarily unavailable."),
             (_, _, 0) => new PaneStateControl("no-accounts", PaneRegion.Main, PaneStateKind.Empty, "No accounts connected."),
             _ => PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
-                new([.. _accounts.Select(WithAttention)], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync)))
+                new([.. _accounts.Select(WithAttention)], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync))
+                { FolderContext = _hasFolderSelection ? Context : null })
         };
         if (_calendarsUnavailable)
         {

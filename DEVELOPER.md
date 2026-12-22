@@ -893,8 +893,10 @@ history filtered by label), `IConversationFeature`
 `IOneClickUnsubscribeVerifier` in `TayOs.Mail` checks for a DKIM signature over the one-click unsubscribe headers)
 when the grant includes mail. A conversation that can't be read
 in full throws `AccountProviderException` with `Incomplete`, which triage records as that thread's error. The owner
-chooses folders to sync beyond the Inbox per account with Core's `IMailFolderSelection`; the Inbox is always synced and
-existing accounts stay Inbox-only until folders are chosen. Each Inbox sync then syncs every watched folder from its own
+chooses folders to sync beyond the Inbox in each mail-enabled account card's **Folders** section. The picker saves each
+folder independently through Core's `IMailFolderSelection`, reveals saved selections, and fetches other children on
+expand. The name filter searches folders already loaded in the tree. The Inbox is always synced and existing accounts
+stay Inbox-only until folders are chosen. Each Inbox sync then syncs every watched folder from its own
 cursor into `mail.folder_messages`, recording a folder's failure on its `mail.watched_folders` row. Unwatching a folder
 removes its messages. Triage, cleanup and Needs you still read only the Inbox. `IMailMoveFeature` moves one
 confirmed message for cleanup. It's bound only when the account has move mail access and the
