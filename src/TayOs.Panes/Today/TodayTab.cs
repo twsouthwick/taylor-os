@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
+using TayOs.Cards;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
 using TayOs.Services;
@@ -20,9 +21,15 @@ public sealed class TodayTab : ControlPane
     [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private ILogger<TodayTab> Logger { get; set; } = default!;
     [Inject] private PaneViewManager Panes { get; set; } = default!;
+    [Inject] private IEnumerable<ITodayCardContributor> TodayCardContributors { get; set; } = default!;
 
     private TodayPaneState State { get; set; } = default!;
     private readonly StoredCards _cards = new();
+    private readonly Dictionary<string, TodayCardResult> _moduleCards = new(StringComparer.Ordinal);
+    private ITodayCardContributor[] _todayCardContributors = [];
+    private Guid? _moduleCardsOwner;
+    private Guid? _moduleCardsUser;
+    private bool _moduleCardsOwnerSet;
     private bool _showSources;
     private (string Id, WorkItemStatus Status)[]? _calendarJobs;
 
@@ -37,6 +44,22 @@ public sealed class TodayTab : ControlPane
 
     protected override void OnInitialized()
     {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        _todayCardContributors = TodayCardContributors.Where(contributor =>
+        {
+            if (string.IsNullOrWhiteSpace(contributor.Id) || !ids.Add(contributor.Id))
+            {
+                Logger.LogWarning("Skipping a Today card contributor with a missing or duplicate ID: {CardId}", contributor.Id);
+                return false;
+            }
+            if (!Enum.IsDefined(contributor.Placement))
+            {
+                Logger.LogWarning("Skipping Today card {CardId} with an invalid placement.", contributor.Id);
+                return false;
+            }
+            return true;
+        }).ToArray();
+
         State = new TodayPaneState(
             Features.Calendar ? Services.GetRequiredService<ICalendarPaneSource>() : null,
             Features.Mail ? Services.GetRequiredService<ITodayPaneInbox>() : null,
@@ -47,17 +70,17 @@ public sealed class TodayTab : ControlPane
             Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
     }
 
-    protected override Task OnParametersSetAsync()
+    protected override async Task OnParametersSetAsync()
     {
         var jobs = Context.WorkItems.Where(job => job.Kind == CalendarJobKinds.SyncCalendar)
             .Select(job => (job.Id, job.Status)).ToArray();
         var previous = _calendarJobs;
         _calendarJobs = jobs;
-        if (previous is null)
-            return State.LoadAsync(Context.WorkItems, JobsChangedAsync);
-
-        // A sync transition can unblock a due refresh. Other job updates only affect the display.
-        return Features.Calendar && !previous.SequenceEqual(jobs) ? ReloadCalendarsAsync() : Task.CompletedTask;
+        var stateLoad = previous is null
+            ? State.LoadAsync(Context.WorkItems, JobsChangedAsync)
+            // A sync transition can unblock a due refresh. Other job updates only affect the display.
+            : Features.Calendar && !previous.SequenceEqual(jobs) ? ReloadCalendarsAsync() : Task.CompletedTask;
+        await Task.WhenAll(stateLoad, UpdateModuleCardsAsync());
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -184,7 +207,114 @@ public sealed class TodayTab : ControlPane
 
         foreach (var control in Panes.TodayControls())
             yield return control;
+
+        if (_moduleCardsOwner is { } owner && IsCurrentOwner(owner))
+        {
+            foreach (var contributor in _todayCardContributors.OrderBy(item => item.Order))
+            {
+                if (!_moduleCards.TryGetValue(contributor.Id, out var result))
+                    continue;
+
+                var region = ToPaneRegion(contributor.Placement);
+                if (result.Card is { } card)
+                    yield return new PaneCardControl(contributor.Id, region, card)
+                    {
+                        Order = contributor.Order,
+                        Actions = CardActions,
+                    };
+                else
+                    yield return new PaneTextControl(contributor.Id, region, result.FallbackText!)
+                    {
+                        Order = contributor.Order,
+                    };
+            }
+        }
     }
+
+    private Task UpdateModuleCardsAsync()
+    {
+        var owner = Context.OwnerId;
+        var currentUser = CurrentOwnerId();
+        if (_moduleCardsOwnerSet && _moduleCardsOwner == owner && _moduleCardsUser == currentUser)
+            return Task.CompletedTask;
+
+        _moduleCardsOwnerSet = true;
+        _moduleCardsOwner = owner;
+        _moduleCardsUser = currentUser;
+        _moduleCards.Clear();
+        if (owner is not { } currentOwner || currentUser != currentOwner)
+            return Task.CompletedTask;
+
+        var reloads = new List<Task>(_todayCardContributors.Length);
+        foreach (var contributor in _todayCardContributors)
+        {
+            var contributorOwner = currentOwner;
+            Watch(contributor.RefreshTopics, () => ReloadModuleCardAsync(contributor, contributorOwner));
+            reloads.Add(ReloadModuleCardAsync(contributor, contributorOwner));
+        }
+        return Task.WhenAll(reloads);
+    }
+
+    private async Task ReloadModuleCardAsync(ITodayCardContributor contributor, Guid owner)
+    {
+        if (!IsCurrentOwner(owner))
+            return;
+
+        Card? card;
+        string? fallbackText = null;
+        try
+        {
+            card = await contributor.GetCardAsync(Lifetime);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Today card {CardId} failed to load; showing its fallback text.", contributor.Id);
+            card = null;
+            fallbackText = string.IsNullOrWhiteSpace(contributor.FallbackText)
+                ? "This card couldn't be loaded."
+                : contributor.FallbackText;
+        }
+
+        if (Lifetime.IsCancellationRequested || !IsCurrentOwner(owner))
+            return;
+
+        if (card is null && fallbackText is null)
+            _moduleCards.Remove(contributor.Id);
+        else
+            _moduleCards[contributor.Id] = new(card, fallbackText);
+    }
+
+    private bool IsCurrentOwner(Guid owner)
+    {
+        return Context.OwnerId == owner && CurrentOwnerId() == owner;
+    }
+
+    private Guid? CurrentOwnerId()
+    {
+        try
+        {
+            return CurrentUser?.User.Id;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static PaneRegion ToPaneRegion(TodayCardPlacement placement) => placement switch
+    {
+        TodayCardPlacement.Top => PaneRegion.Top,
+        TodayCardPlacement.Primary => PaneRegion.Primary,
+        TodayCardPlacement.Main => PaneRegion.Main,
+        TodayCardPlacement.Side => PaneRegion.Side,
+        _ => throw new ArgumentOutOfRangeException(nameof(placement), placement, "Unknown Today card placement."),
+    };
+
+    private sealed record TodayCardResult(Card? Card, string? FallbackText);
 
     private IReadOnlyList<PaneButton> JobActions(WorkItemProgress item)
     {
