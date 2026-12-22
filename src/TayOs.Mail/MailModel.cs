@@ -46,6 +46,8 @@ internal sealed class MailModel : IDbModelBuilderPlugin
         modelBuilder.ApplyConfiguration(new MessageDigestThreadConfiguration());
         modelBuilder.ApplyConfiguration(new MessageActionItemConfiguration());
         modelBuilder.ApplyConfiguration(new MessageActionItemStateConfiguration());
+        modelBuilder.ApplyConfiguration(new WatchedMailFolderConfiguration());
+        modelBuilder.ApplyConfiguration(new MailFolderMessageConfiguration());
 
         var owners = PlatformTables.ReferenceEntityName(modelBuilder, PlatformTables.Owners);
         modelBuilder.Entity<CleanupInstruction>().HasOne(owners, null).WithMany()
@@ -106,6 +108,8 @@ internal static class MailModelRegistration
         internal DbSet<CleanupInstruction> CleanupInstructions => db.Set<CleanupInstruction>();
         internal DbSet<PreparedMailboxOperationRecord> PreparedMailboxOperations => db.Set<PreparedMailboxOperationRecord>();
         internal DbSet<MailboxSelectionRow> MailboxSelections => db.Set<MailboxSelectionRow>();
+        internal DbSet<WatchedMailFolderRecord> WatchedMailFolders => db.Set<WatchedMailFolderRecord>();
+        internal DbSet<MailFolderMessageRecord> MailFolderMessages => db.Set<MailFolderMessageRecord>();
         internal DbSet<AccountConnection> AccountConnections => db.Set<AccountConnection>();
     }
 }

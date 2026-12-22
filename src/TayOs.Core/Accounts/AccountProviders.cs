@@ -125,7 +125,8 @@ public sealed class AccountBinding(AccountGrant grant, IAccessTokenSource tokens
 }
 
 /// <summary>How a provider request failed, for mail and calendar alike.</summary>
-public enum AccountProviderFailure { ReconnectRequired, Throttled, Transient, CursorExpired, Incomplete }
+/// <remarks><see cref="NotFound"/> means the requested resource, such as a synced mail folder, no longer exists.</remarks>
+public enum AccountProviderFailure { ReconnectRequired, Throttled, Transient, CursorExpired, Incomplete, NotFound }
 
 /// <summary>A provider request failed. The message is only the failure kind, never provider text.</summary>
 public sealed class AccountProviderException(AccountProviderFailure failure) : Exception(failure.ToString())

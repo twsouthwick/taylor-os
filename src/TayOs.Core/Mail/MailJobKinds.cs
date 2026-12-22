@@ -22,4 +22,7 @@ public static class MailChangeTopics
 {
     /// <summary>Synced Inbox changes, optionally for one connection.</summary>
     public static ChangeTopic Inbox(string? alias = null) => new("inbox", alias);
+
+    /// <summary>Synced folders beyond the Inbox, and their selection, optionally for one connection.</summary>
+    public static ChangeTopic Folders(string? alias = null) => new("mail-folders", alias);
 }

@@ -16,6 +16,7 @@ public static class MailModule
             .AddMailReconnectObserver()
             .AddInboxStore()
             .AddInboxSync()
+            .AddMailFolders()
             .AddInboxBriefing()
             .AddCleanup()
             .AddCleanupInstructions()

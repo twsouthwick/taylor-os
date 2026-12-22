@@ -158,8 +158,11 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
 
     // Takes the owner lock that reconnect also takes, then this attempt's job lease, so neither can change
     // until the write commits.
-    private async Task<InboxWriteResult> CheckFenceAsync(TayOsDbContextBase db, string alias, InboxWriteFence fence,
-        CancellationToken ct)
+    private Task<InboxWriteResult> CheckFenceAsync(TayOsDbContextBase db, string alias, InboxWriteFence fence, CancellationToken ct) =>
+        CheckFenceAsync(db, platform, alias, fence, ct);
+
+    internal static async Task<InboxWriteResult> CheckFenceAsync(TayOsDbContextBase db, MailPlatform platform, string alias,
+        InboxWriteFence fence, CancellationToken ct)
     {
         await db.LockUserAsync(ct);
         var current = fence.GrantRevision is { } revision

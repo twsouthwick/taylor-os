@@ -815,7 +815,7 @@ its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
 `IConnectedAccount` derives from `IFeatureHost` (`Features` and `ChangeToken`). Use the standard
 collection API: `Features.Get<T>()` returns the bound implementation or null, and
 `Features.GetRequiredFeature<T>()` throws `InvalidOperationException` when it's missing. The public feature contracts live in Core:
-`TayOs.Mail` (`IInboxChangesFeature`, `IConversationFeature`, `IRawMessageFeature`, `IMessageLinkFeature`,
+`TayOs.Mail` (`IInboxChangesFeature`, `IMailFoldersFeature`, `IConversationFeature`, `IRawMessageFeature`, `IMessageLinkFeature`,
 `IMailMoveFeature` and the records they use) and `TayOs.Calendar` (`ICalendarReadFeature`, `ICalendarWriteFeature`). The
 provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProviderBase`, `AccountBinding`,
 `IAccessTokenSource`, `DelegatedTokens`, `AccountGrant`, `ProviderAccount` and
@@ -881,12 +881,18 @@ once and reads again, and reports an unreadable token response as `CalendarPaylo
 scope. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
-Mail code uses five features. Both providers bind `IInboxChangesFeature` (Graph
-delta or Gmail history from a cursor, read by `SyncInboxJobHandler`), `IConversationFeature`
+Mail code uses six features. Both providers bind `IInboxChangesFeature` (Graph
+delta or Gmail history from a cursor, read by `SyncInboxJobHandler`), `IMailFoldersFeature` (the folder tree, as Outlook
+mail folders or Gmail labels nested by `/`, and one folder's changes from its own cursor: Graph delta per folder or Gmail
+history filtered by label), `IConversationFeature`
 (whole conversations for Inbox triage) and `IRawMessageFeature` (one message's MIME bytes, capped in size, which
 `IOneClickUnsubscribeVerifier` in `TayOs.Mail` checks for a DKIM signature over the one-click unsubscribe headers)
 when the grant includes mail. A conversation that can't be read
-in full throws `AccountProviderException` with `Incomplete`, which triage records as that thread's error. `IMailMoveFeature` moves one
+in full throws `AccountProviderException` with `Incomplete`, which triage records as that thread's error. The owner
+chooses folders to sync beyond the Inbox per account with Core's `IMailFolderSelection`; the Inbox is always synced and
+existing accounts stay Inbox-only until folders are chosen. Each Inbox sync then syncs every watched folder from its own
+cursor into `mail.folder_messages`, recording a folder's failure on its `mail.watched_folders` row. Unwatching a folder
+removes its messages. Triage, cleanup and Needs you still read only the Inbox. `IMailMoveFeature` moves one
 confirmed message for cleanup. It's bound only when the account has move mail access and the
 provider's `IMailboxCleanupWriter` is registered under its
 provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`

@@ -13,7 +13,8 @@ internal sealed class SyncInboxJobHandler(
     IAgentOrchestratorService orchestrator,
     MailEmbeddings embeddings,
     ILogger<SyncInboxJobHandler> logger,
-    InboxTriageStore? triage = null) : IJobHandler<DashboardJobPayload>
+    InboxTriageStore? triage = null,
+    MailFolderSync? folderSync = null) : IJobHandler<DashboardJobPayload>
 {
     internal const int MaxPages = 200;
 
@@ -32,8 +33,8 @@ internal sealed class SyncInboxJobHandler(
             {
                 throw new JobFailedException("mail_read_access_required", "Add read mail access for this account before syncing its Inbox.");
             }
-            var changes = (await accounts.ResolveAsync(alias, ct))?.Inbox
-                ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+            var account = await accounts.ResolveAsync(alias, ct);
+            var changes = account?.Inbox ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
             var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(alias, grant.Revision, ct);
             var cursor = snapshot ? null : await inbox.GetCursorAsync(alias, ct);
@@ -74,13 +75,35 @@ internal sealed class SyncInboxJobHandler(
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
             }
 
+            // Watched folders sync after the Inbox, each from its own cursor. A rejected grant stops the whole sync.
+            var folders = folderSync is null ? new MailFolderSyncSummary(0, 0, false)
+                : await folderSync.SyncAsync(alias, account.Folders, fence, execution.Id, ct);
+            switch (folders.Stopped)
+            {
+                case InboxWriteResult.ConnectionChanged:
+                    throw new TransientJobException("The account was reconnected during sync. Sync will retry.", "connection_changed");
+                case InboxWriteResult.CancelRequested:
+                    await RecordCancellationAsync(alias, fence);
+                    throw new OperationCanceledException("The Inbox sync was cancelled.");
+                case InboxWriteResult.LeaseLost:
+                    throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
+            }
+            if (folders.Retry)
+            {
+                // The Inbox and the other folders were saved; the retry reads every folder from its saved cursor.
+                throw new TransientJobException("Some folders could not be synced. Sync will retry.", "folder_sync_failed");
+            }
+
             if (embeddings.Settings is not null)
             {
                 await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
                         ConnectionAlias: alias), ct);
             }
 
-            var detail = $"{applied.Added} new, {applied.Updated} updated, {applied.Removed} removed" + (batch.CursorReset ? " after a full refresh" : "");
+            var detail = $"{applied.Added} new, {applied.Updated} updated, {applied.Removed} removed" + (batch.CursorReset ? " after a full refresh" : "")
+                + (folders.Synced + folders.Failed == 0 ? ""
+                    : $"; {folders.Synced} {(folders.Synced == 1 ? "folder" : "folders")} synced"
+                        + (folders.Failed > 0 ? $", {folders.Failed} failed" : ""));
             return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-inbox", payload.Title, detail, null, payload.Source)], [], 1, 0),
                 "Inbox synced. No mailbox changes were made.");
         }
