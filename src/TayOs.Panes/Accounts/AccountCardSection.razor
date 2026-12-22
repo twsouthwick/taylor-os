@@ -1,0 +1,68 @@
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
+@using TayOs.Components.Panes.Layout
+@inject IJSRuntime JS
+@inject ILogger<AccountCardSection> Logger
+
+<section class="account-section" data-section="@Section">
+    <h4 class="account-section__heading">
+        <button type="button" id="@HeaderId" class="account-section__header" aria-expanded="@(_body.Expanded ? "true" : "false")"
+                aria-controls="@BodyId" disabled="@(!_body.Ready)" @onclick="() => _body.ToggleAsync(JS, Logger, BodyId)">
+            <span class="account-section__title">@Title</span>
+            <span class="account-section__summary">@Summary</span>
+            <span class="account-section__chevron" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                     stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <path d="@(_body.Expanded ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6")" />
+                </svg>
+            </span>
+        </button>
+    </h4>
+    <div id="@BodyId" class="account-section__body" role="region" aria-labelledby="@HeaderId" hidden="@(!_body.Expanded)">
+        @ChildContent
+    </div>
+</section>
+
+@code {
+    /// <summary>The account's alias. With <see cref="Section"/> it keys the browser-remembered open state.</summary>
+    [Parameter, EditorRequired] public string Alias { get; set; } = "";
+
+    /// <summary>A stable section name, such as "access" or "calendars".</summary>
+    [Parameter, EditorRequired] public string Section { get; set; } = "";
+
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Summary { get; set; }
+
+    /// <summary>Opens the section when it changes to true, such as for an error or a requested change.</summary>
+    [Parameter] public bool Attention { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private readonly PaneDisclosurePreference _body = new(initiallyExpanded: false);
+    private bool _attention;
+
+    private string Id => $"account-{IdPart(Alias)}-{IdPart(Section)}";
+    private string HeaderId => $"{Id}-header";
+    private string BodyId => $"{Id}-body";
+
+    protected override void OnParametersSet()
+    {
+        if (Attention && !_attention)
+            _body.Open();
+        _attention = Attention;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _body.RestoreAsync(JS, Logger, BodyId);
+            if (Attention)
+                _body.Open();
+            StateHasChanged();
+        }
+    }
+
+    private static string IdPart(string value) =>
+        string.Concat(value.Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
+}

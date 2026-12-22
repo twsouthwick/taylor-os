@@ -18,6 +18,9 @@ public sealed record PaneAccount(string Alias, string DisplayName, string Provid
     ConnectedAccountAccess Access, AccountProvider? Provider = null)
 {
     public ConnectedAccountAccess? AddAccess { get; init; }
+
+    /// <summary>The account's latest job asked the owner to reconnect it.</summary>
+    public bool NeedsReconnect { get; init; }
 }
 
 public static class AccountAccessText
@@ -34,6 +37,16 @@ public static class AccountAccessText
     public static string Summary(ConnectedAccountAccess access) =>
         $"Mail: {access.Describe(ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "read and move")} · "
         + $"Calendar: {access.Describe(ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "read and change")}";
+
+    /// <summary>A short summary such as "Mail read + move · Calendar read".</summary>
+    public static string Compact(ConnectedAccountAccess access)
+    {
+        string? Part(string name, ConnectedAccountAccess read, ConnectedAccountAccess write, string writeLabel) =>
+            access.HasFlag(write) ? $"{name} read + {writeLabel}" : access.HasFlag(read) ? $"{name} read" : null;
+        string[] parts = [.. new[] { Part("Mail", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "move"),
+            Part("Calendar", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "change") }.OfType<string>()];
+        return parts.Length == 0 ? "No access" : string.Join(" · ", parts);
+    }
 
     private static string Describe(this ConnectedAccountAccess access, ConnectedAccountAccess read, ConnectedAccountAccess write, string writeLabel) =>
         access.HasFlag(write) ? writeLabel : access.HasFlag(read) ? "read" : "none";

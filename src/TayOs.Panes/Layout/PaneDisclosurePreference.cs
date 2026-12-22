@@ -27,6 +27,9 @@ internal sealed class PaneDisclosurePreference(bool initiallyExpanded)
         Ready = true;
     }
 
+    /// <summary>Expands without saving, for content that needs attention. The saved preference still applies next time.</summary>
+    public void Open() => Expanded = true;
+
     public async Task ToggleAsync(IJSRuntime js, ILogger logger, string id)
     {
         if (!Ready)

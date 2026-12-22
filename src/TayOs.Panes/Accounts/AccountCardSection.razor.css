@@ -1,0 +1,79 @@
+.account-section {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.account-section__heading {
+    margin: 0;
+    font-size: inherit;
+}
+
+.account-section__header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.6rem;
+    inline-size: 100%;
+    min-height: 2.75rem;
+    padding: 0.35rem 0.4rem 0.35rem 0.75rem;
+    border: 0;
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: var(--text);
+    text-align: start;
+}
+
+.account-section__header:enabled:hover {
+    background: var(--surface-muted);
+}
+
+.account-section__header:disabled {
+    opacity: 1;
+    cursor: default;
+}
+
+.account-section__title {
+    font-size: 0.9375rem;
+    font-weight: 650;
+}
+
+.account-section__summary {
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-weight: 400;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.account-section__chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 2rem;
+    block-size: 2rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-muted);
+    color: var(--text-muted);
+}
+
+.account-section__header:enabled:hover .account-section__chevron {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.account-section__chevron svg {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+}
+
+.account-section__body:not([hidden]) {
+    display: grid;
+    gap: 0.6rem;
+    padding: 0.25rem 0.75rem 0.75rem;
+    overflow-wrap: anywhere;
+}

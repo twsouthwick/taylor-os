@@ -1,6 +1,17 @@
-<details class="account-access" open="@Open">
-    <summary>@Label</summary>
-    <form method="post" action="@Action">
+@if (Inline)
+{
+    <div class="account-access">@Form</div>
+}
+else
+{
+    <details class="account-access" open="@Open">
+        <summary>@Label</summary>
+        @Form
+    </details>
+}
+
+@code {
+    private RenderFragment Form => @<form method="post" action="@Action">
         <AntiforgeryToken />
         <fieldset>
             <legend>Access for @Provider.Label</legend>
@@ -19,15 +30,16 @@
             <p>Always requested for sign-in: <code>@string.Join(", ", Provider.SignInScopes)</code></p>
         </fieldset>
         <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">Continue to @Provider.Label</button>
-    </form>
-</details>
+    </form>;
 
-@code {
     [Parameter, EditorRequired] public AccountProvider Provider { get; set; } = default!;
     [Parameter, EditorRequired] public string Action { get; set; } = "";
     [Parameter, EditorRequired] public string Label { get; set; } = "";
     [Parameter, EditorRequired] public ConnectedAccountAccess Initial { get; set; }
     [Parameter] public bool Open { get; set; }
+
+    /// <summary>Shows the form directly, for a container that provides its own heading and disclosure.</summary>
+    [Parameter] public bool Inline { get; set; }
 
     private ConnectedAccountAccess _selected;
 
