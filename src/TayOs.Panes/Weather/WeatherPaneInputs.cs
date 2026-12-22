@@ -13,6 +13,7 @@ public interface IWeatherPaneInputs
     Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct);
     Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
     Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
+    Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct);
 }
 
 /// <summary>Current conditions and the forecast from one provider response, retrieved at <paramref name="RetrievedAt"/>.</summary>
@@ -31,3 +32,33 @@ public sealed record DailyForecast(DateOnly Date, double? High, double? Low, dou
     double? WindSpeed, double? WindGusts, DateTimeOffset? Sunrise, DateTimeOffset? Sunset);
 
 public sealed class WeatherUnavailableException() : Exception("Open-Meteo is temporarily unavailable.");
+
+public enum RadarCoverage
+{
+    Covered,
+    NotCovered,
+}
+
+public enum RadarFrameState
+{
+    Precipitation,
+    NoPrecipitation,
+    Unavailable,
+}
+
+/// <summary>One radar frame captured at <paramref name="CapturedAt"/>. <paramref name="Image"/> is set unless the frame is unavailable.</summary>
+public sealed record RadarFrame(DateTimeOffset CapturedAt, RadarFrameState State, string? Image);
+
+/// <summary>
+/// Recent precipitation radar centered on a place, oldest frame first. Images are
+/// <see cref="Width"/> × <see cref="Height"/> pixels and share the optional <paramref name="BaseMap"/>.
+/// </summary>
+public sealed record RadarReport(DateTimeOffset RetrievedAt, RadarCoverage Coverage, IReadOnlyList<RadarFrame> Frames, string? BaseMap)
+{
+    public const int Width = 600;
+    public const int Height = 400;
+
+    public static RadarReport NotCovered(DateTimeOffset retrievedAt) => new(retrievedAt, RadarCoverage.NotCovered, [], null);
+}
+
+public sealed class RadarUnavailableException() : Exception("NOAA/NWS radar is temporarily unavailable.");

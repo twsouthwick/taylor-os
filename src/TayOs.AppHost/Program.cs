@@ -55,9 +55,12 @@ if (!isSignInTest)
             builder.Configuration["Weather:GeocodingUrl"] ?? "https://geocoding-api.open-meteo.com/");
         var forecast = builder.AddExternalService("weather-forecast",
             builder.Configuration["Weather:ForecastUrl"] ?? "https://api.open-meteo.com/");
+        var radar = builder.AddExternalService("weather-radar",
+            builder.Configuration["Weather:RadarUrl"] ?? "https://mapservices.weather.noaa.gov/");
         web.WithEnvironment("Weather__AllowNonCommercialOpenMeteo", "true")
             .WithEnvironment("Weather__GeocodingUrl", geocoding)
-            .WithEnvironment("Weather__ForecastUrl", forecast);
+            .WithEnvironment("Weather__ForecastUrl", forecast)
+            .WithEnvironment("Weather__RadarUrl", radar);
     }
 
     var graph = builder.AddMicrosoftClient("graph");

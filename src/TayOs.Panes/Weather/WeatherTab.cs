@@ -22,10 +22,16 @@ public sealed class WeatherTab : ControlPane
     private WeatherReport? _report;
     private TemperatureUnit _unit;
     private CancellationTokenSource? _weatherRequest;
+    private RadarReport? _radar;
+    private CancellationTokenSource? _radarRequest, _playback;
+    private bool _radarFailed;
+    private int _radarFrame;
 
     private SavedWeatherPlace? Selected => _places?.Find(place => place.Location.Id == _selectedId);
 
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
+    internal static readonly TimeSpan RadarDelayedAfter = TimeSpan.FromMinutes(30);
+    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(700);
 
     protected override PaneArrangement Arrangement => PaneArrangement.Overview;
 
@@ -116,6 +122,8 @@ public sealed class WeatherTab : ControlPane
             new(selected.Label ?? PlaceName(selected.Location), current,
                 current is not null && Clock.GetUtcNow() - current.ModelTime >= StaleAfter,
                 _weatherRequest is not null, Bind(selected, ReadWeatherAsync)) { Unit = _unit, TimeZone = forecast?.TimeZone });
+        foreach (var control in RadarControls(selected, forecast?.TimeZone))
+            yield return control;
         if (forecast is not null && _report is { } report)
             yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
                 new(forecast, report.RetrievedAt, Clock.GetUtcNow() - report.RetrievedAt >= StaleAfter, _unit));
@@ -128,6 +136,39 @@ public sealed class WeatherTab : ControlPane
                 Bind(selected.Location.Id, RenameAsync),
                 Bind(selected.Location.Id, id => UpdateAsync(() => Inputs.SetDefaultAsync(id, Lifetime), "Default place updated.")),
                 Bind(selected, RemoveAsync)));
+    }
+
+    private IEnumerable<PaneControl> RadarControls(SavedWeatherPlace selected, TimeZoneInfo? zone)
+    {
+        var retry = new PaneButton("Try again", Bind(selected, ReadRadarAsync));
+        if (_radar is null)
+        {
+            if (_radarRequest is not null)
+                yield return new PaneStateControl("weather-radar-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading radar…");
+            else if (_radarFailed)
+                yield return new PaneStateControl("weather-radar-unavailable", PaneRegion.Main, PaneStateKind.Notice,
+                    "Radar is temporarily unavailable. Try again shortly.", retry);
+            yield break;
+        }
+
+        if (_radarFailed)
+            yield return new PaneStateControl("weather-radar-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
+                "Couldn't refresh radar. Showing the last available frames.");
+        if (_radar.Coverage == RadarCoverage.NotCovered)
+        {
+            yield return new PaneStateControl("weather-radar-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
+                "Radar isn't available for this place. NOAA/NWS radar covers only the United States and its territories.");
+            yield break;
+        }
+
+        var latest = _radar.Frames.Count > 0 ? _radar.Frames[^1].CapturedAt : (DateTimeOffset?)null;
+        yield return PaneControl.For<WeatherRadarView, WeatherRadarControl>("weather-radar", PaneRegion.Main,
+            new(selected.Label ?? PlaceName(selected.Location), _radar, _radarFrame, _playback is not null,
+                _radarRequest is not null, Handle(TogglePlaybackAsync), Handle<int>(SelectFrameAsync), Bind(selected, ReadRadarAsync))
+            {
+                TimeZone = zone,
+                IsStale = latest is { } time && Clock.GetUtcNow() - time >= RadarDelayedAfter,
+            });
     }
 
     private static PaneControl Attribution(string id, PaneRegion region, bool geography) =>
@@ -178,6 +219,12 @@ public sealed class WeatherTab : ControlPane
         _weatherRequest = null;
         _report = null;
         _weatherFailed = false;
+        _radarRequest?.Cancel();
+        _radarRequest = null;
+        StopPlayback();
+        _radar = null;
+        _radarFailed = false;
+        _radarFrame = 0;
         _selectedId = null;
         _label = "";
     }
@@ -187,7 +234,88 @@ public sealed class WeatherTab : ControlPane
         ClearSelection();
         _selectedId = place.Location.Id;
         _label = place.Label ?? "";
+        // Radar is independent: it renders when it arrives and never delays current weather or the forecast.
+        _ = ReadRadarInBackgroundAsync(place);
         return ReadWeatherAsync(place);
+    }
+
+    private async Task ReadRadarInBackgroundAsync(SavedWeatherPlace place)
+    {
+        await ReadRadarAsync(place);
+        if (!Lifetime.IsCancellationRequested) StateHasChanged();
+    }
+
+    private async Task ReadRadarAsync(SavedWeatherPlace place)
+    {
+        if (place.Location.Id != _selectedId) return;
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+        _radarRequest?.Cancel();
+        _radarRequest = request;
+        _radarFailed = false;
+        StateHasChanged();
+        try
+        {
+            var report = await Inputs.ReadRadarAsync(place.Location, request.Token);
+            if (!request.IsCancellationRequested)
+            {
+                StopPlayback();
+                _radar = report;
+                _radarFrame = Math.Max(0, report.Frames.Count - 1);
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (ex is not RadarUnavailableException)
+                Logger.LogWarning("Cannot read radar ({FailureType}).", ex.GetType().Name);
+            if (!request.IsCancellationRequested) _radarFailed = true;
+        }
+        finally
+        {
+            if (ReferenceEquals(_radarRequest, request)) _radarRequest = null;
+        }
+    }
+
+    private Task TogglePlaybackAsync()
+    {
+        if (_playback is not null)
+            StopPlayback();
+        else if (_radar is { Frames.Count: > 1 })
+        {
+            _playback = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+            _ = PlayAsync(_playback.Token);
+        }
+        return Task.CompletedTask;
+    }
+
+    private Task SelectFrameAsync(int frame)
+    {
+        StopPlayback();
+        if (_radar is { } radar && frame >= 0 && frame < radar.Frames.Count) _radarFrame = frame;
+        return Task.CompletedTask;
+    }
+
+    private void StopPlayback()
+    {
+        _playback?.Cancel();
+        _playback = null;
+    }
+
+    private async Task PlayAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(FrameInterval, Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+                await InvokeAsync(() =>
+                {
+                    if (ct.IsCancellationRequested || _radar is not { Frames.Count: > 1 } radar) return;
+                    _radarFrame = (_radarFrame + 1) % radar.Frames.Count;
+                    StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private async Task ReadWeatherAsync(SavedWeatherPlace place)

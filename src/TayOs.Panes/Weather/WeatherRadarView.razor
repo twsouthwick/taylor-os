@@ -1,0 +1,112 @@
+@using System.Globalization
+@inherits PaneControlComponent<WeatherRadarControl>
+
+<PaneCard Title="Radar" HeadingId="weather-radar-title">
+    <div class="weather-radar__header">
+        <p class="weather-radar__source">
+            @if (Latest is { } latest)
+            {
+                <span>Latest frame captured <time datetime="@Iso(latest.CapturedAt)">@Format(latest.CapturedAt, "ddd d MMM HH:mm")@(Model.TimeZone is null ? "" : " place time")</time></span>
+            }
+            @if (Model.IsStale)
+            {
+                <StatusChip Tone="StatusTone.Warning">Delayed</StatusChip>
+            }
+        </p>
+        <button type="button" class="button-secondary" disabled="@Model.Loading" @onclick="Model.Refresh">Refresh radar</button>
+    </div>
+
+    @if (Frames.Count == 0)
+    {
+        <p data-state="weather-radar-no-frames">No recent radar frames are available.</p>
+    }
+    else
+    {
+        <div class="weather-radar__map" role="img" aria-label="@MapLabel">
+            @if (Model.Report.BaseMap is { } baseMap)
+            {
+                <img class="weather-radar__layer" src="@baseMap" alt="" width="@RadarReport.Width" height="@RadarReport.Height" />
+            }
+            @for (var index = 0; index < Frames.Count; index++)
+            {
+                var frame = Frames[index];
+                @if (frame.Image is { } image)
+                {
+                    <img @key="frame.CapturedAt" class="weather-radar__layer weather-radar__frame" src="@image" alt=""
+                         width="@RadarReport.Width" height="@RadarReport.Height" hidden="@(index != Current)" />
+                }
+            }
+            <span class="weather-radar__marker" aria-hidden="true"></span>
+            @switch (Frames[Current].State)
+            {
+                case RadarFrameState.Unavailable:
+                    <p class="weather-radar__overlay" data-state="weather-radar-frame-unavailable">This radar frame is temporarily unavailable.</p>
+                    break;
+                case RadarFrameState.NoPrecipitation:
+                    <p class="weather-radar__overlay" data-state="weather-radar-no-precipitation">No precipitation detected in this area.</p>
+                    break;
+            }
+        </div>
+        @if (Model.Report.BaseMap is null)
+        {
+            <p class="weather-radar__note" data-state="weather-radar-no-base-map">The base map is temporarily unavailable.</p>
+        }
+
+        <p class="weather-radar__frame-time" aria-live="@(Model.Playing ? "off" : "polite")">
+            Showing <time datetime="@Iso(Frames[Current].CapturedAt)">@Format(Frames[Current].CapturedAt, "HH:mm")</time>
+            (frame @(Current + 1) of @Frames.Count)
+        </p>
+        <div class="weather-radar__controls">
+            <button type="button" class="button-secondary" disabled="@(Frames.Count < 2)" @onclick="Model.TogglePlayback">
+                @(Model.Playing ? "Pause" : "Play")
+            </button>
+            <ol class="weather-radar__frames" aria-label="Radar frames">
+                @for (var index = 0; index < Frames.Count; index++)
+                {
+                    var frameIndex = index;
+                    var frame = Frames[index];
+                    <li @key="frame.CapturedAt">
+                        <button type="button" class="weather-radar__frame-button" aria-current="@(index == Current ? "true" : null)"
+                                aria-label="@FrameLabel(frame)" data-frame-state="@frame.State"
+                                @onclick="() => Model.SelectFrame.InvokeAsync(frameIndex)">
+                            @Format(frame.CapturedAt, "HH:mm")
+                        </button>
+                    </li>
+                }
+            </ol>
+        </div>
+
+        <figure class="weather-radar__legend">
+            <figcaption>Precipitation intensity (base reflectivity)</figcaption>
+            <span class="weather-radar__ramp" aria-hidden="true"></span>
+            <span class="weather-radar__ramp-labels"><span>Light</span><span>Moderate</span><span>Heavy</span></span>
+        </figure>
+    }
+    <small class="weather-radar__credit">
+        <a href="https://www.weather.gov/gis/cloudgiswebservices">Radar and base map from NOAA/NWS</a>
+        <span> · MRMS base reflectivity, United States and territories only</span>
+    </small>
+</PaneCard>
+
+@code {
+    private IReadOnlyList<RadarFrame> Frames => Model.Report.Frames;
+
+    private int Current => Math.Clamp(Model.Frame, 0, Math.Max(0, Frames.Count - 1));
+
+    private RadarFrame? Latest => Frames.Count > 0 ? Frames[^1] : null;
+
+    private string MapLabel => $"Precipitation radar around {Model.Place} at {Format(Frames[Current].CapturedAt, "HH:mm")}";
+
+    private string FrameLabel(RadarFrame frame) => $"Show radar at {Format(frame.CapturedAt, "HH:mm")}" + frame.State switch
+    {
+        RadarFrameState.Unavailable => ", unavailable",
+        RadarFrameState.NoPrecipitation => ", no precipitation",
+        _ => "",
+    };
+
+    private string Format(DateTimeOffset time, string format) => Model.TimeZone is { } zone
+        ? WeatherFormat.Time(time, zone, format)
+        : time.ToUniversalTime().ToString(format, CultureInfo.InvariantCulture) + " UTC";
+
+    private static string Iso(DateTimeOffset time) => time.ToString("O", CultureInfo.InvariantCulture);
+}

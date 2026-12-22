@@ -19,6 +19,15 @@ internal static class WeatherFakes
             new(new(2026, 12, 23), 9, null, null, 10, 25, null, null),
         ]);
 
+    /// <summary>Three frames five minutes apart ending ten minutes before <see cref="Now"/>.</summary>
+    public static RadarReport Radar(params RadarFrameState[] states)
+    {
+        states = states.Length > 0 ? states : [RadarFrameState.Precipitation, RadarFrameState.NoPrecipitation, RadarFrameState.Precipitation];
+        var first = Now.AddMinutes(-10 - 5 * (states.Length - 1));
+        return new(Now, RadarCoverage.Covered, states.Select((state, index) => new RadarFrame(first.AddMinutes(5 * index), state,
+            state == RadarFrameState.Unavailable ? null : $"data:image/png;base64,frame{index}")).ToArray(), "data:image/png;base64,base");
+    }
+
     public static WeatherReport Report(CurrentWeather? current = null, WeatherForecast? forecast = null) =>
         new(Now, current ?? Estimate, forecast ?? Forecast);
 }
@@ -29,6 +38,9 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public List<long> Reads { get; } = [];
     public WeatherReport Report { get; set; } = WeatherFakes.Report();
     public Func<WeatherLocation, Task<WeatherReport>>? ReadOverride { get; set; }
+    public RadarReport Radar { get; set; } = WeatherFakes.Radar();
+    public Func<WeatherLocation, CancellationToken, Task<RadarReport>>? RadarOverride { get; set; }
+    public List<long> RadarReads { get; } = [];
     public TemperatureUnit Unit { get; set; }
     public List<TemperatureUnit> UnitWrites { get; } = [];
     public string? Query { get; private set; }
@@ -68,6 +80,12 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     {
         Reads.Add(location.Id);
         return ReadOverride?.Invoke(location) ?? Task.FromResult(Report);
+    }
+
+    public Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct)
+    {
+        RadarReads.Add(location.Id);
+        return RadarOverride?.Invoke(location, ct) ?? Task.FromResult(Radar);
     }
 
     public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(Unit);
