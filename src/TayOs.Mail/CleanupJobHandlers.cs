@@ -2,13 +2,14 @@
 namespace TayOs.Mail;
 
 /// <summary>
-/// Builds a cleanup preview from the synced Inbox copy. It reads only local state and never contacts the provider;
-/// the owner reviews the saved plan in Mail and confirms it with a separate ApplyCleanupPlan job. When the semantic
-/// index is configured, the preview also groups and protects mail by meaning using vectors already saved for the
-/// Inbox; it never calls the embedding service itself.
+/// Builds a cleanup preview from the synced Inbox copy; the owner reviews the saved plan in Mail and confirms it with a
+/// separate ApplyCleanupPlan job. Its only provider requests are read-only raw reads of unsubscribe candidates, the newest
+/// deleted message of each group, to verify one-click unsubscribe. When the semantic index is configured, the preview
+/// also groups and protects mail by meaning using vectors already saved for the Inbox; it never calls the embedding
+/// service itself.
 /// </summary>
 internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, CleanupPlanStore plans,
-    MailEmbeddings embeddings) : IJobHandler<DashboardJobPayload>
+    MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -32,7 +33,8 @@ internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, Clean
                 throw new OperationCanceledException("The cleanup preview was cancelled or lost its lease.");
         }
 
-        var groups = plan!.Groups.GroupBy(g => g.DestinationId)
+        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, execution.Lease, ct);
+        var groups = plan.Groups.GroupBy(g => g.DestinationId)
             .Select(g => $"{g.Sum(x => x.Count)} × {CleanupGrouping.DestinationLabel(g.Key).ToLowerInvariant()}");
         var detail = plan.Included == 0
             ? "Nothing to clean up. Needs you, handled and kept mail is never included."
@@ -45,11 +47,13 @@ internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, Clean
 
 /// <summary>
 /// Applies the one plan its job confirmed. Each message is revalidated, attempted at most once and recorded, so a
-/// partial run shows exactly what moved. It only archives or moves mail to Deleted Items or Trash.
+/// partial run shows exactly what moved. It only archives or moves mail to Deleted Items or Trash, and sends the
+/// one-click unsubscribe requests the owner approved in the preview, each at most once.
 /// </summary>
 internal sealed class ApplyCleanupPlanJobHandler(
     MailAccounts accounts,
     CleanupPlanStore plans,
+    IOneClickUnsubscribeSender unsubscribe,
     ILogger<ApplyCleanupPlanJobHandler> logger) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -88,6 +92,15 @@ internal sealed class ApplyCleanupPlanJobHandler(
             for (var index = 0; index < items.Count && stop is null; index++)
             {
                 var item = items[index];
+                if (item.UnsubscribeSelected)
+                {
+                    var completed = index;
+                    stop = await UnsubscribeAsync(start, item, execution.Lease, receipt => ReportAsync(completed, receipt), ct);
+                    if (stop is not null)
+                    {
+                        break;
+                    }
+                }
                 var (outcome, reason, halt) = await MoveAsync(mover!, start, item, execution.Lease, ct);
                 if (outcome is null)
                 {
@@ -106,10 +119,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
                     await plans.RecordOutcomeAsync(start.PlanId, item.MessageId, outcome.Value, reason, CancellationToken.None);
                 }
                 stop = halt;
-                // Each checkpoint carries per-group results, so Queue shows what moved even if the run is interrupted.
-                var progress = await plans.GetAsync(start.PlanId, ct);
-                await execution.ReportAsync(execution.Checkpoint + 1, Math.Min(95, (index + 1) * 95 / items.Count),
-                    $"Moved {moved} of {items.Count}.", new JobResult(Summaries(execution, payload, progress), [], moved, failed + unknown), ct);
+                await ReportAsync(index + 1, receipt: false);
             }
             finished = true;
         }
@@ -126,20 +136,116 @@ internal sealed class ApplyCleanupPlanJobHandler(
         skipped = included.Sum(g => g.Skipped);
         failed = included.Sum(g => g.Failed);
         unknown = included.Sum(g => g.Unknown);
-        var counts = $"Moved {moved}, skipped {skipped}, failed {failed}" + (unknown > 0 ? $", {unknown} unknown" : "") + ".";
-        var message = stop is null
-            ? $"{counts} Nothing was sent or permanently deleted."
-            : $"Cleanup stopped early: {stop} {counts} Nothing was sent or permanently deleted.";
+        var approved = included.Where(g => g.Unsubscribe is { Selected: true }).ToList();
+        var counts = $"Moved {moved}, skipped {skipped}, failed {failed}" + (unknown > 0 ? $", {unknown} unknown" : "") + "."
+            + (approved.Count > 0
+                ? $" Unsubscribe: {approved.Count(g => g.Unsubscribe!.Outcome == CleanupUnsubscribeOutcome.Succeeded)} of {approved.Count} succeeded."
+                : "");
+        var nothingSent = approved.Count > 0 ? "No email was sent or permanently deleted." : "Nothing was sent or permanently deleted.";
+        var message = stop is null ? $"{counts} {nothingSent}" : $"Cleanup stopped early: {stop} {counts} {nothingSent}";
         // An early stop is an interruption, so the job never reads as a complete apply.
-        var failedSteps = failed + unknown + (stop is null ? 0 : 1);
-        return new JobOutcome(new JobResult(Summaries(execution, payload, view), [], moved, failedSteps), message);
+        var failedSteps = failed + unknown + UnsubscribeFailures(included) + (stop is null ? 0 : 1);
+        return new JobOutcome(new JobResult(Summaries(execution, payload, view), [], moved + Unsubscribed(included), failedSteps), message);
+
+        // Each checkpoint carries per-group results, so Queue shows what moved even if the run is interrupted. A receipt is
+        // saved even after cancellation, because an unsubscribe request may already have been sent.
+        async Task ReportAsync(int complete, bool receipt)
+        {
+            var latest = await plans.GetAsync(start.PlanId, receipt ? CancellationToken.None : ct);
+            var groups = latest?.Groups.Where(g => !g.Excluded).ToList() ?? [];
+            var result = new JobResult(Summaries(execution, payload, latest), [], moved + Unsubscribed(groups),
+                failed + unknown + UnsubscribeFailures(groups));
+            var progress = Math.Min(95, complete * 95 / items.Count);
+            if (receipt)
+            {
+                await execution.ReportWriteReceiptAsync(execution.Checkpoint + 1, progress, $"Moved {moved} of {items.Count}.", result);
+            }
+            else
+            {
+                await execution.ReportAsync(execution.Checkpoint + 1, progress, $"Moved {moved} of {items.Count}.", result, ct);
+            }
+        }
     }
 
+    private static int Unsubscribed(IEnumerable<CleanupGroupView> groups) =>
+        groups.Count(g => g.Unsubscribe is { Selected: true, Outcome: CleanupUnsubscribeOutcome.Succeeded });
+
+    private static int UnsubscribeFailures(IEnumerable<CleanupGroupView> groups) =>
+        groups.Count(g => g.Unsubscribe is { Selected: true, Outcome: CleanupUnsubscribeOutcome.Blocked
+            or CleanupUnsubscribeOutcome.Failed or CleanupUnsubscribeOutcome.Attempting });
+
+    // Activity names the signing domain and the outcome only, never the unsubscribe address.
     private static List<TabSummary> Summaries(JobExecution execution, DashboardJobPayload payload, CleanupPlanView? plan) =>
         plan?.Groups.Where(g => !g.Excluded).Select(g => new TabSummary($"{execution.Id}-{g.Key}", g.Sender,
             $"{(string.IsNullOrEmpty(g.Sender) ? "(unknown sender)" : g.Sender)} · {(string.IsNullOrEmpty(g.Subject) ? "(no subject)" : g.Subject)}"
             + $" → {CleanupGrouping.DestinationLabel(g.DestinationId)}: {g.Moved} moved, {g.Skipped} skipped, {g.Failed} failed"
-            + (g.Unknown > 0 ? $", {g.Unknown} unknown" : ""), null, payload.Source)).ToList() ?? [];
+            + (g.Unknown > 0 ? $", {g.Unknown} unknown" : "")
+            + (g.Unsubscribe is { Selected: true } action ? $". One-click unsubscribe ({action.Domain}): {UnsubscribeLabel(action.Outcome)}" : ""),
+            null, payload.Source)).ToList() ?? [];
+
+    private static string UnsubscribeLabel(CleanupUnsubscribeOutcome? outcome) => outcome switch
+    {
+        null => "not started",
+        CleanupUnsubscribeOutcome.Attempting => "unknown",
+        CleanupUnsubscribeOutcome.Succeeded => "succeeded",
+        CleanupUnsubscribeOutcome.Skipped => "skipped",
+        CleanupUnsubscribeOutcome.Blocked => "blocked",
+        _ => "failed"
+    };
+
+    // Sends the group's approved unsubscribe before its message moves. An unconfirmed receipt is saved before the request,
+    // so a lost worker still leaves it as unknown, and the final or unknown receipt is saved even after cancellation.
+    // Returns a reason to stop the run.
+    private async Task<string?> UnsubscribeAsync(CleanupApplyStart start, CleanupApplyItem item, JobLease lease,
+        Func<bool, Task> report, CancellationToken ct)
+    {
+        var (result, endpoint) = await plans.BeginUnsubscribeAsync(start.PlanId, item.MessageId, lease, ct);
+        switch (result)
+        {
+            case CleanupStartResult.Started when endpoint is not null:
+                var sent = false;
+                try
+                {
+                    await report(false);
+                    ct.ThrowIfCancellationRequested();
+                    var authorization = await plans.AuthorizeUnsubscribeSendAsync(start.PlanId, item.MessageId, lease, ct);
+                    if (authorization.Result is CleanupStartResult.CancelRequested or CleanupStartResult.LeaseLost)
+                    {
+                        throw new OperationCanceledException("The cleanup was cancelled or lost its lease.");
+                    }
+                    if (authorization.Result == CleanupStartResult.ConnectionChanged)
+                    {
+                        return "The account changed during cleanup. Prepare a new preview.";
+                    }
+                    if (authorization.Result != CleanupStartResult.Started || authorization.Endpoint is null)
+                    {
+                        return authorization.Result == CleanupStartResult.Skipped ? null
+                            : "This preview no longer approves that unsubscribe. Prepare a new preview.";
+                    }
+                    sent = true;
+                    var outcome = await unsubscribe.SendAsync(authorization.Endpoint, ct);
+                    await plans.RecordUnsubscribeOutcomeAsync(start.PlanId, item.MessageId, outcome, CancellationToken.None);
+                }
+                finally
+                {
+                    if (!sent)
+                    {
+                        await plans.RecordUnsubscribeOutcomeAsync(start.PlanId, item.MessageId, CleanupUnsubscribeOutcome.Skipped,
+                            CancellationToken.None);
+                    }
+                    await report(true);
+                }
+                return null;
+            case CleanupStartResult.Skipped:
+                return null;
+            case CleanupStartResult.CancelRequested or CleanupStartResult.LeaseLost:
+                throw new OperationCanceledException("The cleanup was cancelled or lost its lease.");
+            case CleanupStartResult.ConnectionChanged:
+                return "The account changed during cleanup. Prepare a new preview.";
+            default:
+                return "This preview no longer approves that unsubscribe. Prepare a new preview.";
+        }
+    }
 
     // Returns the item's outcome (null when it was no longer attemptable), and a reason to stop the run when the rest can't
     // safely continue. Attempting means unknown. Each POST is authorized right before it is sent: after any token renewal,

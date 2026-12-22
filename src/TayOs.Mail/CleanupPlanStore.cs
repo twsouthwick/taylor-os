@@ -17,8 +17,11 @@ internal enum CleanupBuildResult { Saved, ConnectionChanged, CleanupNotEnabled, 
 
 internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, CancelRequested, LeaseLost, Skipped }
 
-/// <summary>One message an ApplyCleanupPlan job may move after revalidation.</summary>
-internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey);
+/// <summary>
+/// One message an ApplyCleanupPlan job may move after revalidation. <paramref name="UnsubscribeSelected"/> marks the message
+/// whose group's approved one-click unsubscribe is sent first.
+/// </summary>
+internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey, bool UnsubscribeSelected = false);
 
 internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId = default, string Provider = "",
     Guid GrantRevision = default, IReadOnlyList<CleanupApplyItem>? Items = null, int Skipped = 0);
@@ -227,6 +230,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
             return null;
         }
         item.Excluded = !selected;
+        ClearExcludedUnsubscribes(plan);
         plan.Digest = CleanupGrouping.Digest(plan.Id, plan.GrantRevision, plan.Items);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -258,6 +262,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
                 item.Outcome = CleanupItemOutcome.Skipped;
                 item.OutcomeReason = "Cleanup stopped before this message.";
             }
+            SkipUnattemptedUnsubscribes(plan);
             await db.SaveChangesAsync(ct);
         }
         await transaction.CommitAsync(ct);
@@ -280,7 +285,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
                 return new CleanupGroupView(g.Key, anchor.Sender, anchor.Subject, anchor.DestinationId, shown.Count, g.All(i => i.Excluded),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Moved), g.Count(i => i.Outcome == CleanupItemOutcome.Skipped),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Failed), g.Count(i => i.Outcome == CleanupItemOutcome.Attempting),
-                    reason);
+                    reason) { Unsubscribe = UnsubscribeView(g) };
             })
             .OrderBy(g => g.Excluded).ThenByDescending(g => g.Count).ThenBy(g => g.Sender, StringComparer.OrdinalIgnoreCase)
             .ThenBy(g => g.Key, StringComparer.Ordinal)

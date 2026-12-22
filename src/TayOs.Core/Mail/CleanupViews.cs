@@ -20,10 +20,30 @@ public sealed record CleanupPlanView(Guid Id, string MailboxAlias, CleanupPlanSt
 {
     public int Included => Groups.Where(g => !g.Excluded).Sum(g => g.Count);
     public CleanupPlanSource Source { get; init; }
+
+    /// <summary>Included groups whose one-click unsubscribe the owner approved.</summary>
+    public int UnsubscribeSelected => Groups.Count(g => !g.Excluded && g.Unsubscribe is { Selected: true });
 }
 
 public sealed record CleanupGroupView(string Key, string Sender, string Subject, string DestinationId, int Count, bool Excluded,
-    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "");
+    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "")
+{
+    /// <summary>The group's one-click unsubscribe, or null when the group isn't a candidate (it isn't deleted mail).</summary>
+    public CleanupUnsubscribeView? Unsubscribe { get; init; }
+}
+
+/// <summary>
+/// The outcome of an approved one-click unsubscribe. <see cref="Attempting"/> means unknown: the request may have been sent
+/// but no definitive result was recorded. A sent request is never replayed.
+/// </summary>
+public enum CleanupUnsubscribeOutcome { Attempting, Succeeded, Skipped, Blocked, Failed }
+
+/// <summary>
+/// One group's verified one-click unsubscribe. <paramref name="Domain"/> is the DKIM signing domain, set only when
+/// <paramref name="Status"/> is <see cref="OneClickUnsubscribeStatus.Available"/>. The endpoint itself is never exposed.
+/// </summary>
+public sealed record CleanupUnsubscribeView(OneClickUnsubscribeStatus Status, string? Domain, bool Selected,
+    CleanupUnsubscribeOutcome? Outcome);
 
 public sealed record SenderPreferenceView(string SenderKey, bool KeepAlways, bool Learned, int Approved, int Declined);
 
@@ -41,6 +61,12 @@ public interface ICleanupPlans
     Task<CleanupPlanView?> GetLatestAsync(string alias, CancellationToken ct);
     Task<CleanupPlanView?> GetAsync(Guid planId, CancellationToken ct);
     Task<CleanupPlanView?> SetBriefingGroupSelectedAsync(string alias, Guid planId, string groupKey, bool selected, CancellationToken ct);
+
+    /// <summary>
+    /// Approves or withdraws a group's verified one-click unsubscribe in a prepared, unexpired preview. The selection is
+    /// part of the digest the owner confirms. Returns null when the preview or group can't be changed.
+    /// </summary>
+    Task<CleanupPlanView?> SetUnsubscribeSelectedAsync(string alias, Guid planId, string groupKey, bool selected, CancellationToken ct);
     Task<CleanupPlanView?> ExcludeGroupAsync(Guid planId, string groupKey, bool keepSender, CancellationToken ct);
     Task<bool> KeepSenderAsync(string alias, string messageId, CancellationToken ct);
     Task<IReadOnlyList<SenderPreferenceView>> ListPreferencesAsync(string alias, CancellationToken ct);

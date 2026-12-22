@@ -28,9 +28,18 @@ public sealed class MailCleanupState(MailPaneSession session)
     private readonly Dictionary<string, string> _drafts = new(StringComparer.Ordinal);
 
     /// <summary>The plan whose apply the owner is confirming; the second, explicit step before anything moves.</summary>
-    public Guid? Confirming { get; set; }
+    public Guid? Confirming { get; private set; }
     public bool Applying { get; private set; }
+    public bool UnsubscribeSaving { get; private set; }
     public string? Message { get; private set; }
+
+    public void SetConfirming(Guid? planId)
+    {
+        if (!Applying && !UnsubscribeSaving)
+        {
+            Confirming = planId;
+        }
+    }
 
     public PaneCleanupPlan? Plan(string alias) => _plans.GetValueOrDefault(alias);
     public IReadOnlyList<PaneSenderPreference> Preferences(string alias) => _preferences.GetValueOrDefault(alias) ?? [];
@@ -132,9 +141,37 @@ public sealed class MailCleanupState(MailPaneSession session)
         }
     }
 
+    public async Task SetUnsubscribeSelectedAsync(PaneCleanupPlan plan, PaneCleanupGroup group, bool selected)
+    {
+        if (Applying || UnsubscribeSaving)
+        {
+            return;
+        }
+        UnsubscribeSaving = true;
+        Confirming = null;
+        Message = null;
+        try
+        {
+            await session.RenderAsync();
+            var updated = await session.Cleanup.SetUnsubscribeSelectedAsync(plan.MailboxAlias, plan.Id, group.Key, selected, session.Lifetime);
+            Message = updated is null ? "This preview can no longer be changed. Prepare a new preview." : null;
+            await session.ReloadAsync();
+        }
+        catch (Exception exception) when (session.Failures.IsTransient(exception))
+        {
+            session.Logger.LogWarning(exception, "Could not save the unsubscribe choice.");
+            Message = "The change could not be saved. Try again.";
+        }
+        finally
+        {
+            UnsubscribeSaving = false;
+            await session.RenderAsync();
+        }
+    }
+
     public async Task ApplyAsync(PaneInboxMailbox mailbox, PaneCleanupPlan plan)
     {
-        if (Applying || Confirming != plan.Id)
+        if (Applying || UnsubscribeSaving || Confirming != plan.Id)
         {
             return;
         }

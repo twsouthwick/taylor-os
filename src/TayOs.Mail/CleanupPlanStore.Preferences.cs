@@ -61,6 +61,7 @@ internal sealed partial class CleanupPlanStore
         }
         await db.SaveChangesAsync(ct);
         await ExcludeNearKeptAsync(db, plan, ct);
+        ClearExcludedUnsubscribes(plan);
         plan.Digest = CleanupGrouping.Digest(plan.Id, plan.GrantRevision, plan.Items);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -158,6 +159,7 @@ internal sealed partial class CleanupPlanStore
                 item.Excluded = true;
             }
             await ExcludeNearKeptAsync(db, plan, ct);
+            ClearExcludedUnsubscribes(plan);
             plan.Digest = CleanupGrouping.Digest(plan.Id, plan.GrantRevision, plan.Items);
         }
         await db.SaveChangesAsync(ct);

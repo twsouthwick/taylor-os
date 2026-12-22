@@ -83,3 +83,20 @@ public interface IDkimKeyRecords
 {
     Task<DkimKeyLookup> QueryTxtAsync(string name, CancellationToken ct);
 }
+
+/// <summary>
+/// Sends one approved RFC 8058 one-click unsubscribe request: a form POST of <c>List-Unsubscribe=One-Click</c> to a public
+/// HTTPS host on the default port, without credentials, cookies or redirects. Only the response status is used.
+/// </summary>
+public interface IOneClickUnsubscribeSender
+{
+    /// <summary>The named <c>HttpClient</c> the sender uses.</summary>
+    const string HttpClientName = "TayOs.Mail.OneClickUnsubscribe";
+
+    /// <summary>
+    /// Returns <see cref="CleanupUnsubscribeOutcome.Succeeded"/> for a 2xx response, <see cref="CleanupUnsubscribeOutcome.Blocked"/>
+    /// when the destination isn't public, <see cref="CleanupUnsubscribeOutcome.Attempting"/> (unknown) for 408, 5xx or a
+    /// transport failure, and <see cref="CleanupUnsubscribeOutcome.Failed"/> otherwise. Caller cancellation propagates.
+    /// </summary>
+    Task<CleanupUnsubscribeOutcome> SendAsync(Uri endpoint, CancellationToken ct);
+}

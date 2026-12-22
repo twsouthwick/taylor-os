@@ -103,6 +103,10 @@ internal static class MailPaneInputs
         public async Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid planId, string groupKey, bool keepSender, CancellationToken ct) =>
             ToPanePlan(await store.ExcludeGroupAsync(planId, groupKey, keepSender, ct));
 
+        public async Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(string alias, Guid planId, string groupKey, bool selected,
+            CancellationToken ct) =>
+            ToPanePlan(await store.SetUnsubscribeSelectedAsync(alias, planId, groupKey, selected, ct));
+
         public Task<bool> KeepSenderAsync(string alias, string messageId, CancellationToken ct) =>
             store.KeepSenderAsync(alias, messageId, ct);
 
@@ -126,7 +130,11 @@ internal static class MailPaneInputs
                 _ => PaneCleanupStatus.Expired
             }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
                 group.Subject, CleanupDestinations.Label(group.DestinationId), group.Count, group.Excluded, group.Moved,
-                group.Skipped, group.Failed, group.Unknown, group.MatchReason)).ToArray(), plan.Source == CleanupPlanSource.Agent);
+                group.Skipped, group.Failed, group.Unknown, group.MatchReason)
+            {
+                Unsubscribe = group.Unsubscribe is { } unsubscribe
+                    ? new(unsubscribe.Status, unsubscribe.Domain, unsubscribe.Selected, unsubscribe.Outcome) : null
+            }).ToArray(), plan.Source == CleanupPlanSource.Agent);
     }
 
     private sealed class InboxBriefingPaneInputs(IInboxBriefings briefings, IMailContentSource mail,
@@ -224,5 +232,10 @@ internal static class MailPaneInputs
 
         public async Task<PaneCleanupPlan?> SelectAsync(string alias, Guid planId, string key, bool selected, CancellationToken ct) =>
             MailPaneCleanup.ToPanePlan(await plans.SetBriefingGroupSelectedAsync(alias, planId, key, selected, ct));
+
+        public async Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(string alias, Guid planId, string key, bool selected,
+            CancellationToken ct) =>
+            await ReadPlanAsync(alias, planId, ct) is null ? null
+                : MailPaneCleanup.ToPanePlan(await plans.SetUnsubscribeSelectedAsync(alias, planId, key, selected, ct));
     }
 }

@@ -138,6 +138,31 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task BriefingReviewSendsAnUnsubscribeOnlyWhenTheOwnerChoosesIt()
+    {
+        var inputs = new FakeBriefing(OwnerId);
+        var orchestrator = new FakeOrchestrator { PreviewId = inputs.Plan.Id };
+        await using var context = CreateContext(new FakeInbox(Overview()), orchestrator: orchestrator);
+        context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
+        var tab = Render(context);
+        ShowView(tab, "Briefing");
+        await Button(tab, "Apply all").ClickAsync(new());
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
+            new WorkItemProgress(inputs.Plan.Id.ToString(), "mail", "Review", WorkItemStatus.Completed, 100,
+                "Ready", Now, [], [], MailJobKinds.PrepareBriefingCleanup, "outlook-1"))));
+
+        var choice = tab.Find(".briefing-review label.cleanup-unsubscribe");
+        Assert.Contains("Also unsubscribe (one-click, verified for deals.example.test)", choice.TextContent);
+        Assert.False(choice.QuerySelector("input")!.HasAttribute("checked"));
+        Assert.DoesNotContain("Apply also sends", tab.Find(".briefing-review").TextContent);
+        await choice.QuerySelector("input")!.ChangeAsync(new ChangeEventArgs { Value = true });
+        Assert.Contains("Apply also sends 1 one-click unsubscribe request you approved", tab.Find(".briefing-review").TextContent);
+
+        await Button(tab, "Apply").ClickAsync(new());
+        Assert.Equal("unsubscribe-digest", orchestrator.Requests[1].Request.ConfirmationDigest);
+    }
+
+    [Fact]
     public async Task BriefingDestinationSelectsTheRequestedMailbox()
     {
         var inputs = new FakeBriefing(OwnerId);
@@ -771,8 +796,8 @@ public sealed class MailTabTests
         Assert.Contains("Move 5 messages in Alice Gmail?", confirm);
         Assert.Contains("Archive (remove Inbox label): 3", confirm);
         Assert.Contains("Move to Trash: 2", confirm);
-        Assert.Contains("Nothing is sent or permanently deleted", confirm);
-        Assert.Contains("Unsubscribe isn't available yet", confirm);
+        Assert.Contains("No email is sent or permanently deleted", confirm);
+        Assert.Contains("No unsubscribe request is sent", confirm);
 
         await tab.InvokeAsync(() => tab.Find("button.confirm-cleanup").Click());
 
@@ -781,6 +806,103 @@ public sealed class MailTabTests
         Assert.Equal((MailJobKinds.ApplyCleanupPlan, "gmail-1", plan.Id, "digest-1"),
             (request.Kind, request.ConnectionAlias, request.PreviewJobId, request.ConfirmationDigest));
         Assert.Empty(tab.FindAll(".cleanup-confirm"));
+    }
+
+    [Fact]
+    public async Task AVerifiedUnsubscribeIsOffUntilChosenAndIsPartOfTheConfirmedDigest()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var cleanup = new FakeCleanup
+        {
+            Plan = Plan(PaneCleanupStatus.Prepared,
+                new PaneCleanupGroup("g1", "promo@example.test", "Sale", "Move to Trash", 2, false, 0, 0, 0, 0)
+                {
+                    Unsubscribe = new(OneClickUnsubscribeStatus.Available, "promo.example.test", false, null)
+                },
+                new PaneCleanupGroup("g2", "deals@example.test", "Deals", "Move to Trash", 1, false, 0, 0, 0, 0)
+                {
+                    Unsubscribe = new(OneClickUnsubscribeStatus.HeadersNotSigned, null, false, null)
+                })
+        };
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), orchestrator: orchestrator,
+            cleanup: cleanup);
+        var tab = Render(context);
+        ShowView(tab, "Cleanup");
+
+        var groups = tab.FindAll(".cleanup-group");
+        var choice = groups[0].QuerySelector("label.cleanup-unsubscribe")!;
+        Assert.Contains("Also unsubscribe (one-click, verified for promo.example.test)", choice.TextContent);
+        Assert.False(choice.QuerySelector("input")!.HasAttribute("checked"));
+        Assert.Contains("Unsubscribe isn't available: the sender's signature doesn't cover its unsubscribe request.", groups[1].TextContent);
+        Assert.Null(groups[1].QuerySelector("input"));
+
+        await tab.InvokeAsync(() => tab.Find(".cleanup-group label.cleanup-unsubscribe input").Change(true));
+        Assert.Equal("unsubscribe gmail-1 g1 True", Assert.Single(cleanup.Calls));
+        await tab.InvokeAsync(() => tab.Find("button.review-cleanup").Click());
+        Assert.Contains("Also sends 1 one-click unsubscribe request you approved", tab.Find(".cleanup-confirm").TextContent);
+        await tab.InvokeAsync(() => tab.Find("button.confirm-cleanup").Click());
+
+        Assert.Equal("digest-g1-True", Assert.Single(orchestrator.Requests).Request.ConfirmationDigest);
+    }
+
+    [Fact]
+    public async Task WithdrawingAnUnsubscribeChoiceClosesConfirmationUntilTheSaveFinishes()
+    {
+        var cleanup = new FakeCleanup
+        {
+            Plan = Plan(PaneCleanupStatus.Prepared,
+                new PaneCleanupGroup("g1", "promo@example.test", "Sale", "Move to Trash", 2, false, 0, 0, 0, 0)
+                {
+                    Unsubscribe = new(OneClickUnsubscribeStatus.Available, "promo.example.test", true, null)
+                })
+        };
+        var pending = new TaskCompletionSource<PaneCleanupPlan?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        cleanup.OnSetUnsubscribe = () => pending.Task;
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
+        var tab = Render(context);
+        ShowView(tab, "Cleanup");
+        await tab.InvokeAsync(() => tab.Find("button.review-cleanup").Click());
+        Assert.Single(tab.FindAll(".cleanup-confirm"));
+
+        var choice = tab.Find(".cleanup-group label.cleanup-unsubscribe input");
+        var saving = tab.InvokeAsync(() => choice.ChangeAsync(new ChangeEventArgs { Value = false }));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Empty(tab.FindAll(".cleanup-confirm"));
+            Assert.True(tab.Find("button.review-cleanup").HasAttribute("disabled"));
+            Assert.True(tab.Find(".cleanup-group label.cleanup-unsubscribe input").HasAttribute("disabled"));
+        });
+
+        pending.SetException(new TimeoutException("simulated save failure"));
+        await saving;
+
+        Assert.Empty(tab.FindAll(".cleanup-confirm"));
+        Assert.Contains("The change could not be saved", tab.Find("[role=status]").TextContent);
+        Assert.False(tab.Find("button.review-cleanup").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task ResultsShowTheUnsubscribeOutcomeWithTheSigningDomainOnly()
+    {
+        var cleanup = new FakeCleanup
+        {
+            Plan = Plan(PaneCleanupStatus.Applied,
+                new PaneCleanupGroup("g1", "promo@example.test", "Sale", "Move to Trash", 2, false, 2, 0, 0, 0)
+                {
+                    Unsubscribe = new(OneClickUnsubscribeStatus.Available, "promo.example.test", true, CleanupUnsubscribeOutcome.Succeeded)
+                },
+                new PaneCleanupGroup("g2", "deals@example.test", "Deals", "Move to Trash", 1, false, 1, 0, 0, 0)
+                {
+                    Unsubscribe = new(OneClickUnsubscribeStatus.Available, "deals.example.test", false, null)
+                })
+        };
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
+        var tab = Render(context);
+        ShowView(tab, "Cleanup");
+
+        var results = tab.Find(".cleanup-results").TextContent;
+        Assert.Contains("One-click unsubscribe (promo.example.test): succeeded", results);
+        Assert.DoesNotContain("deals.example.test", results);
     }
 
     [Fact]
@@ -1023,6 +1145,7 @@ public sealed class MailTabTests
         public PaneCleanupPlan? Plan { get; set; }
         public IReadOnlyList<PaneSenderPreference> Preferences { get; set; } = [];
         public List<string> Calls { get; } = [];
+        public Func<Task<PaneCleanupPlan?>>? OnSetUnsubscribe { get; set; }
 
         public Task<PaneCleanupPlan?> GetLatestPlanAsync(string alias, CancellationToken ct) =>
             Task.FromResult(alias == Plan?.MailboxAlias ? Plan : null);
@@ -1031,6 +1154,23 @@ public sealed class MailTabTests
         {
             Calls.Add($"exclude {groupKey} {keepSender}");
             return Task.FromResult(Plan);
+        }
+
+        public Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(string alias, Guid planId, string groupKey, bool selected,
+            CancellationToken ct)
+        {
+            Calls.Add($"unsubscribe {alias} {groupKey} {selected}");
+            if (OnSetUnsubscribe is { } onSetUnsubscribe)
+            {
+                return onSetUnsubscribe();
+            }
+            Plan = Plan! with
+            {
+                Digest = $"digest-{groupKey}-{selected}",
+                Groups = Plan.Groups.Select(g => g.Key == groupKey ? g with { Unsubscribe = g.Unsubscribe! with { Selected = selected } } : g)
+                    .ToArray()
+            };
+            return Task.FromResult<PaneCleanupPlan?>(Plan);
         }
 
         public Task<bool> KeepSenderAsync(string alias, string messageId, CancellationToken ct)

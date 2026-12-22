@@ -345,11 +345,12 @@ internal sealed class CleanupAgentRunner(IChatClient agents, ICleanupAgentMail m
 
 /// <summary>
 /// Runs one turn of an agentic cleanup chat for one mailbox and saves the agent's proposal, if any, as a cleanup preview
-/// (#61) the owner reviews, skips and confirms like any other. The turn reads only the synced Inbox copy and never
-/// contacts the provider; only a separately confirmed ApplyCleanupPlan job moves mail.
+/// (#61) the owner reviews, skips and confirms like any other. The agent reads only the synced Inbox copy. After the
+/// preview is saved, Taylor OS verifies one-click unsubscribe for its deleted groups with read-only raw reads; the agent
+/// never sees or chooses an unsubscribe address. Only a separately confirmed ApplyCleanupPlan job moves mail.
 /// </summary>
 internal sealed class AgenticCleanupTurnJobHandler(MailAccounts accounts, CleanupAgentRunner runner, CleanupPlanStore plans,
-    CleanupInstructionStore instructions, MailEmbeddings embeddings) : IJobHandler<DashboardJobPayload>
+    CleanupInstructionStore instructions, MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -402,7 +403,8 @@ internal sealed class AgenticCleanupTurnJobHandler(MailAccounts accounts, Cleanu
                 throw new OperationCanceledException("The cleanup turn was cancelled or lost its lease.");
         }
 
-        return PreviewOutcome(payload, execution, reply, plan!, dropped, activity);
+        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, execution.Lease, ct);
+        return PreviewOutcome(payload, execution, reply, plan, dropped, activity);
     }
 
     private static JobOutcome PreviewOutcome(DashboardJobPayload payload, JobExecution execution, TabSummary reply, CleanupPlanView plan,

@@ -34,13 +34,25 @@ public enum PaneCleanupStatus { Prepared, Confirmed, Applying, Applied, Expired 
 /// are untrusted provider text; <paramref name="MatchReason"/> is Taylor OS text explaining why the items matched.
 /// </summary>
 public sealed record PaneCleanupGroup(string Key, string Sender, string Subject, string Destination, int Count, bool Excluded,
-    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "");
+    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "")
+{
+    /// <summary>The group's verified one-click unsubscribe, or null when the group isn't deleted mail or wasn't checked yet.</summary>
+    public PaneCleanupUnsubscribe? Unsubscribe { get; init; }
+}
+
+/// <summary>
+/// A group's one-click unsubscribe. <paramref name="Domain"/> is the DKIM signing domain, set only when the status is
+/// <see cref="OneClickUnsubscribeStatus.Available"/>; it is sender text.
+/// </summary>
+public sealed record PaneCleanupUnsubscribe(OneClickUnsubscribeStatus Status, string? Domain, bool Selected,
+    CleanupUnsubscribeOutcome? Outcome);
 
 public sealed record PaneCleanupPlan(Guid Id, string MailboxAlias, PaneCleanupStatus Status, DateTimeOffset ExpiresAtUtc, string Digest,
     int Omitted, IReadOnlyList<PaneCleanupGroup> Groups, bool FromCopilot = false)
 {
     public IEnumerable<PaneCleanupGroup> IncludedGroups => Groups.Where(group => !group.Excluded);
     public int Included => IncludedGroups.Sum(group => group.Count);
+    public int UnsubscribeSelected => IncludedGroups.Count(group => group.Unsubscribe is { Selected: true });
 }
 
 public sealed record PaneSenderPreference(string Sender, bool KeepAlways, bool Learned, int Approved, int Declined);
@@ -58,6 +70,9 @@ public interface IMailPaneCleanup
 {
     Task<PaneCleanupPlan?> GetLatestPlanAsync(string alias, CancellationToken ct);
     Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid planId, string groupKey, bool keepSender, CancellationToken ct);
+
+    /// <summary>Approves or withdraws a group's verified one-click unsubscribe. Null when the preview can't change.</summary>
+    Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(string alias, Guid planId, string groupKey, bool selected, CancellationToken ct);
     Task<bool> KeepSenderAsync(string alias, string messageId, CancellationToken ct);
     Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(string alias, CancellationToken ct);
     Task<bool> ForgetSenderAsync(string alias, string sender, CancellationToken ct);

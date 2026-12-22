@@ -120,8 +120,12 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
     private sealed record GroupReply(string? Id, string? Summary);
 }
 
+/// <summary>
+/// Saves a preview of the briefing selection, then verifies one-click unsubscribe for its deleted groups with read-only
+/// raw reads. Nothing is written to the mailbox.
+/// </summary>
 internal sealed class PrepareBriefingCleanupJobHandler(MailAccounts accounts, CleanupPlanStore plans,
-    MailEmbeddings embeddings) : IJobHandler<DashboardJobPayload>
+    MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -142,7 +146,8 @@ internal sealed class PrepareBriefingCleanupJobHandler(MailAccounts accounts, Cl
             };
         }
 
-        var detail = plan!.Included == 0 ? "No selected messages are still eligible for cleanup."
+        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, execution.Lease, ct);
+        var detail = plan.Included == 0 ? "No selected messages are still eligible for cleanup."
             : "Preview ready. Review the exact changes before they expire; nothing was changed.";
         if (dropped > 0)
         {

@@ -22,6 +22,8 @@
                             {
                                 <span class="match-reason">Why grouped: @group.MatchReason</span>
                             }
+                            <CleanupUnsubscribeChoice Group="group" Disabled="@(!Mailbox.CanMoveMail || State.Applying || State.UnsubscribeSaving)"
+                                SelectedChanged="selected => State.SetUnsubscribeSelectedAsync(Plan, group, selected)" />
                         </div>
                         @if (group.Excluded)
                         {
@@ -29,8 +31,8 @@
                         }
                         else
                         {
-                            <button @onclick="() => State.ExcludeGroupAsync(Plan, group, keepSender: false)">Skip</button>
-                            <button @onclick="() => State.ExcludeGroupAsync(Plan, group, keepSender: true)">Always keep sender</button>
+                            <button @onclick="() => State.ExcludeGroupAsync(Plan, group, keepSender: false)" disabled="@State.UnsubscribeSaving">Skip</button>
+                            <button @onclick="() => State.ExcludeGroupAsync(Plan, group, keepSender: true)" disabled="@State.UnsubscribeSaving">Always keep sender</button>
                         }
                     </li>
                 }
@@ -49,17 +51,25 @@
                             <li>@destination.Key: @destination.Sum(g => g.Count)</li>
                         }
                     </ul>
-                    <span>This changes your mailbox. Each message is checked again first; anything that changed or now needs you is skipped. Nothing is sent or permanently deleted.</span>
-                    <span class="cleanup-unsubscribe">Unsubscribe isn't available yet, so no unsubscribe request is sent.</span>
+                    <span>This changes your mailbox. Each message is checked again first; anything that changed or now needs you is skipped. No email is sent or permanently deleted.</span>
+                    @if (Plan.UnsubscribeSelected > 0)
+                    {
+                        <span class="cleanup-unsubscribe">Also sends @Plan.UnsubscribeSelected one-click unsubscribe @(Plan.UnsubscribeSelected == 1 ? "request" : "requests") you approved, each once, to the sender's verified address.</span>
+                    }
+                    else
+                    {
+                        <span class="cleanup-unsubscribe">No unsubscribe request is sent.</span>
+                    }
                     <div class="mailbox-actions">
-                        <button class="confirm-cleanup" @onclick="() => OnApply.InvokeAsync(Plan)" disabled="@State.Applying">Confirm and apply</button>
-                        <button @onclick="() => OnReview.InvokeAsync(null)">Back</button>
+                        <button class="confirm-cleanup" @onclick="() => OnApply.InvokeAsync(Plan)" disabled="@(State.Applying || State.UnsubscribeSaving)">Confirm and apply</button>
+                        <button @onclick="() => OnReview.InvokeAsync(null)" disabled="@State.UnsubscribeSaving">Back</button>
                     </div>
                 </div>
             }
             else
             {
-                <button class="review-cleanup" @onclick="() => OnReview.InvokeAsync(Plan.Id)" disabled="@(Plan.Included == 0)">Review and apply</button>
+                <button class="review-cleanup" @onclick="() => OnReview.InvokeAsync(Plan.Id)"
+                        disabled="@(Plan.Included == 0 || State.Applying || State.UnsubscribeSaving)">Review and apply</button>
             }
             break;
         case PaneCleanupStatus.Expired:
@@ -76,6 +86,10 @@
                     <li @key="group.Key">
                         <span>@MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject) · @group.Destination</span>
                         <span>@group.Moved moved, @group.Skipped skipped, @group.Failed failed@(group.Unknown > 0 ? $", {group.Unknown} unknown" : "")</span>
+                        @if (group.Unsubscribe is { Selected: true } unsubscribe)
+                        {
+                            <span class="cleanup-unsubscribe">One-click unsubscribe (@unsubscribe.Domain): @MailFormat.UnsubscribeOutcome(unsubscribe.Outcome)</span>
+                        }
                     </li>
                 }
             </ul>

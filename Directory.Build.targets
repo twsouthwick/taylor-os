@@ -13,7 +13,7 @@
       <_AllowedProviderPackages Include="Microsoft.Extensions.Http;Microsoft.Graph" Condition="'$(MSBuildProjectName)' == 'TayOs.Microsoft'" />
       <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design" Condition="'$(MSBuildProjectName)' == 'TayOs.Rss'" />
       <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core" Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'" />
-      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Pgvector.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;MimeKit;DnsClient" Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'" />
+      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Pgvector.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient" Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'" />
       <_DisallowedProviderProjects Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_AllowedProviderProjects)" />
       <_DisallowedProviderPackages Include="@(PackageReference)" Exclude="@(_AllowedProviderPackages)" />
       <_DisallowedProviderFrameworks Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />

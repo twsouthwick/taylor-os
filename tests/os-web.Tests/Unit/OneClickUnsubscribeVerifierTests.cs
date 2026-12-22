@@ -6,18 +6,13 @@ using MimeKit;
 using MimeKit.Cryptography;
 using Org.BouncyCastle.Security;
 using Xunit;
+using static TayOs.Tests.Infrastructure.SyntheticDkim;
 
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class OneClickUnsubscribeVerifierTests
 {
-    private const string Domain = "news.example.test";
-    private const string Selector = "s1";
-    private const string Endpoint = "https://lists.example.test/u/synthetic?ref=encoded%2Bvalue";
-    private static readonly string[] BothHeaders = ["From", "Subject", "List-Unsubscribe", "List-Unsubscribe-Post"];
-    private static readonly RSA Key = RSA.Create(2048);
-
     [Fact]
     public async Task ValidSignatureOverBothHeadersIsAvailable()
     {
@@ -185,73 +180,5 @@ public sealed class OneClickUnsubscribeVerifierTests
         builder.Services.AddLogging().AddSingleton<IDkimKeyRecords>(keys).AddSingleton(time ?? TimeProvider.System);
         builder.TayOs.AddMail();
         return builder.Services.BuildServiceProvider().GetRequiredService<IOneClickUnsubscribeVerifier>();
-    }
-
-    private static MimeMessage Message(string list = $"<mailto:u@example.test>, <{Endpoint}>",
-        string post = "List-Unsubscribe=One-Click")
-    {
-        var message = new MimeMessage();
-        message.From.Add(new MailboxAddress("News", "news@" + Domain));
-        message.To.Add(new MailboxAddress("Reader", "reader@example.test"));
-        message.Subject = "Weekly";
-        message.Headers.Add("List-Unsubscribe", list);
-        message.Headers.Add("List-Unsubscribe-Post", post);
-        message.Body = new TextPart("plain") { Text = "Weekly news\r\n" };
-        return message;
-    }
-
-    private static byte[] Signed(string[]? headers = null, string list = $"<mailto:u@example.test>, <{Endpoint}>",
-        string post = "List-Unsubscribe=One-Click")
-    {
-        var message = Message(list, post);
-        var signer = new DkimSigner(DotNetUtilities.GetRsaKeyPair(Key).Private, Domain, Selector, DkimSignatureAlgorithm.RsaSha256)
-        {
-            HeaderCanonicalizationAlgorithm = DkimCanonicalizationAlgorithm.Relaxed,
-            BodyCanonicalizationAlgorithm = DkimCanonicalizationAlgorithm.Relaxed
-        };
-        message.Prepare(EncodingConstraint.SevenBit);
-        signer.Sign(message, headers ?? BothHeaders);
-        return Serialize(message);
-    }
-
-    private static byte[] Serialize(MimeMessage message)
-    {
-        using var stream = new MemoryStream();
-        message.WriteTo(stream);
-        return stream.ToArray();
-    }
-
-    private sealed class KeyRecords : IDkimKeyRecords
-    {
-        public int Queries { get; private set; }
-        public DkimKeyLookupStatus Status { get; init; } = DkimKeyLookupStatus.Found;
-        public Exception? Failure { get; init; }
-
-        public Task<DkimKeyLookup> QueryTxtAsync(string name, CancellationToken ct)
-        {
-            Queries++;
-            Assert.Equal($"{Selector}._domainkey.{Domain}", name);
-            if (Failure is not null) throw Failure;
-            return Task.FromResult(Status == DkimKeyLookupStatus.Found
-                ? new DkimKeyLookup(Status, [$"v=DKIM1; k=rsa; p={Convert.ToBase64String(Key.ExportSubjectPublicKeyInfo())}"])
-                : new DkimKeyLookup(Status, []));
-        }
-    }
-
-    private sealed class RawMessages : Dictionary<string, byte[]>, IRawMessageFeature
-    {
-        public List<string> Reads { get; } = [];
-        public Action<string>? BeforeRead { get; set; }
-        public Exception? Failure { get; init; }
-
-        public async Task<RawMessage> ReadAsync(string messageId, int maxBytes, ProviderRequestCheck authorize, CancellationToken ct)
-        {
-            await authorize(ct);
-            BeforeRead?.Invoke(messageId);
-            ct.ThrowIfCancellationRequested();
-            if (Failure is not null) throw Failure;
-            Reads.Add(messageId);
-            return TryGetValue(messageId, out var raw) ? RawMessage.Read(raw) : RawMessage.NotFound;
-        }
     }
 }
