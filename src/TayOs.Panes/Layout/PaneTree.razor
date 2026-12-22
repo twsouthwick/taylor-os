@@ -1,0 +1,86 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+<div class="pane-tree">
+    <label class="pane-tree__filter">
+        Filter @Label by name
+        <input type="search" value="@_filter" @oninput="FilterChanged" />
+    </label>
+    <ul role="tree" aria-label="@Label" aria-multiselectable="@(_hasChecks ? "true" : null)" @ref="_tree">
+        @foreach (var row in _rows)
+        {
+            var node = row.Node;
+            var state = State(node);
+            var reason = node.DisabledReason ?? (node.LockedChecked ? "Always checked." : null);
+            <li @key="node.Key" role="treeitem" aria-label="@node.Label"
+                aria-description="@Describe(row, reason)"
+                aria-level="@row.Level" aria-posinset="@row.Position" aria-setsize="@row.SetSize"
+                aria-expanded="@(row.Branch ? Aria(row.Open) : null)"
+                aria-checked="@(HasCheck(node) ? Aria(IsChecked(node)) : null)"
+                aria-disabled="@(reason is not null ? "true" : null)"
+                aria-busy="@(state.Loading ? "true" : null)"
+                tabindex="@(node.Key == _active ? 0 : -1)"
+                @onfocus="() => _active = node.Key"
+                @onkeydown="args => KeyDownAsync(row, args)">
+                <div class="pane-tree__row" style="--tree-depth: @(row.Level - 1)">
+                    <span class="pane-tree__chevron" aria-hidden="true"
+                          @onclick="() => ClickExpand(row)">
+                        @if (row.Branch)
+                        {
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                                 stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                                <path d="@(row.Open ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6")" />
+                            </svg>
+                        }
+                    </span>
+                    @if (HasCheck(node))
+                    {
+                        <span class="pane-tree__check" data-checked="@Aria(IsChecked(node))" aria-hidden="true"
+                              @onclick="() => ClickCheckAsync(row)">
+                            @if (IsChecked(node))
+                            {
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                     stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                                    <path d="m5 12 4 4L19 6" />
+                                </svg>
+                            }
+                        </span>
+                    }
+                    <span class="pane-tree__label" @onclick="() => ClickLabelAsync(row)">
+                        <span class="pane-tree__icon" aria-hidden="true">
+                            @if (Icon is not null)
+                            {
+                                @Icon(node)
+                            }
+                            else
+                            {
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                                     stroke-linejoin="round" focusable="false">
+                                    <path d="M3 6h7l2 2h9v11H3z" />
+                                </svg>
+                            }
+                        </span>
+                        @node.Label
+                    </span>
+                    @if (node.Count is { } count)
+                    {
+                        <span class="pane-tree__count" aria-hidden="true">@count</span>
+                    }
+                    @if (row.CheckedBelow)
+                    {
+                        <span class="pane-tree__indicator" aria-hidden="true">Checked below</span>
+                    }
+                    @if (reason is not null)
+                    {
+                        <span class="pane-tree__hint" aria-hidden="true">@reason</span>
+                    }
+                    @if (row.Open && state.Failed)
+                    {
+                        <span class="pane-tree__hint" aria-hidden="true">@LoadError</span>
+                    }
+                </div>
+            </li>
+        }
+    </ul>
+    <div class="pane-tree__hint" role="status">@Status</div>
+</div>
