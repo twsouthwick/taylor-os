@@ -1,3 +1,4 @@
+using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -43,6 +44,42 @@ public sealed class SummarizeMessagesJobHandlerTests
 
         Assert.Equal((Owner, "personal", "b", MessageThreadLimits.MaxMessages), Assert.Single(mail.ThreadReads));
         Assert.Equal("Summarized a thread of 2 messages.", outcome.Message);
+    }
+
+    [Fact]
+    public async Task ASelectedMessageSummaryIsSavedAsACardWithWhoIsAskingWhatAndWhen()
+    {
+        var mail = new FakeMailContentSource(Owner).Add(Owner,
+            new MailContent("a", "Alice Example <alice@example.test>", "Contract", "Please sign by Friday."));
+        var agent = new FakeAIAgent("""
+            {"summary":"Alice needs the contract signed.","ask":"Sign the contract","due":"Friday","recommendations":[{"action":"Sign it","rationale":"Due Friday."}]}
+            """);
+
+        var outcome = await Handler(agent, mail).RunAsync(Payload with { MessageId = "a" }, Execution(), default);
+
+        var card = Assert.IsType<CardParseResult.Success>(CardParser.Parse(outcome.Result.CardJson!)).Card;
+        Assert.Equal("Alice needs the contract signed.", Assert.IsType<TextBlock>(card.Body[0]).Text);
+        Assert.Equal([new Fact("From", "Alice Example"), new Fact("Asks", "Sign the contract"), new Fact("Due", "Friday")],
+            Assert.IsType<FactSet>(card.Body[1]).Facts.ToArray());
+        Assert.DoesNotContain(card.Body, element => element is ActionSet);
+        // The plain summary and suggestions stay, so a result whose card can't be shown still reads as before.
+        Assert.Equal("Alice needs the contract signed.", Assert.Single(outcome.Result.Summaries).Value);
+        Assert.Equal("Sign it", Assert.Single(outcome.Result.Recommendations).Title);
+        // The sender's name is shown to the owner but never sent to Copilot.
+        Assert.DoesNotContain("Alice", string.Join("\n", Assert.Single(agent.Runs).Select(message => message.Text)), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"summary":"One invoice.","recommendations":[]}""")]
+    [InlineData("""{"summary":"Pay <b>now</b>.","ask":"Pay","due":"Friday","recommendations":[]}""")]
+    public async Task ASummaryWithoutFactsOrWithTextACardCannotShowKeepsOnlyThePlainSummary(string reply)
+    {
+        var mail = new FakeMailContentSource(Owner).Add(Owner, new MailContent("a", "a@example.test", "Invoice", "Pay by Friday."));
+
+        var outcome = await Handler(new FakeAIAgent(reply), mail).RunAsync(Payload, Execution(), default);
+
+        Assert.Null(outcome.Result.CardJson);
+        Assert.Single(outcome.Result.Summaries);
     }
 
     [Fact]

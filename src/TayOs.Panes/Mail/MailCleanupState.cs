@@ -13,7 +13,8 @@ public sealed class MailCleanupChatTurn(string jobId, string message)
     public MailCleanupChatOutcome? Outcome { get; set; }
 }
 
-public sealed record MailCleanupChatOutcome(WorkItemStatus Status, TabSummary? Reply, string Message);
+/// <summary>A finished turn. <paramref name="CardJson"/> is the reply as a card, shown only when it's valid.</summary>
+public sealed record MailCleanupChatOutcome(WorkItemStatus Status, TabSummary? Reply, string Message, string? CardJson = null);
 
 /// <summary>
 /// Cleanup previews, the Copilot cleanup chat, saved instructions and sender keep rules per mailbox. Only a confirmed
@@ -79,8 +80,9 @@ public sealed class MailCleanupState(MailPaneSession session)
             turn.Seen = true;
             if (job.IsTerminal)
             {
-                turn.Outcome = new MailCleanupChatOutcome(job.Status,
-                    job.Status == WorkItemStatus.Completed ? job.Summaries.FirstOrDefault() : null, job.Message);
+                var completed = job.Status == WorkItemStatus.Completed;
+                turn.Outcome = new MailCleanupChatOutcome(job.Status, completed ? job.Summaries.FirstOrDefault() : null, job.Message,
+                    completed ? job.ResultCardJson : null);
             }
         }
         return job;
