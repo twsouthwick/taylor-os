@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
@@ -139,19 +140,31 @@ public sealed class HostRegistrationTests
         Assert.Contains(builder.Services, d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker));
     }
 
-    [Fact]
-    public void JobsRequireTheUserTheirHandlersRunAs()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JobsRequireTheUserTheirHandlersRunAs(bool registered)
     {
-        var builder = NewBuilder();
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.TayOs.AddJobs();
-        using (var withoutUser = builder.Services.BuildServiceProvider())
+        builder.Services.RemoveAll<IHostedService>();
+        if (registered)
         {
-            Assert.Throws<OptionsValidationException>(withoutUser.GetRequiredService<IStartupValidator>().Validate);
+            builder.Services.AddScoped(_ => TestUsers.Features(Guid.NewGuid()));
         }
+        using var host = builder.Build();
 
-        builder.Services.AddScoped(_ => TestUsers.Features(Guid.NewGuid()));
-        using var services = builder.Services.BuildServiceProvider();
-        services.GetRequiredService<IStartupValidator>().Validate();
+        var failure = await Record.ExceptionAsync(() => host.StartAsync());
+
+        Assert.Equal(registered, failure is null);
+        if (!registered)
+        {
+            Assert.IsType<OptionsValidationException>(failure);
+        }
+        else
+        {
+            await host.StopAsync();
+        }
     }
 
     [Fact]
