@@ -17,6 +17,9 @@ using TayOs.News.Rss;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
+using TayOs.Weather;
+using TayOs.Weather.Noaa;
+using TayOs.Weather.OpenMeteo;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -24,8 +27,21 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class ProviderBoundaryTests
 {
-    private static readonly Type[] ProviderEntryPoints = [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions)];
-    private static readonly Type[] ModuleEntryPoints = [typeof(MailModule), typeof(CalendarModule)];
+    private static readonly Type[] ProviderEntryPoints =
+        [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions), typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
+    private static readonly Type[] WeatherProviderEntryPoints = [typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
+    private static readonly Type[] ModuleEntryPoints = [typeof(MailModule), typeof(CalendarModule), typeof(WeatherModule)];
+
+    // Weather providers implement these contracts, so the module exposes them alongside its entry point.
+    private static readonly Type[] WeatherContracts =
+    [
+        typeof(WeatherLocation), typeof(SavedWeatherPlace), typeof(SaveWeatherPlaceResult), typeof(TemperatureUnit),
+        typeof(IWeatherPlaces), typeof(IWeatherProvider), typeof(IRadarProvider), typeof(IAlertProvider), typeof(WeatherHttp),
+        typeof(WeatherReport), typeof(CurrentWeather), typeof(WeatherForecast), typeof(HourlyForecast), typeof(DailyForecast),
+        typeof(WeatherUnavailableException), typeof(RadarCoverage), typeof(RadarFrameState), typeof(RadarFrame),
+        typeof(RadarReport), typeof(RadarUnavailableException), typeof(AlertCoverage), typeof(AlertSeverity),
+        typeof(WeatherAlert), typeof(AlertReport), typeof(AlertsUnavailableException),
+    ];
     private static readonly Assembly[] Platform =
     [
         typeof(TayOsUser).Assembly, typeof(ITayOsBuilder).Assembly,
@@ -41,9 +57,12 @@ public sealed class ProviderBoundaryTests
             Assert.Empty(provider.GetCustomAttributes<InternalsVisibleToAttribute>());
             // Extension blocks produce nested language metadata, not separately callable public types.
             Assert.Equal([entryPoint], provider.GetExportedTypes().Where(type => !type.Name.StartsWith('<')));
+            string[] allowed = WeatherProviderEntryPoints.Contains(entryPoint)
+                ? ["TayOs.Core", "TayOs.Plugins", "TayOs.Weather"]
+                : ["TayOs.Core", "TayOs.Plugins"];
             Assert.All(provider.GetReferencedAssemblies()
                 .Where(reference => reference.Name!.StartsWith("TayOs", StringComparison.Ordinal)),
-                reference => Assert.Contains(reference.Name, new[] { "TayOs.Core", "TayOs.Plugins" }));
+                reference => Assert.Contains(reference.Name, allowed));
             Assert.DoesNotContain(provider.GetReferencedAssemblies(),
                 reference => reference.Name!.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal));
         }
@@ -63,14 +82,22 @@ public sealed class ProviderBoundaryTests
         {
             var module = entryPoint.Assembly;
             Assert.Empty(module.GetCustomAttributes<InternalsVisibleToAttribute>());
-            Assert.Equal([entryPoint], module.GetExportedTypes().Where(type => !type.Name.StartsWith('<')));
+            Type[] exported = entryPoint == typeof(WeatherModule) ? [entryPoint, .. WeatherContracts] : [entryPoint];
+            Assert.Equal(exported.OrderBy(type => type.FullName),
+                module.GetExportedTypes().Where(type => !type.Name.StartsWith('<')).OrderBy(type => type.FullName));
             Assert.All(module.GetReferencedAssemblies().Where(reference => reference.Name!.StartsWith("TayOs", StringComparison.Ordinal)),
                 reference => Assert.Contains(reference.Name, new[] { "TayOs.Core", "TayOs.Plugins" }));
         }
 
         var modules = ModuleEntryPoints.Select(type => type.Assembly.GetName().Name).ToHashSet();
-        foreach (var assembly in Platform.Concat(ProviderEntryPoints.Select(type => type.Assembly)))
-            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => modules.Contains(reference.Name));
+        foreach (var assembly in Platform.Concat(ProviderEntryPoints.Select(type => type.Assembly)).Concat(ModuleEntryPoints.Select(type => type.Assembly)))
+        {
+            // Only weather providers may use the weather module's contracts.
+            var allowed = WeatherProviderEntryPoints.Contains(ProviderEntryPoints.FirstOrDefault(type => type.Assembly == assembly))
+                ? typeof(WeatherModule).Assembly.GetName().Name
+                : null;
+            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => modules.Contains(reference.Name) && reference.Name != allowed);
+        }
     }
 
     [Fact]
@@ -113,7 +140,7 @@ public sealed class ProviderBoundaryTests
     public async Task RegisteredMigrationsMatchTheirModelsAndPluginEntitiesStayOutOfPlatformSets()
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.TayOs.AddMail().AddCalendar().AddMicrosoft().AddGoogle().AddRss();
+        builder.TayOs.AddMail().AddCalendar().AddWeather().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
         builder.Services.AddLogging().AddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
         builder.Services.AddDbContextFactory<TayOsDbContext>((services, options) => options
             .UseNpgsql("Host=127.0.0.1;Database=unused", npgsql => npgsql.UseVector())
@@ -132,6 +159,7 @@ public sealed class ProviderBoundaryTests
         Assert.Contains("rss", modelPlugins.Keys);
         Assert.Equal(typeof(MailModule).Assembly, modelPlugins["mail"].GetType().Assembly);
         Assert.Equal(typeof(CalendarModule).Assembly, modelPlugins["calendar"].GetType().Assembly);
+        Assert.Equal(typeof(WeatherModule).Assembly, modelPlugins["weather"].GetType().Assembly);
         foreach (var migration in migrations)
         {
             await using var context = await migration.CreateContextAsync(default);
@@ -154,11 +182,12 @@ public sealed class ProviderBoundaryTests
             Assert.True(entity.IsTableExcludedFromMigrations(), $"{entity.Name} must be migrated by its plugin.");
         }
 
-        var moduleTables = entities.Where(entity => entity.PluginName() is "mail" or "calendar")
+        var moduleTables = entities.Where(entity => entity.PluginName() is "mail" or "calendar" or "weather")
             .Select(entity => entity.GetTableName()).OfType<string>().ToHashSet(StringComparer.Ordinal);
         foreach (var entity in entities.Where(entity => entity.PluginName() is null))
         {
-            Assert.False(entity.GetSchema() is "mail" or "calendar" || entity.GetTableName() is { } table && moduleTables.Contains(table),
+            Assert.False(entity.GetSchema() is "mail" or "calendar" or "weather"
+                || entity.GetTableName() is { } table && (moduleTables.Contains(table) || table.StartsWith("weather_", StringComparison.Ordinal)),
                 $"{entity.Name} must be owned by its module.");
             Assert.DoesNotContain(entity.GetProperties(),
                 property => property.Name is "CleanupEnabled" or "IsSelected" or "ExcludedCalendarIds" or "CalendarSyncedAt");

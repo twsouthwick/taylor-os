@@ -1,0 +1,48 @@
+namespace TayOs.Weather;
+
+public sealed record WeatherLocation(long Id, string City, string? Region, string? Country, double Latitude, double Longitude)
+{
+    public const int MaxNameLength = 200;
+
+    public bool IsValid => Id > 0 && !string.IsNullOrWhiteSpace(City) && City.Length <= MaxNameLength
+        && Region?.Length is not > MaxNameLength && Country?.Length is not > MaxNameLength
+        && Latitude is >= -90 and <= 90 && Longitude is >= -180 and <= 180;
+}
+
+public sealed record SavedWeatherPlace(WeatherLocation Location, string? Label, bool IsDefault)
+{
+    public const int MaxLabelLength = 80;
+}
+
+public enum SaveWeatherPlaceResult
+{
+    Saved,
+    AlreadySaved,
+    LimitReached,
+}
+
+/// <summary>The owner's weather units. Fahrenheit also shows wind in mph and precipitation in inches.</summary>
+public enum TemperatureUnit
+{
+    Celsius,
+    Fahrenheit,
+}
+
+/// <summary>
+/// The current user's saved places and weather preferences. The default place feeds the Today weather summary.
+/// </summary>
+public interface IWeatherPlaces
+{
+    const int MaxPlaces = 50;
+
+    /// <summary>Saved places, the default first, then by label or city.</summary>
+    Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct);
+    Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct);
+    Task<bool> RenameAsync(long id, string label, CancellationToken ct);
+    Task<bool> RemoveAsync(long id, CancellationToken ct);
+    Task<bool> SetDefaultAsync(long id, CancellationToken ct);
+    Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
+
+    /// <summary>Saves <paramref name="unit"/>, returning whether it changed.</summary>
+    Task<bool> SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
+}

@@ -3,13 +3,11 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Components.Panes.Weather;
-using TayOs.Services.Weather;
+using TayOs.Weather.Noaa;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Weather.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class NoaaRadarProviderTests
@@ -102,8 +100,8 @@ public sealed class NoaaRadarProviderTests
         await Assert.ThrowsAsync<RadarUnavailableException>(() => Provider(clients).ReadRadarAsync(40, -100, default));
     }
 
-    private static NoaaRadarProvider Provider(FakeClients clients) =>
-        new(clients, new FakeTimeProvider(Now), NullLogger<NoaaRadarProvider>.Instance);
+    private static IRadarProvider Provider(FakeClients clients) =>
+        WeatherTestServices.Resolve<IRadarProvider>(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
 
     private static object Feature(long id, DateTimeOffset time, string region) => new
     {
@@ -154,7 +152,7 @@ public sealed class NoaaRadarProviderTests
 
         public HttpClient CreateClient(string name)
         {
-            Assert.Equal(NoaaRadarProvider.RadarClient, name);
+            Assert.Equal("weather-radar", name);
             return new(new FakeHandler(this)) { BaseAddress = new("https://radar.example.test/") };
         }
 

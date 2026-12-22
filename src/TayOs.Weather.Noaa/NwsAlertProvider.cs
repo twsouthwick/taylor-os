@@ -1,15 +1,10 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.AspNetCore.WebUtilities;
-using TayOs.Components.Panes.Weather;
+using Microsoft.Extensions.Logging;
 
-namespace TayOs.Services.Weather;
-
-internal interface IAlertProvider
-{
-    Task<AlertReport> ReadAlertsAsync(double latitude, double longitude, CancellationToken ct);
-}
+namespace TayOs.Weather.Noaa;
 
 /// <summary>Active official alerts for a point from the National Weather Service API, fetched server-side.</summary>
 internal sealed class NwsAlertProvider(IHttpClientFactory clients, TimeProvider clock, ILogger<NwsAlertProvider> logger)
@@ -23,7 +18,7 @@ internal sealed class NwsAlertProvider(IHttpClientFactory clients, TimeProvider 
     {
         // Alert zones are counties or forecast zones, so about 1 km of precision is ample and sends no more than needed.
         var point = FormattableString.Invariant($"{Math.Round(latitude, 2):0.##},{Math.Round(longitude, 2):0.##}");
-        var path = QueryHelpers.AddQueryString("alerts/active", new Dictionary<string, string?>
+        var path = WeatherHttp.Query("alerts/active", new Dictionary<string, string>
         {
             ["point"] = point,
             ["status"] = "actual",

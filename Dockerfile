@@ -16,6 +16,9 @@ COPY src/TayOs.News.Rss/TayOs.News.Rss.csproj src/TayOs.News.Rss/
 COPY src/TayOs.Panes/TayOs.Panes.csproj src/TayOs.Panes/
 COPY src/TayOs.Plugins/TayOs.Plugins.csproj src/TayOs.Plugins/
 COPY src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj src/TayOs.ServiceDefaults/
+COPY src/TayOs.Weather/TayOs.Weather.csproj src/TayOs.Weather/
+COPY src/TayOs.Weather.Noaa/TayOs.Weather.Noaa.csproj src/TayOs.Weather.Noaa/
+COPY src/TayOs.Weather.OpenMeteo/TayOs.Weather.OpenMeteo.csproj src/TayOs.Weather.OpenMeteo/
 RUN dotnet restore src/os-web/os-web.csproj
 COPY src/os-web/ src/os-web/
 COPY src/TayOs.Calendar/ src/TayOs.Calendar/
@@ -29,6 +32,9 @@ COPY src/TayOs.News.Rss/ src/TayOs.News.Rss/
 COPY src/TayOs.Panes/ src/TayOs.Panes/
 COPY src/TayOs.Plugins/ src/TayOs.Plugins/
 COPY src/TayOs.ServiceDefaults/ src/TayOs.ServiceDefaults/
+COPY src/TayOs.Weather/ src/TayOs.Weather/
+COPY src/TayOs.Weather.Noaa/ src/TayOs.Weather.Noaa/
+COPY src/TayOs.Weather.OpenMeteo/ src/TayOs.Weather.OpenMeteo/
 RUN dotnet publish src/os-web/os-web.csproj --no-restore -c Release -o /app -p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0

@@ -1,5 +1,3 @@
-using TayOs.Models;
-
 namespace TayOs.Components.Panes.Weather;
 
 public interface IWeatherPaneInputs
@@ -15,6 +13,27 @@ public interface IWeatherPaneInputs
     Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
     Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct);
     Task<AlertReport> ReadAlertsAsync(WeatherLocation location, CancellationToken ct);
+}
+
+public sealed record WeatherLocation(long Id, string City, string? Region, string? Country, double Latitude, double Longitude);
+
+public sealed record SavedWeatherPlace(WeatherLocation Location, string? Label, bool IsDefault)
+{
+    public const int MaxLabelLength = 80;
+}
+
+public enum SaveWeatherPlaceResult
+{
+    Saved,
+    AlreadySaved,
+    LimitReached,
+}
+
+/// <summary>The owner's weather units. Fahrenheit also shows wind in mph and precipitation in inches.</summary>
+public enum TemperatureUnit
+{
+    Celsius,
+    Fahrenheit,
 }
 
 /// <summary>Current conditions and the forecast from one provider response, retrieved at <paramref name="RetrievedAt"/>.</summary>
