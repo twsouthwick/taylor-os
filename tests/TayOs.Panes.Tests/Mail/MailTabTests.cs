@@ -846,6 +846,42 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task WithdrawingAnUnsubscribeChoiceClosesConfirmationUntilTheSaveFinishes()
+    {
+        var cleanup = new FakeCleanup
+        {
+            Plan = Plan(PaneCleanupStatus.Prepared,
+                new PaneCleanupGroup("g1", "promo@example.test", "Sale", "Move to Trash", 2, false, 0, 0, 0, 0)
+                {
+                    Unsubscribe = new(OneClickUnsubscribeStatus.Available, "promo.example.test", true, null)
+                })
+        };
+        var pending = new TaskCompletionSource<PaneCleanupPlan?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        cleanup.OnSetUnsubscribe = () => pending.Task;
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
+        var tab = Render(context);
+        ShowView(tab, "Cleanup");
+        await tab.InvokeAsync(() => tab.Find("button.review-cleanup").Click());
+        Assert.Single(tab.FindAll(".cleanup-confirm"));
+
+        var choice = tab.Find(".cleanup-group label.cleanup-unsubscribe input");
+        var saving = tab.InvokeAsync(() => choice.ChangeAsync(new ChangeEventArgs { Value = false }));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Empty(tab.FindAll(".cleanup-confirm"));
+            Assert.True(tab.Find("button.review-cleanup").HasAttribute("disabled"));
+            Assert.True(tab.Find(".cleanup-group label.cleanup-unsubscribe input").HasAttribute("disabled"));
+        });
+
+        pending.SetException(new TimeoutException("simulated save failure"));
+        await saving;
+
+        Assert.Empty(tab.FindAll(".cleanup-confirm"));
+        Assert.Contains("The change could not be saved", tab.Find("[role=status]").TextContent);
+        Assert.False(tab.Find("button.review-cleanup").HasAttribute("disabled"));
+    }
+
+    [Fact]
     public async Task ResultsShowTheUnsubscribeOutcomeWithTheSigningDomainOnly()
     {
         var cleanup = new FakeCleanup
@@ -1109,6 +1145,7 @@ public sealed class MailTabTests
         public PaneCleanupPlan? Plan { get; set; }
         public IReadOnlyList<PaneSenderPreference> Preferences { get; set; } = [];
         public List<string> Calls { get; } = [];
+        public Func<Task<PaneCleanupPlan?>>? OnSetUnsubscribe { get; set; }
 
         public Task<PaneCleanupPlan?> GetLatestPlanAsync(string alias, CancellationToken ct) =>
             Task.FromResult(alias == Plan?.MailboxAlias ? Plan : null);
@@ -1123,6 +1160,10 @@ public sealed class MailTabTests
             CancellationToken ct)
         {
             Calls.Add($"unsubscribe {alias} {groupKey} {selected}");
+            if (OnSetUnsubscribe is { } onSetUnsubscribe)
+            {
+                return onSetUnsubscribe();
+            }
             Plan = Plan! with
             {
                 Digest = $"digest-{groupKey}-{selected}",

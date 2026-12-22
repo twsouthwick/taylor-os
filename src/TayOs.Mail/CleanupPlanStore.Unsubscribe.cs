@@ -132,6 +132,63 @@ internal sealed partial class CleanupPlanStore
     }
 
     /// <summary>
+    /// Revalidates the approved request after its durable receipt checkpoint and immediately before sending. This does
+    /// not start another attempt: the existing receipt must still be Attempting.
+    /// </summary>
+    public async Task<(CleanupStartResult Result, Uri? Endpoint)> AuthorizeUnsubscribeSendAsync(Guid planId, string messageId,
+        JobLease lease, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.LockUserAsync(ct);
+        var plan = await db.CleanupPlans.AsNoTracking()
+            .SingleOrDefaultAsync(p => p.Id == planId && p.ApplyJobId == lease.JobId, ct);
+        if (plan is null || plan.Status != CleanupPlanStatus.Applying)
+        {
+            return (CleanupStartResult.NotConfirmed, null);
+        }
+        if (!await IsGrantCurrentAsync(db, plan, ct))
+        {
+            return (CleanupStartResult.ConnectionChanged, null);
+        }
+        switch (await platform.LockAsync(lease, db, ct))
+        {
+            case JobLeaseState.Lost: return (CleanupStartResult.LeaseLost, null);
+            case JobLeaseState.CancelRequested: return (CleanupStartResult.CancelRequested, null);
+        }
+
+        var item = await db.CleanupPlanItems.AsNoTracking().SingleOrDefaultAsync(i =>
+            i.PlanId == planId && i.ProviderMessageId == messageId && !i.Excluded && !i.Declined
+            && i.UnsubscribeSelected && i.UnsubscribeStatus == OneClickUnsubscribeStatus.Available
+            && i.UnsubscribeOutcome == CleanupUnsubscribeOutcome.Attempting && i.Outcome == null, ct);
+        if (item is null || plan.ExpiresAtUtc <= time.GetUtcNow())
+        {
+            return (CleanupStartResult.Skipped, null);
+        }
+
+        var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
+        var current = await InboxQueries.WithEffectiveAttention(db, platform, db.InboxMessages.AsNoTracking()
+                .Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId))
+            .Select(row => new CleanupMessageState(row.Message.ContentVersion, row.Message.HandledAtUtc, row.Category, row.Message.Suggestion,
+                keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey), false,
+                row.Automatic && row.Message.TriageStale))
+            .SingleOrDefaultAsync(ct);
+        if (current is not null && (await CleanupEligibility.NearKeptAsync(db, plan, [messageId], ct)).Count > 0)
+        {
+            current = current with { NearKept = true };
+        }
+        var reason = (plan.Source != CleanupPlanSource.Briefing
+            || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, platform, plan.Id, ct))
+            ? CleanupEligibility.IneligibleReason(plan, item, current)
+            : "The Inbox briefing changed after confirmation.";
+        var endpoint = reason is null
+            ? ReadUnsubscribeEndpoint(db.RequiredOwnerId, plan.MailboxAlias, item)
+            : null;
+        await transaction.CommitAsync(ct);
+        return endpoint is null ? (CleanupStartResult.Skipped, null) : (CleanupStartResult.Started, endpoint);
+    }
+
+    /// <summary>
     /// Records the outcome of a request <see cref="BeginUnsubscribeAsync"/> started. Only an attempt in progress changes, so a
     /// recorded result is never overwritten. Recorded even after cancellation, because the request may have been sent.
     /// </summary>
@@ -170,7 +227,7 @@ internal sealed partial class CleanupPlanStore
             ? normalized : null;
 
     private static CleanupUnsubscribeView? UnsubscribeView(IEnumerable<CleanupPlanItem> group) =>
-        group.FirstOrDefault(i => i.UnsubscribeStatus is not null) is { } item
+        group.FirstOrDefault(i => !i.Excluded && !i.Declined && i.UnsubscribeStatus is not null) is { } item
             ? new CleanupUnsubscribeView(item.UnsubscribeStatus!.Value,
                 item.UnsubscribeStatus == OneClickUnsubscribeStatus.Available ? item.UnsubscribeDomain : null,
                 item.UnsubscribeSelected && !item.Excluded, item.UnsubscribeOutcome)

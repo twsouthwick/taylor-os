@@ -117,10 +117,7 @@ internal sealed partial class CleanupPlanStore
         }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return new(CleanupStartResult.Started, plan.Id, plan.Provider, plan.GrantRevision, eligible, skipped)
-        {
-            ExpiresAtUtc = plan.ExpiresAtUtc
-        };
+        return new(CleanupStartResult.Started, plan.Id, plan.Provider, plan.GrantRevision, eligible, skipped);
     }
 
     /// <summary>

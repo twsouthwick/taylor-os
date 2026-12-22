@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Time.Testing;
+using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -157,6 +159,63 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         // Running the same job again sends nothing: the plan was already applied.
         await Assert.ThrowsAnyAsync<Exception>(() => test.ExecuteAsync(job));
         Assert.Single(transport.Targets);
+    }
+
+    [PostgresFact]
+    public async Task AReconnectDuringTheReceiptCheckpointPreventsTheUnsubscribeRequest()
+    {
+        var transport = new Transport();
+        await using var test = await CreateAsync(transport);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        await SeedStandardAsync(test, test.OwnerId, alias);
+        var plan = await PreviewAsync(test, alias);
+        var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, Promo(plan).Key, true, default));
+        var queued = await test.Orchestrator.QueueAsync(Apply(alias, selected, selected.Digest));
+        var job = await test.ClaimAsync(Guid.Parse(queued.Id));
+        var reconnected = false;
+        test.Faults.ArmBefore(command => command.Contains("UPDATE jobs SET \"Checkpoint\"", StringComparison.Ordinal),
+            async () =>
+            {
+            Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountSettings.Google, alias, "alice"));
+                reconnected = true;
+            });
+
+        var outcome = await test.ExecuteAsync(job);
+
+        Assert.True(reconnected);
+        Assert.Empty(transport.Targets);
+        Assert.DoesNotContain(test.Provider.AttemptedWrites, write => write.MessageId == "p1");
+        Assert.Contains("account changed", outcome.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(CleanupUnsubscribeOutcome.Skipped,
+            Promo((await Plans(test).GetAsync(plan.Id, default))!).Unsubscribe!.Outcome);
+    }
+
+    [PostgresFact]
+    public async Task ExcludingAnUnsubscribeCarrierHidesItsChoiceFromTheRemainingMixedGroup()
+    {
+        var transport = new Transport();
+        await using var test = await CreateAsync(transport);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        await SeedStandardAsync(test, test.OwnerId, alias);
+        var plan = await PreviewAsync(test, alias);
+        var promo = Promo(plan);
+        var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+
+        await using (var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId))
+        {
+            await db.Database.ExecuteSqlAsync(
+                $"UPDATE mail.cleanup_plan_items SET \"GroupKey\" = {promo.Key} WHERE \"PlanId\" = {plan.Id} AND \"ProviderMessageId\" = 'n1'");
+        }
+
+        Assert.True(await Plans(test).KeepSenderAsync(alias, "p1", default));
+        var updated = Assert.IsType<CleanupPlanView>(await Plans(test).GetAsync(plan.Id, default));
+        var mixed = Assert.Single(updated.Groups, group => group.Key == promo.Key);
+        Assert.False(mixed.Excluded);
+        Assert.Null(mixed.Unsubscribe);
+        Assert.Null(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+
+        await RunApplyAsync(test, alias, updated, updated.Digest);
+        Assert.Empty(transport.Targets);
     }
 
     private static CleanupGroupView Promo(CleanupPlanView plan) =>

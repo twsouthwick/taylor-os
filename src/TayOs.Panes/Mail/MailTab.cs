@@ -64,7 +64,7 @@ public sealed class MailTab : ControlPane
                 foreach (var mailbox in mailboxes.Where(mailbox => mailbox.CanReadMail))
                 {
                     yield return PaneControl.For<CleanupMailbox, CleanupMailboxData>($"cleanup-{mailbox.Alias}", PaneRegion.Main,
-                        new(mailbox, _cleanup, Handle<Guid?>(planId => Run(() => _cleanup.Confirming = planId)),
+                        new(mailbox, _cleanup, Handle<Guid?>(planId => Run(() => _cleanup.SetConfirming(planId))),
                             Handle<PaneCleanupPlan>(plan => _cleanup.ApplyAsync(mailbox, plan))));
                 }
                 if (_cleanup.Message is { } cleanupMessage)

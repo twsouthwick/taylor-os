@@ -24,10 +24,7 @@ internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, Can
 internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey, bool UnsubscribeSelected = false);
 
 internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId = default, string Provider = "",
-    Guid GrantRevision = default, IReadOnlyList<CleanupApplyItem>? Items = null, int Skipped = 0)
-{
-    public DateTimeOffset ExpiresAtUtc { get; init; }
-}
+    Guid GrantRevision = default, IReadOnlyList<CleanupApplyItem>? Items = null, int Skipped = 0);
 
 /// <summary>
 /// Owner-scoped cleanup previews, their confirmation and their outcomes, plus per-mailbox sender keep rules. Only

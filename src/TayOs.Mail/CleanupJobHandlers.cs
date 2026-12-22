@@ -54,7 +54,6 @@ internal sealed class ApplyCleanupPlanJobHandler(
     MailAccounts accounts,
     CleanupPlanStore plans,
     IOneClickUnsubscribeSender unsubscribe,
-    TimeProvider time,
     ILogger<ApplyCleanupPlanJobHandler> logger) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -209,12 +208,22 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 {
                     await report(false);
                     ct.ThrowIfCancellationRequested();
-                    if (time.GetUtcNow() >= start.ExpiresAtUtc)
+                    var authorization = await plans.AuthorizeUnsubscribeSendAsync(start.PlanId, item.MessageId, lease, ct);
+                    if (authorization.Result is CleanupStartResult.CancelRequested or CleanupStartResult.LeaseLost)
                     {
-                        return null;
+                        throw new OperationCanceledException("The cleanup was cancelled or lost its lease.");
+                    }
+                    if (authorization.Result == CleanupStartResult.ConnectionChanged)
+                    {
+                        return "The account changed during cleanup. Prepare a new preview.";
+                    }
+                    if (authorization.Result != CleanupStartResult.Started || authorization.Endpoint is null)
+                    {
+                        return authorization.Result == CleanupStartResult.Skipped ? null
+                            : "This preview no longer approves that unsubscribe. Prepare a new preview.";
                     }
                     sent = true;
-                    var outcome = await unsubscribe.SendAsync(endpoint, ct);
+                    var outcome = await unsubscribe.SendAsync(authorization.Endpoint, ct);
                     await plans.RecordUnsubscribeOutcomeAsync(start.PlanId, item.MessageId, outcome, CancellationToken.None);
                 }
                 finally

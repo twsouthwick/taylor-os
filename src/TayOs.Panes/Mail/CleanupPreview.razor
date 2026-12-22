@@ -22,7 +22,7 @@
                             {
                                 <span class="match-reason">Why grouped: @group.MatchReason</span>
                             }
-                            <CleanupUnsubscribeChoice Group="group" Disabled="@(!Mailbox.CanMoveMail || State.Applying)"
+                            <CleanupUnsubscribeChoice Group="group" Disabled="@(!Mailbox.CanMoveMail || State.Applying || State.UnsubscribeSaving)"
                                 SelectedChanged="selected => State.SetUnsubscribeSelectedAsync(Plan, group, selected)" />
                         </div>
                         @if (group.Excluded)
@@ -31,8 +31,8 @@
                         }
                         else
                         {
-                            <button @onclick="() => State.ExcludeGroupAsync(Plan, group, keepSender: false)">Skip</button>
-                            <button @onclick="() => State.ExcludeGroupAsync(Plan, group, keepSender: true)">Always keep sender</button>
+                            <button @onclick="() => State.ExcludeGroupAsync(Plan, group, keepSender: false)" disabled="@State.UnsubscribeSaving">Skip</button>
+                            <button @onclick="() => State.ExcludeGroupAsync(Plan, group, keepSender: true)" disabled="@State.UnsubscribeSaving">Always keep sender</button>
                         }
                     </li>
                 }
@@ -61,14 +61,15 @@
                         <span class="cleanup-unsubscribe">No unsubscribe request is sent.</span>
                     }
                     <div class="mailbox-actions">
-                        <button class="confirm-cleanup" @onclick="() => OnApply.InvokeAsync(Plan)" disabled="@State.Applying">Confirm and apply</button>
-                        <button @onclick="() => OnReview.InvokeAsync(null)">Back</button>
+                        <button class="confirm-cleanup" @onclick="() => OnApply.InvokeAsync(Plan)" disabled="@(State.Applying || State.UnsubscribeSaving)">Confirm and apply</button>
+                        <button @onclick="() => OnReview.InvokeAsync(null)" disabled="@State.UnsubscribeSaving">Back</button>
                     </div>
                 </div>
             }
             else
             {
-                <button class="review-cleanup" @onclick="() => OnReview.InvokeAsync(Plan.Id)" disabled="@(Plan.Included == 0)">Review and apply</button>
+                <button class="review-cleanup" @onclick="() => OnReview.InvokeAsync(Plan.Id)"
+                        disabled="@(Plan.Included == 0 || State.Applying || State.UnsubscribeSaving)">Review and apply</button>
             }
             break;
         case PaneCleanupStatus.Expired:
