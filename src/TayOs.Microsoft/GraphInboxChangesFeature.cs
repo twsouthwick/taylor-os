@@ -24,8 +24,9 @@ internal static class GraphInboxReader
     /// <summary>A snapshot covers this window so a large Inbox still finishes; the delta link then tracks later changes.</summary>
     internal static readonly TimeSpan SnapshotWindow = TimeSpan.FromDays(30);
 
-    internal static RequestInformation InitialRequest(GraphSdkSession graph, DateTimeOffset now, bool entireInbox = false) =>
-        graph.Client.Me.MailFolders["inbox"].Messages.Delta.ToGetRequestInformation(config =>
+    internal static RequestInformation InitialRequest(GraphSdkSession graph, DateTimeOffset now, bool entireInbox = false,
+        string folderId = "inbox") =>
+        graph.Client.Me.MailFolders[folderId].Messages.Delta.ToGetRequestInformation(config =>
         {
             config.QueryParameters.Select = Fields;
             if (!entireInbox)
@@ -37,7 +38,15 @@ internal static class GraphInboxReader
     private const string FullPrefix = "full:";
     private const string DeltaPrefix = "delta:";
 
-    public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, TimeProvider time, CancellationToken ct)
+    public static Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, TimeProvider time, CancellationToken ct) =>
+        ReadAsync(client, request, "inbox", time, ct);
+
+    /// <summary>
+    /// Reads one page of <paramref name="folderId"/>'s delta. A snapshot of a folder that doesn't exist fails with
+    /// <see cref="AccountProviderFailure.NotFound"/>; the Inbox always exists.
+    /// </summary>
+    public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, string folderId, TimeProvider time,
+        CancellationToken ct)
     {
         var graph = new GraphSdkSession(client, request.AccessToken);
         var (url, full) = request.Cursor switch
@@ -50,7 +59,7 @@ internal static class GraphInboxReader
         RequestInformation page;
         if (url is null)
         {
-            page = InitialRequest(graph, time.GetUtcNow(), request.EntireInbox);
+            page = InitialRequest(graph, time.GetUtcNow(), request.EntireInbox, folderId);
         }
         // Cursors are provider links. Never send the delegated token anywhere except Graph.
         else if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri))
@@ -80,6 +89,11 @@ internal static class GraphInboxReader
                 && InboxReaderHttp.ErrorText(body).Contains("sync", StringComparison.OrdinalIgnoreCase)))
             {
                 throw new AccountProviderException(AccountProviderFailure.CursorExpired);
+            }
+            if (status is HttpStatusCode.NotFound && folderId != "inbox"
+                && InboxReaderHttp.ErrorText(body).Contains("ErrorItemNotFound", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new AccountProviderException(AccountProviderFailure.NotFound);
             }
             if ((int)status is < 200 or > 299 || body is null)
             {

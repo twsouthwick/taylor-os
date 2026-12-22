@@ -26,7 +26,7 @@ public static class MicrosoftExtensions
             // Mail.ReadWrite permits moves but never sending.
             return tayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind, GraphAccountProvider.ReadConfiguration)
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailRead,
-                    [GraphAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IConversationFeature),
+                    [GraphAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
                     typeof(IRawMessageFeature), typeof(IMessageLinkFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailWrite,
                     [GraphAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))

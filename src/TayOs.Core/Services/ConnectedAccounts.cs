@@ -63,6 +63,7 @@ public static class ConnectedAccountExtensions
     extension(IConnectedAccount account)
     {
         public IInboxChangesFeature? Inbox => account.Features.Get<IInboxChangesFeature>();
+        public IMailFoldersFeature? Folders => account.Features.Get<IMailFoldersFeature>();
         public IConversationFeature? Conversations => account.Features.Get<IConversationFeature>();
         public IRawMessageFeature? RawMessages => account.Features.Get<IRawMessageFeature>();
         public IMessageLinkFeature? MessageLink => account.Features.Get<IMessageLinkFeature>();

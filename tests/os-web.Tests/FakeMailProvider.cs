@@ -206,6 +206,10 @@ internal sealed class FakeMailProvider
         {
             features.Set(raw);
         }
+        if (binding.Grant.Access.HasFlag(ConnectedAccountAccess.MailRead) && Folders?.Invoke(binding) is { } folders)
+        {
+            features.Set(folders);
+        }
     }
 
     /// <summary>Whether mail accounts get a move feature. The mail module still removes it unless cleanup is enabled.</summary>
@@ -222,6 +226,9 @@ internal sealed class FakeMailProvider
 
     /// <summary>Binds each account's raw message reads, for unsubscribe checks.</summary>
     public Func<AccountBinding, IRawMessageFeature?>? RawMessages { get; set; }
+
+    /// <summary>Binds each account's folder tree and folder reads, for folder sync.</summary>
+    public Func<AccountBinding, IMailFoldersFeature?>? Folders { get; set; }
 
     public async Task<InboxChanges> ReadInboxChangesAsync(ProviderAccountKey account, InboxReadRequest request, CancellationToken ct)
     {

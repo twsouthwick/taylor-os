@@ -63,6 +63,8 @@ internal sealed class GraphAccountProvider : AccountProviderBase
     {
         Bind<IInboxChangesFeature>(binding, features, () => new GraphInboxChangesFeature(binding,
             binding.Services.GetService<TimeProvider>() ?? TimeProvider.System));
+        Bind<IMailFoldersFeature>(binding, features, () => new GraphMailFoldersFeature(binding,
+            binding.Services.GetService<TimeProvider>() ?? TimeProvider.System));
         Bind<IConversationFeature>(binding, features, () => new GraphConversationFeature(binding));
         Bind<IRawMessageFeature>(binding, features, () => new GraphRawMessageFeature(binding));
         Bind<IMessageLinkFeature>(binding, features, () => OutlookMessageLink.Instance);

@@ -51,6 +51,7 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
         Bind<IInboxChangesFeature>(binding, features, () => new GmailInboxChangesFeature(binding));
+        Bind<IMailFoldersFeature>(binding, features, () => new GmailMailFoldersFeature(binding));
         Bind<IConversationFeature>(binding, features, () => new GmailConversationFeature(binding));
         Bind<IRawMessageFeature>(binding, features, () => new GmailRawMessageFeature(binding));
         Bind<IMessageLinkFeature>(binding, features, () => GmailMessageLink.Instance);

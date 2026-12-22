@@ -24,38 +24,60 @@ internal static class GmailInboxReader
     private const string FullPrefix = "full:";
     private const string HistoryPrefix = "history:";
 
-    public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, CancellationToken ct)
+    internal const string Inbox = "INBOX";
+
+    public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, CancellationToken ct) =>
+        (await ReadAsync(client, request, Inbox, ct)).Changes;
+
+    /// <summary>
+    /// Reads one page of <paramref name="label"/>'s changes, with the labels of each upserted message. A snapshot of a label
+    /// that doesn't exist fails with <see cref="AccountProviderFailure.NotFound"/>.
+    /// </summary>
+    public static async Task<(InboxChanges Changes, IReadOnlyDictionary<string, IReadOnlyList<string>> Labels)> ReadAsync(
+        HttpClient client, InboxReadRequest request, string label, CancellationToken ct)
+    {
+        Dictionary<string, IReadOnlyList<string>> labels = new(StringComparer.Ordinal);
+        var changes = await ReadAsync(client, request, label, labels, ct);
+        return (changes, labels);
+    }
+
+    private static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, string label,
+        Dictionary<string, IReadOnlyList<string>> labels, CancellationToken ct)
     {
         var cursor = request.Cursor;
         if (cursor is null)
         {
+            if (label != Inbox && await GetAsync(client, request, GoogleSdkSession.Gmail.Users.Labels.Get(Me, label), ct) is null)
+            {
+                throw new AccountProviderException(AccountProviderFailure.NotFound);
+            }
             var profile = await GetAsync(client, request, GoogleSdkSession.Gmail.Users.GetProfile(Me), ct)
                 ?? throw new AccountProviderException(AccountProviderFailure.Transient);
-            return await ReadSnapshotAsync(client, request, HistoryId(profile.HistoryId), 0, null, ct);
+            return await ReadSnapshotAsync(client, request, label, labels, HistoryId(profile.HistoryId), 0, null, ct);
         }
 
         var parts = cursor.Split(':');
         if (cursor.StartsWith(FullPrefix, StringComparison.Ordinal) && parts.Length == 4 && IsHistoryId(parts[1])
             && int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var count) && IsToken(parts[3]))
         {
-            return await ReadSnapshotAsync(client, request, parts[1], count, parts[3], ct);
+            return await ReadSnapshotAsync(client, request, label, labels, parts[1], count, parts[3], ct);
         }
         if (cursor.StartsWith(HistoryPrefix, StringComparison.Ordinal) && parts.Length == 3 && IsHistoryId(parts[1]) && IsToken(parts[2]))
         {
-            return await ReadHistoryAsync(client, request, parts[1], parts[2], ct);
+            return await ReadHistoryAsync(client, request, label, labels, parts[1], parts[2], ct);
         }
         if (IsHistoryId(cursor))
         {
-            return await ReadHistoryAsync(client, request, cursor, null, ct);
+            return await ReadHistoryAsync(client, request, label, labels, cursor, null, ct);
         }
         throw new AccountProviderException(AccountProviderFailure.CursorExpired);
     }
 
-    private static async Task<InboxChanges> ReadSnapshotAsync(HttpClient client, InboxReadRequest request,
-        string historyId, int count, string? pageToken, CancellationToken ct)
+    private static async Task<InboxChanges> ReadSnapshotAsync(HttpClient client, InboxReadRequest request, string label,
+        Dictionary<string, IReadOnlyList<string>> labels, string historyId, int count, string? pageToken, CancellationToken ct)
     {
         var list = GoogleSdkSession.Gmail.Users.Messages.List(Me);
-        list.LabelIds = "INBOX";
+        list.LabelIds = label;
         list.MaxResults = request.EntireInbox ? 100 : Math.Min(100, SnapshotLimit - count);
         list.PageToken = pageToken;
         var page = await GetAsync(client, request, list, ct) ?? throw new AccountProviderException(AccountProviderFailure.Transient);
@@ -67,7 +89,7 @@ internal static class GmailInboxReader
                 if (request.EntireInbox) throw new AccountProviderException(AccountProviderFailure.Incomplete);
                 continue;
             }
-            if (await GetMessageAsync(client, request, id, ct) is { } message)
+            if (await GetMessageAsync(client, request, id, label, labels, ct) is { } message)
             {
                 upserts.Add(message);
             }
@@ -82,8 +104,8 @@ internal static class GmailInboxReader
         return new InboxChanges(upserts, [], historyId, false, true);
     }
 
-    private static async Task<InboxChanges> ReadHistoryAsync(HttpClient client, InboxReadRequest request,
-        string startHistoryId, string? pageToken, CancellationToken ct)
+    private static async Task<InboxChanges> ReadHistoryAsync(HttpClient client, InboxReadRequest request, string label,
+        Dictionary<string, IReadOnlyList<string>> labels, string startHistoryId, string? pageToken, CancellationToken ct)
     {
         if (!ulong.TryParse(startHistoryId, NumberStyles.None, CultureInfo.InvariantCulture, out var start))
         {
@@ -91,6 +113,11 @@ internal static class GmailInboxReader
         }
         var list = GoogleSdkSession.Gmail.Users.History.List(Me);
         list.StartHistoryId = start;
+        if (label != Inbox)
+        {
+            // Only changes to messages carrying the label. The Inbox keeps its unfiltered read.
+            list.LabelId = label;
+        }
         list.MaxResults = 100;
         list.PageToken = pageToken;
         var page = await GetAsync(client, request, list, ct, notFound: AccountProviderFailure.CursorExpired)
@@ -113,7 +140,7 @@ internal static class GmailInboxReader
         List<string> removed = [.. deleted];
         foreach (var id in changed.Where(id => !deleted.Contains(id)))
         {
-            if (await GetMessageAsync(client, request, id, ct) is { } message)
+            if (await GetMessageAsync(client, request, id, label, labels, ct) is { } message)
             {
                 upserts.Add(message);
             }
@@ -131,8 +158,9 @@ internal static class GmailInboxReader
         return new InboxChanges(upserts, removed, HistoryId(page.HistoryId), false, false);
     }
 
-    // Returns null when the message no longer exists or has left the Inbox.
-    private static async Task<InboxMessage?> GetMessageAsync(HttpClient client, InboxReadRequest request, string id, CancellationToken ct)
+    // Returns null when the message no longer exists or no longer carries the label. Records the labels it carries.
+    private static async Task<InboxMessage?> GetMessageAsync(HttpClient client, InboxReadRequest request, string id, string label,
+        Dictionary<string, IReadOnlyList<string>> labels, CancellationToken ct)
     {
         var get = GoogleSdkSession.Gmail.Users.Messages.Get(Me, id);
         get.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Metadata;
@@ -142,11 +170,12 @@ internal static class GmailInboxReader
             return null;
         }
 
-        var labels = (message.LabelIds ?? []).ToHashSet(StringComparer.Ordinal);
-        if (!labels.Contains("INBOX"))
+        var messageLabels = (message.LabelIds ?? []).OfType<string>().Where(IsToken).ToHashSet(StringComparer.Ordinal);
+        if (!messageLabels.Contains(label))
         {
             return null;
         }
+        labels[id] = [.. messageLabels];
 
         string? from = null, subject = null;
         foreach (var header in message.Payload?.Headers?.OfType<MessagePartHeader>() ?? [])
@@ -164,7 +193,7 @@ internal static class GmailInboxReader
         var received = message.InternalDate is long ms && ms >= 0 && ms <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
             ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : DateTimeOffset.UnixEpoch;
         return new InboxMessage(id, InboxText.Clean(from, 256), InboxText.Clean(subject, 512), received,
-            !labels.Contains("UNREAD"),
+            !messageLabels.Contains("UNREAD"),
             InboxText.Clean(WebUtility.HtmlDecode(message.Snippet), 1024),
             message.ThreadId is { } threadId && IsToken(threadId) ? threadId : null);
     }

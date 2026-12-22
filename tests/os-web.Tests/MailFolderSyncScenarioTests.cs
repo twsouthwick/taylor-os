@@ -1,0 +1,299 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Data;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+using static TayOs.Tests.Infrastructure.InboxDatabaseTest;
+
+namespace TayOs.Tests;
+
+/// <summary>
+/// Folder sync beyond the Inbox through <c>AddMail()</c>: the per-account selection, each folder's own cursor and paging, moves
+/// between watched folders, unwatching, and failures recorded on one folder. Synthetic folders only; nothing is written to a
+/// provider.
+/// </summary>
+[Collection(AppHostCollection.Name)]
+public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
+{
+    [PostgresFact]
+    public async Task TheSelectionIsSavedPerAccountAndEachFolderSyncsFromItsOwnCursor()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        folders.Add("archive", Message("a1", "Old invoice"), Message("a2", "Trip"), Message("a3", "Plans"));
+        folders.Add("receipts", Message("r1", "Receipt"));
+
+        // Existing accounts sync only the Inbox until folders are chosen.
+        Assert.Equal("0 new, 0 updated, 0 removed", Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
+        Assert.Empty(folders.Reads);
+
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        Assert.Equal([("inbox", true), ("archive", false), ("spam", false)],
+            (await selection.ListAsync(alias, null, default))!.Select(e => (e.Folder.Id, e.IsWatched)));
+        Assert.Equal(MailFolderWatchResult.CannotWatch, await selection.SetWatchedAsync(alias, "inbox", true, default));
+        Assert.Equal(MailFolderWatchResult.CannotWatch, await selection.SetWatchedAsync(alias, "spam", true, default));
+        Assert.Equal(MailFolderWatchResult.FolderNotFound, await selection.SetWatchedAsync(alias, "missing", true, default));
+        Assert.Equal(MailFolderWatchResult.AccountNotFound, await selection.SetWatchedAsync("not-connected", "archive", true, default));
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
+
+        var watched = await selection.GetWatchedAsync(alias, default);
+        Assert.Equal([("archive", "Archive"), ("receipts", "Receipts")], watched.Select(f => (f.Id, f.DisplayName)));
+        Assert.All(watched, f => Assert.Equal(InboxSyncStatus.NeverSynced, f.Status));
+        Assert.Equal([("receipts", true)], (await selection.ListAsync(alias, "archive", default))!.Select(e => (e.Folder.Id, e.IsWatched)));
+        // The selection belongs to the current user's account.
+        Assert.Empty(await test.Bob.GetRequiredService<IMailFolderSelection>().GetWatchedAsync(alias, default));
+
+        folders.PageSize = 2;
+        var first = await test.SyncAsync(test.OwnerId, alias);
+
+        Assert.Equal("0 new, 0 updated, 0 removed; 2 folders synced", Assert.Single(first.Result.Summaries).Value);
+        Assert.Equal([("receipts", null), ("archive", null), ("archive", "full")], folders.Reads.Select(r => (r.Folder, Prefix(r.Cursor))));
+        Assert.Equal(["archive/a1", "archive/a2", "archive/a3", "receipts/r1"], await RowsAsync(test, test.OwnerId));
+        Assert.All(await selection.GetWatchedAsync(alias, default), f => Assert.Equal(InboxSyncStatus.Succeeded, f.Status));
+        Assert.Empty(await RowsAsync(test, test.OtherOwnerId));
+
+        folders.Reads.Clear();
+        folders.Add("receipts", Message("r2", "Second receipt"));
+        folders.Add("archive", Message("a2", "Trip moved"));
+        folders.Remove("archive", "a1");
+        var second = await test.SyncAsync(test.OwnerId, alias);
+
+        Assert.Equal([("receipts", "seq"), ("archive", "seq")], folders.Reads.Select(r => (r.Folder, Prefix(r.Cursor))));
+        Assert.Equal(["archive/a2", "archive/a3", "receipts/r1", "receipts/r2"], await RowsAsync(test, test.OwnerId));
+        await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId);
+        Assert.Equal("Trip moved", await Column(db, $"""SELECT "Subject" AS "Value" FROM mail.folder_messages WHERE "ProviderMessageId" = 'a2'"""));
+        // Previews and cursors are saved protected.
+        Assert.DoesNotContain("Preview of", await Column(db, $"""SELECT "Preview" AS "Value" FROM mail.folder_messages WHERE "ProviderMessageId" = 'r1'"""));
+        Assert.DoesNotContain("seq:", await Column(db, $"""SELECT "Cursor" AS "Value" FROM mail.watched_folders WHERE "FolderId" = 'archive'"""));
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [PostgresFact]
+    public async Task AMovedMessageKeepsOneRowAndUnwatchingRemovesTheFolderAndItsMessages()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        folders.Tree.Add(new MailFolder("projects", "Projects", null, false));
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", true, default));
+        folders.Add("projects", Message("m1", "Moving"), Message("m2", "Labelled twice"));
+        folders.Add("archive", Message("m2", "Labelled twice"));
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal(["archive/m2", "projects/m1", "projects/m2"], await RowsAsync(test, test.OwnerId));
+
+        // Archive syncs first, so its new copy replaces the Projects row before Projects reports the move.
+        folders.Move("projects", "archive", "m1");
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal(["archive/m1", "archive/m2", "projects/m2"], await RowsAsync(test, test.OwnerId));
+
+        // Moving back: Archive reports the removal first, then Projects adds it.
+        folders.Move("archive", "projects", "m1");
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal(["archive/m2", "projects/m1", "projects/m2"], await RowsAsync(test, test.OwnerId));
+
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", false, default));
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", false, default));
+        Assert.Equal(["archive/m2"], await RowsAsync(test, test.OwnerId));
+        Assert.Equal(["archive"], (await selection.GetWatchedAsync(alias, default)).Select(f => f.Id));
+
+        folders.Reads.Clear();
+        folders.Add("projects", Message("m3", "Not synced"));
+        Assert.EndsWith("; 1 folder synced", Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
+        Assert.Equal(["archive"], folders.Reads.Select(r => r.Folder));
+        Assert.Equal(["archive/m2"], await RowsAsync(test, test.OwnerId));
+    }
+
+    [PostgresFact]
+    public async Task AFolderFailureIsRecordedOnThatFolderAndKeepsItsLastGoodCopy()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        await selection.SetWatchedAsync(alias, "archive", true, default);
+        await selection.SetWatchedAsync(alias, "receipts", true, default);
+        folders.Add("archive", Message("a1", "Kept"));
+        folders.Add("receipts", Message("r1", "Kept"));
+        await test.SyncAsync(test.OwnerId, alias);
+        var good = (await selection.GetWatchedAsync(alias, default)).Single(f => f.Id == "archive");
+
+        // A throttled folder stops the folder sync, is recorded on that folder and is retried; the Inbox stays synced.
+        folders.Reads.Clear();
+        folders.Failures["archive"] = AccountProviderFailure.Throttled;
+        await Assert.ThrowsAsync<TransientJobException>(() => test.SyncAsync(test.OwnerId, alias));
+        Assert.Equal(["archive"], folders.Reads.Select(r => r.Folder));
+        var throttled = (await selection.GetWatchedAsync(alias, default)).Single(f => f.Id == "archive");
+        Assert.Equal((InboxSyncStatus.Failed, "The provider asked Taylor OS to slow down. Sync will retry.", good.LastSuccessAtUtc),
+            (throttled.Status, throttled.LastError, throttled.LastSuccessAtUtc));
+        Assert.Equal(InboxSyncStatus.Succeeded, Assert.Single((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Mailboxes).Status);
+        Assert.Equal(["archive/a1", "receipts/r1"], await RowsAsync(test, test.OwnerId));
+
+        // A folder deleted at the provider is recorded without failing the sync again and again.
+        folders.Failures.Clear();
+        folders.Tree.RemoveAll(f => f.Id == "receipts");
+        var outcome = await test.SyncAsync(test.OwnerId, alias);
+        Assert.EndsWith("; 1 folder synced, 1 failed", Assert.Single(outcome.Result.Summaries).Value);
+        var missing = (await selection.GetWatchedAsync(alias, default)).Single(f => f.Id == "receipts");
+        Assert.Equal((InboxSyncStatus.Failed, "This folder no longer exists in the mailbox."), (missing.Status, missing.LastError));
+        Assert.Equal(["archive/a1", "receipts/r1"], await RowsAsync(test, test.OwnerId));
+
+        // A rejected grant needs a reconnect; the folder that hit it shows that too.
+        folders.Failures["archive"] = AccountProviderFailure.ReconnectRequired;
+        await Assert.ThrowsAsync<JobReconnectException>(() => test.SyncAsync(test.OwnerId, alias));
+        var reconnect = (await selection.GetWatchedAsync(alias, default)).Single(f => f.Id == "archive");
+        Assert.Equal((InboxSyncStatus.Reconnect, "Reconnect the account to resume folder sync."), (reconnect.Status, reconnect.LastError));
+    }
+
+    [PostgresFact]
+    public async Task AFolderWatchedAgainDuringASyncStartsFromASnapshot()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        await selection.SetWatchedAsync(alias, "archive", true, default);
+        folders.Add("archive", Message("a1", "Unchanged"));
+        await test.SyncAsync(test.OwnerId, alias);
+
+        // The owner unwatches and watches the folder again while its incremental read is in flight.
+        folders.BeforeRead = async (_, cursor) =>
+        {
+            if (cursor is not null)
+            {
+                folders.BeforeRead = null;
+                await selection.SetWatchedAsync(alias, "archive", false, default);
+                await selection.SetWatchedAsync(alias, "archive", true, default);
+            }
+        };
+        Assert.Equal("0 new, 0 updated, 0 removed", Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
+        Assert.Empty(await RowsAsync(test, test.OwnerId));
+        Assert.Equal(InboxSyncStatus.NeverSynced, Assert.Single(await selection.GetWatchedAsync(alias, default)).Status);
+
+        // The earlier watch's cursor wasn't saved, so the new watch takes a snapshot and restores the unchanged message.
+        folders.Reads.Clear();
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal([("archive", null)], folders.Reads);
+        Assert.Equal(["archive/a1"], await RowsAsync(test, test.OwnerId));
+    }
+
+    private static string? Prefix(string? cursor) => cursor?.Split(':')[0];
+
+    private static async Task<List<string>> RowsAsync(InboxDatabaseTest test, Guid ownerId)
+    {
+        await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(ownerId);
+        return [.. (await db.Database.SqlQuery<string>(
+                $"""SELECT "FolderId" || '/' || "ProviderMessageId" AS "Value" FROM mail.folder_messages WHERE "OwnerId" = {ownerId}""")
+            .ToListAsync()).Order(StringComparer.Ordinal)];
+    }
+
+    private static async Task<string> Column(TayOsDbContext db, FormattableString sql) =>
+        Assert.Single(await db.Database.SqlQuery<string>(sql).ToListAsync());
+
+    /// <summary>
+    /// An in-memory folder tree with per-folder change logs. Snapshot cursors are <c>full:seq:offset</c> and delta cursors
+    /// <c>seq:n</c>, so each folder's reads show which cursor they resumed from.
+    /// </summary>
+    private sealed class FakeFolders : IMailFoldersFeature
+    {
+        private readonly Dictionary<string, Dictionary<string, InboxMessage>> _contents = new(StringComparer.Ordinal);
+        private readonly List<(long Sequence, string Folder, string Id)> _log = [];
+        private long _sequence;
+
+        public List<MailFolder> Tree { get; } = [];
+        public int PageSize { get; set; } = 50;
+        public List<(string Folder, string? Cursor)> Reads { get; } = [];
+        public Dictionary<string, AccountProviderFailure> Failures { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Runs before each folder read, with the folder and cursor.</summary>
+        public Func<string, string?, Task>? BeforeRead { get; set; }
+
+        public static FakeFolders Standard()
+        {
+            var folders = new FakeFolders();
+            folders.Tree.AddRange([
+                new MailFolder("inbox", "Inbox", null, false, IsInbox: true),
+                new MailFolder("archive", "Archive", null, true),
+                new MailFolder("receipts", "Receipts", "archive", false),
+                new MailFolder("spam", "Spam", null, false, CannotWatchReason: "Spam isn't synced.")
+            ]);
+            return folders;
+        }
+
+        public void Add(string folder, params InboxMessage[] messages)
+        {
+            foreach (var message in messages)
+            {
+                Contents(folder)[message.Id] = message;
+                _log.Add((++_sequence, folder, message.Id));
+            }
+        }
+
+        public void Remove(string folder, string id)
+        {
+            Contents(folder).Remove(id);
+            _log.Add((++_sequence, folder, id));
+        }
+
+        public void Move(string from, string to, string id)
+        {
+            var message = Contents(from)[id];
+            Remove(from, id);
+            Add(to, message);
+        }
+
+        public Task<IReadOnlyList<MailFolder>> ListAsync(string? parentId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<MailFolder>>([.. Tree.Where(f => f.ParentId == parentId)]);
+
+        public Task<MailFolder?> GetAsync(string folderId, CancellationToken ct) => Task.FromResult(Tree.FirstOrDefault(f => f.Id == folderId));
+
+        public async Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
+        {
+            Reads.Add((folderId, cursor));
+            if (BeforeRead is { } before)
+            {
+                await before(folderId, cursor);
+            }
+            if (Failures.TryGetValue(folderId, out var failure))
+            {
+                throw new AccountProviderException(failure);
+            }
+            if (Tree.All(f => f.Id != folderId))
+            {
+                throw new AccountProviderException(AccountProviderFailure.NotFound);
+            }
+
+            var parts = cursor?.Split(':') ?? ["full", _sequence.ToString(), "0"];
+            if (parts[0] == "full")
+            {
+                var offset = int.Parse(parts[2]);
+                var all = Contents(folderId).Values.OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
+                var page = all.Skip(offset).Take(PageSize).ToList();
+                var more = offset + PageSize < all.Count;
+                return new MailFolderChanges([.. page.Select(Read)], [],
+                    more ? $"full:{parts[1]}:{offset + PageSize}" : $"seq:{parts[1]}", more, true);
+            }
+
+            var since = long.Parse(parts[1]);
+            var changed = _log.Where(e => e.Sequence > since && e.Folder == folderId).Select(e => e.Id).Distinct().ToList();
+            var contents = Contents(folderId);
+            return new MailFolderChanges(
+                [.. changed.Where(contents.ContainsKey).Select(id => Read(contents[id]))],
+                [.. changed.Where(id => !contents.ContainsKey(id))], $"seq:{_sequence}", false, false);
+        }
+
+        private MailFolderMessage Read(InboxMessage message) =>
+            new(message, [.. _contents.Where(c => c.Value.ContainsKey(message.Id)).Select(c => c.Key)]);
+
+        private Dictionary<string, InboxMessage> Contents(string folder) =>
+            _contents.TryGetValue(folder, out var contents) ? contents : _contents[folder] = new(StringComparer.Ordinal);
+    }
+}
