@@ -8,6 +8,7 @@
 @inject ITodayPaperSource Source
 @inject ITodayPaperCurations Curations
 @inject IOwnerChanges Changes
+@inject TimeProvider Clock
 @inject IJSRuntime JS
 @inject ILogger<TodayPaperPage> Logger
 
@@ -40,6 +41,7 @@ else
     private TodayPaperEdition? _edition;
     private TodayPaperCurationState? _state;
     private string? _queueError;
+    private string? _readError;
     private bool _queueing;
     private IDisposable? _watch;
 
@@ -95,7 +97,7 @@ else
     private string CurationStatus(TodayPaperEdition baseline)
     {
         var shown = Shown(baseline).Curation is null ? "the edition from your saved sources" : "the last curated edition";
-        if (_queueError is { } error)
+        if ((_queueError ?? _readError) is { } error)
             return error;
         return _state?.Latest switch
         {
@@ -116,9 +118,16 @@ else
         _queueError = null;
         try
         {
+            // A page left open past midnight prepares the new day's edition, so its curation can be shown.
+            if (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), edition.Zone).DateTime) != edition.Date)
+                _edition = await Source.ReadAsync(edition.Zone, edition.ZoneNotice, _lifetime.Token);
             await Curations.QueueAsync(edition.Zone, _lifetime.Token);
         }
-        catch (InvalidOperationException ex)
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (IsUnavailable(ex))
         {
             Logger.LogWarning("The Today Paper curation could not be queued ({FailureType}).", ex.GetType().Name);
             _queueError = "Curation couldn't be started. The current edition is unchanged.";
@@ -141,11 +150,12 @@ else
         try
         {
             _state = await Curations.ReadAsync(ct);
+            _readError = null;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or PersistenceAccessException && !ct.IsCancellationRequested)
+        catch (Exception ex) when (IsUnavailable(ex) && !ct.IsCancellationRequested)
         {
             Logger.LogWarning("The Today Paper curation status could not be read ({FailureType}).", ex.GetType().Name);
-            _queueError = "Curation status couldn't be loaded. Showing the edition from your saved sources.";
+            _readError = "Curation status couldn't be loaded. The edition shown is unchanged.";
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -153,6 +163,9 @@ else
         }
         StateHasChanged();
     }
+
+    private static bool IsUnavailable(Exception ex) =>
+        ex is InvalidOperationException or PersistenceAccessException || TransientDatabaseFailure.IsTransient(ex);
 
     public void Dispose()
     {

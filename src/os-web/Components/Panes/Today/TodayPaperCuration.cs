@@ -96,8 +96,15 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         {
             Instructions = Instructions,
             ResponseFormat = ChatResponseFormat.ForJsonSchema(Schema, "tayos-today-paper"),
-            AdditionalProperties = new() { [AiChatOptions.AgentName] = "tayos-today-paper" }
+            AdditionalProperties = new()
+            {
+                [AiChatOptions.AgentName] = "tayos-today-paper",
+                [AiChatOptions.DiscardSessionFiles] = true,
+                // Recheck source access immediately before candidates leave Taylor OS.
+                [AiChatOptions.BeforeDispatch] = (Func<CancellationToken, Task>)(token => RecheckSourcesAsync(candidates.Values, token))
+            }
         };
+        await RecheckSourcesAsync(candidates.Values, ct);
         var reply = await CopilotJobFailures.RunAsync(() => chat.GetResponseAsync(
             [new ChatMessage(ChatRole.User, BuildPrompt(edition, candidates))], options, ct), ct);
         var selection = Validate(reply.Text, candidates);
@@ -130,6 +137,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
             }
         }
 
+        await RecheckSourcesAsync(candidates.Values, ct);
         var snapshot = new TodayPaperSnapshot(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, edition.Agenda,
             new(mail, edition.Mail.Notices), new(news, edition.News.Notices), lead,
             new(clock.GetUtcNow(), selection.Standfirst, selection.Layout));
@@ -138,6 +146,35 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         return new(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot),
             $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");
     }
+
+    /// <summary>Fails the run when the owner lost read access to a mailbox or calendar the candidates came from.</summary>
+    private async Task RecheckSourcesAsync(IEnumerable<PaperStory> candidates, CancellationToken ct)
+    {
+        var mailboxes = candidates.OfType<PaperMailStory>().Select(story => story.Facts.MailboxAlias).ToHashSet(StringComparer.Ordinal);
+        if (mailboxes.Count > 0)
+        {
+            if (!features.Mail)
+                throw AccessChanged();
+            var inbox = await services.GetRequiredService<ISavedTodayInbox>().ReadNeedsYouAsync(ct);
+            if (!mailboxes.IsSubsetOf(inbox.Mailboxes.Where(mailbox => mailbox.CanReadMail).Select(mailbox => mailbox.Alias)))
+                throw AccessChanged();
+        }
+
+        var calendars = candidates.OfType<PaperAppointment>().Select(item => item.Source.AccountAlias).ToHashSet(StringComparer.Ordinal);
+        if (calendars.Count > 0)
+        {
+            if (!features.Calendar)
+                throw AccessChanged();
+            var source = services.GetRequiredService<ICalendarPaneSource>();
+            var denied = (await source.ReadMissingReadAccessAsync(ct)).Select(gap => gap.Alias);
+            var accounts = (await source.ReadAsync(ct)).Select(account => account.Id);
+            if (!calendars.IsSubsetOf(accounts) || calendars.Overlaps(denied))
+                throw AccessChanged();
+        }
+    }
+
+    internal static JobFailedException AccessChanged() => new("today_paper_access_changed",
+        "Access to a mailbox or calendar changed while curating, so nothing was sent or saved. Try again.");
 
     private static int IndexOf<T>(IReadOnlyList<T> items, T item) where T : class
     {
@@ -255,12 +292,11 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         {
             await AuthorizeAsync(ct);
             var account = await user.Accounts.GetAsync(facts.MailboxAlias, ct);
-            if (account?.Conversations is not { } conversations)
+            if (account?.MessageBodies is not { } bodies)
                 return Unavailable("The full message isn't available from this mailbox.");
 
-            var thread = new TriageThread("m:" + facts.MessageId, null, [new(facts.MessageId, facts.ContentVersion, null)]);
-            var messages = await conversations.ReadAsync(thread, AuthorizeAsync, ct);
-            var body = messages.SingleOrDefault(message => message.Id == facts.MessageId)?.Body;
+            var message = await bodies.ReadBodyAsync(facts.MessageId, AuthorizeAsync, ct);
+            var body = message.Id == facts.MessageId ? message.Body : null;
             await AuthorizeAsync(ct);
             return string.IsNullOrWhiteSpace(body)
                 ? Unavailable("The message has no text to show.")

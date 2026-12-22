@@ -61,6 +61,32 @@ public sealed class GraphInboxReaderTests
     }
 
     [Fact]
+    public async Task MessageBodyReadsOnlyTheNamedMessageEvenWhenItHasAConversation()
+    {
+        var transport = new Transport(_ => Json(new
+        {
+            id = "inbox-id", conversationId = "my-thread", sentDateTime = "2026-12-18T09:00:00Z",
+            from = new { emailAddress = new { address = "sam@example.com" } }, subject = "Proofs",
+            body = new { contentType = "html", content = "<p>Full text</p>" }
+        }));
+        using var client = new HttpClient(transport);
+        using var host = ConversationHost(_ => "Full text");
+        var feature = MicrosoftTestServices.Bind<IMessageBodyFeature>(host.Services, client);
+        var checks = 0;
+
+        var message = await feature.ReadBodyAsync("inbox-id", _ =>
+        {
+            checks++;
+            return Task.CompletedTask;
+        }, default);
+
+        Assert.Equal(("inbox-id", "sam@example.com", "Proofs", "Full text"), (message.Id, message.From, message.Subject, message.Body));
+        Assert.Equal(2, checks);
+        var request = Assert.Single(transport.Requests);
+        Assert.Equal((HttpMethod.Get, "/v1.0/me/messages/inbox-id"), (request.Method, request.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
     public async Task MissingInboxMemberDoesNotProduceACompleteConversation()
     {
         using var client = new HttpClient(new Transport(_ => Json(new { value = Array.Empty<object>() })));

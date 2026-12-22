@@ -70,4 +70,10 @@ public static class AiChatOptions
     /// while the session was starting.
     /// </summary>
     public const string BeforeDispatch = "tayos.beforeDispatch";
+
+    /// <summary>
+    /// <c>true</c> when the host must not keep the request's session files, memory or embeddings after the turn, for requests
+    /// whose prompt carries private source data.
+    /// </summary>
+    public const string DiscardSessionFiles = "tayos.discardSessionFiles";
 }

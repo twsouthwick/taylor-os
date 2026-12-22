@@ -21,7 +21,9 @@ internal sealed class CopilotChatClient(IAgentFactory agents, IOptions<CopilotOp
         var request = new AgentRequest(name, chatOptions?.Instructions ?? string.Empty,
             (chatOptions?.ResponseFormat as ChatResponseFormatJson)?.Schema)
         {
-            Tools = chatOptions?.Tools?.OfType<AIFunction>().ToArray() ?? []
+            Tools = chatOptions?.Tools?.OfType<AIFunction>().ToArray() ?? [],
+            DiscardSessionFiles = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.DiscardSessionFiles, out var discard) == true
+                && discard is true
         };
         var prompt = string.Join("\n\n", messages.Select(message => message.Text));
         var check = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.BeforeDispatch, out var configured) == true

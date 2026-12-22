@@ -27,7 +27,7 @@ public static class MicrosoftExtensions
             return tayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind, GraphAccountProvider.ReadConfiguration)
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailRead,
                     [GraphAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
-                    typeof(IRawMessageFeature), typeof(IMessageLinkFeature))
+                    typeof(IMessageBodyFeature),                     typeof(IRawMessageFeature), typeof(IMessageLinkFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailWrite,
                     [GraphAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.CalendarRead,
