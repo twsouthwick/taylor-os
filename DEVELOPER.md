@@ -316,6 +316,15 @@ require a provider change, and a module never assumes that a provider is configu
    implementation details internal. Review any new public module type (options or read APIs)
    explicitly in the architecture check. Test through `AddX()` in a host with fake provider
    features and verify it also starts without a provider.
+5. To contribute a Today card, implement Core's scoped `ITodayCardContributor` and register it
+   with `builder.TayOs.AddTodayCardContributor<T>()`. Give it a stable, app-unique ID, a
+   `TodayCardPlacement`, an order, the change topics that refresh it and plain-text fallback.
+   Build a `Card` with `Card.Create()` in `GetCardAsync` and pass the fallback to `Build`; the
+   host renders it with the shared `PaneCardControl`, without a module-specific pane or Razor
+   component. The contributor runs in the signed-in user's scope and receives no caller-supplied
+   owner ID. Register submit-action handlers with
+   `builder.TayOs.AddCardActionHandler<T>()`; keep capability, grant and approval checks in the
+   `ICardActionHandler`.
 
 ### Module primitives
 
@@ -404,6 +413,14 @@ var card = Card.Create().Text("**Daily briefing**", heading: true)
 var control = new PaneCardControl("briefing", PaneRegion.Main, card);
 ```
 
+For a module-owned Today card, implement `ITodayCardContributor` from Core and register it with
+`builder.TayOs.AddTodayCardContributor<T>()` from `TayOs.Plugins`. Each scoped contributor describes
+its stable, app-unique ID, `TodayCardPlacement`, order, refresh topics and fallback text, then returns
+a `Card` from `GetCardAsync` with that fallback passed to `Build`. Today reloads that card only for
+its declared topics, isolates a failed contribution with its fallback text, and clears cached cards
+when the pane owner changes. The contributor gets its owner from the scoped `ICurrentUser`; it must
+not accept an owner ID from the caller. Existing Razor Today cards do not need to be converted.
+
 For incoming JSON, use only `CardParser.Parse(json)`. On `CardParseResult.Success`, use the returned `Card`; on `CardParseResult.Failure`, use the typed `Reason` and show the source's plain-text result or an explicit unavailable state. For generated output, put `<CardView Model="card" />` inside `CopilotOutput` in the presenting control to preserve the provenance label. Each `CardView` has its own error boundary and shows the card's fallback text (or an unavailable message) if rendering fails.
 
 The supported Adaptive Cards subset accepts versions 1.0–1.5 and these elements:
@@ -433,7 +450,8 @@ Cards support `Action.OpenUrl`, `Action.Submit` and `Action.Execute`, with `titl
 
 A pane enables submit actions by passing its dispatch to the control: `new PaneCardControl(id, region, card) { Actions = CardActions }`. `ControlPane.CardActions` runs each action through the pane's `Handle(...)`, in the circuit's user scope, with the pane's `Lifetime` token, so actions are cancelled when the pane is disposed. Actions captured for a previous owner are refused. A verb with no registered handler, or a card without `Actions`, renders its submit buttons disabled. Links don't need a handler.
 
-Register one scoped handler per verb, next to the feature that owns it:
+Register one scoped handler per verb, next to the feature that owns it. A module uses
+`builder.TayOs.AddCardActionHandler<T>()` from `TayOs.Plugins`:
 
 ```csharp
 internal sealed class ArchiveCardAction(ICurrentUser user, IMailArchive archive) : ICardActionHandler
@@ -451,7 +469,7 @@ internal sealed class ArchiveCardAction(ICurrentUser user, IMailArchive archive)
     }
 }
 
-services.AddCardActionHandler<ArchiveCardAction>();
+builder.TayOs.AddCardActionHandler<ArchiveCardAction>();
 ```
 
 A handler must treat the request as untrusted input. Validate the data, resolve the owner from `ICurrentUser` (never from the card), and keep every server-side capability, connected-account grant and explicit-approval check the typed path already has. A card can request an action but can never approve one: a mailbox or calendar change that needs approval must still go through its approval flow. The returned message is shown as plain text below the actions.

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
+using TayOs.Cards;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
@@ -192,6 +193,140 @@ public sealed class TodayTabTests
             tab.FindAll(".pane-controls h3").Select(heading => heading.Id));
         Assert.Equal(["First contribution", "Second contribution", "Third contribution"],
             tab.FindAll(".pane-controls__side .control-text").Select(control => control.TextContent));
+    }
+
+    [Fact]
+    public async Task ModuleCardsRenderByPlacementAndOrderAndRefreshOnlyForTheirTopics()
+    {
+        var changes = new FakeOwnerChanges(OwnerId);
+        var top = new FakeTodayCardContributor("module-top", TodayCardPlacement.Top, 0, [ChangeTopic.News],
+            _ => Task.FromResult<Card?>(Card.Create().Text("Top card").Build("Top fallback")));
+        var later = new FakeTodayCardContributor("module-later", TodayCardPlacement.Side, 10, [ChangeTopic.Account("mail")],
+            _ => Task.FromResult<Card?>(Card.Create().Text("Later card")
+                .ActionSet(CardAction.Submit("Run", JobCards.Verb, new Dictionary<string, string> { ["id"] = "module" }))
+                .Build("Later fallback")));
+        var earlier = new FakeTodayCardContributor("module-earlier", TodayCardPlacement.Side, -10, [],
+            _ => Task.FromResult<Card?>(Card.Create().Text("Earlier card").Build("Earlier fallback")));
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.Services.AddSingleton<ITodayCardContributor>(top);
+        context.Services.AddSingleton<ITodayCardContributor>(later);
+        context.Services.AddSingleton<ITodayCardContributor>(earlier);
+        var handler = JobCards.AddHandler(context, OwnerId);
+
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+
+        Assert.Equal("Top card", tab.Find(".pane-controls__top .adaptive-card").TextContent.Trim());
+        Assert.Equal(["Earlier card", "Later card"],
+            tab.FindAll(".pane-controls__side .adaptive-card p").Select(text => text.TextContent.Trim()));
+        Assert.Equal((1, 1, 1), (top.Reads, later.Reads, earlier.Reads));
+        await tab.Find(".pane-controls__side .card-actions button").ClickAsync(new());
+        Assert.Equal((JobCards.Verb, "module"), (Assert.Single(handler.Requests).Verb, handler.Requests[0].Data["id"]));
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
+        Assert.Equal((2, 1, 1), (top.Reads, later.Reads, earlier.Reads));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("mail")));
+        Assert.Equal((2, 2, 1), (top.Reads, later.Reads, earlier.Reads));
+        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.News));
+        Assert.Equal((2, 2, 1), (top.Reads, later.Reads, earlier.Reads));
+    }
+
+    [Fact]
+    public async Task FailedModuleCardShowsItsFallbackWithoutHidingOtherContributions()
+    {
+        var failed = new FakeTodayCardContributor("module-failed", TodayCardPlacement.Side, 0, [],
+            _ => Task.FromException<Card?>(new InvalidOperationException("The module card failed.")),
+            "The module card is unavailable.");
+        var invalid = new FakeTodayCardContributor("module-invalid", TodayCardPlacement.Side, 1, [],
+            _ => Task.FromResult<Card?>(Card.Create().Text("<b>unsafe</b>").Build()),
+            "The invalid module card is unavailable.");
+        var working = new FakeTodayCardContributor("module-working", TodayCardPlacement.Side, 2, [],
+            _ => Task.FromResult<Card?>(Card.Create().Text("Working card").Build()));
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        context.Services.AddSingleton<ITodayCardContributor>(failed);
+        context.Services.AddSingleton<ITodayCardContributor>(invalid);
+        context.Services.AddSingleton<ITodayCardContributor>(working);
+        context.AddCurrentUser(OwnerId);
+
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+
+        Assert.Equal(["The module card is unavailable.", "The invalid module card is unavailable."],
+            tab.FindAll(".pane-controls__side .control-text").Select(text => text.TextContent.Trim()));
+        Assert.Contains("Working card", tab.Find(".pane-controls__side .adaptive-card").TextContent);
+    }
+
+    [Fact]
+    public async Task TopicRefreshDuringInitialCardLoadDoesNotRestoreStaleContent()
+    {
+        var changes = new FakeOwnerChanges(OwnerId);
+        var initialCard = new TaskCompletionSource<Card?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var initialLoadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        var contributor = new FakeTodayCardContributor("module-race", TodayCardPlacement.Side, 0, [ChangeTopic.News],
+            async cancellationToken =>
+            {
+                if (Interlocked.Increment(ref reads) == 1)
+                {
+                    initialLoadStarted.SetResult();
+                    return await initialCard.Task.WaitAsync(cancellationToken);
+                }
+                return Card.Create().Text("Fresh card").Build();
+            });
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.Services.AddSingleton<ITodayCardContributor>(contributor);
+        context.AddCurrentUser(OwnerId);
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+
+        await initialLoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
+        initialCard.SetResult(Card.Create().Text("Stale card").Build());
+
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Contains("Fresh card", tab.Find(".pane-controls__side .adaptive-card").TextContent);
+            Assert.DoesNotContain("Stale card", tab.Markup);
+        });
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task ReloadsModuleCardsWhenTheCurrentOwnerChanges()
+    {
+        var currentUser = new MutableCurrentUser(OwnerId);
+        var contributor = new FakeTodayCardContributor("module-owner", TodayCardPlacement.Side, 0, [],
+            _ => Task.FromResult<Card?>(Card.Create().Text($"Owner {currentUser.User.Id}").Build()));
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        context.Services.AddSingleton<ITodayCardContributor>(contributor);
+        context.Services.AddCascadingValue<ICurrentUser>(_ => currentUser);
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+        Assert.Contains($"Owner {OwnerId}", tab.Markup);
+
+        var nextOwner = Guid.NewGuid();
+        currentUser.SetOwner(nextOwner);
+        tab.Render(parameters => parameters.Add(p => p.Context,
+            new PaneViewContext([], null, default, default, OwnerId: nextOwner)));
+
+        Assert.Contains($"Owner {nextOwner}", tab.Markup);
+        Assert.Equal(2, contributor.Reads);
+    }
+
+    [Fact]
+    public async Task ChangingPaneOwnerClearsModuleCardsAndDoesNotReadForTheWrongUser()
+    {
+        var contributor = new FakeTodayCardContributor("module-owner", TodayCardPlacement.Side, 0, [],
+            _ => Task.FromResult<Card?>(Card.Create().Text("Owner-specific card").Build()));
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        context.Services.AddSingleton<ITodayCardContributor>(contributor);
+        context.AddCurrentUser(OwnerId);
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+        Assert.Contains("Owner-specific card", tab.Markup);
+
+        tab.Render(parameters => parameters.Add(p => p.Context,
+            new PaneViewContext([], null, default, default, OwnerId: Guid.NewGuid())));
+
+        Assert.Empty(tab.FindAll(".adaptive-card"));
+        Assert.Equal(1, contributor.Reads);
     }
 
     [Fact]
@@ -665,6 +800,34 @@ public sealed class TodayTabTests
 
     private static WorkItemProgress Job(string id, JobKind kind, string alias, WorkItemStatus status) =>
         new(id, "Today", kind.ToString(), status, 0, status.ToString(), Now, [], [], kind, alias);
+
+    private sealed class FakeTodayCardContributor(string id, TodayCardPlacement placement, int order,
+        IReadOnlyList<ChangeTopic> refreshTopics, Func<CancellationToken, Task<Card?>> getCard,
+        string fallbackText = "This module card couldn't be loaded.") : ITodayCardContributor
+    {
+        public string Id { get; } = id;
+        public TodayCardPlacement Placement { get; } = placement;
+        public int Order { get; } = order;
+        public IReadOnlyList<ChangeTopic> RefreshTopics { get; } = refreshTopics;
+        public string FallbackText { get; } = fallbackText;
+        public int Reads { get; private set; }
+
+        public Task<Card?> GetCardAsync(CancellationToken cancellationToken)
+        {
+            Reads++;
+            return getCard(cancellationToken);
+        }
+    }
+
+    private sealed class MutableCurrentUser(Guid ownerId) : ICurrentUser
+    {
+        public TayOsUser User { get; private set; } = CreateUser(ownerId);
+
+        public void SetOwner(Guid id) => User = CreateUser(id);
+
+        private static TayOsUser CreateUser(Guid id) => TayOsUser.FromAuthenticatedPrincipal(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(TayOsUser.OwnerClaimType, id.ToString())], "test")))!;
+    }
 
     private sealed class FakeCalendars(CalendarAccount[]? accounts, Exception? failure = null) : ICalendarPaneSource
     {
