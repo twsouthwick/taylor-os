@@ -1054,7 +1054,7 @@ public sealed class MailTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         var folders = new FakeFolderBrowser();
         var key = new MailFolderKey(Gmail.Alias, "receipts");
-        folders.Folders = [new(key, "Receipts", 2, true)];
+        folders.Folders = [new(key, "Receipts", 2, true, default)];
         folders.Messages =
         [
             new("invoice", "Northwind Studio", "December invoice", Now, false),
@@ -1078,7 +1078,21 @@ public sealed class MailTabTests
         Assert.DoesNotContain("Mark handled", tab.Markup);
         Assert.DoesNotContain("Summarize with Copilot", tab.Markup);
 
-        folders.Folders = [new(key, "Receipts", 0, true)];
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account()));
+        Assert.NotEmpty(tab.FindAll(".folder-message-text"));
+        Assert.Equal(1, folders.PathReads);
+
+        folders.Folders = [folders.Folders[0] with { Version = new(Guid.NewGuid(), 1, Guid.NewGuid()) }];
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account(key.Alias)));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Empty(tab.FindAll(".folder-message-text"));
+            Assert.Equal(2, folders.PathReads);
+        });
+        await tab.Find(".message-row").ClickAsync(new());
+        Assert.NotEmpty(tab.FindAll(".folder-message-text"));
+
+        folders.Folders = [folders.Folders[0] with { UnreadCount = 0 }];
         folders.Messages = [];
         await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Folders(key.Alias)));
         tab.WaitForAssertion(() =>
@@ -1169,11 +1183,15 @@ public sealed class MailTabTests
     {
         public IReadOnlyList<SavedMailFolder> Folders { get; set; } = [];
         public IReadOnlyList<SavedFolderMessage> Messages { get; set; } = [];
+        public int PathReads { get; private set; }
 
         public Task<IReadOnlyList<SavedMailFolder>> ListAsync(CancellationToken ct) => Task.FromResult(Folders);
 
-        public Task<IReadOnlyList<MailFolderPathItem>?> GetPathAsync(MailFolderKey folder, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<MailFolderPathItem>?>([new("archive", "Archive"), new(folder.FolderId, "Receipts")]);
+        public Task<IReadOnlyList<MailFolderPathItem>?> GetPathAsync(MailFolderKey folder, CancellationToken ct)
+        {
+            PathReads++;
+            return Task.FromResult<IReadOnlyList<MailFolderPathItem>?>([new("archive", "Archive"), new(folder.FolderId, "Receipts")]);
+        }
 
         public Task<SavedFolderPage> SearchAsync(MailFolderKey folder, string search, int offset, int count, CancellationToken ct)
         {

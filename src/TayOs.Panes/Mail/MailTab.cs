@@ -207,9 +207,8 @@ public sealed class MailTab : ControlPane
         }
         // Syncs, triage and reconnects publish these; the poll fallback also retries a failed load.
         Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], ReloadAsync);
-        Watch(MailChangeTopics.Folders(), () => _folders.ReloadAsync(false));
-        Watch(ChangeTopic.Account(), () => _folders.ReloadAsync(true));
-        await Task.WhenAll(_inbox.LoadAsync(Lifetime), _folders.ReloadAsync(false));
+        Watch([MailChangeTopics.Folders(), ChangeTopic.Account()], _folders.ReloadAsync);
+        await Task.WhenAll(_inbox.LoadAsync(Lifetime), _folders.ReloadAsync());
     }
 
     protected override async Task OnParametersSetAsync()

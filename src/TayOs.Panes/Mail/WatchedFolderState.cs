@@ -8,7 +8,9 @@ public sealed record WatchedFolderRoute(SavedMailFolder Folder, IReadOnlyList<Ma
 
 internal sealed class WatchedFolderState(MailPaneSession session, IMailFolderBrowsing browsing)
 {
-    private readonly Dictionary<MailFolderKey, IReadOnlyList<MailFolderPathItem>> _paths = [];
+    private sealed record PathLookup(SavedMailFolderVersion Version, IReadOnlyList<MailFolderPathItem>? Path, DateTimeOffset RetryAfter);
+
+    private readonly Dictionary<MailFolderKey, PathLookup> _paths = [];
     private int _readingVersion;
     private string? _messageId;
     private int _reloadVersion;
@@ -41,15 +43,10 @@ internal sealed class WatchedFolderState(MailPaneSession session, IMailFolderBro
         ClearReading();
     }
 
-    public async Task ReloadAsync(bool refreshPaths)
+    public async Task ReloadAsync()
     {
         var version = ++_reloadVersion;
         FolderNotice = null;
-        if (refreshPaths)
-        {
-            ClearReading();
-            _paths.Clear();
-        }
         try
         {
             var folders = await browsing.ListAsync(session.Lifetime);
@@ -57,9 +54,17 @@ internal sealed class WatchedFolderState(MailPaneSession session, IMailFolderBro
             {
                 return;
             }
-            var paths = new Dictionary<MailFolderKey, IReadOnlyList<MailFolderPathItem>>(_paths);
-            Folders = Routes(folders, paths);
-            CheckSelection();
+            var previous = Active;
+            Folders = Routes(folders, _paths);
+            if (Key is not null && Active is null)
+            {
+                Key = null;
+                ClearReading();
+            }
+            else if (previous?.Folder.Version != Active?.Folder.Version)
+            {
+                ClearReading();
+            }
             Revision++;
             await session.RenderAsync();
 
@@ -84,24 +89,25 @@ internal sealed class WatchedFolderState(MailPaneSession session, IMailFolderBro
                     }
                 }
             }
+            var paths = new Dictionary<MailFolderKey, PathLookup>();
             foreach (var folder in folders)
             {
-                if (!paths.ContainsKey(folder.Key) && await browsing.GetPathAsync(folder.Key, session.Lifetime) is { } path)
+                if (FindPath(folder, _paths) is { } existing && (existing.Path is not null || session.Time.GetUtcNow() < existing.RetryAfter))
                 {
-                    paths[folder.Key] = path;
+                    paths.Add(folder.Key, existing);
+                    continue;
                 }
+                var path = await browsing.GetPathAsync(folder.Key, session.Lifetime);
                 if (version != _reloadVersion || session.Lifetime.IsCancellationRequested)
                 {
                     return;
                 }
+                paths.Add(folder.Key, new(folder.Version, path, session.Time.GetUtcNow().AddMinutes(1)));
             }
             _paths.Clear();
-            foreach (var folder in folders)
+            foreach (var (key, path) in paths)
             {
-                if (paths.TryGetValue(folder.Key, out var path))
-                {
-                    _paths.Add(folder.Key, path);
-                }
+                _paths.Add(key, path);
             }
             Folders = Routes(folders, _paths);
         }
@@ -188,17 +194,11 @@ internal sealed class WatchedFolderState(MailPaneSession session, IMailFolderBro
         ReadingNotice = null;
     }
 
-    private void CheckSelection()
-    {
-        if (Key is not null && Active is null)
-        {
-            ClearReading();
-            Key = null;
-        }
-    }
-
     private static WatchedFolderRoute[] Routes(IReadOnlyList<SavedMailFolder> folders,
-        Dictionary<MailFolderKey, IReadOnlyList<MailFolderPathItem>> paths) =>
+        Dictionary<MailFolderKey, PathLookup> paths) =>
         [.. folders.Select(folder => new WatchedFolderRoute(folder,
-            paths.TryGetValue(folder.Key, out var path) ? path : [new(folder.Key.FolderId, folder.Name)]))];
+            FindPath(folder, paths)?.Path ?? [new(folder.Key.FolderId, folder.Name)]))];
+
+    private static PathLookup? FindPath(SavedMailFolder folder, Dictionary<MailFolderKey, PathLookup> paths) =>
+        paths.TryGetValue(folder.Key, out var lookup) && lookup.Version == folder.Version ? lookup : null;
 }

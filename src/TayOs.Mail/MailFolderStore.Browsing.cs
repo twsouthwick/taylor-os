@@ -7,11 +7,12 @@ internal sealed partial class MailFolderStore
         await using var db = await contexts.CreateDbContextAsync(ct);
         var mailboxes = platform.Mailboxes(db);
         var messages = db.MailFolderMessages;
-        return await db.WatchedMailFolders.AsNoTracking().Where(f => mailboxes.Any(a => a.Alias == f.MailboxAlias))
-            .OrderBy(f => f.MailboxAlias).ThenBy(f => f.DisplayName).ThenBy(f => f.FolderId)
-            .Select(f => new SavedMailFolder(new MailFolderKey(f.MailboxAlias, f.FolderId), f.DisplayName,
-                messages.Count(m => m.MailboxAlias == f.MailboxAlias && m.FolderId == f.FolderId && !m.IsRead),
-                f.LastSuccessAtUtc != null))
+        return await (from folder in db.WatchedMailFolders.AsNoTracking()
+            join mailbox in mailboxes on folder.MailboxAlias equals mailbox.Alias
+            orderby folder.MailboxAlias, folder.DisplayName, folder.FolderId
+            select new SavedMailFolder(new MailFolderKey(folder.MailboxAlias, folder.FolderId), folder.DisplayName,
+                messages.Count(m => m.MailboxAlias == folder.MailboxAlias && m.FolderId == folder.FolderId && !m.IsRead),
+                folder.LastSuccessAtUtc != null, new SavedMailFolderVersion(mailbox.Revision, mailbox.CacheGeneration, folder.WatchId)))
             .ToListAsync(ct);
     }
 

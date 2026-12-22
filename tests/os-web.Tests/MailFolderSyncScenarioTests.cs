@@ -38,6 +38,11 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.Equal([("archive", 1), ("receipts", 2)],
             (await browsing.ListAsync(default)).Select(f => (f.Key.FolderId, f.UnreadCount)));
         Assert.Equal(["Archive", "Receipts"], (await browsing.GetPathAsync(key, default))!.Select(f => f.Name));
+        folders.LookupFailure = new HttpRequestException();
+        Assert.Null(await browsing.GetPathAsync(key, default));
+        folders.LookupFailure = new TaskCanceledException();
+        Assert.Null(await browsing.GetPathAsync(key, default));
+        folders.LookupFailure = null;
         var page = await browsing.SearchAsync(key, " OFF ", 1, 1, default);
         Assert.Equal(2, page.Total);
         Assert.Equal("r2", Assert.Single(page.Messages).Id);
@@ -61,6 +66,14 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var preview = Assert.IsType<SavedFolderReading>(await browsing.ReadAsync(key, "r1", default));
         Assert.True(preview.IsPreview);
         Assert.Equal("Preview of 50%_ off", preview.Text);
+        foreach (var failure in new Exception[] { new HttpRequestException(), new TaskCanceledException() })
+        {
+            raw.Failure = failure;
+            Assert.Equal(preview, await browsing.ReadAsync(key, "r1", default));
+        }
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => browsing.GetPathAsync(key, canceled.Token));
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", false, default));
         Assert.Null(await browsing.ReadPreviewAsync(key, "r1", default));
     }
@@ -68,6 +81,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
     private sealed class FakeFolderBody : IRawMessageFeature
     {
         public int Reads { get; private set; }
+        public Exception? Failure { get; set; }
         public RawMessage Result { get; set; } = RawMessage.Read("""
             MIME-Version: 1.0
             Content-Type: text/html; charset=utf-8
@@ -79,6 +93,10 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         {
             await authorize(ct);
             Reads++;
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
             return Result;
         }
     }
@@ -320,7 +338,14 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         public Task<IReadOnlyList<MailFolder>> ListAsync(string? parentId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<MailFolder>>([.. Tree.Where(f => f.ParentId == parentId)]);
 
-        public Task<MailFolder?> GetAsync(string folderId, CancellationToken ct) => Task.FromResult(Tree.FirstOrDefault(f => f.Id == folderId));
+        public Exception? LookupFailure { get; set; }
+
+        public Task<MailFolder?> GetAsync(string folderId, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return LookupFailure is { } failure ? Task.FromException<MailFolder?>(failure)
+                : Task.FromResult(Tree.FirstOrDefault(f => f.Id == folderId));
+        }
 
         public async Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
         {

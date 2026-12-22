@@ -33,9 +33,9 @@ internal sealed class MailFolderBrowsing(MailFolderStore store, MailAccounts acc
             path.Reverse();
             return path.Count == 0 ? null : path;
         }
-        catch (AccountProviderException exception)
+        catch (Exception exception) when (IsProviderReadFailure(exception, ct))
         {
-            logger.LogWarning("Could not resolve the shape of a watched mail folder: {Failure}.", exception.Failure);
+            logger.LogWarning("Could not resolve the shape of a watched mail folder: {Failure}.", FailureName(exception));
             return null;
         }
     }
@@ -48,8 +48,7 @@ internal sealed class MailFolderBrowsing(MailFolderStore store, MailAccounts acc
 
     public async Task<SavedFolderReading?> ReadAsync(MailFolderKey folder, string messageId, CancellationToken ct)
     {
-        var preview = await store.ReadPreviewAsync(folder, messageId, ct);
-        if (preview is null)
+        if (await store.ReadPreviewAsync(folder, messageId, ct) is null)
         {
             return null;
         }
@@ -59,12 +58,12 @@ internal sealed class MailFolderBrowsing(MailFolderStore store, MailAccounts acc
         {
             return null;
         }
-        if ((await accounts.ResolveAsync(folder.Alias, ct))?.RawMessages is not { } feature)
-        {
-            return preview;
-        }
         try
         {
+            if ((await accounts.ResolveAsync(folder.Alias, ct))?.RawMessages is not { } feature)
+            {
+                return await store.ReadPreviewAsync(folder, messageId, ct);
+            }
             var raw = await feature.ReadAsync(messageId, MaxMessageBytes, async token =>
             {
                 if (await accounts.GetGrantAsync(folder.Alias, token) != grant
@@ -85,9 +84,9 @@ internal sealed class MailFolderBrowsing(MailFolderStore store, MailAccounts acc
             return current is not null && !string.IsNullOrWhiteSpace(text) && await accounts.GetGrantAsync(folder.Alias, ct) == grant
                 ? current with { Text = text, IsPreview = false } : current;
         }
-        catch (AccountProviderException exception)
+        catch (Exception exception) when (IsProviderReadFailure(exception, ct))
         {
-            logger.LogWarning("Could not load a watched folder message body: {Failure}.", exception.Failure);
+            logger.LogWarning("Could not load a watched folder message body: {Failure}.", FailureName(exception));
         }
         catch (FormatException)
         {
@@ -95,4 +94,11 @@ internal sealed class MailFolderBrowsing(MailFolderStore store, MailAccounts acc
         }
         return await store.ReadPreviewAsync(folder, messageId, ct);
     }
+
+    private static bool IsProviderReadFailure(Exception exception, CancellationToken ct) =>
+        exception is AccountProviderException or HttpRequestException or TimeoutException
+        || exception is OperationCanceledException && !ct.IsCancellationRequested;
+
+    private static string FailureName(Exception exception) =>
+        exception is AccountProviderException provider ? provider.Failure.ToString() : exception.GetType().Name;
 }

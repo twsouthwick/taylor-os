@@ -2,7 +2,9 @@ namespace TayOs.Mail;
 
 public sealed record MailFolderKey(string Alias, string FolderId);
 
-public sealed record SavedMailFolder(MailFolderKey Key, string Name, int UnreadCount, bool HasSynced);
+public readonly record struct SavedMailFolderVersion(Guid GrantRevision, long CacheGeneration, Guid WatchId);
+
+public sealed record SavedMailFolder(MailFolderKey Key, string Name, int UnreadCount, bool HasSynced, SavedMailFolderVersion Version);
 
 public sealed record MailFolderPathItem(string Id, string Name);
 
