@@ -113,6 +113,8 @@ public sealed class TodayTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
+        yield return PaneControl.For<TodayPaperLink>("open-today-paper", PaneRegion.CommandActions);
+
         if (State.Time.Zone is { } zone)
             yield return new PaneTextControl("device-zone", PaneRegion.CommandInfo, $"Time zone: {zone.Id}", "today-zone");
 

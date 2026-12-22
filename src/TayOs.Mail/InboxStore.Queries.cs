@@ -60,11 +60,22 @@ internal sealed partial class InboxStore
         return new InboxOverview(mailboxes, groups, needsYou);
     }
 
-    public async Task<InboxToday> GetTodayAsync(CancellationToken ct)
+    public Task<InboxToday> GetTodayAsync(CancellationToken ct) => ReadTodayAsync(reconcileLegacy: true, ct);
+
+    internal Task<InboxToday> ReadSavedTodayAsync(CancellationToken ct) => ReadTodayAsync(reconcileLegacy: false, ct);
+
+    private async Task<InboxToday> ReadTodayAsync(bool reconcileLegacy, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, platform, time, null, ct);
+        if (reconcileLegacy)
+        {
+            await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, platform, time, null, ct);
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        if (!reconcileLegacy && await InboxBriefingStore.HasPendingLegacyCorrectionsAsync(db, platform, ct))
+        {
+            throw new InvalidOperationException("The saved Inbox has legacy dispositions that have not been reconciled.");
+        }
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, platform, ct);
         var aliases = mailboxes.Where(mailbox => mailbox.CanReadMail).Select(mailbox => mailbox.Alias).ToArray();
         var messages = db.InboxMessages.AsNoTracking().Where(message => aliases.Contains(message.MailboxAlias));

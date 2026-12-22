@@ -1,0 +1,80 @@
+@page "/today/paper"
+@attribute [Authorize(Policy = OwnerIdentity.Policy)]
+@using TayOs.Components.Panes.Today
+@using TayOs.Services
+@implements IDisposable
+@inject ITodayPaperSource Source
+@inject IJSRuntime JS
+@inject ILogger<TodayPaperPage> Logger
+
+<PageTitle>The Today Paper | Taylor OS</PageTitle>
+
+@if (_edition is { } edition)
+{
+    <TodayPaper Edition="edition" />
+}
+else
+{
+    <main>
+        <a href="./?pane=today">Back to Today</a>
+        <h1 tabindex="-1">The Today Paper</h1>
+        <p role="status">Preparing your edition from saved sources...</p>
+    </main>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private TodayPaperEdition? _edition;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        var ct = _lifetime.Token;
+        try
+        {
+            await OwnerIdentity.RequireOwnerAsync(AuthenticationState);
+            var (zone, notice) = await ReadTimeZoneAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            var edition = await Source.ReadAsync(zone, notice, ct);
+            if (!ct.IsCancellationRequested)
+            {
+                _edition = edition;
+                StateHasChanged();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser closed before supplying a time zone.
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task<(TimeZoneInfo Zone, string? Notice)> ReadTimeZoneAsync(CancellationToken ct)
+    {
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", ct, "./_content/TayOs.Panes/today.js");
+            var id = await module.InvokeAsync<string>("getTimeZone", ct);
+            return CalendarAgenda.FindZone(id) is { } zone
+                ? (zone, null)
+                : (TimeZoneInfo.Utc, "The device time zone was not recognized. Times are shown in UTC.");
+        }
+        catch (JSException ex) when (!ct.IsCancellationRequested)
+        {
+            Logger.LogWarning(ex, "Could not read the device time zone for The Today Paper.");
+            return (TimeZoneInfo.Utc, "The device time zone was unavailable. Times are shown in UTC.");
+        }
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}
