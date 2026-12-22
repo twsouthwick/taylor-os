@@ -1,0 +1,107 @@
+.pane-tree {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.pane-tree__filter {
+    display: grid;
+    gap: 0.25rem;
+}
+
+.pane-tree [role=tree] {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pane-tree [role=treeitem] {
+    border-radius: var(--radius-small);
+}
+
+.pane-tree [role=treeitem]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.pane-tree__row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.2rem 0.35rem;
+    padding-inline-start: calc(0.35rem + min(35%, var(--tree-depth) * 1.25rem));
+    min-height: 2rem;
+}
+
+.pane-tree__chevron,
+.pane-tree__check,
+.pane-tree__icon {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    color: var(--text-muted);
+}
+
+.pane-tree [aria-expanded] .pane-tree__chevron {
+    border-radius: var(--radius-small);
+    background: var(--surface-muted);
+    cursor: pointer;
+}
+
+.pane-tree [aria-expanded] .pane-tree__chevron:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.pane-tree__check {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    border: 1px solid currentColor;
+    border-radius: 0.2rem;
+    cursor: pointer;
+}
+
+.pane-tree__check[data-checked=true] {
+    color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.pane-tree [aria-disabled=true] .pane-tree__check,
+.pane-tree [aria-disabled=true] .pane-tree__label {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+.pane-tree__label {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.pane-tree svg {
+    inline-size: 1rem;
+    block-size: 1rem;
+}
+
+.pane-tree__count,
+.pane-tree__indicator {
+    padding: 0 0.45rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.8125rem;
+}
+
+.pane-tree__hint {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.pane-tree__hint:empty {
+    margin-block-end: -0.5rem;
+}
