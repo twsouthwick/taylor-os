@@ -240,7 +240,7 @@ public sealed class TodayPaperTests
     {
         var edition = CurationEdition(out var proofs, out _);
         var curation = new CurationHost(edition, "{}", current: [proofs]);
-        var readable = curation.Inbox.ReadNeedsYouAsync(default).Result;
+        var readable = await curation.Inbox.ReadNeedsYouAsync(default);
         curation.Inbox.ReadNeedsYouAsync(Arg.Any<CancellationToken>()).Returns(readable,
             readable with { Mailboxes = [readable.Mailboxes[0] with { CanReadMail = false }] });
 
