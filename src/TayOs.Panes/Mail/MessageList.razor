@@ -2,8 +2,11 @@
 
 <section class="message-list-pane" aria-labelledby="folder-heading">
     <div class="list-header folder-header">
-        <h3 id="folder-heading">@MailInboxState.FolderTitle(Model.Group)</h3>
-        <span class="pill">@Model.Total</span>
+        <h3 id="folder-heading">@(Model.Group is { } group ? MailInboxState.FolderTitle(group) : Model.FolderTitle)</h3>
+        @if (Model.Total is { } total)
+        {
+            <span class="pill">@total</span>
+        }
     </div>
     <div class="message-list" data-group="@Model.Group">
         <Virtualize @ref="_virtualize" TItem="PaneInboxMessage" ItemsProvider="Model.ItemsProvider" ItemComparer="MessageKeyComparer.Instance"
@@ -15,7 +18,7 @@
                 <div class="message-row placeholder" aria-hidden="true"></div>
             </Placeholder>
             <EmptyContent>
-                <p class="empty-folder">Nothing here.</p>
+                <p class="empty-folder">@Model.EmptyText</p>
             </EmptyContent>
         </Virtualize>
     </div>

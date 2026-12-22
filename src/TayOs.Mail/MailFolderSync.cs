@@ -230,6 +230,7 @@ internal static class MailFolderRegistration
             services.TryAddScoped<MailFolderStore>();
             services.TryAddScoped<MailFolderSync>();
             services.TryAddScoped<IMailFolderSelection, MailFolderSelection>();
+            services.TryAddScoped<IMailFolderBrowsing, MailFolderBrowsing>();
             return builder;
         }
     }

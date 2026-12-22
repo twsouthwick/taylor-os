@@ -4,9 +4,10 @@
         <span class="pane-rail-item__text">@Text</span>
         @if (Count is { } count)
         {
-            <span class="pane-rail-item__count">@count</span>
+            <span class="pane-rail-item__count" aria-label="@CountLabel">@count</span>
         }
     </button>
+    @ChildContent
 </li>
 
 @code {
@@ -14,7 +15,11 @@
 
     [Parameter] public int? Count { get; set; }
 
+    [Parameter] public string? CountLabel { get; set; }
+
     [Parameter] public bool Selected { get; set; }
 
     [Parameter] public EventCallback OnSelected { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
 }

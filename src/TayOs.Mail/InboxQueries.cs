@@ -95,6 +95,6 @@ internal static class InboxQueries
         _ => messages.OrderByDescending(m => m.ReceivedAtUtc)
     }).ThenBy(m => m.MailboxAlias).ThenBy(m => m.ProviderMessageId);
 
-    private static string EscapeLike(string value) =>
+    internal static string EscapeLike(string value) =>
         value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
 }

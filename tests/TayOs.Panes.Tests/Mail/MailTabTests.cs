@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Mail;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
 using Xunit;
@@ -1047,12 +1048,74 @@ public sealed class MailTabTests
         Assert.True(Button(tab, "Use personal").HasAttribute("disabled"));
     }
 
+    [Fact]
+    public async Task WatchedFolderBrowsingShowsHierarchyUnreadCountsSearchAndReadOnlyDetails()
+    {
+        var changes = new FakeOwnerChanges(OwnerId);
+        var folders = new FakeFolderBrowser();
+        var key = new MailFolderKey(Gmail.Alias, "receipts");
+        folders.Folders = [new(key, "Receipts", 2, true, default)];
+        folders.Messages =
+        [
+            new("invoice", "Northwind Studio", "December invoice", Now, false),
+            new("shipping", "Contoso Books", "Shipping confirmation", Now.AddDays(-1), false)
+        ];
+        await using var context = CreateContext(new FakeInbox(Overview()), changes: changes, browsing: folders);
+        var tab = Render(context);
+
+        var child = tab.Find(".watched-folder-children button");
+        Assert.Contains("Archive", tab.Find(".watched-folder-parent").TextContent);
+        Assert.Contains("Receipts", child.TextContent);
+        Assert.Equal("2 unread", child.QuerySelector(".pane-rail-item__count")?.GetAttribute("aria-label"));
+        await child.ClickAsync(new());
+        Assert.Equal("Receipts", tab.Find("#folder-heading").TextContent);
+        Assert.Contains("Shipping confirmation", tab.Find(".message-list").TextContent);
+        await tab.Find("input[type=search]").InputAsync("invoice");
+        Assert.DoesNotContain("Shipping confirmation", tab.Find(".message-list").TextContent);
+        await tab.Find(".message-row").ClickAsync(new());
+        Assert.Equal("<img src=x onerror=alert(1)> Your December invoice is ready.", tab.Find(".folder-message-text").TextContent);
+        Assert.Empty(tab.FindAll(".folder-message-text img"));
+        Assert.DoesNotContain("Mark handled", tab.Markup);
+        Assert.DoesNotContain("Summarize with Copilot", tab.Markup);
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account()));
+        Assert.NotEmpty(tab.FindAll(".folder-message-text"));
+        Assert.Equal(1, folders.PathReads);
+
+        folders.Folders = [folders.Folders[0] with { Version = new(Guid.NewGuid(), 1, Guid.NewGuid()) }];
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account(key.Alias)));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Empty(tab.FindAll(".folder-message-text"));
+            Assert.Equal(2, folders.PathReads);
+        });
+        await tab.Find(".message-row").ClickAsync(new());
+        Assert.NotEmpty(tab.FindAll(".folder-message-text"));
+
+        folders.Folders = [folders.Folders[0] with { UnreadCount = 0 }];
+        folders.Messages = [];
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Folders(key.Alias)));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Equal("0 unread", tab.Find(".watched-folder-children .pane-rail-item__count").GetAttribute("aria-label"));
+            Assert.Contains("No messages match this search.", tab.Markup);
+            Assert.Contains("This message is no longer in the saved folder.", tab.Markup);
+        });
+        folders.Folders = [];
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Folders(key.Alias)));
+        tab.WaitForAssertion(() => Assert.Contains("This folder is no longer synced.", tab.Markup));
+        ShowFolder(tab, PaneInboxGroup.NeedsYou);
+        Assert.Equal("Needs you", tab.Find("#folder-heading").TextContent);
+    }
+
     private static BunitContext CreateContext(FakeInbox inbox, FakeSelection? selection = null,
-        FakeOrchestrator? orchestrator = null, bool owner = true, FakeCleanup? cleanup = null, FakeOwnerChanges? changes = null)
+        FakeOrchestrator? orchestrator = null, bool owner = true, FakeCleanup? cleanup = null, FakeOwnerChanges? changes = null,
+        FakeFolderBrowser? browsing = null)
     {
         var context = new BunitContext();
         context.Services.AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId));
         context.Services.AddSingleton<IMailPaneInbox>(inbox);
+        context.Services.AddSingleton<IMailFolderBrowsing>(browsing ?? new FakeFolderBrowser());
         context.Services.AddSingleton<IMailPaneCleanup>(cleanup ?? new FakeCleanup());
         context.Services.AddSingleton<IMailboxSelection>(selection ?? new FakeSelection(new("workiq", "Selected workiq.")));
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
@@ -1115,6 +1178,34 @@ public sealed class MailTabTests
 
     private static WorkItemProgress Job(string id, JobKind kind, string alias, WorkItemStatus status) =>
         new(id, "mail", kind.ToString(), status, 0, status.ToString(), Now, [], [], kind, alias);
+
+    private sealed class FakeFolderBrowser : IMailFolderBrowsing
+    {
+        public IReadOnlyList<SavedMailFolder> Folders { get; set; } = [];
+        public IReadOnlyList<SavedFolderMessage> Messages { get; set; } = [];
+        public int PathReads { get; private set; }
+
+        public Task<IReadOnlyList<SavedMailFolder>> ListAsync(CancellationToken ct) => Task.FromResult(Folders);
+
+        public Task<IReadOnlyList<MailFolderPathItem>?> GetPathAsync(MailFolderKey folder, CancellationToken ct)
+        {
+            PathReads++;
+            return Task.FromResult<IReadOnlyList<MailFolderPathItem>?>([new("archive", "Archive"), new(folder.FolderId, "Receipts")]);
+        }
+
+        public Task<SavedFolderPage> SearchAsync(MailFolderKey folder, string search, int offset, int count, CancellationToken ct)
+        {
+            var matches = Messages.Where(m => m.Subject.Contains(search, StringComparison.OrdinalIgnoreCase)).ToArray();
+            return Task.FromResult(new SavedFolderPage(matches.Skip(offset).Take(count).ToArray(), matches.Length));
+        }
+
+        public Task<SavedFolderReading?> ReadPreviewAsync(MailFolderKey folder, string messageId, CancellationToken ct) =>
+            Task.FromResult(Messages.FirstOrDefault(m => m.Id == messageId) is { } message ? new SavedFolderReading(message, "Preview", true) : null);
+
+        public Task<SavedFolderReading?> ReadAsync(MailFolderKey folder, string messageId, CancellationToken ct) =>
+            Task.FromResult(Messages.FirstOrDefault(m => m.Id == messageId) is { } message
+                ? new SavedFolderReading(message, "<img src=x onerror=alert(1)> Your December invoice is ready.", false) : null);
+    }
 
     private sealed class FakeInbox(PaneInboxOverview overview, Exception? failure = null) : IMailPaneInbox
     {

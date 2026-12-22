@@ -1,0 +1,11 @@
+.watched-folder-children {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    padding-inline-start: .75rem;
+}
+
+.watched-folder-parent {
+    display: block;
+    padding: .35rem .5rem;
+}

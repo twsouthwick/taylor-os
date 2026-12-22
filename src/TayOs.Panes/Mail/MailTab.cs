@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
 
@@ -11,6 +12,7 @@ public sealed class MailTab : ControlPane
     [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
     [Inject] private IMailboxSelection SelectionStore { get; set; } = default!;
     [Inject] private IMailPaneInbox Inbox { get; set; } = default!;
+    [Inject] private IMailFolderBrowsing FolderBrowsing { get; set; } = default!;
     [Inject] private IMailPaneCleanup Cleanup { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private TimeProvider Time { get; set; } = default!;
@@ -18,6 +20,7 @@ public sealed class MailTab : ControlPane
 
     private MailPaneSession _session = default!;
     private MailInboxState _inbox = default!;
+    private WatchedFolderState _folders = default!;
     private MailMessageActions _actions = default!;
     private MailCleanupState _cleanup = default!;
     private MailProviderSelection _selection = default!;
@@ -28,9 +31,9 @@ public sealed class MailTab : ControlPane
     private string? _briefingMailbox;
     private int _briefingVersion;
 
-    protected override string CommandTitle => "Inbox";
-    protected override string CommandLabel => "Inbox commands";
-    protected override string Badge => $"{_inbox.Overview.NeedsYouTotal} need you";
+    protected override string CommandTitle => _view == MailView.WatchedFolder ? "Synced folder" : "Inbox";
+    protected override string CommandLabel => _view == MailView.WatchedFolder ? "Folder commands" : "Inbox commands";
+    protected override string? Badge => _view == MailView.WatchedFolder ? null : $"{_inbox.Overview.NeedsYouTotal} need you";
     private bool ShowsFolder => _view == MailView.Inbox && _inbox.HasMailboxes;
 
     protected override IEnumerable<PaneControl> DescribeControls()
@@ -45,12 +48,19 @@ public sealed class MailTab : ControlPane
         yield return PaneControl.For<MailRail, MailRailData>("mail-navigation", PaneRegion.Rail,
             new(_inbox.Overview, _inbox.HasMailboxes, _view, _inbox.Folder,
                 Handle<PaneInboxGroup>(folder => Run(() => OpenFolder(folder))),
-                Handle<MailView>(view => Run(() => _view = view)),
+                Handle<MailView>(view => Run(() => ShowView(view))),
                 mailboxes.Select(mailbox => new MailboxCardData(mailbox,
                     MailFormat.Freshness(mailbox, Time.GetUtcNow()), _session.IsActive(mailbox.Alias, MailJobKinds.SyncInbox),
                     _session.IsActive(mailbox.Alias, MailJobKinds.ClassifyMessages), _session.Busy.Contains(mailbox.Alias),
                     Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.SyncInbox)),
-                    Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.ClassifyMessages)))).ToArray()));
+                    Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.ClassifyMessages)))).ToArray(),
+                _folders.Folders, _view == MailView.WatchedFolder ? _folders.Key : null,
+                Handle<MailFolderKey>(key => Run(() => { _folders.Open(key); _view = MailView.WatchedFolder; }))));
+
+        if (_folders.FolderNotice is { } folderNotice)
+        {
+            yield return new PaneStateControl("watched-folders-status", PaneRegion.Top, PaneStateKind.Notice, folderNotice);
+        }
 
         if (_inbox.Message is { } message)
         {
@@ -59,6 +69,12 @@ public sealed class MailTab : ControlPane
 
         switch (_view)
         {
+            case MailView.WatchedFolder:
+                foreach (var control in DescribeWatchedFolder())
+                {
+                    yield return control;
+                }
+                break;
             case MailView.Cleanup:
                 yield return PaneControl.For<CleanupIntro, bool>("cleanup-intro", PaneRegion.Main, Inbox.SimilarityEnabled);
                 foreach (var mailbox in mailboxes.Where(mailbox => mailbox.CanReadMail))
@@ -93,6 +109,29 @@ public sealed class MailTab : ControlPane
                 }
                 break;
         }
+    }
+
+    private IEnumerable<PaneControl> DescribeWatchedFolder()
+    {
+        if (_folders.Active is not { } active)
+        {
+            yield return new PaneStateControl("folder-removed", PaneRegion.Main, PaneStateKind.Empty, "This folder is no longer synced.");
+            yield break;
+        }
+        var key = active.Folder.Key;
+        var search = _folders.Search;
+        yield return PaneControl.For<WatchedFolderSearch, WatchedFolderSearchData>("folder-search", PaneRegion.CommandInfo,
+            new(search, Handle<string>(value => Run(() => _folders.SetSearch(value)))));
+        yield return PaneControl.For<MessageList, MailMessageListData>($"folder-list-{key.Alias.Length}:{key.Alias}{key.FolderId}", PaneRegion.Main,
+            new(null, null, request => _folders.ProvideAsync(key, request), _folders.Selected, Time.GetUtcNow(),
+                _folders.Revision, Handle<PaneInboxMessage>(message => _folders.ReadAsync(key, message.MessageId)))
+            {
+                FolderTitle = active.Path[^1].Name,
+                EmptyText = !string.IsNullOrWhiteSpace(search) ? "No messages match this search."
+                    : active.Folder.HasSynced ? "Nothing here." : "This folder has not synced yet."
+            });
+        yield return PaneControl.For<WatchedFolderReading, WatchedFolderReadingData>("folder-reading", PaneRegion.Detail,
+            new(_folders.Reading, _folders.LoadingMessage, _folders.ReadingNotice));
     }
 
     private PaneControl InboxControl()
@@ -156,6 +195,7 @@ public sealed class MailTab : ControlPane
         };
         _cleanup = new(_session);
         _inbox = new(_session, _cleanup.LoadAsync);
+        _folders = new(_session, FolderBrowsing);
         _actions = new(_session, _inbox);
         _selection = new(_session, SelectionStore);
 
@@ -167,7 +207,8 @@ public sealed class MailTab : ControlPane
         }
         // Syncs, triage and reconnects publish these; the poll fallback also retries a failed load.
         Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], ReloadAsync);
-        await _inbox.LoadAsync(Lifetime);
+        Watch([MailChangeTopics.Folders(), ChangeTopic.Account()], _folders.ReloadAsync);
+        await Task.WhenAll(_inbox.LoadAsync(Lifetime), _folders.ReloadAsync());
     }
 
     protected override async Task OnParametersSetAsync()
@@ -205,7 +246,7 @@ public sealed class MailTab : ControlPane
                     _briefingMailbox = destination.Account;
                     _briefingVersion++;
                 }
-                _view = MailView.Briefing;
+                ShowView(MailView.Briefing);
                 break;
             case "needs-you":
                 OpenFolder(PaneInboxGroup.NeedsYou);
@@ -246,8 +287,17 @@ public sealed class MailTab : ControlPane
         {
             _inbox.ClearSelection();
         }
-        _view = MailView.Inbox;
+        ShowView(MailView.Inbox);
         _inbox.OpenFolder(group);
+    }
+
+    private void ShowView(MailView view)
+    {
+        if (_view == MailView.WatchedFolder && view != _view)
+        {
+            _folders.ClearReading();
+        }
+        _view = view;
     }
 
     private static Task Run(Action action)

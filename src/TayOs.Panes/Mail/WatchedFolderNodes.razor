@@ -1,0 +1,39 @@
+@using TayOs.Mail
+
+@foreach (var siblings in Routes.GroupBy(route => route.Path[Depth].Id)
+    .OrderBy(group => group.First().Path[Depth].Name, StringComparer.CurrentCultureIgnoreCase))
+{
+    var node = siblings.First().Path[Depth];
+    var folder = siblings.FirstOrDefault(route => route.Path.Count == Depth + 1)?.Folder;
+    var descendants = siblings.Where(route => route.Path.Count > Depth + 1).ToArray();
+    @if (folder is not null)
+    {
+        <PaneRailItem @key="node.Id" Text="@node.Name" Count="folder.UnreadCount" CountLabel="@($"{folder.UnreadCount} unread")"
+                      Selected="@(Active == folder.Key)" OnSelected="() => OnOpen.InvokeAsync(folder.Key)">
+            @Children(descendants)
+        </PaneRailItem>
+    }
+    else
+    {
+        <li @key="node.Id">
+            <span class="watched-folder-parent">@node.Name</span>
+            @Children(descendants)
+        </li>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<WatchedFolderRoute> Routes { get; set; } = [];
+    [Parameter] public int Depth { get; set; }
+    [Parameter] public MailFolderKey? Active { get; set; }
+    [Parameter] public EventCallback<MailFolderKey> OnOpen { get; set; }
+
+    private RenderFragment Children(WatchedFolderRoute[] descendants) => @<text>
+        @if (descendants.Length > 0)
+        {
+            <ul class="watched-folder-children">
+                <WatchedFolderNodes Routes="descendants" Depth="@(Depth + 1)" Active="Active" OnOpen="OnOpen" />
+            </ul>
+        }
+    </text>;
+}
