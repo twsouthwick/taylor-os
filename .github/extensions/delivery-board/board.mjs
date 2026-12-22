@@ -432,8 +432,8 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
 
 /** @param {Snapshot} snapshot */
 export function buildKanban(snapshot) {
-    /** @type {Record<"backlog" | "ready" | "inProgress" | "inReview" | "readyToMerge" | "blocked" | "done", KanbanCard[]>} */
-    const columns = { backlog: [], ready: [], inProgress: [], inReview: [], readyToMerge: [], blocked: [], done: [] };
+    /** @type {Record<"backlog" | "ready" | "inProgress" | "inReview" | "blocked", KanbanCard[]>} */
+    const columns = { backlog: [], ready: [], inProgress: [], inReview: [], blocked: [] };
     const openPrs = new Map(snapshot.pullRequests.map((pr) => [pr.number, pr]));
 
     /** @param {{ number: number }[]} links @param {WorkstreamStatus} [status] */
@@ -443,7 +443,7 @@ export function buildKanban(snapshot) {
         if (prs.some(hasBrokenGate)) return "blocked";
         if (!prs.length) return status === "queued" ? "ready" : "inProgress";
         if (prs.some((pr) => pr.draft)) return "inProgress";
-        return prs.every((pr) => pr.stage === 4) ? "readyToMerge" : "inReview";
+        return "inReview";
     }
 
     for (const item of snapshot.backlog) columns.backlog.push({ kind: "issue", item });
@@ -451,6 +451,5 @@ export function buildKanban(snapshot) {
         if (!item.workstream) columns[stage(item.pullRequests)].push({ kind: "issue", item });
     }
     for (const item of snapshot.workstreams) columns[stage(item.pullRequests, item.status)].push({ kind: "workstream", item });
-    for (const item of snapshot.completed) columns.done.push({ kind: "workstream", item });
     return columns;
 }

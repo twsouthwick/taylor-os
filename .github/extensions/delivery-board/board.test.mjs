@@ -193,7 +193,7 @@ test("buildSnapshot puts issues first and links them to workstreams, sessions an
     ]);
 });
 
-test("kanban places each workstream once and keeps unqueued issues in Backlog", () => {
+test("kanban places each open workstream once, keeps unqueued issues in Backlog and leaves completed work off", () => {
     const ledger = empty();
     upsertWorkstream(ledger, { id: "queued", title: "Queued", issues: [10] }, undefined, now);
     upsertWorkstream(ledger, { id: "active", title: "Active", status: "active", issues: [11], prs: [1] }, undefined, now);
@@ -214,13 +214,11 @@ test("kanban places each workstream once and keeps unqueued issues in Backlog", 
         ready: ["queued"],
         inProgress: ["active"],
         inReview: [],
-        readyToMerge: [],
         blocked: ["waiting", "blocked"],
-        done: ["done"],
     });
 });
 
-test("kanban uses the least advanced live PR and leaves draft PRs in progress", () => {
+test("kanban keeps ready-to-merge PRs in review and leaves draft PRs in progress", () => {
     const ledger = empty();
     upsertWorkstream(ledger, { id: "review", title: "Under review", status: "active", issues: [10], prs: [1, 2], next: "Address review", sessionId: "s1" }, undefined, now);
     const snapshot = buildSnapshot(repo, ledger, {
@@ -236,9 +234,11 @@ test("kanban uses the least advanced live PR and leaves draft PRs in progress", 
     });
     const cards = buildKanban(snapshot);
 
-    assert.deepEqual(cards.inReview, [{ kind: "workstream", item: snapshot.workstreams[0] }]);
+    assert.deepEqual(cards.inReview, [
+        { kind: "issue", item: snapshot.issuesInFlight[2] },
+        { kind: "workstream", item: snapshot.workstreams[0] },
+    ]);
     assert.deepEqual(cards.inProgress, [{ kind: "issue", item: snapshot.issuesInFlight[1] }]);
-    assert.deepEqual(cards.readyToMerge, [{ kind: "issue", item: snapshot.issuesInFlight[2] }]);
     assert.deepEqual(cards.blocked, [{ kind: "issue", item: snapshot.issuesInFlight[3] }]);
     assert.equal(snapshot.counts.readyToMerge, 2);
 });
@@ -254,6 +254,6 @@ test("kanban shows a PR on every workstream whose tracking issues it closes", ()
     });
     const cards = buildKanban(snapshot);
 
-    assert.deepEqual(cards.readyToMerge.map(({ item }) => item.pullRequests.map((pr) => pr.number)), [[1], [1]]);
+    assert.deepEqual(cards.inReview.map(({ item }) => item.pullRequests.map((pr) => pr.number)), [[1], [1]]);
     assert.deepEqual(cards.inProgress, []);
 });
