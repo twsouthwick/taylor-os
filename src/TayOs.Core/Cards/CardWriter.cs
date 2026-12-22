@@ -66,13 +66,84 @@ public static class CardWriter
                     break;
                 case Container container:
                     writer.WriteString("type", "Container");
-                    if (container.Style != ContainerStyle.Default)
-                        writer.WriteString("style", container.Style.ToString().ToLowerInvariant());
+                    WriteContainerStyle(writer, container.Style);
                     WriteElements(writer, "items", container.Items);
                     break;
                 case ActionSet set:
                     writer.WriteString("type", "ActionSet");
                     WriteActions(writer, set.Actions);
+                    break;
+                case ColumnSet columns:
+                    writer.WriteString("type", "ColumnSet");
+                    writer.WriteStartArray("columns");
+                    foreach (var column in columns.Columns)
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("type", "Column");
+                        if (column.Width.IsAuto)
+                            writer.WriteString("width", "auto");
+                        else
+                            writer.WriteNumber("width", column.Width.Weight);
+                        WriteContainerStyle(writer, column.Style);
+                        WriteElements(writer, "items", column.Items);
+                        writer.WriteEndObject();
+                    }
+                    writer.WriteEndArray();
+                    break;
+                case Table table:
+                    writer.WriteString("type", "Table");
+                    if (!table.FirstRowAsHeader)
+                        writer.WriteBoolean("firstRowAsHeader", false);
+                    if (!table.ShowGridLines)
+                        writer.WriteBoolean("showGridLines", false);
+                    writer.WriteStartArray("rows");
+                    foreach (var row in table.Rows)
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("type", "TableRow");
+                        writer.WriteStartArray("cells");
+                        foreach (var cell in row.Cells)
+                        {
+                            writer.WriteStartObject();
+                            writer.WriteString("type", "TableCell");
+                            WriteElements(writer, "items", cell.Items);
+                            writer.WriteEndObject();
+                        }
+                        writer.WriteEndArray();
+                        writer.WriteEndObject();
+                    }
+                    writer.WriteEndArray();
+                    break;
+                case RichTextBlock richText:
+                    writer.WriteString("type", "RichTextBlock");
+                    writer.WriteStartArray("inlines");
+                    foreach (var run in richText.Inlines)
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("type", "TextRun");
+                        writer.WriteString("text", run.Text);
+                        if (run.Strong)
+                            writer.WriteString("weight", "bolder");
+                        if (run.Emphasis)
+                            writer.WriteBoolean("italic", true);
+                        if (run.Strikethrough)
+                            writer.WriteBoolean("strikethrough", true);
+                        if (run.Underline)
+                            writer.WriteBoolean("underline", true);
+                        if (run.Code)
+                            writer.WriteString("fontType", "monospace");
+                        if (run.Subtle)
+                            writer.WriteBoolean("isSubtle", true);
+                        writer.WriteEndObject();
+                    }
+                    writer.WriteEndArray();
+                    break;
+                case Image image:
+                    writer.WriteString("type", "Image");
+                    writer.WriteString("url", image.Url.OriginalString);
+                    writer.WriteString("altText", image.AltText);
+                    if (image.Size != ImageSize.Auto)
+                        writer.WriteString("size", image.Size.ToString().ToLowerInvariant());
                     break;
                 default:
                     throw new ArgumentException($"The card element {element.GetType().Name} can't be saved.", nameof(elements));
@@ -80,6 +151,12 @@ public static class CardWriter
             writer.WriteEndObject();
         }
         writer.WriteEndArray();
+    }
+
+    private static void WriteContainerStyle(Utf8JsonWriter writer, ContainerStyle style)
+    {
+        if (style != ContainerStyle.Default)
+            writer.WriteString("style", style.ToString().ToLowerInvariant());
     }
 
     private static void WriteActions(Utf8JsonWriter writer, IEnumerable<CardAction> actions)
