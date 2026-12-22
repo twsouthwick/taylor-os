@@ -95,6 +95,50 @@ public sealed class AccountFoldersTests
         Assert.Equal([null, "projects", "archive"], folders.ListedParents);
     }
 
+    [Fact]
+    public async Task CanStopWatchingAFolderThatTheProviderNoLongerLists()
+    {
+        var folders = new FakeFolders("deleted");
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        Assert.Equal("Inbox + 1 folder", Summary(tab));
+        Assert.Empty(tab.FindAll("[role=treeitem][aria-label=deleted]"));
+        var remove = Assert.Single(tab.FindAll("[data-section=folders] button"),
+            button => button.TextContent == "Stop watching deleted");
+        await remove.ClickAsync(new());
+
+        Assert.Equal([("personal", "deleted", false)], folders.Writes);
+        Assert.Equal("Inbox only", Summary(tab));
+        Assert.DoesNotContain("Stop watching deleted", tab.Markup);
+    }
+
+    [Fact]
+    public async Task ColdPickerUsesOneSnapshotToRevealWatchesAndFilterUnopenedBranches()
+    {
+        var folders = new FakeFolders
+        {
+            Snapshot = [
+                new("inbox", "Inbox", null, false, IsInbox: true),
+                new("projects", "Projects", null, true),
+                new("builds", "Builds", "projects", false),
+                new("archive", "Archive", null, true),
+                new("receipts", "Receipts", "archive", false)
+            ]
+        };
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        Assert.Equal("true", Row(tab, "Builds").GetAttribute("aria-checked"));
+        Assert.Equal("false", Row(tab, "Archive").GetAttribute("aria-expanded"));
+        await tab.Find("input[type=search]").InputAsync("receipts");
+        Assert.Equal("2", Row(tab, "Receipts").GetAttribute("aria-level"));
+        Assert.Equal(1, folders.SnapshotReads);
+        Assert.Empty(folders.ListedParents);
+    }
+
     private static BunitContext CreateContext(FakeFolders folders)
     {
         var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([], [
@@ -102,7 +146,7 @@ public sealed class AccountFoldersTests
             new("work", "Work calendar", "Outlook", null, "/remove/work", ConnectedAccountAccess.CalendarRead)
         ]));
         context.Services.AddSingleton<IMailFolderSelection>(folders);
-        context.Services.AddSingleton<IAccountFolderAncestors>(folders);
+        context.Services.AddSingleton<IAccountFolderTree>(folders);
         return context;
     }
 
@@ -118,12 +162,14 @@ public sealed class AccountFoldersTests
     private static Task ToggleAsync(IRenderedComponent<AccountsTab> tab, string label) =>
         Row(tab, label).QuerySelector(".pane-tree__check")!.ClickAsync(new());
 
-    private sealed class FakeFolders : IMailFolderSelection, IAccountFolderAncestors
+    private sealed class FakeFolders(string watchedId = "builds") : IMailFolderSelection, IAccountFolderTree
     {
-        private readonly HashSet<string> _watched = ["builds"];
+        private readonly HashSet<string> _watched = [watchedId];
         public List<string?> ListedParents { get; } = [];
         public List<(string Alias, string Id, bool Watched)> Writes { get; } = [];
         public TaskCompletionSource<IReadOnlyList<MailFolderEntry>>? Archive { get; init; }
+        public IReadOnlyList<MailFolder>? Snapshot { get; init; }
+        public int SnapshotReads { get; private set; }
         public MailFolderWatchResult SaveResult { get; set; } = MailFolderWatchResult.Saved;
 
         public async Task<IReadOnlyList<MailFolderEntry>?> ListAsync(string alias, string? parentId, CancellationToken ct)
@@ -161,8 +207,18 @@ public sealed class AccountFoldersTests
             return Task.FromResult(SaveResult);
         }
 
-        public Task<IReadOnlySet<string>> FindAsync(string alias, IReadOnlySet<string> watched, IReadOnlySet<string> roots,
-            CancellationToken ct) => Task.FromResult<IReadOnlySet<string>>(watched.Contains("builds") ? new HashSet<string> { "projects" } : new HashSet<string>());
+        public Task<IReadOnlyList<MailFolder>?> ListSnapshotAsync(string alias, CancellationToken ct)
+        {
+            SnapshotReads++;
+            return Task.FromResult(Snapshot);
+        }
+
+        public Task<IReadOnlySet<string>> FindAncestorsAsync(string alias, IReadOnlySet<string> watched, IReadOnlySet<string> roots,
+            CancellationToken ct)
+        {
+            Assert.Null(Snapshot);
+            return Task.FromResult<IReadOnlySet<string>>(watched.Contains("builds") ? new HashSet<string> { "projects" } : new HashSet<string>());
+        }
 
         private MailFolderEntry Entry(MailFolder folder) => new(folder, folder.IsInbox || _watched.Contains(folder.Id));
     }

@@ -16,9 +16,21 @@
     }
     @if (_nodes is { } nodes)
     {
-        <p>Choose folders to sync in addition to Inbox. Expand a folder to include its children in the name filter.</p>
+        <p>Choose folders to sync in addition to Inbox.@(!_hasSnapshot ? " Expand a folder to include its children in the name filter." : null)</p>
         <PaneTree Label="mail folders" Nodes="nodes" CheckedKeys="@_watched" LoadChildren="LoadChildrenAsync"
                   OnCheckChanged="SetWatchedAsync" />
+    }
+    @if (_roots is not null && _unlisted.Count > 0)
+    {
+        <p>These watched folders aren't in the current folder tree. You can still stop syncing them.</p>
+        <ul>
+            @foreach (var folder in _unlisted)
+            {
+                <li @key="folder.Id">
+                    <button type="button" @onclick="() => SetWatchedAsync(new(folder.Id, false))">Stop watching @folder.DisplayName</button>
+                </li>
+            }
+        </ul>
     }
     @if (_saveError is not null)
     {

@@ -49,6 +49,32 @@ public sealed class GmailMailFoldersFeatureTests
     }
 
     [Fact]
+    public async Task ColdTreeSnapshotLoadsAllLevelsInOneLabelRequest()
+    {
+        var transport = new Transport(_ => Json(new
+        {
+            labels = new[]
+            {
+                new { id = "Label_1", name = "Work", type = "user" },
+                new { id = "Label_2", name = "Work/Receipts", type = "user" },
+                new { id = "Label_3", name = "Work/Receipts/2026", type = "user" },
+                new { id = "Label_4", name = "Work/Alerts", type = "user" }
+            }
+        }));
+        using var client = new HttpClient(transport);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var feature = GoogleTestServices.Bind<IMailFoldersFeature>(host.Services, client);
+
+        var tree = await feature.ListTreeAsync(default);
+
+        Assert.NotNull(tree);
+        Assert.Equal([("Label_1", null), ("Label_2", "Label_1"), ("Label_3", "Label_2"), ("Label_4", "Label_1")],
+            tree.Select(folder => (folder.Id, folder.ParentId)));
+        var request = Assert.Single(transport.Requests);
+        Assert.Equal((HttpMethod.Get, "/gmail/v1/users/me/labels"), (request.Method, request.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
     public async Task ReadsALabelSnapshotThenHistoryFilteredByThatLabel()
     {
         var transport = new Transport(request =>

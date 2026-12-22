@@ -12,7 +12,7 @@ internal static class AccountsPaneInputs
         services.AddOptions<ConnectedAccountScopeOptions>();
         services.TryAddSingleton<ConnectedAccountScopes>();
         services.TryAddScoped<IAccountsPaneSource, AccountsPaneSource>();
-        services.TryAddScoped<IAccountFolderAncestors, AccountFolderAncestors>();
+        services.TryAddScoped<IAccountFolderTree, AccountFolderTree>();
         return services;
     }
 
@@ -41,9 +41,12 @@ internal static class AccountsPaneInputs
         }
     }
 
-    private sealed class AccountFolderAncestors(ITayOsUser user) : IAccountFolderAncestors
+    private sealed class AccountFolderTree(ITayOsUser user) : IAccountFolderTree
     {
-        public async Task<IReadOnlySet<string>> FindAsync(string alias, IReadOnlySet<string> watched, IReadOnlySet<string> roots,
+        public async Task<IReadOnlyList<MailFolder>?> ListSnapshotAsync(string alias, CancellationToken ct) =>
+            (await user.Accounts.GetAsync(alias, ct))?.Folders is { } folders ? await folders.ListTreeAsync(ct) : null;
+
+        public async Task<IReadOnlySet<string>> FindAncestorsAsync(string alias, IReadOnlySet<string> watched, IReadOnlySet<string> roots,
             CancellationToken ct)
         {
             HashSet<string> branches = new(StringComparer.Ordinal);

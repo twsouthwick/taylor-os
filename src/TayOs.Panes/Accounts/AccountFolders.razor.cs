@@ -11,18 +11,21 @@ public partial class AccountFolders
     [Parameter, EditorRequired] public string Alias { get; set; } = "";
 
     [Inject] private IMailFolderSelection Selection { get; set; } = default!;
-    [Inject] private IAccountFolderAncestors Ancestors { get; set; } = default!;
+    [Inject] private IAccountFolderTree Tree { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<AccountFolders> Logger { get; set; } = default!;
 
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _updates = new(1);
-    private readonly Dictionary<string, IReadOnlyList<MailFolderEntry>> _children = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<MailFolder>> _children = new(StringComparer.Ordinal);
     private readonly HashSet<string> _watched = new(StringComparer.Ordinal);
-    private IReadOnlyList<MailFolderEntry>? _roots;
+    private IReadOnlyList<WatchedMailFolder> _saved = [];
+    private IReadOnlyList<WatchedMailFolder> _unlisted = [];
+    private IReadOnlyList<MailFolder>? _roots;
     private IReadOnlyList<PaneTreeNode>? _nodes;
     private bool _hasSummary;
     private bool _loadingTree;
+    private bool _hasSnapshot;
     private string? _summaryError;
     private string? _treeError;
     private string? _saveError;
@@ -57,6 +60,7 @@ public partial class AccountFolders
         }
 
         var keys = watched.Select(folder => folder.Id).ToHashSet(StringComparer.Ordinal);
+        _saved = watched;
         if (!_watched.SetEquals(keys))
         {
             _watched.Clear();
@@ -73,8 +77,19 @@ public partial class AccountFolders
         StateHasChanged();
         try
         {
-            _roots = await Selection.ListAsync(Alias, null, ct);
+            var snapshot = await Tree.ListSnapshotAsync(Alias, ct);
+            var roots = snapshot is null
+                ? await ReadFoldersAsync(null, ct)
+                : snapshot.Where(folder => folder.ParentId is null).ToArray();
             ct.ThrowIfCancellationRequested();
+            _roots = roots;
+            _hasSnapshot = snapshot is not null;
+            if (snapshot is not null)
+            {
+                _children.Clear();
+                foreach (var branch in snapshot.Where(folder => folder.ParentId is not null).GroupBy(folder => folder.ParentId!))
+                    _children.Add(branch.Key, branch.ToArray());
+            }
             if (_roots is null)
             {
                 _nodes = null;
@@ -100,12 +115,17 @@ public partial class AccountFolders
 
         try
         {
-            var rootIds = roots.Select(entry => entry.Folder.Id).ToHashSet(StringComparer.Ordinal);
-            if (_hasSummary && !_watched.IsSubsetOf(rootIds))
+            if (!_hasSnapshot)
             {
-                var branches = await Ancestors.FindAsync(Alias, _watched, rootIds, ct);
-                foreach (var id in branches)
-                    await ReadChildrenAsync(id, ct);
+                var loaded = LoadedIds(roots);
+                var unknown = _watched.Where(id => !loaded.Contains(id)).ToHashSet(StringComparer.Ordinal);
+                if (unknown.Count > 0)
+                {
+                    var rootIds = roots.Select(folder => folder.Id).ToHashSet(StringComparer.Ordinal);
+                    var branches = await Tree.FindAncestorsAsync(Alias, unknown, rootIds, ct);
+                    foreach (var id in branches)
+                        await ReadChildrenAsync(id, ct);
+                }
             }
             _treeError = null;
         }
@@ -116,33 +136,66 @@ public partial class AccountFolders
 
         ct.ThrowIfCancellationRequested();
         _nodes = roots.Select(CreateNode).ToArray();
+        var visible = LoadedIds(roots);
+        _unlisted = _saved.Where(folder => _watched.Contains(folder.Id) && !visible.Contains(folder.Id)).ToArray();
     }
 
-    private async Task<IReadOnlyList<PaneTreeNode>> LoadChildrenAsync(PaneTreeNode node, CancellationToken ct) =>
-        (await ReadChildrenAsync(node.Key, ct)).Select(CreateNode).ToArray();
+    private HashSet<string> LoadedIds(IReadOnlyList<MailFolder> roots)
+    {
+        HashSet<string> loaded = new(StringComparer.Ordinal);
+        Add(roots);
+        return loaded;
 
-    private async Task<IReadOnlyList<MailFolderEntry>> ReadChildrenAsync(string id, CancellationToken ct)
+        void Add(IReadOnlyList<MailFolder> folders)
+        {
+            foreach (var folder in folders)
+            {
+                if (loaded.Add(folder.Id) && _children.TryGetValue(folder.Id, out var children))
+                    Add(children);
+            }
+        }
+    }
+
+    private async Task<IReadOnlyList<PaneTreeNode>> LoadChildrenAsync(PaneTreeNode node, CancellationToken ct)
+    {
+        var children = await ReadChildrenAsync(node.Key, ct);
+        if (_unlisted.Count > 0)
+        {
+            var loaded = LoadedIds(children);
+            var stillUnlisted = _unlisted.Where(folder => !loaded.Contains(folder.Id)).ToArray();
+            if (stillUnlisted.Length != _unlisted.Count)
+            {
+                _unlisted = stillUnlisted;
+                StateHasChanged();
+            }
+        }
+        return children.Select(CreateNode).ToArray();
+    }
+
+    private async Task<IReadOnlyList<MailFolder>?> ReadFoldersAsync(string? id, CancellationToken ct) =>
+        (await Selection.ListAsync(Alias, id, ct))?.Select(entry => entry.Folder).ToArray();
+
+    private async Task<IReadOnlyList<MailFolder>> ReadChildrenAsync(string id, CancellationToken ct)
     {
         if (_children.TryGetValue(id, out var saved))
             return saved;
 
-        var entries = await Selection.ListAsync(Alias, id, ct)
+        var entries = await ReadFoldersAsync(id, ct)
             ?? throw new AccountProviderException(AccountProviderFailure.NotFound);
         ct.ThrowIfCancellationRequested();
         _children[id] = entries;
         return entries;
     }
 
-    private PaneTreeNode CreateNode(MailFolderEntry entry)
+    private PaneTreeNode CreateNode(MailFolder folder)
     {
-        var folder = entry.Folder;
         return new(folder.Id, folder.DisplayName)
         {
             Checkable = true,
             LockedChecked = folder.IsInbox,
             DisabledReason = folder.IsInbox ? "Inbox is always watched." : folder.CannotWatchReason,
             Count = folder.UnreadCount ?? folder.TotalCount,
-            HasUnloadedChildren = folder.HasChildren,
+            HasUnloadedChildren = !_hasSnapshot && folder.HasChildren,
             Children = _children.TryGetValue(folder.Id, out var children)
                 ? children.Select(CreateNode).ToArray()
                 : null
@@ -167,7 +220,11 @@ public partial class AccountFolders
             if (result == MailFolderWatchResult.Saved)
             {
                 if (change.Checked) _watched.Add(change.Key);
-                else _watched.Remove(change.Key);
+                else
+                {
+                    _watched.Remove(change.Key);
+                    _unlisted = _unlisted.Where(folder => folder.Id != change.Key).ToArray();
+                }
             }
             else
             {
