@@ -213,6 +213,15 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await SaveAsync(test.OwnerId, [Job(digest, null, WorkItemStatus.Completed)]);
         Assert.Equal(new(null, WorkItemStatus.Completed), Assert.Single(await queue.ReadLatestTerminalStatusesAsync(digest, default)));
 
+        var completed = Job(digest, null, WorkItemStatus.Completed);
+        var failed = Job(digest, null, WorkItemStatus.Failed);
+        await SaveAsync(test.OwnerId, [completed]);
+        await SaveAsync(test.OwnerId, [failed]);
+        await SaveAsync(test.OtherOwnerId, [Job(digest, null, WorkItemStatus.Completed)]);
+        Assert.Equal(failed.Id, (await queue.ReadLatestAsync(digest, null, default))?.Id);
+        Assert.Equal(completed.Id, (await queue.ReadLatestAsync(digest, WorkItemStatus.Completed, default))?.Id);
+        Assert.Null(await queue.ReadLatestAsync(digest, WorkItemStatus.Cancelled, default));
+
         Job Job(JobKind kind, string? alias, WorkItemStatus status) => new()
         {
             Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), IdempotencyKey = Guid.NewGuid().ToString("N"),

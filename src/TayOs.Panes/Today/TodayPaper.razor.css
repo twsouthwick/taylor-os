@@ -82,6 +82,22 @@
 }
 
 .paper-zone-note, .paper-source-note { color: var(--paper-accent); }
+
+.paper-standfirst {
+    margin-top: 0.75rem;
+    font-size: 1.25rem;
+    font-style: italic;
+    text-align: center;
+}
+
+.paper-curation-note { text-align: center; }
+
+.paper-full-text {
+    margin-top: 0.5rem;
+    padding-inline-start: 0.75rem;
+    border-inline-start: 3px solid var(--paper-rule);
+    white-space: pre-wrap;
+}
 .paper-zone-note { margin-top: 0.5rem; }
 
 .paper-columns {
@@ -150,4 +166,17 @@
         border-inline-start: 0;
         padding-inline-start: 0;
     }
+}
+
+.paper-toolbar ::deep .paper-curation {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    flex-basis: 100%;
+}
+
+.paper-toolbar ::deep .paper-curation-status {
+    margin: 0;
+    font-size: 0.875rem;
 }

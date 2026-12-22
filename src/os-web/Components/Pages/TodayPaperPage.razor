@@ -1,9 +1,13 @@
 @page "/today/paper"
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
 @using TayOs.Components.Panes.Today
+@using TayOs.Data
+@using TayOs.Models
 @using TayOs.Services
 @implements IDisposable
 @inject ITodayPaperSource Source
+@inject ITodayPaperCurations Curations
+@inject IOwnerChanges Changes
 @inject IJSRuntime JS
 @inject ILogger<TodayPaperPage> Logger
 
@@ -11,7 +15,14 @@
 
 @if (_edition is { } edition)
 {
-    <TodayPaper Edition="edition" />
+    <TodayPaper Edition="Shown(edition)">
+        <Toolbar>
+            <div class="paper-curation">
+                <button type="button" disabled="@(_queueing || _state?.Latest?.IsActive == true)" @onclick="CurateAsync">Curate with Copilot</button>
+                <p role="status" class="paper-curation-status">@CurationStatus(edition)</p>
+            </div>
+        </Toolbar>
+    </TodayPaper>
 }
 else
 {
@@ -27,6 +38,10 @@ else
 
     private readonly CancellationTokenSource _lifetime = new();
     private TodayPaperEdition? _edition;
+    private TodayPaperCurationState? _state;
+    private string? _queueError;
+    private bool _queueing;
+    private IDisposable? _watch;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -44,6 +59,7 @@ else
             {
                 _edition = edition;
                 StateHasChanged();
+                await ReadCurationAsync();
             }
         }
         catch (JSDisconnectedException)
@@ -72,8 +88,75 @@ else
         }
     }
 
+    // A curated edition is used only for the day it was prepared; otherwise the saved-source edition stays.
+    private TodayPaperEdition Shown(TodayPaperEdition baseline) =>
+        _state?.Completed?.ToEdition() is { } curated && curated.Date == baseline.Date ? curated : baseline;
+
+    private string CurationStatus(TodayPaperEdition baseline)
+    {
+        var shown = Shown(baseline).Curation is null ? "the edition from your saved sources" : "the last curated edition";
+        if (_queueError is { } error)
+            return error;
+        return _state?.Latest switch
+        {
+            null => "Copilot can choose the lead and which emails to read in full. Nothing runs until you ask.",
+            { IsActive: true } => $"Copilot is curating this edition. Showing {shown} until it finishes.",
+            { Status: WorkItemStatus.Completed } when Shown(baseline).Curation is not null => "Curated by Copilot.",
+            { Status: WorkItemStatus.Completed } => "The last curated edition was for another day. Curate again for today.",
+            { Status: WorkItemStatus.Cancelled } => $"Curation was cancelled. Showing {shown}.",
+            { Message: var message } => $"Copilot couldn't curate this edition: {message} Showing {shown}."
+        };
+    }
+
+    private async Task CurateAsync()
+    {
+        if (_edition is not { } edition || _queueing)
+            return;
+        _queueing = true;
+        _queueError = null;
+        try
+        {
+            await Curations.QueueAsync(edition.Zone, _lifetime.Token);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Logger.LogWarning("The Today Paper curation could not be queued ({FailureType}).", ex.GetType().Name);
+            _queueError = "Curation couldn't be started. The current edition is unchanged.";
+        }
+        finally
+        {
+            _queueing = false;
+        }
+        await ReadCurationAsync();
+    }
+
+    private async Task ReadCurationAsync()
+    {
+        var ct = _lifetime.Token;
+        if (ct.IsCancellationRequested)
+            return;
+        _watch?.Dispose();
+        _watch = Changes.Watch(ChangeTopic.Jobs).RegisterChangeCallback(
+            static state => _ = ((TodayPaperPage)state!).InvokeAsync(((TodayPaperPage)state!).ReadCurationAsync), this);
+        try
+        {
+            _state = await Curations.ReadAsync(ct);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or PersistenceAccessException && !ct.IsCancellationRequested)
+        {
+            Logger.LogWarning("The Today Paper curation status could not be read ({FailureType}).", ex.GetType().Name);
+            _queueError = "Curation status couldn't be loaded. Showing the edition from your saved sources.";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        StateHasChanged();
+    }
+
     public void Dispose()
     {
+        _watch?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }
