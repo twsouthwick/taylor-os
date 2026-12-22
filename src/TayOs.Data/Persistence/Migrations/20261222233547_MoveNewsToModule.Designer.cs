@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261222225423_MoveNewsToModule")]
-partial class _20261222225423_MoveNewsToModule
+[Migration("20261222233547_MoveNewsToModule")]
+partial class _20261222233547_MoveNewsToModule
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -404,62 +404,6 @@ partial class _20261222225423_MoveNewsToModule
                 b.ToTable("today_paper_schedules");
             });
 
-        modelBuilder.Entity("TayOs.Data.WeatherPlaceRecord", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<long>("Id")
-                    .HasColumnType("bigint");
-
-                b.Property<string>("City")
-                    .IsRequired()
-                    .HasMaxLength(200)
-                    .HasColumnType("character varying(200)");
-
-                b.Property<string>("Country")
-                    .HasMaxLength(200)
-                    .HasColumnType("character varying(200)");
-
-                b.Property<bool>("IsDefault")
-                    .HasColumnType("boolean");
-
-                b.Property<string>("Label")
-                    .HasMaxLength(80)
-                    .HasColumnType("character varying(80)");
-
-                b.Property<double>("Latitude")
-                    .HasColumnType("double precision");
-
-                b.Property<double>("Longitude")
-                    .HasColumnType("double precision");
-
-                b.Property<string>("Region")
-                    .HasMaxLength(200)
-                    .HasColumnType("character varying(200)");
-
-                b.HasKey("OwnerId", "Id");
-
-                b.HasIndex("OwnerId")
-                    .IsUnique()
-                    .HasFilter("\"IsDefault\"");
-
-                b.ToTable("weather_places");
-            });
-
-        modelBuilder.Entity("TayOs.Data.WeatherPreferenceRecord", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<int>("Unit")
-                    .HasColumnType("integer");
-
-                b.HasKey("OwnerId");
-
-                b.ToTable("weather_preferences");
-            });
-
         modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
@@ -549,24 +493,6 @@ partial class _20261222225423_MoveNewsToModule
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("TayOs.Data.WeatherPlaceRecord", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("TayOs.Data.WeatherPreferenceRecord", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithOne()
-                    .HasForeignKey("TayOs.Data.WeatherPreferenceRecord", "OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

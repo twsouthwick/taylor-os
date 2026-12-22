@@ -1,17 +1,13 @@
 using System.Globalization;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.AspNetCore.WebUtilities;
-using TayOs.Components.Panes.Weather;
-using TayOs.Models;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using TayOs.Plugins;
 
-namespace TayOs.Services.Weather;
-
-internal interface IWeatherProvider
-{
-    Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
-    Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct);
-}
+namespace TayOs.Weather.OpenMeteo;
 
 internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherRequestBudget budget, TimeProvider clock,
     ILogger<OpenMeteoProvider> logger) : IWeatherProvider
@@ -21,7 +17,7 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
 
     public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct) =>
         FetchAsync<GeocodingReply, IReadOnlyList<WeatherLocation>>(GeocodingClient,
-            QueryHelpers.AddQueryString("v1/search", new Dictionary<string, string?> { ["name"] = query, ["count"] = "10" }),
+            WeatherHttp.Query("v1/search", new Dictionary<string, string> { ["name"] = query, ["count"] = "10" }),
             reply =>
             {
                 if (reply.Error) throw new InvalidDataException("Open-Meteo returned a geocoding error.");
@@ -37,7 +33,7 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
 
     public Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct) =>
         FetchAsync<ForecastReply, WeatherReport>(ForecastClient,
-            QueryHelpers.AddQueryString("v1/forecast", new Dictionary<string, string?>
+            WeatherHttp.Query("v1/forecast", new Dictionary<string, string>
             {
                 ["latitude"] = latitude.ToString(CultureInfo.InvariantCulture),
                 ["longitude"] = longitude.ToString(CultureInfo.InvariantCulture),
@@ -198,6 +194,27 @@ internal sealed class WeatherRequestBudget(TimeProvider clock)
             if (_requests.Count >= 250) return false;
             _requests.Enqueue(now);
             return true;
+        }
+    }
+}
+
+public static class OpenMeteoExtensions
+{
+    extension(ITayOsBuilder builder)
+    {
+        /// <summary>Adds Open-Meteo place search and forecasts as the <see cref="IWeatherProvider"/>.</summary>
+        public ITayOsBuilder AddOpenMeteo()
+        {
+            var services = builder.Builder.Services;
+            if (services.Any(service => service.ServiceType == typeof(WeatherRequestBudget)))
+                return builder;
+
+            services.TryAddSingleton(TimeProvider.System);
+            services.TryAddSingleton<WeatherRequestBudget>();
+            services.TryAddSingleton<IWeatherProvider, OpenMeteoProvider>();
+            WeatherHttp.AddClient(services, OpenMeteoProvider.GeocodingClient, "Weather:GeocodingUrl", 128 * 1024);
+            WeatherHttp.AddClient(services, OpenMeteoProvider.ForecastClient, "Weather:ForecastUrl", 128 * 1024);
+            return builder;
         }
     }
 }

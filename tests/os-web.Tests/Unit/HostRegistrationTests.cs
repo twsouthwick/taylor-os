@@ -20,6 +20,9 @@ using TayOs.Services.AgentRuns;
 using TayOs.News;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
+using TayOs.Weather;
+using TayOs.Weather.Noaa;
+using TayOs.Weather.OpenMeteo;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -33,11 +36,11 @@ public sealed class HostRegistrationTests
         var builder = NewBuilder();
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        builder.TayOs.AddPlatform().AddNews().AddCalendar();
+        builder.TayOs.AddPlatform().AddNews().AddCalendar().AddWeather().AddOpenMeteo().AddNoaa();
         var registered = Describe(builder.Services);
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        builder.TayOs.AddCalendar().AddNews().AddPlatform();
+        builder.TayOs.AddNoaa().AddOpenMeteo().AddWeather().AddCalendar().AddNews().AddPlatform();
 
         Assert.Equal(registered, Describe(builder.Services));
     }

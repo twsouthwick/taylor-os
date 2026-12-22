@@ -1,24 +1,27 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
-using TayOs.Services.Weather;
 using TayOs.Tests.Infrastructure;
+using TayOs.Weather;
 using Xunit;
 
 namespace TayOs.Data.IntegrationTests;
 
 [Collection(AppHostCollection.Name)]
-public sealed class WeatherPlaceStoreTests(PostgresFixture postgres)
+public sealed class WeatherPlacesTests(PostgresFixture postgres)
 {
     [PostgresFact]
     public async Task PlacesPersistPrivatelyAndDeletingTheDefaultDoesNotPickAnother()
     {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        await using var database = await postgres.CreateEmptyAsync();
+        var factory = await MigrateAsync(database);
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        WeatherPlaceStore Store(Guid owner) => new(new OwnerContexts(factory).For(owner));
+        IWeatherPlaces Store(Guid owner) => Places(factory, owner);
 
         var oregon = new WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
         var maine = new WeatherLocation(2, "Portland", "Maine", "United States", 43.66, -70.26);
@@ -48,12 +51,12 @@ public sealed class WeatherPlaceStoreTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task UnitPreferenceIsPrivateAndDefaultsToCelsius()
     {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        await using var database = await postgres.CreateEmptyAsync();
+        var factory = await MigrateAsync(database);
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        WeatherPlaceStore Store(Guid owner) => new(new OwnerContexts(factory).For(owner));
+        IWeatherPlaces Store(Guid owner) => Places(factory, owner);
 
         Assert.Equal(TemperatureUnit.Celsius, await Store(alice).ReadUnitAsync(default));
         Assert.True(await Store(alice).SetUnitAsync(TemperatureUnit.Fahrenheit, default));
@@ -63,5 +66,42 @@ public sealed class WeatherPlaceStoreTests(PostgresFixture postgres)
 
         Assert.True(await Store(alice).SetUnitAsync(TemperatureUnit.Celsius, default));
         Assert.Equal(TemperatureUnit.Celsius, await Store(alice).ReadUnitAsync(default));
+    }
+
+    [PostgresFact]
+    public async Task PlacesLiveInTheWeatherSchema()
+    {
+        await using var database = await postgres.CreateEmptyAsync();
+        var factory = await MigrateAsync(database);
+        await using var db = await factory.CreateDbContextAsync();
+
+        var tables = await db.Database.SqlQuery<string>($"""
+            SELECT table_schema || '.' || table_name AS "Value" FROM information_schema.tables
+            WHERE table_name LIKE '%weather%' OR table_schema = 'weather' ORDER BY 1
+            """).ToListAsync();
+        Assert.Equal(["weather.__ef_migrations_weather", "weather.places", "weather.preferences"], tables);
+    }
+
+    private static IServiceCollection WeatherServices()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.TayOs.AddWeather();
+        return builder.Services;
+    }
+
+    private static async Task<IDbContextFactory<TayOsDbContext>> MigrateAsync(PostgresTestDatabase database)
+    {
+        var services = WeatherServices();
+        await using var model = services.BuildServiceProvider();
+        var factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
+        await PostgresTestDatabase.ApplyMigrationsAsync(factory, services);
+        return factory;
+    }
+
+    private static IWeatherPlaces Places(IDbContextFactory<TayOsDbContext> factory, Guid owner)
+    {
+        var services = WeatherServices();
+        services.AddSingleton(new OwnerContexts(factory).For(owner));
+        return services.BuildServiceProvider().GetRequiredService<IWeatherPlaces>();
     }
 }

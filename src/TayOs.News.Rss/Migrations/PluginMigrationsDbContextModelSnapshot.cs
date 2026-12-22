@@ -16,7 +16,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222225442_AddOwnerKey";
+    public override string LastMigrationId => "20261222233600_AddOwnerKey";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {

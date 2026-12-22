@@ -1,23 +1,22 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
-using TayOs.Models;
+using TayOs.Plugins;
 
-namespace TayOs.Services.Weather;
+namespace TayOs.Weather;
 
-internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts)
+internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts) : IWeatherPlaces
 {
-    public const int MaxPlaces = 50;
-
-    public Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
-        PersistenceAccessException.TranslateAsync(async () =>
-        {
-            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
-            return await db.WeatherPlaces.AsNoTracking().OrderByDescending(place => place.IsDefault)
-                .ThenBy(place => place.Label ?? place.City).ThenBy(place => place.Id)
-                .Select(place => new SavedWeatherPlace(new WeatherLocation(place.Id, place.City, place.Region,
-                    place.Country, place.Latitude, place.Longitude), place.Label, place.IsDefault))
-                .ToListAsync(ct);
-        });
+    public async Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.WeatherPlaces.AsNoTracking().OrderByDescending(place => place.IsDefault)
+            .ThenBy(place => place.Label ?? place.City).ThenBy(place => place.Id)
+            .Select(place => new SavedWeatherPlace(new WeatherLocation(place.Id, place.City, place.Region,
+                place.Country, place.Latitude, place.Longitude), place.Label, place.IsDefault))
+            .ToListAsync(ct);
+    }
 
     public Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)
     {
@@ -28,7 +27,7 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts)
         {
             if (await db.WeatherPlaces.AnyAsync(place => place.Id == location.Id, ct))
                 return SaveWeatherPlaceResult.AlreadySaved;
-            if (await db.WeatherPlaces.CountAsync(ct) >= MaxPlaces)
+            if (await db.WeatherPlaces.CountAsync(ct) >= IWeatherPlaces.MaxPlaces)
                 return SaveWeatherPlaceResult.LimitReached;
 
             db.WeatherPlaces.Add(new()
@@ -69,13 +68,12 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts)
         place.IsDefault = true;
     }, ct);
 
-    public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) =>
-        PersistenceAccessException.TranslateAsync(async () =>
-        {
-            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
-            return await db.WeatherPreferences.AsNoTracking().Select(preference => (TemperatureUnit?)preference.Unit)
-                .SingleOrDefaultAsync(ct) ?? TemperatureUnit.Celsius;
-        });
+    public async Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.WeatherPreferences.AsNoTracking().Select(preference => (TemperatureUnit?)preference.Unit)
+            .SingleOrDefaultAsync(ct) ?? TemperatureUnit.Celsius;
+    }
 
     public Task<bool> SetUnitAsync(TemperatureUnit unit, CancellationToken ct)
     {
@@ -94,7 +92,7 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts)
         }, ct);
     }
 
-    private Task<bool> ChangePlaceAsync(long id, Func<TayOsDbContext, WeatherPlaceRecord, Task> change, CancellationToken ct) =>
+    private Task<bool> ChangePlaceAsync(long id, Func<TayOsDbContextBase, WeatherPlaceRow, Task> change, CancellationToken ct) =>
         ChangeAsync(async db =>
         {
             var place = await db.WeatherPlaces.SingleOrDefaultAsync(place => place.Id == id, ct);
@@ -103,13 +101,27 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts)
             return true;
         }, ct);
 
-    private Task<T> ChangeAsync<T>(Func<TayOsDbContext, Task<T>> change, CancellationToken ct) =>
-        PersistenceAccessException.TranslateAsync(async () =>
+    /// <summary>Runs <paramref name="change"/> under the owner lock and commits it.</summary>
+    private async Task<T> ChangeAsync<T>(Func<TayOsDbContextBase, Task<T>> change, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.LockOwnerAsync(ct);
+        var result = await change(db);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+}
+
+internal static class WeatherPlaceStoreRegistration
+{
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddWeatherPlaces()
         {
-            await using var locked = await contexts.CreateOwnerLockedAsync(ct);
-            var result = await change(locked.Db);
-            await locked.Db.SaveChangesAsync(ct);
-            await locked.CommitAsync(ct);
-            return result;
-        });
+            builder.Builder.Services.TryAddScoped<IWeatherPlaces, WeatherPlaceStore>();
+            return builder;
+        }
+    }
 }

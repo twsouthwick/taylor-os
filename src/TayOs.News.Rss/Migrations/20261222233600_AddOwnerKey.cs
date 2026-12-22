@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.News.Rss.Migrations;
 
 /// <inheritdoc />
-internal partial class _20261222225442_AddOwnerKey : Migration
+internal partial class _20261222233600_AddOwnerKey : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

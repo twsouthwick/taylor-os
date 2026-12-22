@@ -1,18 +1,13 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
-using TayOs.Components.Panes.Weather;
+using Microsoft.Extensions.Logging;
 
-namespace TayOs.Services.Weather;
-
-internal interface IRadarProvider
-{
-    Task<RadarReport> ReadRadarAsync(double latitude, double longitude, CancellationToken ct);
-}
+namespace TayOs.Weather.Noaa;
 
 /// <summary>
 /// Recent NOAA/NWS MRMS base reflectivity frames and an NWS reference map, fetched server-side and returned as
@@ -67,7 +62,7 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
 
     private async Task<IReadOnlyList<Frame>> QueryFramesAsync(HttpClient client, double? latitude, double? longitude, CancellationToken ct)
     {
-        var query = new Dictionary<string, string?>
+        var query = new Dictionary<string, string>
         {
             ["where"] = "1=1",
             ["outFields"] = "objectid,idp_validtime,name",
@@ -86,7 +81,7 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
 
         try
         {
-            using var response = await client.GetAsync(QueryHelpers.AddQueryString($"{ImageServer}/query", query), ct);
+            using var response = await client.GetAsync(WeatherHttp.Query($"{ImageServer}/query", query), ct);
             response.EnsureSuccessStatusCode();
             var reply = await response.Content.ReadFromJsonAsync<QueryReply>(ct)
                 ?? throw new InvalidDataException("Missing radar catalog.");
@@ -169,8 +164,8 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
             .Select(value => value.ToString("F0", CultureInfo.InvariantCulture)));
     }
 
-    private static string FramePath(string view, long id) => QueryHelpers.AddQueryString($"{ImageServer}/exportImage",
-        new Dictionary<string, string?>
+    private static string FramePath(string view, long id) => WeatherHttp.Query($"{ImageServer}/exportImage",
+        new Dictionary<string, string>
         {
             ["bbox"] = view,
             ["bboxSR"] = "3857",
@@ -182,8 +177,8 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
             ["f"] = "image",
         });
 
-    private static string BaseMapPath(string view) => QueryHelpers.AddQueryString($"{ReferenceMap}/export",
-        new Dictionary<string, string?>
+    private static string BaseMapPath(string view) => WeatherHttp.Query($"{ReferenceMap}/export",
+        new Dictionary<string, string>
         {
             ["bbox"] = view,
             ["bboxSR"] = "3857",

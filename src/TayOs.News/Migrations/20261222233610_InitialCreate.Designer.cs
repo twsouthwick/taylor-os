@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.News.Migrations;
 
 [DbContext(typeof(PluginMigrationsDbContext<NewsModel>))]
-[Migration("20261222225453_InitialCreate")]
-partial class _20261222225453_InitialCreate
+[Migration("20261222233610_InitialCreate")]
+partial class _20261222233610_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)

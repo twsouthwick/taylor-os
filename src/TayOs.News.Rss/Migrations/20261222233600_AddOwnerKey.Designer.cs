@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.News.Rss.Migrations;
 
 [DbContext(typeof(PluginMigrationsDbContext<RssFeedStateModel>))]
-[Migration("20261222225442_AddOwnerKey")]
-partial class _20261222225442_AddOwnerKey
+[Migration("20261222233600_AddOwnerKey")]
+partial class _20261222233600_AddOwnerKey
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
