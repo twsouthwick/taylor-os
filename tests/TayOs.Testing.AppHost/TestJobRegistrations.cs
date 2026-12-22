@@ -17,6 +17,7 @@ internal static class TestJobRegistrations
         Rule(CalendarJobKinds.SyncCalendar) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(MailJobKinds.DigestMessages) with { Lane = ":messages", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
         Rule(NewsJobKinds.DigestNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
+        Rule(TodayPaperJobKinds.CurateTodayPaper) with { Lane = ":today-paper", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
         Rule(NewsJobKinds.RefreshNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue, Connection = JobConnection.None },
         Rule(MailJobKinds.ApplyCleanupPlan) with
         {

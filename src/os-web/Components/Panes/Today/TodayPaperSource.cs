@@ -217,6 +217,9 @@ internal static class TodayPaperRegistration
     internal static IServiceCollection AddTodayPaper(this IServiceCollection services)
     {
         services.TryAddScoped<ITodayPaperSource, TodayPaperSource>();
-        return services;
+        services.TryAddScoped<ITodayPaperCurations, TodayPaperCurations>();
+        return services.AddJob<TodayPaperCurationPayload, TodayPaperCurationJobHandler>(TodayPaperJobKinds.CurateTodayPaper,
+            replaySafe: true, lane: ":today-paper", coalescing: JobCoalescing.SameKind, connection: JobConnection.None,
+            createPayload: request => new(CalendarAgenda.FindZone(request.Detail ?? "")?.Id ?? TimeZoneInfo.Utc.Id));
     }
 }

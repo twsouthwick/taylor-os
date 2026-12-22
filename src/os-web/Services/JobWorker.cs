@@ -116,7 +116,8 @@ internal sealed class JobWorker(
             await using var userScope = scopes.CreateAsyncScope();
             var services = userScope.ServiceProvider;
             // These jobs retain their result, not their instructions, tool inputs or retrieved source text.
-            using var sessions = job.Kind.IsAnyOf(MailJobKinds.TriageInbox, AgentRunService.Kind, NewsJobKinds.DigestNews)
+            using var sessions = job.Kind.IsAnyOf(MailJobKinds.TriageInbox, AgentRunService.Kind, NewsJobKinds.DigestNews,
+                TodayPaperJobKinds.CurateTodayPaper)
                 ? null : copilotSessions?.Begin(job);
 
             try

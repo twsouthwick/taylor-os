@@ -20,7 +20,7 @@ public static class GoogleExtensions
             return tayOs.AddAccountProvider<GoogleAccountProvider>(GoogleAccountProvider.ProviderKind, GoogleAccountProvider.ReadConfiguration)
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailRead,
                     [GoogleAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
-                    typeof(IRawMessageFeature), typeof(IMessageLinkFeature))
+                    typeof(IMessageBodyFeature),                     typeof(IRawMessageFeature), typeof(IMessageLinkFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailWrite,
                     [GoogleAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.CalendarRead,

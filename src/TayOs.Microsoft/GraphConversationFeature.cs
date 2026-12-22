@@ -5,7 +5,7 @@ using static TayOs.Mail.ConversationContent;
 
 namespace TayOs.Providers.Microsoft;
 
-internal sealed class GraphConversationFeature(AccountBinding binding) : IConversationFeature
+internal sealed class GraphConversationFeature(AccountBinding binding) : IConversationFeature, IMessageBodyFeature
 {
     private const int MaxGraphPages = 200;
     private static readonly string[] GraphFields = ["id", "conversationId", "sentDateTime", "receivedDateTime", "from", "subject", "body"];
@@ -29,6 +29,38 @@ internal sealed class GraphConversationFeature(AccountBinding binding) : IConver
             try
             {
                 return Complete(thread, await ReadMessagesAsync(thread.ConversationId, thread.Targets.First().Id, authorize, ct));
+            }
+            catch (GraphPayloadException)
+            {
+                throw new AccountProviderException(AccountProviderFailure.Transient);
+            }
+        }
+    }
+
+    public async Task<ConversationMessage> ReadBodyAsync(string messageId, ProviderRequestCheck authorize, CancellationToken ct)
+    {
+        try
+        {
+            return await ReadAsync();
+        }
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        {
+            await authorize(ct);
+            await binding.Tokens.RefreshAsync(ct);
+            return await ReadAsync();
+        }
+
+        async Task<ConversationMessage> ReadAsync()
+        {
+            try
+            {
+                var graph = new GraphSdkSession(binding.Http, await TokenAsync(authorize, ct));
+                var (message, _) = await graph.SendAsync(sdk => sdk.Me.Messages[messageId].GetAsync(config =>
+                {
+                    config.QueryParameters.Select = GraphFields;
+                    config.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
+                }, ct));
+                return message.Id == messageId ? FromGraph(message) : throw Incomplete();
             }
             catch (GraphPayloadException)
             {

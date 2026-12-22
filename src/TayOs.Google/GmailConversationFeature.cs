@@ -9,7 +9,7 @@ using static TayOs.Mail.ConversationContent;
 
 namespace TayOs.Google;
 
-internal sealed class GmailConversationFeature(AccountBinding binding) : IConversationFeature
+internal sealed class GmailConversationFeature(AccountBinding binding) : IConversationFeature, IMessageBodyFeature
 {
     public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, ProviderRequestCheck authorize, CancellationToken ct)
     {
@@ -26,6 +26,38 @@ internal sealed class GmailConversationFeature(AccountBinding binding) : IConver
 
         async Task<IReadOnlyList<ConversationMessage>> ReadThreadAsync() =>
             Complete(thread, await ReadMessagesAsync(binding.Http, thread.ConversationId, thread.Targets.First().Id, TokenAsync, ct));
+
+        async Task<string> TokenAsync(CancellationToken token)
+        {
+            await authorize(token);
+            var access = await binding.Tokens.GetAsync(token);
+            await authorize(token);
+            return access;
+        }
+    }
+
+    public async Task<ConversationMessage> ReadBodyAsync(string messageId, ProviderRequestCheck authorize, CancellationToken ct)
+    {
+        try
+        {
+            return await ReadAsync();
+        }
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        {
+            await authorize(ct);
+            await binding.Tokens.RefreshAsync(ct);
+            return await ReadAsync();
+        }
+
+        async Task<ConversationMessage> ReadAsync()
+        {
+            var get = GoogleSdkSession.Gmail.Users.Messages.Get("me", messageId);
+            get.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Full;
+            var message = await GmailGetAsync(binding.Http, get, TokenAsync, ct);
+            if (message.Id != messageId) throw Incomplete();
+            var body = await FromGmailAsync(message, binding.Http, TokenAsync, ct);
+            return body with { Body = CheckedText(body.Body) };
+        }
 
         async Task<string> TokenAsync(CancellationToken token)
         {

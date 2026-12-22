@@ -53,6 +53,22 @@ public interface IConversationFeature
     Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, ProviderRequestCheck authorize, CancellationToken ct);
 }
 
+/// <summary>
+/// Reads one message's text body with read-only requests. Only that message is read: not its conversation, attachments or
+/// remote content. HTML bodies are converted to plain text.
+/// </summary>
+public interface IMessageBodyFeature
+{
+    /// <summary>
+    /// Reads <paramref name="messageId"/>, a provider message ID from Inbox sync. <paramref name="authorize"/> runs before and
+    /// after each access token is obtained. A rejected token is refreshed once, after <paramref name="authorize"/> runs again.
+    /// </summary>
+    /// <exception cref="Accounts.AccountProviderException">
+    /// The provider failed; <see cref="Accounts.AccountProviderFailure.Incomplete"/> when the message couldn't be read in full.
+    /// </exception>
+    Task<ConversationMessage> ReadBodyAsync(string messageId, ProviderRequestCheck authorize, CancellationToken ct);
+}
+
 /// <summary>The outcome of reading one message's raw MIME content.</summary>
 public enum RawMessageStatus { Read, NotFound, TooLarge }
 

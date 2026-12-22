@@ -21,6 +21,9 @@ internal interface IJobQueue
     Task<JobSnapshot> EnqueueAsync(TabWorkRequest request, bool replaySafe, CancellationToken ct);
     Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct);
     Task<IReadOnlyList<JobSourceStatus>> ReadLatestTerminalStatusesAsync(JobKind kind, CancellationToken ct);
+
+    /// <summary>The owner's newest job of <paramref name="kind"/>, or its newest one with <paramref name="status"/>.</summary>
+    Task<JobSnapshot?> ReadLatestAsync(JobKind kind, WorkItemStatus? status, CancellationToken ct);
     Task<JobSnapshot?> GetAsync(Guid id, CancellationToken ct);
     Task<JobSnapshot?> RetryAsync(Guid id, CancellationToken ct);
     Task<bool> CancelAsync(Guid id, CancellationToken ct);
@@ -84,6 +87,15 @@ internal sealed partial class PostgresJobQueue(
         var latest = terminal.GroupBy(job => job.ConnectionAlias).Select(source => source.Max(job => job.Sequence));
         return await terminal.Where(job => latest.Contains(job.Sequence))
             .Select(job => new JobSourceStatus(job.ConnectionAlias, job.Status)).ToArrayAsync(ct);
+    }
+
+    public async Task<JobSnapshot?> ReadLatestAsync(JobKind kind, WorkItemStatus? status, CancellationToken ct)
+    {
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
+        var jobs = db.Jobs.AsNoTracking().Where(job => job.Kind == kind);
+        if (status is { } required)
+            jobs = jobs.Where(job => job.Status == required);
+        return (await jobs.OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct))?.ToSnapshot();
     }
 
     public async Task<JobSnapshot?> GetAsync(Guid id, CancellationToken ct)

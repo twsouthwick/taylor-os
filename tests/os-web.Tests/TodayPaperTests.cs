@@ -10,8 +10,10 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Today;
 using TayOs.Data;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Fakes;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -37,8 +39,13 @@ public sealed class TodayPaperTests
         var source = Substitute.For<ITodayPaperSource>();
         source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(
             new TodayPaperEdition(Now, Pacific, null, new([eventRow], []), new([mail, subjectOnly], []), new([news], []), mail));
+        var curations = Substitute.For<ITodayPaperCurations>();
+        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null));
+        var changes = Substitute.For<IOwnerChanges>();
+        changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         await using var ui = new BunitContext();
-        ui.Services.AddSingleton(source);
+        ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(changes)
+            .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
 
@@ -69,6 +76,8 @@ public sealed class TodayPaperTests
         Assert.Equal("Review the proofs", page.Find(".paper-lead h2").TextContent);
         Assert.Equal(["true", "false"], page.FindAll(".paper-layouts button").Select(button => button.GetAttribute("aria-pressed")));
         await source.Received(1).ReadAsync(Arg.Is<TimeZoneInfo>(zone => zone.Id == Pacific.Id), null, Arg.Any<CancellationToken>());
+        Assert.Contains("Nothing runs until you ask", page.Find(".paper-curation-status").TextContent);
+        await curations.DidNotReceiveWithAnyArgs().QueueAsync(default!, default);
     }
 
     [Fact]
@@ -131,6 +140,260 @@ public sealed class TodayPaperTests
         Assert.Same(edition.Mail.Items[0], edition.Lead);
         Assert.Contains(edition.Mail.Notices, notice => notice.State == PaperSourceState.Stale);
         Assert.Equal(PaperSourceState.Failed, Assert.Single(edition.News.Notices).State);
+    }
+
+    [Fact]
+    public void CurationOrdersPicksByPriorityAndKeepsOnlyKnownReferences()
+    {
+        var candidates = TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _));
+
+        var selection = TodayPaperCurationJobHandler.Validate("""
+            {"lead":"m1","layout":"deskEdition","standfirst":"Proofs are due before the 9 AM handoff.",
+             "standfirstIds":["m1","e1"],
+             "stories":[{"id":"n1","priority":3,"fullText":false},{"id":"m1","priority":1,"fullText":true},
+                        {"id":"e1","priority":2,"fullText":false}]}
+            """, candidates);
+
+        Assert.Equal(["m1", "e1", "n1"], selection.Stories.Select(pick => pick.Id));
+        Assert.Equal(PaperLayout.DeskEdition, selection.Layout);
+        Assert.Equal("m1", selection.Lead);
+        Assert.True(selection.Stories[0].FullText);
+    }
+
+    [Theory]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m9","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"office:other-owner","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"n1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"n1","layout":"frontPage","standfirst":"Hours change.","standfirstIds":["n1"],"stories":[{"id":"n1","priority":1,"fullText":true}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":1,"fullText":false},{"id":"m1","priority":2,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"See https://evil.example.com now.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["n1"],"stories":[{"id":"m1","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"tabloid","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":4,"fullText":false}]}""")]
+    [InlineData("""<p>Proofs</p>""")]
+    public void CurationRejectsInvalidUnknownAndForeignReferences(string reply)
+    {
+        var candidates = TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _));
+
+        var failure = Assert.Throws<JobFailedException>(() => TodayPaperCurationJobHandler.Validate(reply, candidates));
+        Assert.Equal("invalid_ai_output", failure.ErrorCode);
+    }
+
+    [Fact]
+    public async Task CurationLoadsOnlyCurrentNominatedMessagesAndSavesARebuildableSnapshot()
+    {
+        var edition = CurationEdition(out var proofs, out var invoice);
+        var curation = new CurationHost(edition, """
+            {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due before the handoff.","standfirstIds":["m1"],
+             "stories":[{"id":"m1","priority":1,"fullText":true},{"id":"m2","priority":2,"fullText":true}]}
+            """, current: [proofs]);
+        curation.Bodies.ReadBodyAsync("proofs", Arg.Any<ProviderRequestCheck>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                await call.Arg<ProviderRequestCheck>()(default);
+                return new ConversationMessage("proofs", Now, "sam@example.com", "Review the proofs", "Line one\n<b>Line two</b>\n");
+            });
+
+        var outcome = await curation.RunAsync();
+
+        var json = System.Text.Json.JsonSerializer.Serialize(outcome.Result);
+        var saved = System.Text.Json.JsonSerializer.Deserialize<JobResult>(json)!.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)!;
+        var curated = saved.ToEdition();
+        Assert.Equal(Pacific.Id, curated.Zone.Id);
+        Assert.Equal(PaperLayout.FrontPage, curated.Curation!.Layout);
+        Assert.Equal(["Review the proofs", "Invoice"], curated.Mail.Items.Select(story => story.Facts.Subject));
+        Assert.Same(curated.Mail.Items[0], curated.Lead);
+        Assert.Equal(new PaperFullText(PaperFullTextState.Loaded, "Line one\n<b>Line two</b>"), curated.Mail.Items[0].FullText);
+        Assert.Equal(PaperFullTextState.Unavailable, curated.Mail.Items[1].FullText!.State);
+        Assert.Empty(curated.News.Items);
+        Assert.Single(curated.Agenda.Items);
+        Assert.Equal(edition.Agenda.Items[0].Event.Start, curated.Agenda.Items[0].Event.Start);
+        await curation.Bodies.DidNotReceive().ReadBodyAsync(invoice.Facts.MessageId, Arg.Any<ProviderRequestCheck>(), Arg.Any<CancellationToken>());
+        Assert.True(Assert.Single(curation.Agents.Requests).Request.DiscardSessionFiles);
+        var prompt = Assert.Single(Assert.Single(curation.Agent.Runs)).Text;
+        Assert.DoesNotContain("Line one", prompt);
+        Assert.Contains("Confirm the proofs", prompt);
+    }
+
+    [Fact]
+    public async Task CurationLabelsProviderFailuresAndFailsVisiblyOnInvalidModelOutput()
+    {
+        var edition = CurationEdition(out var proofs, out _);
+        var curation = new CurationHost(edition, """
+            {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due.","standfirstIds":["m1"],
+             "stories":[{"id":"m1","priority":1,"fullText":true}]}
+            """, current: [proofs]);
+        curation.Bodies.ReadBodyAsync(default!, default!, default).ReturnsForAnyArgs<ConversationMessage>(
+            _ => throw new TayOs.Accounts.AccountProviderException(TayOs.Accounts.AccountProviderFailure.Incomplete));
+
+        var outcome = await curation.RunAsync();
+        var story = Assert.Single(outcome.Result.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)!.Mail.Items);
+        Assert.Equal(new PaperFullText(PaperFullTextState.Unavailable, "The mail provider couldn't return the full message."), story.FullText);
+
+        var invalid = new CurationHost(edition, """{"lead":"x","layout":"frontPage","standfirst":"","standfirstIds":[],"stories":[]}""", [proofs]);
+        var failure = await Assert.ThrowsAsync<JobFailedException>(invalid.RunAsync);
+        Assert.Equal("invalid_ai_output", failure.ErrorCode);
+    }
+
+    [Fact]
+    public async Task CurationSendsNothingWhenMailboxAccessIsRevokedBeforeDispatch()
+    {
+        var edition = CurationEdition(out var proofs, out _);
+        var curation = new CurationHost(edition, "{}", current: [proofs]);
+        var readable = await curation.Inbox.ReadNeedsYouAsync(default);
+        curation.Inbox.ReadNeedsYouAsync(Arg.Any<CancellationToken>()).Returns(readable,
+            readable with { Mailboxes = [readable.Mailboxes[0] with { CanReadMail = false }] });
+
+        var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
+
+        Assert.Equal("today_paper_access_changed", failure.ErrorCode);
+        Assert.Empty(curation.Agent.Runs);
+    }
+
+    [Fact]
+    public async Task PageShowsTheCuratedEditionWithoutOverridingTheReadersLayoutAndKeepsItWhenCurationFails()
+    {
+        var baseline = CurationEdition(out var proofs, out _);
+        var snapshot = new TodayPaperSnapshot(Now, Pacific.Id, null, baseline.Agenda,
+            new([proofs with { FullText = new(PaperFullTextState.Loaded, "<script>alert(1)</script>\nSee you at nine.") }], []),
+            new([], []), new(PaperSectionKind.Mail, 0), new(Now, "Proofs are due before the handoff.", PaperLayout.DeskEdition));
+        var source = Substitute.For<ITodayPaperSource>();
+        source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(baseline);
+        var curations = Substitute.For<ITodayPaperCurations>();
+        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(
+            new TodayPaperCurationState(snapshot, new(WorkItemStatus.Completed, "Done", Now)),
+            new TodayPaperCurationState(snapshot, new(WorkItemStatus.Failed, "Copilot is unavailable.", Now)));
+        var changes = Substitute.For<IOwnerChanges>();
+        changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
+        await using var ui = new BunitContext();
+        ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(changes)
+            .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
+        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
+
+        var page = ui.Render<TodayPaperPage>();
+        page.WaitForAssertion(() => Assert.Equal("Proofs are due before the handoff.", page.Find(".paper-standfirst").TextContent));
+        Assert.Equal(["false", "true"], page.FindAll(".paper-layouts button").Select(button => button.GetAttribute("aria-pressed")));
+        Assert.Equal("<script>alert(1)</script>\nSee you at nine.", page.Find(".paper-full-text").TextContent);
+        Assert.Empty(page.FindAll(".paper-full-text script"));
+        Assert.Contains("Copilot didn't choose any feed stories", page.Markup);
+        await source.Received(1).ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
+
+        await page.FindAll(".paper-layouts button")[0].ClickAsync(new());
+        await page.Find(".paper-curation button").ClickAsync(new());
+        await curations.Received(1).QueueAsync(Arg.Is<TimeZoneInfo>(zone => zone.Id == Pacific.Id), Arg.Any<CancellationToken>());
+        page.WaitForAssertion(() => Assert.Contains("Copilot couldn't curate this edition: Copilot is unavailable. Showing the last curated edition.",
+            page.Find(".paper-curation-status").TextContent));
+        Assert.Equal(["true", "false"], page.FindAll(".paper-layouts button").Select(button => button.GetAttribute("aria-pressed")));
+        Assert.Equal("Proofs are due before the handoff.", page.Find(".paper-standfirst").TextContent);
+        await source.Received(1).ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CuratingAfterMidnightRefreshesTheDayAndStatusRecoversAfterAReadFailure()
+    {
+        var yesterday = CurationEdition(out var proofs, out _);
+        var today = yesterday with { PreparedAt = Now.AddDays(1) };
+        var snapshot = new TodayPaperSnapshot(today.PreparedAt, Pacific.Id, null, today.Agenda, today.Mail, new([], []),
+            new(PaperSectionKind.Mail, 0), new(today.PreparedAt, "Proofs are due today.", PaperLayout.FrontPage));
+        var source = Substitute.For<ITodayPaperSource>();
+        source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(yesterday, today);
+        var curations = Substitute.For<ITodayPaperCurations>();
+        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(
+            _ => throw new PersistenceAccessException(new IOException()),
+            _ => Task.FromResult(new TodayPaperCurationState(snapshot, new(WorkItemStatus.Completed, "Done", today.PreparedAt))));
+        var changes = Substitute.For<IOwnerChanges>();
+        changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
+        var clock = new FakeTimeProvider(Now);
+        await using var ui = new BunitContext();
+        ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(changes).AddSingleton<TimeProvider>(clock);
+        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
+
+        var page = ui.Render<TodayPaperPage>();
+        page.WaitForAssertion(() => Assert.Contains("couldn't be loaded", page.Find(".paper-curation-status").TextContent));
+        Assert.Empty(page.FindAll(".paper-standfirst"));
+
+        clock.Advance(TimeSpan.FromDays(1));
+        await page.Find(".paper-curation button").ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Equal("Curated by Copilot.", page.Find(".paper-curation-status").TextContent));
+        Assert.Equal("Proofs are due today.", page.Find(".paper-standfirst").TextContent);
+        await source.Received(2).ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task FailedCurationWithoutAnEarlierEditionKeepsTheBaselineAndLinksUnavailableMessagesToMail()
+    {
+        var baseline = CurationEdition(out var proofs, out _);
+        var story = proofs with
+        {
+            Facts = proofs.Facts with { WebLink = null },
+            FullText = new(PaperFullTextState.Unavailable, "The message changed or left Needs you after the edition was prepared.")
+        };
+        var unavailable = baseline with { Mail = new([story], []), Lead = story };
+        await using var ui = new BunitContext();
+        var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, unavailable));
+
+        Assert.Contains("Full message unavailable", paper.Find(".paper-lead").TextContent);
+        Assert.Contains("Saved briefing summary · Not the full message", paper.Find(".paper-lead").TextContent);
+        Assert.NotNull(paper.Find(".paper-lead a[href='./?pane=mail']"));
+        Assert.Empty(paper.FindAll(".paper-full-text, .paper-standfirst"));
+    }
+
+    private static TodayPaperEdition CurationEdition(out PaperMailStory proofs, out PaperMailStory invoice)
+    {
+        proofs = new PaperMailStory(new("office", "Office", "proofs", 2, "Sam Rivera", "Review the proofs", Now.AddHours(-3),
+            "https://mail.example.com/proofs"), "Confirm the proofs before the print run.");
+        invoice = new PaperMailStory(new("office", "Office", "invoice", 1, "Billing", "Invoice", Now.AddHours(-4), null), null);
+        var appointment = new PaperAppointment(new("office", "work", "Work"), Event("Handoff", Now.AddHours(1)));
+        var news = new PaperNewsStory([new("The library will pilot later hours.", ["article"])],
+            [new("article", "https://ledger.example.com/library", "Civic Ledger", false, "hash", Now)], false);
+        return new(Now, Pacific, null, new([appointment], []), new([proofs, invoice], []), new([news], []), proofs);
+    }
+
+    private sealed class CurationHost
+    {
+        private readonly TodayPaperCurationJobHandler _handler;
+        private readonly Guid _owner = Guid.NewGuid();
+
+        public CurationHost(TodayPaperEdition edition, string reply, PaperMailStory[] current)
+        {
+            var source = Substitute.For<ITodayPaperSource>();
+            source.ReadAsync(Arg.Any<TimeZoneInfo>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(edition);
+            Agent = new FakeAIAgent(reply);
+            Agents = new FakeAgentFactory(Agent);
+            var chat = new CopilotChatClient(Agents, Microsoft.Extensions.Options.Options.Create(new CopilotOptions()), TimeProvider.System,
+                new TayOs.Tests.Infrastructure.TestCurrentUser(_owner));
+            Inbox.ReadNeedsYouAsync(Arg.Any<CancellationToken>()).Returns(new InboxToday(
+                [new("office", "test", "Office", InboxSyncStatus.Succeeded, Now, Now, null)],
+                new(InboxGroup.NeedsYou, current.Length, current.Select(story => new InboxMessageView(story.Facts.MailboxAlias,
+                    story.Facts.MessageId, story.Facts.Sender, story.Facts.Subject, story.Facts.ReceivedAt, false, null,
+                    MailCategory.Reply, null, null) { ContentVersion = story.Facts.ContentVersion }).ToArray())));
+            var calendar = Substitute.For<ICalendarPaneSource>();
+            calendar.ReadMissingReadAccessAsync(Arg.Any<CancellationToken>()).Returns([]);
+            calendar.ReadAsync(Arg.Any<CancellationToken>()).Returns([new("office", "Office", null, [], Now)]);
+            var accountFeatures = new FeatureCollection();
+            accountFeatures.Set(Bodies);
+            var account = Substitute.For<IConnectedAccount>();
+            account.Features.Returns(accountFeatures);
+            var accounts = Substitute.For<IUserAccounts>();
+            accounts.GetAsync("office", Arg.Any<CancellationToken>()).Returns(account);
+            var userFeatures = new FeatureCollection();
+            userFeatures.Set(accounts);
+            var user = Substitute.For<ITayOsUser>();
+            user.Features.Returns(userFeatures);
+            var services = new ServiceCollection().AddSingleton(Inbox).AddSingleton(calendar).BuildServiceProvider();
+            _handler = new(source, chat, services, user, new(true, true), new FakeTimeProvider(Now));
+        }
+
+        public ISavedTodayInbox Inbox { get; } = Substitute.For<ISavedTodayInbox>();
+        public IMessageBodyFeature Bodies { get; } = Substitute.For<IMessageBodyFeature>();
+        public FakeAIAgent Agent { get; }
+        public FakeAgentFactory Agents { get; }
+
+        public Task<JobOutcome> RunAsync() => _handler.RunAsync(new(Pacific.Id),
+            MailJobHost.Execution(_owner, TodayPaperJobKinds.CurateTodayPaper), default);
     }
 
     private static CalendarEvent Event(string title, DateTimeOffset start) =>
