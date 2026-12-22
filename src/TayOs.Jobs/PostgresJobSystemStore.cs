@@ -40,7 +40,7 @@ internal interface IAccountSyncScheduleStore
 internal sealed partial class PostgresJobSystemStore(ISystemDbContextFactory contexts, IOptions<JobRunnerOptions> options,
     IOwnerChangePublisher changes, JobSignals signals, ProtectedJobData cache, IEnumerable<IJobWriteReceiptPolicy>? receiptPolicies = null,
     IEnumerable<IJobCompletionObserver>? completionObservers = null)
-    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, INewsRefreshScheduleStore, ITodayPaperScheduleOwners
+    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, ITodayPaperScheduleOwners
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly HashSet<JobKind> _receiptKinds = (receiptPolicies ?? []).Select(policy => policy.Kind).ToHashSet();
@@ -145,27 +145,6 @@ internal sealed partial class PostgresJobSystemStore(ISystemDbContextFactory con
         return due.Select(a => (a.OwnerId, a.Alias)).ToList();
     }
 
-    public async Task<IReadOnlyList<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        // Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.
-        var owners = await db.Database.SqlQuery<Guid>($"""
-            SELECT DISTINCT candidate."OwnerId" AS "Value"
-            FROM (
-                SELECT "OwnerId" FROM news_subscriptions
-                WHERE NOT "IsPaused" AND NOT "FeedSignInRequired"
-                UNION
-                SELECT "OwnerId" FROM news_opml_lists
-            ) AS candidate
-            WHERE NOT EXISTS (
-                SELECT 1 FROM jobs.jobs AS job
-                WHERE job."OwnerId" = candidate."OwnerId" AND job."Kind" = {NewsJobKinds.RefreshNews.Name}
-                  AND (job."Status" IN ('Queued', 'Running') OR job."UpdatedAt" > {dueBefore})
-            )
-            """).ToListAsync(ct);
-        return owners;
-    }
-
     public async Task<IReadOnlyList<Guid>> ListDueTodayPaperOwnersAsync(DateTimeOffset now, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
@@ -188,7 +167,6 @@ internal static class PostgresJobSystemStoreExtensions
             services.TryAddScoped<IJobClaimStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             services.TryAddScoped<IAccountSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
-            services.TryAddScoped<INewsRefreshScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             services.TryAddScoped<ITodayPaperScheduleOwners>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             return services;
         }

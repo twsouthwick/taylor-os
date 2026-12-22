@@ -22,6 +22,7 @@ using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Google;
 using TayOs.Models;
+using TayOs.News;
 using TayOs.News.Rss;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
@@ -96,8 +97,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             ? [provider] : [];
         Assert.Equal(expectedAccountProviders.Select(id => $"/auth/accounts/{id}/connect"),
             services.GetRequiredService<IAccountsPaneSource>().EnabledProviders.Select(account => account.ConnectAction));
-        var feed = services.GetRequiredService<FeedSourceBinder>().Bind(FeedSourceKind.Feed, new Uri("https://feed.example.test/rss"));
-        Assert.Equal(provider == "rss", feed.Features.Get<IFeedEntriesFeature>() is not null);
+        Assert.Equal(provider == "rss", services.GetKeyedService<IFeedProvider>(FeedSourceKind.Feed.Id) is not null);
+        // News starts and reads the owner's sources whether or not a feed provider is installed.
+        Assert.Empty(await services.GetRequiredService<INewsSubscriptionStore>().ListAsync(ct));
+        Assert.Empty(await services.GetRequiredService<INewsAgentFeeds>().ListAsync(ct));
+        Assert.Null(await services.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(ct));
 
         var jobs = services.GetRequiredService<IAgentOrchestratorService>();
         var queued = await jobs.QueueAsync(new("startup-probe", "dashboard", "Provider startup test"), ct);
@@ -116,12 +120,13 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
     }
 
     [PostgresTheory]
-    [InlineData(true, true, false)]
-    [InlineData(true, true, true)]
-    [InlineData(true, false, true)]
-    [InlineData(false, true, true)]
-    [InlineData(false, false, true)]
-    public async Task DashboardStartsAndOnlyTheInstalledModulesSync(bool mail, bool calendar, bool provider)
+    [InlineData(true, true, false, true)]
+    [InlineData(true, true, true, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(false, false, true, true)]
+    [InlineData(true, true, true, false)]
+    public async Task DashboardStartsAndOnlyTheInstalledModulesSync(bool mail, bool calendar, bool provider, bool news)
     {
         await using var database = await fixture.CreateEmptyAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -136,9 +141,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         builder.Services.AddHostedService(services => services.GetRequiredService<SeedBeforeWorkers>());
 
         builder.AddServiceDefaults();
-        builder.AddDashboard(includeMail: mail, includeCalendar: calendar);
+        builder.AddDashboard(includeMail: mail, includeCalendar: calendar, includeNews: news);
         builder.AddConnectedAccounts();
-        var tayOs = builder.TayOs.AddPlatform().AddNews();
+        var tayOs = builder.TayOs.AddPlatform();
+        if (news)
+            tayOs.AddNews();
         if (provider)
         {
             var kind = SyncProvider.ProviderKind;
@@ -169,14 +176,18 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(mail, panes.Contains("mail"));
         Assert.Equal(mail, panes.Contains("messages"));
         Assert.Equal(calendar, panes.Contains("calendar"));
+        Assert.Equal(news, panes.Contains("news"));
+        var paper = await services.GetRequiredService<TayOs.Components.Panes.Today.ITodayPaperSource>()
+            .ReadAsync(TimeZoneInfo.Utc, null, ct);
+        Assert.Equal(news, !paper.News.Notices.Contains(new(TayOs.Components.Panes.Today.PaperSourceState.Disabled, "News is disabled.")));
         Assert.Equal("today", panes[0]);
         Assert.Contains("workstreams", panes);
 
-        // Both module migrations have foreign keys to platform tables. Applying them on this empty database
+        // The module migrations have foreign keys to platform tables. Applying them on this empty database
         // verifies the startup migrator brings the platform up first, without any other migration runner.
         await using var system = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var migrations = system.ServiceProvider.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
-        Assert.Equal(new[] { (Enabled: true, Name: "jobs"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar") }
+        Assert.Equal(new[] { (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar") }
             .Where(module => module.Enabled).Select(module => module.Name).Order(), migrations.Keys.Order());
         foreach (var migration in migrations.Values)
         {

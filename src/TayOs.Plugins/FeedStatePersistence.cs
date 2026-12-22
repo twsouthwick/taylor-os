@@ -21,3 +21,12 @@ public static class FeedStatePersistence
             _ => throw new InvalidOperationException("The feed provider's state update cannot be applied to the database.")
         };
 }
+
+/// <summary>
+/// Removes a feed provider's saved state for sources the owner no longer follows. The News module calls it on the
+/// owner's context, in the transaction that removes the sources. Register with <c>TryAddEnumerable</c>.
+/// </summary>
+public interface IDbFeedStateCleanup
+{
+    Task RemoveAsync(TayOsDbContextBase db, IReadOnlyCollection<Guid> sourceIds, CancellationToken ct);
+}

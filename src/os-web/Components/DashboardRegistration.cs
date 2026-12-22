@@ -10,8 +10,11 @@ internal static class DashboardRegistration
 {
     extension(WebApplicationBuilder builder)
     {
-        /// <summary>Registers the interactive dashboard, owner sign-in, circuits and the registered panes.</summary>
-        public WebApplicationBuilder AddDashboard(bool includeMail = true, bool includeCalendar = true)
+        /// <summary>
+        /// Registers the interactive dashboard, owner sign-in, circuits and the registered panes. Exclude a module's panes
+        /// when the host doesn't add that module.
+        /// </summary>
+        public WebApplicationBuilder AddDashboard(bool includeMail = true, bool includeCalendar = true, bool includeNews = true)
         {
             if (builder.Services.Any(d => d.ServiceType == typeof(DashboardMarker)))
             {
@@ -30,7 +33,8 @@ internal static class DashboardRegistration
                 .AddPaneNotifications()
                 .AddCardImages()
                 .AddPaneViews(includeMail, includeCalendar,
-                    includeWeather: builder.Configuration.GetValue<bool>("Weather:AllowNonCommercialOpenMeteo"));
+                    includeWeather: builder.Configuration.GetValue<bool>("Weather:AllowNonCommercialOpenMeteo"),
+                    includeNews: includeNews);
             return builder;
         }
     }

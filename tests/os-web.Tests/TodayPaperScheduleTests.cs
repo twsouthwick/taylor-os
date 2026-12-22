@@ -10,7 +10,7 @@ using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
-using static TayOs.Tests.NewsRefreshTests;
+using static TayOs.Tests.Infrastructure.QueueTestServices;
 
 namespace TayOs.Tests;
 

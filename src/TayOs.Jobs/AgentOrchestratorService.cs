@@ -7,9 +7,14 @@ namespace TayOs.Jobs;
 
 internal sealed class PostgresAgentOrchestrator(
     IJobQueue queue,
-    IEnumerable<JobRegistration> handlers) : IAgentOrchestratorService
+    IEnumerable<JobRegistration> handlers,
+    IEnumerable<AgentWorkflow>? workflows = null) : IAgentOrchestratorService
 {
     private readonly IReadOnlyDictionary<JobKind, JobRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
+
+    // An agent workflow's payload is a snapshot reference, so its labels come from the workflow.
+    private readonly IReadOnlyDictionary<JobKind, AgentWorkflow> _workflows = (workflows ?? [])
+        .DistinctBy(workflow => workflow.Kind).ToDictionary(workflow => workflow.Kind);
 
     public async Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
     {
@@ -51,7 +56,7 @@ internal sealed class PostgresAgentOrchestrator(
         var (source, title) = job.Kind switch
         {
             var kind when kind == NewsJobKinds.RefreshNews => (NewsRefreshRequest.Source, NewsRefreshRequest.Title),
-            var kind when kind == NewsJobKinds.DigestNews => (NewsRefreshRequest.Source, "Refresh News digest"),
+            var kind when _workflows.TryGetValue(kind, out var workflow) => (workflow.Source, workflow.ActionTitle),
             _ => Labels()
         };
         // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.

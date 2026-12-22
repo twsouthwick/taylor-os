@@ -13,8 +13,9 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, and durable job wiring. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads, Data Protection registration, and the key repository against an offline Npgsql context. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
-| `TayOs.News.Rss.Tests` | RSS, Atom and OPML parsing. The host's `RssFeedStateTests` cover the provider's migrations, credential fencing and atomic state writes. | None for parser tests. |
-| `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
+| `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
+| `TayOs.News.Rss.Tests` | RSS, Atom and OPML parsing. | Nothing. |
+| `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the projects that run integration tests. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
 | `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`, matching the pane folders in `src/TayOs.Panes/`. | Nothing. |
 
@@ -103,15 +104,16 @@ Worker execution and retry behavior remain in `os-web.Tests` (`JobWorkerTests`).
 `CalendarSyncTests` covers provider selection, sync and Today rendering. `CalendarModuleTests`
 uses `AddCalendar()` and a synthetic provider to cover scheduling, changed agendas, preview
 approval, write receipts and retention without accessing a live calendar.
-News feed validation, OPML confirmation, pane behavior, and refresh orchestration stay in
-`os-web.Tests`. SQL-only coverage for first-sync eligibility, subscription owner isolation and stale
-edits, and per-owner article retention lives in `TayOs.Data.IntegrationTests`. Both projects use
-the same `PostgresFixture` from `TayOs.Testing.AppHost`.
+News feed validation, OPML confirmation, pane behavior, refresh orchestration, subscription owner
+isolation and stale edits, and per-owner article retention live in `TayOs.News.Tests`.
+`os-web.Tests` covers how the host composes News: agent runs, Today Paper and startup without a feed
+provider. All three projects use the same `PostgresFixture` from `TayOs.Testing.AppHost`.
 
 ```powershell
-dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~NewsSubscriptionUnitTests'
-dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarModuleTests|FullyQualifiedName~CalendarSyncTests|FullyQualifiedName~NewsSubscriptionTests|FullyQualifiedName~NewsRefresh|FullyQualifiedName~NewsOpmlRefreshTests)'
-dotnet test tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarSyncEligibilityTests|FullyQualifiedName~NewsSubscriptionStoreTests|FullyQualifiedName~NewsArticleRetentionTests)'
+dotnet test tests/TayOs.News.Tests/TayOs.News.Tests.csproj --filter 'Category!=Integration'
+dotnet test tests/TayOs.News.Tests/TayOs.News.Tests.csproj --filter 'Database=Postgres'
+dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarModuleTests|FullyQualifiedName~CalendarSyncTests)'
+dotnet test tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj --filter 'Database=Postgres&FullyQualifiedName~CalendarSyncEligibilityTests'
 ```
 
 ## Running the full suite

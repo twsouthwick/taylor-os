@@ -16,6 +16,7 @@ using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.AgentRuns;
+using TayOs.News;
 using TayOs.Services.News;
 using TayOs.Testing.Plugin;
 using TayOs.Tests.Infrastructure;
@@ -152,54 +153,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task NewsToolReadsOnlyBoundPublicFeedExcerptsInTheOwnersScope()
-    {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
-        var users = new AppUserStore(factory, TimeProvider.System);
-        var owner = await users.ResolveAsync("https://login.example.test", "owner", null, default);
-        var other = await users.ResolveAsync("https://login.example.test", "other", null, default);
-        var selected = new NewsSubscription { FeedUrl = "https://news.example.test/selected", Title = "Selected" };
-        var unselected = new NewsSubscription { FeedUrl = "https://news.example.test/unselected", Title = "Unselected" };
-        var timestamp = new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero);
-        await using (var db = new OwnerContexts(factory).CreateDbContext(owner))
-        {
-            db.NewsSubscriptions.AddRange(selected, unselected);
-            db.NewsEntries.AddRange(Entry(selected, "public", timestamp), Entry(selected, "older", timestamp.AddDays(-1)),
-                Entry(selected, "private", timestamp.AddDays(1), privateFeed: true), Entry(unselected, "other", timestamp.AddDays(2)));
-            await db.SaveChangesAsync();
-        }
-
-        var ownerStore = new NewsSubscriptionStore(new UserDbContextFactory(TestUsers.User(owner), factory));
-        var otherStore = new NewsSubscriptionStore(new UserDbContextFactory(TestUsers.User(other), factory));
-        var tool = new ReadAgentNews(ownerStore);
-        var item = Assert.Single((await tool.ReadAsync(new(owner, new(selected.Id)), new(1), default)).UntrustedSourceItems);
-        Assert.Equal(("public", "public excerpt", timestamp), (item.Reference, item.Excerpt, item.Timestamp!.Value));
-        Assert.Null(await otherStore.ReadModelFeedRevisionAsync(selected.Id, default));
-        Assert.Empty(await otherStore.ReadModelFeedExcerptsAsync(selected.Id, 10, default));
-        var beforePause = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);
-        var selectedView = Assert.Single(await ownerStore.ListAsync(), feed => feed.Id == selected.Id);
-        Assert.Equal(NewsEditResult.Updated, await ownerStore.EditAsync(selected.Id, selectedView.Version, selected.Title, null, paused: true));
-        Assert.Null(await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default));
-        var pausedView = Assert.Single(await ownerStore.ListAsync(), feed => feed.Id == selected.Id);
-        Assert.Equal(NewsEditResult.Updated, await ownerStore.EditAsync(selected.Id, pausedView.Version, selected.Title, null, paused: false));
-        var resumedRevision = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);
-        Assert.NotNull(resumedRevision);
-        Assert.NotEqual(beforePause, resumedRevision);
-        Assert.True(await ownerStore.RemoveAsync(selected.Id));
-        Assert.Null(await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default));
-        Assert.Empty(await ownerStore.ReadModelFeedExcerptsAsync(selected.Id, 10, default));
-
-        static NewsEntry Entry(NewsSubscription subscription, string key, DateTimeOffset at, bool privateFeed = false) =>
-            new()
-            {
-                SubscriptionId = subscription.Id, Key = key, ContentHash = key, FeedTitle = subscription.Title,
-                Title = key, Excerpt = $"{key} excerpt", ArticleText = "Do not send the full article.",
-                FirstSeenAtUtc = at, FromPrivateFeed = privateFeed
-            };
-    }
-
-    [PostgresFact]
     public async Task PrivateAgentCopiesAreOwnerScopedRevisionedAndFencedAtAdmission()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
@@ -207,15 +160,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, TimeProvider.System);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var feed = new NewsSubscription
-        {
-            FeedUrl = "https://news.example.test/feed", Title = "Synthetic feed",
-            LastSuccessfulRefreshAtUtc = TimeProvider.System.GetUtcNow()
-        };
-        await using var db = new OwnerContexts(factory).CreateDbContext(alice);
-        db.NewsSubscriptions.Add(feed);
-        await db.SaveChangesAsync();
-        var target = new AgentFeedTarget(feed.Id);
+        var target = new AgentFeedTarget(TestNewsFeeds.Add(alice, "Synthetic feed"));
         var access = new ToolAccess(alice, target);
         var agent = new FakeAgent();
         var builtIn = new BuiltInAgentDefinition("test.read", "1", "Read feed", "Synthetic agent.", "Original instructions.",
@@ -292,6 +237,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             "cron", current, AgentRunTrigger.Cron, true, default, approved));
         Assert.Equal("agent_definition_unavailable", cron.ErrorCode);
         Assert.Equal(builtIn, other.GetRequiredService<BuiltInAgentCatalog>().Get(builtIn.Id, builtIn.Version));
+        await using var db = new OwnerContexts(factory).CreateDbContext(alice);
         var versions = await db.PrivateAgentRevisions.AsNoTracking().OrderBy(row => row.Version).ToArrayAsync();
         Assert.Equal([1, 2], versions.Select(row => row.Version));
         Assert.DoesNotContain("Original instructions.", versions[0].ProtectedConfiguration);
@@ -326,18 +272,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         const string mailUrl = "https://mail.google.com/mail/#all/mail-1";
         const string newsUrl = "https://news.example.test/story";
         const string calendarUrl = "https://calendar.google.com/calendar/event?eid=event-1";
-        var feed = new NewsSubscription
-        {
-            FeedUrl = "https://news.example.test/feed",
-            Title = "Synthetic feed",
-            LastSuccessfulRefreshAtUtc = now
-        };
-        await using (var db = new OwnerContexts(factory).CreateDbContext(owner))
-        {
-            db.NewsSubscriptions.Add(feed);
-            db.NewsEntries.AddRange(Entry("Synthetic news", false), Entry("Not for Copilot", true));
-            await db.SaveChangesAsync();
-        }
+        var feed = TestNewsFeeds.Add(owner, "Synthetic feed",
+            new NewsAgentExcerpt("Synthetic news", "Synthetic news", "Synthetic excerpt.", now, newsUrl));
 
         var mail = Substitute.For<IMailContentSource>();
         mail.ReadMessagesAsync("inbox", 5, Arg.Any<CancellationToken>()).Returns(
@@ -365,7 +301,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         user.Features.Returns(new FeatureCollection { [typeof(IUserAccounts)] = accounts });
         user.Id.Returns(owner);
 
-        var access = new ToolAccess(owner, new AgentFeedTarget(feed.Id), new AgentAccountTarget("inbox"),
+        var access = new ToolAccess(owner, new AgentFeedTarget(feed), new AgentAccountTarget("inbox"),
             new AgentCalendarTarget("calendar", "selected"));
         var agent = new FakeAgent();
         var protectionProvider = new EphemeralDataProtectionProvider();
@@ -411,7 +347,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Contains("Synthetic mail", prompt);
         Assert.Contains("Synthetic news", prompt);
         Assert.Contains("Synthetic event", prompt);
-        Assert.DoesNotContain("Not for Copilot", prompt);
         Assert.DoesNotContain("https://", prompt);
         Assert.Empty(Assert.Single(agent.Requests).Request.Tools);
 
@@ -445,26 +380,13 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal("Synthetic result.", previous!.Result!.Text);
         Assert.Equal(3, previous.Result.Sources.Count);
         Assert.Equal(2, agent.Requests.Count);
-
-        NewsEntry Entry(string title, bool privateFeed) => new()
-        {
-            SubscriptionId = feed.Id,
-            Key = title,
-            ContentHash = title,
-            FeedTitle = feed.Title,
-            Title = title,
-            Excerpt = "Synthetic excerpt.",
-            FirstSeenAtUtc = now,
-            FromPrivateFeed = privateFeed,
-            Url = newsUrl
-        };
     }
 
     [PostgresFact]
     public async Task NewsDigestDrainsLegacyWorkAndPublishesVersionedResultsWithoutReplacingTheLastSuccessOnFailure()
     {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        await using var database = await postgres.CreateNewsMigratedAsync();
+        var factory = database.CreateNewsContextFactory();
         var users = new AppUserStore(factory, TimeProvider.System);
         var owner = await users.ResolveAsync("https://login.example.test", "news-owner", null, default);
         var other = await users.ResolveAsync("https://login.example.test", "other-owner", null, default);
@@ -482,26 +404,16 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
                 "Refresh News digest", Kind: NewsJobKinds.DigestNews));
         }
 
-        await using (var db = new OwnerContexts(factory).CreateDbContext(owner))
-        {
-            var feed = new NewsSubscription { FeedUrl = "https://news.example.test/feed", Title = "Synthetic feed" };
-            db.NewsSubscriptions.Add(feed);
-            db.NewsEntries.AddRange(Entry("Public excerpt.", false), Entry("Private excerpt.", true));
-            await db.SaveChangesAsync();
-
-            NewsEntry Entry(string text, bool privateFeed) => new()
-            {
-                SubscriptionId = feed.Id, Key = text, ContentHash = text, Title = text, FeedTitle = feed.Title,
-                Excerpt = text, FirstSeenAtUtc = now, FromPrivateFeed = privateFeed, Url = url
-            };
-        }
+        var feed = await NewsTestData.AddFeedAsync(factory, owner, "https://news.example.test/feed", "Synthetic feed");
+        await NewsTestData.AddEntryAsync(factory, owner, feed, "public", "Public excerpt.", url, now, privateFeed: false);
+        await NewsTestData.AddEntryAsync(factory, owner, feed, "private", "Private excerpt.", url, now, privateFeed: true);
 
         await using var services = BuildServices(factory, agent, access, configure: builder =>
         {
             builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
-            builder.Services.AddSingleton(_ => new InternalFeeds(new()));
+            builder.Services.AddCopilotChatClient();
             builder.Services.AddScoped<INewsDigestRuns, NewsDigestRuns>();
-            builder.TayOs.AddNewsDigestAgent(":news");
+            builder.TayOs.AddNews();
         });
         await using var ownerScope = services.CreateUserScope(owner);
         var pane = ownerScope.ServiceProvider.GetRequiredService<INewsDigestRuns>();
@@ -530,7 +442,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.True(await worker.ClaimAndRunAsync(default));
         Assert.False(await worker.ClaimAndRunAsync(default));
         var successful = (await history.ReadAsync(Guid.Parse(run.Id), default))!;
-        Assert.Equal(("News digest", NewsDigestAgent.Version, "Dashboard", WorkItemStatus.Completed),
+        Assert.Equal(("News digest", "1", "Dashboard", WorkItemStatus.Completed),
             (successful.Run.Definition, successful.Run.Revision, successful.Run.Trigger, successful.Run.Status));
         Assert.Equal(new AgentRunSource("news.example.test", url), Assert.Single(successful.Result!.Sources));
         Assert.All(agent.Requests, request =>
@@ -554,12 +466,62 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             Assert.Null(detail.Result);
             Assert.Equal(successful.Result.Text, detail.LastSuccessful!.Text);
         }
-        var digest = await ownerScope.ServiceProvider.GetRequiredService<INewsGroupedDigestStore>().ReadLatestAsync(default);
+        var digest = await ownerScope.ServiceProvider.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(default);
         Assert.Equal(url, Assert.Single(Assert.Single(digest!.Developments).Sources).Url);
         await using var otherScope = services.CreateUserScope(other);
         var otherHistory = otherScope.ServiceProvider.GetRequiredService<IAgentRunsPaneSource>();
         Assert.Empty((await otherHistory.ListAsync(null, default)).Runs);
         Assert.False(await otherHistory.CancelAsync(Guid.Parse(run.Id), default));
+    }
+
+    [PostgresFact]
+    public async Task AnyRegisteredWorkflowKindRunsItsStepAndAppearsInHistory()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await new AppUserStore(factory, TimeProvider.System)
+            .ResolveAsync("https://login.example.test", "workflow-owner", null, default);
+        var steps = 0;
+        var workflow = new AgentWorkflow(new("test.workflow", "1", "Test workflow", "Runs a module step.", "Do the step.", []),
+            new JobKind("TestWorkflow"), "test", "Run test workflow", "test_entry_point", "Start from the test entry point.");
+        await using var services = BuildServices(factory, new FakeAgent(), new ToolAccess(owner), configure: builder =>
+        {
+            builder.Services.AddSingleton<AgentWorkflowStep>(async (_, _, authorize, ct) =>
+            {
+                await authorize(ct);
+                steps++;
+                return new JobOutcome(new JobResult([], [], 1, 0), "Workflow step finished.");
+            });
+            builder.Services.AddScoped<IJobAdmissionPolicy, TestWorkflowAdmission>();
+            builder.TayOs.AddAgentWorkflow(workflow).AddJob<JsonElement, TestWorkflowHandler>(workflow.Kind, replaySafe: true,
+                connection: JobConnection.None);
+        });
+        await using var scope = services.CreateUserScope(owner);
+        var definition = scope.ServiceProvider.GetRequiredService<BuiltInAgentCatalog>().Snapshot("test.workflow", "1", []);
+        var queued = await scope.ServiceProvider.GetRequiredService<AgentRunService>().QueueAsync("workflow-run", definition,
+            AgentRunTrigger.EntryPoint, allowHostedInference: true, default);
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+
+        Assert.True(await worker.ClaimAndRunAsync(default));
+
+        Assert.Equal(1, steps);
+        var detail = (await scope.ServiceProvider.GetRequiredService<IAgentRunsPaneSource>().ReadAsync(Guid.Parse(queued.Id), default))!;
+        Assert.Equal(("Test workflow", "1", WorkItemStatus.Completed), (detail.Run.Definition, detail.Run.Revision, detail.Run.Status));
+    }
+
+    private sealed class TestWorkflowAdmission(AgentWorkflow workflow, IAgentWorkflowRuns runs) : IJobAdmissionPolicy
+    {
+        public JobKind Kind => workflow.Kind;
+
+        public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
+            runs.AdmitAsync(workflow, request, db, ct);
+    }
+
+    private sealed class TestWorkflowHandler(AgentWorkflow workflow, IAgentWorkflowRuns runs, AgentWorkflowStep step)
+        : IJobHandler<JsonElement>
+    {
+        public Task<JobOutcome> RunAsync(JsonElement payload, JobContext context, CancellationToken ct) =>
+            runs.RunAsync(workflow, payload.GetGuid(), context, step, ct);
     }
 
     [PostgresFact]
@@ -726,6 +688,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         services.AddSingleton<IAgentFactory>(agent);
         services.AddScoped<IAgentSourceAccess>(sp => new FeedAccess(sp.GetRequiredService<ICurrentUser>(), access));
         services.AddSingleton<ITestAgentReadSource>(access);
+        services.AddTestNewsFeeds();
         builder.TayOs.AddTestAgentTools();
         services.AddTayOsCopilotSessions();
         services.AddAgentRunsPaneInputs();

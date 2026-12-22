@@ -1,13 +1,12 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Services.AgentRuns;
-using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.AgentRuns;
 
 internal sealed class AgentSchedulesPaneSource(AgentScheduleStore schedules, BuiltInAgentCatalog builtIns,
     PrivateAgentStore privateAgents, AgentRunToolBindings tools, AgentSourceChoices choices, AgentRunService runs,
-    TimeProvider time) : IAgentSchedulesPaneSource
+    TimeProvider time, AgentWorkflows workflows) : IAgentSchedulesPaneSource
 {
     private const int UpcomingCount = 5;
     private const string BuiltInPrefix = "builtin|";
@@ -17,7 +16,7 @@ internal sealed class AgentSchedulesPaneSource(AgentScheduleStore schedules, Bui
         var catalog = tools.Catalog().ToDictionary(tool => tool.Id, StringComparer.Ordinal);
         var available = new Dictionary<Type, BuiltInSourceOption[]>();
         var agents = new List<ScheduleAgentChoice>();
-        foreach (var definition in builtIns.Definitions.Where(definition => definition.Id != NewsDigestAgent.Id))
+        foreach (var definition in builtIns.Definitions.Where(definition => workflows.Find(definition.Id) is null))
         {
             var sources = new List<BuiltInSourceChoice>();
             foreach (var requirement in definition.Tools)
@@ -78,9 +77,9 @@ internal sealed class AgentSchedulesPaneSource(AgentScheduleStore schedules, Bui
         {
             (agentId, version) = (builtInId, builtInVersion);
             var definition = builtIns.Get(agentId, version);
-            if (agentId == NewsDigestAgent.Id)
+            if (workflows.Find(agentId) is { } workflow)
             {
-                throw Invalid("The News digest refreshes from News. Choose another agent to schedule.");
+                throw Invalid($"{workflow.EntryPointMessage} Choose another agent to schedule.");
             }
             var catalog = tools.Catalog().ToDictionary(tool => tool.Id, StringComparer.Ordinal);
             var selected = new List<AgentRunToolSelection>();

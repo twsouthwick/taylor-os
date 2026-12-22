@@ -8,9 +8,10 @@ namespace TayOs.Components.Panes.Today;
 
 internal static class TodayPaneInputs
 {
-    internal static IServiceCollection AddTodayPaneInputs(this IServiceCollection services, bool includeMail, bool includeCalendar)
+    internal static IServiceCollection AddTodayPaneInputs(this IServiceCollection services, bool includeMail, bool includeCalendar,
+        bool includeNews)
     {
-        services.TryAddSingleton(new TodayPaneFeatures(includeMail, includeCalendar));
+        services.TryAddSingleton(new TodayPaneFeatures(includeMail, includeCalendar, includeNews));
         if (includeMail)
             services.TryAddScoped<ITodayPaneInbox, TodayPaneInbox>();
         return services.AddTodayPaper();

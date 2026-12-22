@@ -12,6 +12,7 @@ using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Mail;
 using TayOs.Models;
+using TayOs.Services.News;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
 using Xunit;
@@ -129,9 +130,9 @@ public sealed class TodayPaperTests
         features.Set(Substitute.For<IUserAccounts>());
         var user = Substitute.For<ITayOsUser>();
         user.Features.Returns(features);
-        await using var services = new ServiceCollection().AddSingleton(calendar).AddSingleton(inbox).AddSharedPaneInputs().BuildServiceProvider();
-        var source = new TodayPaperSource(services, new(true, true), user, reader, Substitute.For<INewsPreferenceSettings>(),
-            jobs, services.GetRequiredService<IPaneFailures>(), new FakeTimeProvider(Now), NullLogger<TodayPaperSource>.Instance);
+        await using var services = new ServiceCollection().AddSingleton(calendar).AddSingleton(inbox).AddSingleton(reader)
+            .AddSingleton(Substitute.For<INewsPreferenceSettings>()).AddSharedPaneInputs().BuildServiceProvider();
+        var source = new TodayPaperSource(services, new(true, true), user, jobs, services.GetRequiredService<IPaneFailures>(), new FakeTimeProvider(Now), NullLogger<TodayPaperSource>.Instance);
 
         var edition = await source.ReadAsync(Pacific, null, default);
 

@@ -1,4 +1,5 @@
 @inherits PaneControlComponent<OpmlPreviewData>
+@using TayOs.Services.News
 
 @{ var newCount = Model.Preview.Rows.Count(row => row.Disposition == ImportDisposition.New); }
 <section class="news-panel" aria-labelledby="news-opml-heading">

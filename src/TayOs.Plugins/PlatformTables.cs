@@ -7,8 +7,6 @@ public static class PlatformTables
 {
     public const string Owners = "owners";
     public const string AccountConnections = "account_connections";
-    public const string NewsSubscriptions = "news_subscriptions";
-    public const string NewsOpmlLists = "news_opml_lists";
 
     public static string ReferenceEntityName(ModelBuilder modelBuilder, string table) =>
         modelBuilder.Model.GetEntityTypes().Single(entity => entity.GetTableName() == table && entity.GetSchema() is null).Name;
@@ -29,17 +27,5 @@ public static class PlatformTables
         owners.ToTable(Owners, mapping => mapping.ExcludeFromMigrations());
         owners.IndexerProperty<Guid>("Id");
         owners.HasKey("Id");
-        MapOwnerKey(NewsSubscriptions);
-        MapOwnerKey(NewsOpmlLists);
-
-        void MapOwnerKey(string table)
-        {
-            // Only the principal keys are needed here. The shared runtime model uses Data's actual entities.
-            var entity = modelBuilder.SharedTypeEntity<Dictionary<string, object>>(table);
-            entity.ToTable(table, mapping => mapping.ExcludeFromMigrations());
-            entity.IndexerProperty<Guid>("OwnerId");
-            entity.IndexerProperty<Guid>("Id");
-            entity.HasKey("OwnerId", "Id");
-        }
     }
 }

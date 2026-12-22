@@ -40,10 +40,23 @@ internal sealed class RssFeedStateModel : IDbModelBuilderPlugin
         state.Property(row => row.DocumentHash).HasMaxLength(64);
         state.HasIndex(row => new { row.OwnerId, row.SubscriptionId }).IsUnique();
         state.HasIndex(row => new { row.OwnerId, row.OpmlListId }).IsUnique();
-        state.HasOne(PlatformTables.ReferenceEntityName(modelBuilder, PlatformTables.NewsSubscriptions), null).WithMany()
-            .HasForeignKey(nameof(RssFeedState.OwnerId), nameof(RssFeedState.SubscriptionId)).OnDelete(DeleteBehavior.Cascade);
-        state.HasOne(PlatformTables.ReferenceEntityName(modelBuilder, PlatformTables.NewsOpmlLists), null).WithMany()
-            .HasForeignKey(nameof(RssFeedState.OwnerId), nameof(RssFeedState.OpmlListId)).OnDelete(DeleteBehavior.Cascade);
+        // Sources belong to the News module, which removes their state through IDbFeedStateCleanup.
+        state.HasOne(PlatformTables.ReferenceEntityName(modelBuilder, PlatformTables.Owners), null).WithMany()
+            .HasForeignKey(nameof(RssFeedState.OwnerId)).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class RssFeedStateCleanup : IDbFeedStateCleanup
+{
+    public Task RemoveAsync(TayOsDbContextBase db, IReadOnlyCollection<Guid> sourceIds, CancellationToken ct)
+    {
+        if (sourceIds.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+        var ids = sourceIds.ToArray();
+        return db.RssFeedStates.Where(row => (row.SubscriptionId != null && ids.Contains(row.SubscriptionId.Value))
+            || (row.OpmlListId != null && ids.Contains(row.OpmlListId.Value))).ExecuteDeleteAsync(ct);
     }
 }
 

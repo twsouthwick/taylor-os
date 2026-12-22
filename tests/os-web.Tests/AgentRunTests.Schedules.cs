@@ -25,7 +25,7 @@ public sealed partial class AgentRunTests
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         // Monday 2026-12-21 08:55 in Los Angeles.
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 16, 55, 0, TimeSpan.Zero));
-        var feed = await AddFeedAsync(factory, alice);
+        var feed = TestNewsFeeds.Add(alice, "Synthetic feed");
         var access = new ToolAccess(alice, new AgentFeedTarget(feed));
         var agent = new FakeAgent();
         var builtIn = new BuiltInAgentDefinition("test.scheduled", "1", "Scheduled read", "Synthetic agent.", "Read the feed.",
@@ -150,7 +150,7 @@ public sealed partial class AgentRunTests
         var factory = database.CreateContextFactory();
         var alice = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 16, 55, 0, TimeSpan.Zero));
-        var feed = await AddFeedAsync(factory, alice);
+        var feed = TestNewsFeeds.Add(alice, "Synthetic feed");
         var access = new ToolAccess(alice, new AgentFeedTarget(feed));
         var builtIn = new BuiltInAgentDefinition("test.scheduled", "1", "Scheduled read", "Synthetic agent.", "Read the feed.",
             [new(TestAgentTools.Feed, true)]);
@@ -214,7 +214,7 @@ public sealed partial class AgentRunTests
         var factory = database.CreateContextFactory();
         var alice = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 16, 55, 0, TimeSpan.Zero));
-        var feed = await AddFeedAsync(factory, alice);
+        var feed = TestNewsFeeds.Add(alice, "Synthetic feed");
         await using var services = BuildServices(factory, new FakeAgent(), new ToolAccess(alice, new AgentFeedTarget(feed)),
             configure: builder => builder.Services.AddSingleton<TimeProvider>(clock));
         await using var scope = services.CreateUserScope(alice);
@@ -247,18 +247,5 @@ public sealed partial class AgentRunTests
         await Assert.ThrowsAsync<AgentSchedulePaneException>(() =>
             schedules.EnableAsync(archived.Draft.Id!.Value, archived.Draft.Revision!.Value, true, default));
         Assert.Empty((await owner.GetRequiredService<IAgentRunsPaneSource>().ListAsync(null, default)).Runs);
-    }
-
-    private static async Task<Guid> AddFeedAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner)
-    {
-        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
-        var feed = new NewsSubscription
-        {
-            FeedUrl = "https://news.example.test/feed", Title = "Synthetic feed",
-            LastSuccessfulRefreshAtUtc = TimeProvider.System.GetUtcNow()
-        };
-        db.NewsSubscriptions.Add(feed);
-        await db.SaveChangesAsync();
-        return feed.Id;
     }
 }

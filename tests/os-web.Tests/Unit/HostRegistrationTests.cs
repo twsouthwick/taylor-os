@@ -17,6 +17,7 @@ using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.AgentRuns;
+using TayOs.News;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using TayOs.Weather;
@@ -127,7 +128,7 @@ public sealed class HostRegistrationTests
         using var scope = services.CreateScope();
 
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IArticleReader>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INewsSubscriptionStore>());
     }
 
     [Fact]

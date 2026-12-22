@@ -56,13 +56,13 @@ internal sealed class ReadAgentMail(IMailContentSource? mail = null, ITayOsUser?
     }
 }
 
-internal sealed class ReadAgentNews(NewsSubscriptionStore news) : IAgentToolHandler<AgentFeedResource, RecentItemsArguments, AgentExcerpts>
+internal sealed class ReadAgentNews(INewsAgentFeeds? news = null) : IAgentToolHandler<AgentFeedResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentFeedResource> context, RecentItemsArguments arguments,
         CancellationToken ct) => new([.. (await ReadItemsAsync(context.Resource, arguments, ct)).Select(item => item.Excerpt)]);
 
     internal async Task<AgentReadItem[]> ReadItemsAsync(AgentFeedResource resource, RecentItemsArguments arguments,
-        CancellationToken ct) => [.. (await news.ReadModelFeedExcerptsAsync(resource.FeedId, arguments.Count, ct))
+        CancellationToken ct) => news is null ? [] : [.. (await news.ReadExcerptsAsync(resource.FeedId, arguments.Count, ct))
             .Select(entry => new AgentReadItem(AgentExcerpts.Item(entry.Key, entry.Title, entry.Timestamp, entry.Excerpt), entry.Url))];
 }
 

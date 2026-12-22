@@ -5,6 +5,7 @@ using TayOs.Data;
 using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.News;
 using static TayOs.Components.Panes.Today.PaperSourceState;
 
 namespace TayOs.Components.Panes.Today;
@@ -15,7 +16,7 @@ internal interface ITodayPaperSource
 }
 
 internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatures features, ITayOsUser user,
-    INewsGroupedDigestReader news, INewsPreferenceSettings preferences, IJobStateStore jobs, IPaneFailures failures,
+    IJobStateStore jobs, IPaneFailures failures,
     TimeProvider clock, ILogger<TodayPaperSource> logger) : ITodayPaperSource
 {
     public async Task<TodayPaperEdition> ReadAsync(TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
@@ -154,7 +155,10 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
 
     private async Task<PaperSection<PaperNewsStory>> ReadNewsAsync(DateTimeOffset now, CancellationToken ct)
     {
-        var digest = await news.ReadLatestAsync(ct);
+        if (!features.News)
+            return Section<PaperNewsStory>(Disabled, "News is disabled.");
+
+        var digest = await services.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(ct);
         var notes = new List<PaperSourceNotice>();
         var terminal = await ReadJobStatusesAsync(NewsJobKinds.DigestNews, "News digest", notes, ct);
         if (LatestUnsuccessful(terminal))
@@ -164,7 +168,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
         if (now - digest.WindowEndUtc >= TimeSpan.FromHours(24))
             notes.Add(new(Stale, "The saved News digest window ended at least a day ago."));
 
-        var ranking = NewsPreferences.Rank(digest, await preferences.ListAsync(ct));
+        var ranking = NewsPreferences.Rank(digest, await services.GetRequiredService<INewsPreferenceSettings>().ListAsync(ct));
         var stories = ranking.Developments.Select(item => item.Development)
             .Select(item => new PaperNewsStory(item.Statements.Where(statement => !string.IsNullOrWhiteSpace(statement.Text)).ToArray(),
                 item.Sources, item.ConflictingReports))
