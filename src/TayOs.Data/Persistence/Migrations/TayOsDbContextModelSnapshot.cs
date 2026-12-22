@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220233732_RemoveAgentInferenceConsent";
+    public override string LastMigrationId => "20261222172846_AddWeatherPlaces";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -813,6 +813,49 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("private_agent_revisions");
             });
 
+        modelBuilder.Entity("TayOs.Data.WeatherPlaceRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<long>("Id")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("City")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<string>("Country")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<bool>("IsDefault")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("Label")
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)");
+
+                b.Property<double>("Latitude")
+                    .HasColumnType("double precision");
+
+                b.Property<double>("Longitude")
+                    .HasColumnType("double precision");
+
+                b.Property<string>("Region")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.HasIndex("OwnerId")
+                    .IsUnique()
+                    .HasFilter("\"IsDefault\"");
+
+                b.ToTable("weather_places");
+            });
+
         modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
@@ -988,6 +1031,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.PrivateAgentDefinition", null)
                     .WithMany()
                     .HasForeignKey("OwnerId", "DefinitionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.WeatherPlaceRecord", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

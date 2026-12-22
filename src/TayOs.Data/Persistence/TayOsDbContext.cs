@@ -59,6 +59,8 @@ public sealed class TayOsDbContext : TayOsDbContextBase
     internal DbSet<NewsPublisherRecord> NewsPublishers => Set<NewsPublisherRecord>();
     internal DbSet<NewsPreferenceRecord> NewsPreferences => Set<NewsPreferenceRecord>();
 
+    internal DbSet<WeatherPlaceRecord> WeatherPlaces => Set<WeatherPlaceRecord>();
+
     /// <summary>Locks the current owner's row until the active transaction ends.</summary>
     /// <exception cref="OwnerMissingException">The current owner no longer exists.</exception>
     public async Task LockUserAsync(CancellationToken cancellationToken = default)
@@ -109,6 +111,7 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new NewsPublisherConfiguration());
         modelBuilder.ApplyConfiguration(new NewsPreferenceConfiguration());
 
+        modelBuilder.ApplyConfiguration(new WeatherPlaceConfiguration());
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
     }
 

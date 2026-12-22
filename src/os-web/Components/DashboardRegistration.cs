@@ -29,7 +29,8 @@ internal static class DashboardRegistration
                 .AddDashboardOrigins()
                 .AddPaneNotifications()
                 .AddCardImages()
-                .AddPaneViews(includeMail, includeCalendar);
+                .AddPaneViews(includeMail, includeCalendar,
+                    includeWeather: builder.Configuration.GetValue<bool>("Weather:AllowNonCommercialOpenMeteo"));
             return builder;
         }
     }
