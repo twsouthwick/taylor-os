@@ -44,7 +44,7 @@ internal static class MailPlatformRegistration
     {
         internal ITayOsBuilder AddMailPlatform()
         {
-            builder.Builder.Services.TryAddSingleton<MailPlatform>();
+            builder.Builder.Services.TryAddScoped<MailPlatform>();
             return builder;
         }
     }

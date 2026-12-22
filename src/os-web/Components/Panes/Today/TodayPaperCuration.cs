@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using TayOs.Ai;
 using TayOs.Data;
@@ -354,14 +355,15 @@ internal interface ITodayPaperCurations
     Task QueueDailyAsync(TimeZoneInfo zone, DateOnly editionDate, CancellationToken ct);
 }
 
-internal sealed class TodayPaperCurations(IJobQueue jobs, IAgentOrchestratorService orchestrator,
+internal sealed class TodayPaperCurations(IJobStateStore jobs, IAgentOrchestratorService orchestrator,
     ILogger<TodayPaperCurations> logger) : ITodayPaperCurations
 {
     public async Task<TodayPaperCurationState> ReadAsync(CancellationToken ct)
     {
         var kind = TodayPaperJobKinds.CurateTodayPaper;
         var latest = await jobs.ReadLatestAsync(kind, null, ct);
-        var completed = latest?.Status == WorkItemStatus.Completed ? latest : await jobs.ReadLatestAsync(kind, WorkItemStatus.Completed, ct);
+        var completed = latest?.Status == WorkItemStatus.Completed ? latest
+            : await jobs.ReadLatestAsync(kind, WorkItemStatus.Completed, ct);
         TodayPaperSnapshot? snapshot = null;
         if (completed is not null)
         {

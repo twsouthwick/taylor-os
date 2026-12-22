@@ -218,11 +218,11 @@ public sealed class AgentReadToolTests
             var payload = new AgentRunPayload(input.SnapshotId);
             var job = new JobSnapshot
             {
-                Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = _user.User, Attempts = 1, ReplaySafe = true,
+                Id = Guid.NewGuid(), OwnerId = Owner, Attempts = 1, ReplaySafe = true,
                 Kind = AgentRunService.Kind, Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(payload)
             };
             var store = Substitute.For<IAgentRunStore>();
-            store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns((new Job { Id = job.Id }, input));
+            store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = job.Id, OwnerId = job.OwnerId }, input));
             var factory = Substitute.For<IAgentFactory>();
             factory.CreateAsync(Owner, Arg.Any<AgentRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
@@ -238,7 +238,7 @@ public sealed class AgentReadToolTests
             var handler = new AgentRunJobHandler(store, Bindings, _user, factory, Options.Create(new CopilotOptions()), options,
                 TimeProvider.System, Definitions);
 
-            await handler.RunAsync(payload, new WorkerJobExecution(job, Substitute.For<IJobLeaseStore>()), default);
+            await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>()), default);
         }
 
         public void Dispose()

@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 /// <summary>
 /// Runs every registered <see cref="AccountSyncSchedule"/>: it lists each owner's due connections, binds each account in
@@ -10,9 +10,10 @@ namespace TayOs.Services;
 /// data itself.
 /// </summary>
 internal sealed class AccountSyncScheduler(
-    IServiceScopeFactory scopes,
+    IOwnerScopeFactory scopes,
     IEnumerable<AccountSyncSchedule> schedules,
     TimeProvider time,
+    ITransientFailureDetector failures,
     ILogger<AccountSyncScheduler> logger) : BackgroundService
 {
     private readonly AccountSyncSchedule[] _schedules = [.. schedules];
@@ -36,7 +37,7 @@ internal sealed class AccountSyncScheduler(
                     {
                         await EnqueueDueAsync(schedule, stoppingToken);
                     }
-                    catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
+                    catch (Exception ex) when (failures.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                     {
                         logger.LogWarning(ex, "Could not schedule {Kind} jobs; trying again later.", schedule.Kind);
                     }
@@ -53,7 +54,7 @@ internal sealed class AccountSyncScheduler(
     public async Task<int> EnqueueDueAsync(AccountSyncSchedule schedule, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        IReadOnlyList<(TayOsUser User, string Alias)> due;
+        IReadOnlyList<(Guid OwnerId, string Alias)> due;
         await using (var scope = await scopes.CreateSystemScopeAsync())
         {
             due = await scope.ServiceProvider.GetRequiredService<IAccountSyncScheduleStore>()
@@ -63,11 +64,11 @@ internal sealed class AccountSyncScheduler(
         // One request per account and interval slot, so a replay in the same slot returns the same job.
         var slot = now.UtcTicks / schedule.Interval.Ticks;
         var queued = 0;
-        foreach (var (user, alias) in due)
+        foreach (var (ownerId, alias) in due)
         {
             try
             {
-                await using var userScope = await scopes.CreateUserScopeAsync(user);
+                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId);
                 var services = userScope.ServiceProvider;
                 var account = await services.GetRequiredService<IUserAccounts>().GetAsync(alias, ct);
                 if (account?.Features[schedule.Feature] is null)

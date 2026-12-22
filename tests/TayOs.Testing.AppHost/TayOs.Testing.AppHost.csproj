@@ -10,6 +10,7 @@
     <Compile Remove="AppHostCollection.cs" />
     <Compile Remove="OwnerContexts.cs" />
     <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Jobs\TayOs.Jobs.csproj" />
     <ProjectReference Include="..\..\src\TayOs.AppHost\TayOs.AppHost.csproj" />
     <PackageReference Include="Aspire.Hosting.Testing" Version="17.0.2" />
     <PackageReference Include="xunit" Version="2.9.3" />

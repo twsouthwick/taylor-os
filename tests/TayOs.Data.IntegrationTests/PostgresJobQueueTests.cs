@@ -48,13 +48,13 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var first = await test.EnqueueAsync("first", "personal");
         var second = await test.EnqueueAsync("second", "personal");
         var otherLane = await test.EnqueueAsync("calendar", "workiq");
-        Assert.Null(first.ExecutionUser);
+        Assert.Equal(test.OwnerId, first.OwnerId);
 
         var claims = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => test.SystemJobs.ClaimAsync(default)));
         var claim = Assert.Single(claims.OfType<JobSnapshot>());
         Assert.Equal(first.Id, claim.Id);
         Assert.Equal(1, claim.Attempts);
-        Assert.Equal(test.OwnerId, claim.ExecutionUser?.Id);
+        Assert.Equal(test.OwnerId, claim.OwnerId);
 
         var systemJobs = test.CreateSystemJobs(2);
 
@@ -315,7 +315,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
 
         await using var db = test.Factory.CreateDbContext();
         await using var transaction = await db.Database.BeginTransactionAsync();
-        await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM jobs WHERE "Id" = {head.Id} FOR UPDATE""");
+        await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM jobs.jobs WHERE "Id" = {head.Id} FOR UPDATE""");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         Assert.Equal(otherLane.Id, (await test.SystemJobs.ClaimAsync(timeout.Token))?.Id);
     }
@@ -458,7 +458,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await using var db = test.Factory.CreateDbContext();
         var delayed = await db.Jobs.IgnoreQueryFilters().SingleAsync(job => job.Id == first.Id);
         Assert.True(delayed.AvailableAt - delayed.UpdatedAt >= TimeSpan.FromSeconds(59));
-        await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {first.Id}""");
+        await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {first.Id}""");
         var resumed = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
         Assert.Equal((first.Id, 2, 1), (resumed.Id, resumed.Attempts, resumed.Checkpoint));
         Assert.True(await test.SystemJobs.FinishAsync(resumed, WorkItemStatus.Failed, "Retry limit reached.", "transient_failure",
@@ -475,7 +475,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     private static readonly JobResult Partial = new([new("sample", "Read", "Read sample")], [], 1, 0);
 
     private static Task ExpireAsync(TayOsDbContext db, Guid id) =>
-        db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() - interval '1 minute' WHERE "Id" = {id}""");
+        db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "LeaseUntil" = clock_timestamp() - interval '1 minute' WHERE "Id" = {id}""");
 
     [PostgresTheory]
     [InlineData(WorkItemStatus.Completed, false, false, "Completed")]
@@ -488,9 +488,11 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         bool requireCancellation, string expected)
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
+        var protection = new EphemeralDataProtectionProvider();
+        var cache = new ProtectedCache(protection);
         CopilotSessionStore sessions(Guid owner) =>
-            new(new OwnerContexts(test.Factory).For(owner), new TestCurrentUser(owner), cache, TimeProvider.System);
+            new(new OwnerContexts(test.Factory).For(owner), new TestCurrentUser(owner), cache, TimeProvider.System,
+                new PostgresJobStateStore(new OwnerContexts(test.Factory).For(owner), test.JobData));
         await test.EnqueueAsync("Classify", "personal");
         var claim = (await test.SystemJobs.ClaimAsync(default))!;
         var session = await sessions(test.OwnerId).StartAsync(claim.Id, claim.Attempts, "synthetic-agent", null, default);
@@ -516,23 +518,30 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     private sealed class JobTest(PostgresTestDatabase database) : IAsyncDisposable
     {
         private readonly ProtectedCache _cache = new(new EphemeralDataProtectionProvider());
+        public ProtectedJobData JobData { get; } = new(new EphemeralDataProtectionProvider());
         private readonly JobSignals _signals = new();
         public OwnerChanges Changes { get; } = new(new FakeTimeProvider(), NullLogger<OwnerChanges>.Instance);
         public Guid OwnerId { get; } = Guid.NewGuid();
         public Guid OtherOwnerId { get; } = Guid.NewGuid();
-        public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
+        public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory([new JobsModel()]);
         public PostgresJobQueue Queue => QueueFor(OwnerId);
         public PostgresJobSystemStore SystemJobs => CreateSystemJobs(1);
-        public NewsGroupedDigestStore NewsDigests(Guid owner) => new(new OwnerContexts(Factory).For(owner), _cache);
+        public NewsGroupedDigestStore NewsDigests(Guid owner) =>
+            new(new OwnerContexts(Factory).For(owner), new PostgresJobStateStore(new OwnerContexts(Factory).For(owner), JobData));
 
         public PostgresJobQueue QueueFor(Guid ownerId, IEnumerable<JobRegistration>? registrations = null)
         {
             var user = new TestCurrentUser(ownerId);
-            return new(new UserDbContextFactory(user, Factory), user, _signals, _cache, Changes,
+            return new(new UserDbContextFactory(user, Factory), user, _signals, JobData, Changes,
                 registrations: registrations ?? TestJobRegistrations.Platform);
         }
 
-        public PostgresJobSystemStore CreateSystemJobs(int capacity) => new(Factory, QueueOptions(capacity), Changes, _signals, _cache);
+        public PostgresJobSystemStore CreateSystemJobs(int capacity)
+        {
+            var scope = new CurrentUserScope();
+            scope.MarkSystem();
+            return new(new SystemDbContextFactory(scope, Factory), QueueOptions(capacity), Changes, _signals, JobData);
+        }
 
         private static IOptions<JobRunnerOptions> QueueOptions(int capacity) =>
             Options.Create(new JobRunnerOptions { MaxConcurrency = capacity });

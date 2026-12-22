@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
@@ -41,8 +43,12 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task JobsRejectGuessedIdsAcrossOwners()
     {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var dbFactory = database.CreateContextFactory();
+        await using var database = await postgres.CreateEmptyAsync();
+        var host = Host.CreateApplicationBuilder();
+        host.TayOs.AddJobs();
+        using var model = host.Services.BuildServiceProvider();
+        var dbFactory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
+        await PostgresTestDatabase.ApplyMigrationsAsync(dbFactory, host.Services);
 
         var users = new AppUserStore(dbFactory, TimeProvider.System);
         const string issuer = "https://login.example.test";
@@ -53,8 +59,10 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         var options = Options.Create(new JobRunnerOptions());
         var changes = new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance);
         var signals = new JobSignals();
-        var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
-        var systemJobs = new PostgresJobSystemStore(dbFactory, options, changes, signals, cache);
+        var cache = new ProtectedJobData(new EphemeralDataProtectionProvider());
+        var system = new CurrentUserScope();
+        system.MarkSystem();
+        var systemJobs = new PostgresJobSystemStore(new SystemDbContextFactory(system, dbFactory), options, changes, signals, cache);
         var jobs = JobsFor(ownerA);
         var otherJobs = JobsFor(ownerB);
 

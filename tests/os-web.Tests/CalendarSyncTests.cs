@@ -30,7 +30,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
     {
         var builder = Host.CreateApplicationBuilder();
-        builder.TayOs.AddCalendar().AddConnectedAccountState().AddJobStateStore();
+        builder.TayOs.AddCalendar().AddConnectedAccountState().AddSystemDbContextFactory().AddJobs();
         var services = builder.Services;
         await using var database = await postgres.CreateEmptyAsync();
         await using var model = services.BuildServiceProvider();
@@ -42,24 +42,32 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var fake = new FakeMailProvider();
         var clock = new TestClock();
         var protection = new EphemeralDataProtectionProvider();
-        var cache = new ProtectedCache(protection);
+        var cache = new ProtectedJobData(protection);
         var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
-        ConnectedAccountStore connections(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes);
+        ConnectedAccountStore connections(Guid owner)
+        {
+            var jobStore = new PostgresJobStateStore(contexts.For(owner), cache);
+            return new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes, jobStore, jobStore);
+        }
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
-        var systemJobs = new PostgresJobSystemStore(factory, options, changes, signals, cache);
+        var system = new CurrentUserScope();
+        system.MarkSystem();
+        var systemJobs = new PostgresJobSystemStore(new SystemDbContextFactory(system, factory), options, changes, signals, cache);
         services.AddLogging();
         services.AddSingleton(changes);
         services.AddOwnerChanges();
         services.AddSingleton(factory);
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddTaylorOsExecutionScopes();
+        services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(signals);
         services.AddSingleton(cache);
         services.AddScoped<PostgresJobQueue>();
         services.AddScoped<IJobQueue>(sp => sp.GetRequiredService<PostgresJobQueue>());
         services.AddScoped<PostgresAgentOrchestrator>();
         services.AddScoped<IConnectedAccountStore>(sp => new ConnectedAccountStore(sp.GetRequiredService<IUserDbContextFactory>(),
-            sp.GetRequiredService<ICurrentUser>(), protection, clock, changes));
+            sp.GetRequiredService<ICurrentUser>(), protection, clock, changes,
+            sp.GetRequiredService<IJobLifecycleStore>(), sp.GetRequiredService<IJobStateStore>()));
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(clock);
         services.AddHybridCache();
@@ -128,7 +136,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         // A scheduled refresh and a manual one of the same connection share a job.
         var recent = TimeProvider.System.GetUtcNow().AddMinutes(-15);
         var due = Assert.Single(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, default),
-            due => due.User.Id == owner && due.Alias == graphAlias);
+            due => due.OwnerId == owner && due.Alias == graphAlias);
         var scheduled = await orchestrator.QueueAsync(new TabWorkRequest($"account-sync:SyncCalendar:{due.Alias}:0", "Today",
             "Scheduled calendar refresh", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: due.Alias));
         Assert.Equal(scheduled.Id, (await QueueAsync(owner, graphAlias)).Id);
@@ -278,7 +286,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             JobOutcome outcome;
             try
             {
-                outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new WorkerJobExecution(job, systemJobs), default);
+                outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, TestUsers.Execution(job, systemJobs), default);
             }
             catch (JobFailureException ex)
             {

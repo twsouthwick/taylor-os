@@ -34,6 +34,7 @@
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Google\TayOs.Google.csproj" />
+    <ProjectReference Include="..\TayOs.Jobs\TayOs.Jobs.csproj" />
     <ProjectReference Include="..\TayOs.Mail\TayOs.Mail.csproj" />
     <ProjectReference Include="..\TayOs.Microsoft\TayOs.Microsoft.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />

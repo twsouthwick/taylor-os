@@ -72,6 +72,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         var services = builder.Services;
         services.AddLogging();
+        services.AddOwnerChanges();
         services.AddHtmlToText();
         configure?.Invoke(services);
         services.TryAddSingleton<IAgentFactory>(new Agents(this));
@@ -91,6 +92,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddHybridCache();
         services.AddSingleton<ISharedCache, SharedCache>();
         services.AddTaylorOsExecutionScopes();
+        services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresJobSystemStore();
         services.AddScoped<ConnectedAccountStore>();
@@ -196,7 +198,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         var entry = Assert.Single(Services.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
         await using var scope = Services.CreateUserScope(job.OwnerId);
         return await entry.RunAsync(scope.ServiceProvider, job.Payload,
-            new WorkerJobExecution(job, System.GetRequiredService<IJobLeaseStore>()), ct);
+            TestUsers.Execution(job, System.GetRequiredService<IJobLeaseStore>()), ct);
     }
 
     /// <summary>Runs a claimed job and records the outcome; a failure is recorded, then rethrown.</summary>

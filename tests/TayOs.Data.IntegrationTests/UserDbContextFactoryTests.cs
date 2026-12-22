@@ -3,7 +3,9 @@ using System.Xml.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -112,19 +114,27 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         Bind(user.ServiceProvider, owner);
         await using var db = await user.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
         Assert.Empty(await db.DataProtectionKeys.ToListAsync());
-        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IJobClaimStore>());
-        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IAccountSyncScheduleStore>());
-        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<INewsRefreshScheduleStore>());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            user.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            user.ServiceProvider.GetRequiredService<IAccountSyncScheduleStore>()
+                .ListDueAsync(JobKind.AnalyzeDashboard, DateTimeOffset.UnixEpoch, default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            user.ServiceProvider.GetRequiredService<INewsRefreshScheduleStore>()
+                .ListDueOwnersAsync(DateTimeOffset.UnixEpoch, default));
     }
 
     private static ServiceProvider CreateServices(PostgresTestDatabase database)
     {
-        var services = new ServiceCollection();
+        var builder = Host.CreateApplicationBuilder();
+        var services = builder.Services;
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<AppUserStore>();
         services.AddTaylorOsExecutionScopes();
         services.AddTaylorOsPostgres(new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["ConnectionStrings:taylordb"] = database.ConnectionString }).Build(), isDevelopment: true);
+        builder.TayOs.AddSystemDbContextFactory().AddJobs();
+        services.AddOwnerChanges();
         return services.BuildServiceProvider(validateScopes: true);
     }
 

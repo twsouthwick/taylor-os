@@ -3,6 +3,7 @@ using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -13,11 +14,11 @@ public sealed class SyntheticDashboardJobHandlerTests
     [Fact]
     public async Task DashboardAnalysisIsSyntheticAndReportsAResult()
     {
-        var job = new JobSnapshot { Id = Guid.NewGuid(), Kind = JobKind.AnalyzeDashboard };
+        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.AnalyzeDashboard };
         var queue = Substitute.For<IJobLeaseStore>();
         queue.CheckpointAsync(job, 1, 90, Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
 
-        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("dashboard", "Analyze", null), new WorkerJobExecution(job, queue), default);
+        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("dashboard", "Analyze", null), TestUsers.Execution(job, queue), default);
 
         Assert.Equal(1, outcome.Result.SuccessfulSteps);
         Assert.Empty(outcome.Result.Recommendations);
@@ -27,11 +28,11 @@ public sealed class SyntheticDashboardJobHandlerTests
     [Fact]
     public async Task SampleClassificationBuildsCardsWithItsListFallbacks()
     {
-        var job = new JobSnapshot { Id = Guid.NewGuid(), Kind = MailJobKinds.ClassifyMessages };
+        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = MailJobKinds.ClassifyMessages };
         var queue = Substitute.For<IJobLeaseStore>();
         queue.CheckpointAsync(job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
 
-        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("mail", "Classify", null), new WorkerJobExecution(job, queue), default);
+        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("mail", "Classify", null), TestUsers.Execution(job, queue), default);
 
         var recommendation = Assert.Single(outcome.Result.Recommendations);
         Assert.Equal("Review sample follow-up", recommendation.Title);

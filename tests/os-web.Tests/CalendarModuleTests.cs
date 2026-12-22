@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -45,8 +46,8 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             }
         }, null);
         var schedule = Assert.Single(host.Services.GetServices<AccountSyncSchedule>());
-        var scheduler = new AccountSyncScheduler(host.Services.GetRequiredService<IServiceScopeFactory>(), [schedule],
-            host.Clock, NullLogger<AccountSyncScheduler>.Instance);
+        var scheduler = new AccountSyncScheduler(host.Services.GetRequiredService<IOwnerScopeFactory>(), [schedule],
+            host.Clock, Substitute.For<ITransientFailureDetector>(), NullLogger<AccountSyncScheduler>.Instance);
 
         Assert.Equal(1, await scheduler.EnqueueDueAsync(schedule, default));
         var job = Assert.Single(await alice.GetRequiredService<IJobQueue>().ListAsync(default));
@@ -340,12 +341,14 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             await PostgresTestDatabase.ApplyMigrationsAsync(Factory, services);
 
             services.AddSingleton(Factory);
+            services.AddOwnerChanges();
             services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             services.AddSingleton<ProtectedCache>();
             services.AddHybridCache();
             services.AddSingleton<ISharedCache, SharedCache>();
             services.AddTaylorOsExecutionScopes();
+            services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             services.AddPostgresJobSystemStore();
             services.AddScoped<IConnectedAccountStore, ConnectedAccountStore>();
@@ -383,7 +386,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             await using var scope = Services.CreateUserScope(job.OwnerId);
             try
             {
-                var outcome = await entry.RunAsync(scope.ServiceProvider, job.Payload, new WorkerJobExecution(job, leases, log), ct);
+                var outcome = await entry.RunAsync(scope.ServiceProvider, job.Payload, TestUsers.Execution(job, leases, log), ct);
                 Assert.True(await leases.FinishAsync(job, outcome.Result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed,
                     outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
             }

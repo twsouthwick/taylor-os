@@ -2,24 +2,21 @@ using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 /// <summary>The worker's attempt of one claimed job, fenced by its lease in PostgreSQL.</summary>
-internal sealed class WorkerJobExecution(JobSnapshot job, IJobLeaseStore leases, ILogger? log = null)
+internal sealed class WorkerJobExecution(JobSnapshot job, TayOsUser user, IJobLeaseStore leases, ILogger? log = null)
     : JobExecution(job.Checkpoint, job.Progress, log)
 {
     public override Guid Id => job.Id;
     public override Guid ExecutionId => job.ExecutionId;
     public override Guid OwnerId => job.OwnerId;
-    public override TayOsUser User => RequireUser(job);
+    public override TayOsUser User => user.Id == job.OwnerId
+        ? user : throw new UnauthorizedAccessException("A claimed Taylor OS job owner is required.");
     public override string? ConnectionAlias => job.ConnectionAlias;
     public override JobKind Kind => job.Kind;
     public override JobLease Lease => new(job.OwnerId, job.Id, job.LeaseToken);
     public override JobResult? PartialResult { get; } = job.Result is null ? null : leases.ReadResult(job);
-
-    internal static TayOsUser RequireUser(JobSnapshot job) => job.ExecutionUser is { } user && user.Id == job.OwnerId
-        ? user
-        : throw new UnauthorizedAccessException("A claimed Taylor OS job owner is required.");
 
     protected override Task<bool> SaveCheckpointAsync(int checkpoint, int progress, string message, JobResult partialResult,
         CancellationToken cancellationToken) =>

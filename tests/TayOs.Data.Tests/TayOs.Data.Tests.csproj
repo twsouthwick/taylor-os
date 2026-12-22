@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Jobs\TayOs.Jobs.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Testing.Plugin\TayOs.Testing.Plugin.csproj" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
@@ -20,5 +21,6 @@
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Calendar" />
     <Using Include="TayOs.Mail" />
+    <Using Include="TayOs.Jobs" />
   </ItemGroup>
 </Project>

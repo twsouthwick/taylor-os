@@ -5,6 +5,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Testing.Plugin;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -13,7 +14,7 @@ namespace TayOs.Tests;
 public sealed class JobRegistrationTests
 {
     private static readonly DashboardJobPayload Payload = new("mail", "Review", "Synthetic description");
-    private readonly JobExecution _execution = new WorkerJobExecution(new JobSnapshot(), Substitute.For<IJobLeaseStore>());
+    private readonly JobExecution _execution = TestUsers.Execution(new JobSnapshot { OwnerId = Guid.NewGuid() }, Substitute.For<IJobLeaseStore>());
     private readonly IJobHandler<DashboardJobPayload> _handler = Substitute.For<IJobHandler<DashboardJobPayload>>();
 
     [Theory]

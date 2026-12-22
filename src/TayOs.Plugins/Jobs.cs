@@ -179,6 +179,18 @@ public abstract class JobExecution
         CancellationToken cancellationToken);
 }
 
+/// <summary>Begins a journal scope around a job attempt, when the host provides one.</summary>
+public interface IJobExecutionJournal
+{
+    IDisposable Begin(Guid ownerId, Guid jobId, int attempt);
+}
+
+/// <summary>Reads the recent application-authored logs for one of the current owner's jobs.</summary>
+public interface IJobLogReader
+{
+    Task<IReadOnlyList<JobLogEntry>> ReadAsync(string jobId, CancellationToken ct);
+}
+
 /// <summary>
 /// A handler failure the worker maps to a durable job state. <see cref="UserMessage"/> is shown to the owner and
 /// persisted, so it must be actionable and must never contain credentials, prompts or mail text.

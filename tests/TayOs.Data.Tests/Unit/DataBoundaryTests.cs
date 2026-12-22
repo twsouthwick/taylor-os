@@ -18,13 +18,20 @@ public sealed class DataBoundaryTests
         Assert.All(data.GetTypes(), type => Assert.False(
             type.Namespace?.StartsWith("TayOs.Components", StringComparison.Ordinal) == true, type.FullName));
 
-        var productAndHostReferences = data.GetReferencedAssemblies()
-            .Concat(typeof(DataBoundaryTests).Assembly.GetReferencedAssemblies())
+        var productReferences = data.GetReferencedAssemblies()
             .Select(reference => reference.Name!)
             .Where(name => name.StartsWith("TayOs", StringComparison.Ordinal)
                 || name.StartsWith("Aspire", StringComparison.Ordinal)
                 || name.Equals("os-web", StringComparison.OrdinalIgnoreCase));
-        Assert.All(productAndHostReferences, name => Assert.Contains(name, new[] { "TayOs.Data", "TayOs.Core", "TayOs.Plugins", "TayOs.Testing.Plugin" }));
+        Assert.All(productReferences, name => Assert.Contains(name, new[] { "TayOs.Data", "TayOs.Core", "TayOs.Plugins" }));
+
+        var testReferences = typeof(DataBoundaryTests).Assembly.GetReferencedAssemblies()
+            .Select(reference => reference.Name!)
+            .Where(name => name.StartsWith("TayOs", StringComparison.Ordinal)
+                || name.StartsWith("Aspire", StringComparison.Ordinal)
+                || name.Equals("os-web", StringComparison.OrdinalIgnoreCase));
+        Assert.All(testReferences, name => Assert.Contains(name,
+            new[] { "TayOs.Data.Tests", "TayOs.Data", "TayOs.Core", "TayOs.Jobs", "TayOs.Plugins", "TayOs.Testing.Plugin" }));
     }
 
     [Fact]

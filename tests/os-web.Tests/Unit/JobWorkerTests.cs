@@ -63,8 +63,9 @@ public sealed class JobWorkerTests
             return new(Partial, "Done.");
         };
         var handler = JobRegistration.For<DashboardJobPayload>(kind, replaySafe: true);
-        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
-            [handler], Options.Create(new JobRunnerOptions()), new FakeTimeProvider(), NullLogger<JobWorker>.Instance);
+        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
+            [handler], Options.Create(new JobRunnerOptions()), new FakeTimeProvider(), NullLogger<JobWorker>.Instance,
+            Substitute.For<ITransientFailureDetector>());
         var first = worker.ClaimAndRunAsync(default);
         try
         {
@@ -265,7 +266,7 @@ public sealed class JobWorkerTests
         await test.Queue.Received(2).RenewAsync(test.Job, Arg.Any<CancellationToken>());
     }
 
-    private static JobSnapshot TestClaim(JobSnapshot job) => job with { ExecutionUser = TestUsers.Identity(job.OwnerId) };
+    private static JobSnapshot TestClaim(JobSnapshot job) => job;
 
     private sealed class Harness : IAsyncDisposable
     {
@@ -297,9 +298,11 @@ public sealed class JobWorkerTests
             var services = new ServiceCollection().AddScoped(_ => Handler).AddSingleton(Queue).AddSingleton(Claims);
             services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
-            Worker = new JobWorker(Signals, _services.GetRequiredService<IServiceScopeFactory>(),
+            var failures = Substitute.For<ITransientFailureDetector>();
+            failures.IsTransient(Arg.Any<Exception>()).Returns(true);
+            Worker = new JobWorker(Signals, _services.GetRequiredService<IOwnerScopeFactory>(),
                 [JobRegistration.For<DashboardJobPayload>(Job.Kind)], Options.Create(options ?? new()),
-                Time, NullLogger<JobWorker>.Instance, copilotSessions: journal);
+                Time, NullLogger<JobWorker>.Instance, failures, copilotSessions: journal);
         }
 
         public Task<bool> RunAsync() => Worker.ClaimAndRunAsync(default);

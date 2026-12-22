@@ -27,10 +27,10 @@ public sealed class AgentRunDeadlineTests
             .AddScoped<IJobHandler<AgentRunPayload>>(sp => test.Handler(sp.GetRequiredService<ICurrentUser>()));
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
-        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
+        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
             [JobRegistration.For<AgentRunPayload>(AgentRunService.Kind, replaySafe: true)],
             Options.Create(new JobRunnerOptions { PollInterval = Harness.Deadline * 2 }),
-            test.Time, NullLogger<JobWorker>.Instance);
+            test.Time, NullLogger<JobWorker>.Instance, Substitute.For<ITransientFailureDetector>());
         try
         {
             var execution = worker.ClaimAndRunAsync(default);
@@ -58,7 +58,7 @@ public sealed class AgentRunDeadlineTests
         try
         {
             var handler = test.Handler(TestUsers.User(test.Claim.OwnerId));
-            var execution = handler.RunAsync(test.Payload, new WorkerJobExecution(test.Claim, test.Leases), cancellation.Token);
+            var execution = handler.RunAsync(test.Payload, TestUsers.Execution(test.Claim, test.Leases), cancellation.Token);
             var bindingToken = await test.Tool.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await cancellation.CancelAsync();
 
@@ -98,10 +98,10 @@ public sealed class AgentRunDeadlineTests
             Payload = new(input.SnapshotId);
             Claim = new()
             {
-                Id = Guid.NewGuid(), OwnerId = owner.Id, ExecutionUser = owner, Attempts = 1, ReplaySafe = true,
+                Id = Guid.NewGuid(), OwnerId = owner.Id, Attempts = 1, ReplaySafe = true,
                 Kind = AgentRunService.Kind, Status = WorkItemStatus.Running, Payload = System.Text.Json.JsonSerializer.Serialize(Payload)
             };
-            _store.FindAsync(Claim.Id, Arg.Any<CancellationToken>()).Returns((new Job { Id = Claim.Id }, input));
+            _store.FindAsync(Claim.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = Claim.Id, OwnerId = Claim.OwnerId }, input));
             _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true });
         }
 

@@ -41,7 +41,6 @@ internal sealed class InboxTriageWake : IJobCompletionObserver
 /// </summary>
 internal sealed class InboxTriageScheduler(
     IOwnerScopeFactory scopes,
-    MailPlatform platform,
     InboxTriageWake wake,
     TimeProvider time,
     ILogger<InboxTriageScheduler> logger) : BackgroundService
@@ -79,6 +78,7 @@ internal sealed class InboxTriageScheduler(
         await using (var db = await system.ServiceProvider.GetRequiredService<ISystemDbContextFactory>().CreateDbContextAsync(ct))
         {
             // Only schedule identifiers cross scopes; admission rechecks consent under the owner lock.
+            var platform = system.ServiceProvider.GetRequiredService<MailPlatform>();
             var candidates = await InboxTriageStore.Due(db, platform).Select(s => new { s.OwnerId, s.MailboxAlias }).ToArrayAsync(ct);
             pending = candidates.Select(s => (s.OwnerId, s.MailboxAlias)).ToArray();
         }

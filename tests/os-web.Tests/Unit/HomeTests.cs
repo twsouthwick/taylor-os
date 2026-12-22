@@ -216,7 +216,7 @@ public sealed class HomeTests
         ui.Services.AddSingleton(TestUsers.User(Guid.NewGuid()));
         ui.Services.AddSingleton(Substitute.For<ISharedCache>());
         ui.Services.AddSingleton(Substitute.For<IJobQueue>());
-        ui.Services.AddSingleton<JobLogStore>();
+        ui.Services.AddSingleton(Substitute.For<IJobLogReader>());
         ui.Services.AddSingleton(new PaneViewManager(panes ?? []));
     }
 

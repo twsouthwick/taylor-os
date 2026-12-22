@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Agents.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
+using TayOs.Jobs;
 
 namespace TayOs.Services;
 
@@ -14,7 +16,7 @@ namespace TayOs.Services;
 /// resolved in a scope bound to that owner. Agents created outside a job attempt aren't recorded.
 /// </summary>
 internal sealed class CopilotSessionJournal(IServiceScopeFactory scopes, IOptions<CopilotOptions> copilot,
-    ILogger<CopilotSessionJournal> logger)
+    ILogger<CopilotSessionJournal> logger) : IJobExecutionJournal
 {
     private static readonly AsyncLocal<CopilotSessionAttempt?> Current = new();
 
@@ -25,15 +27,13 @@ internal sealed class CopilotSessionJournal(IServiceScopeFactory scopes, IOption
     internal string? Model => copilot.Value.Model;
 
     /// <summary>Makes <paramref name="job"/>'s attempt the ambient one for the calling flow until it's disposed.</summary>
-    public CopilotSessionAttempt Begin(JobSnapshot job)
+    public IDisposable Begin(Guid ownerId, Guid jobId, int attemptNumber)
     {
-        var user = job.ExecutionUser is { } claimed && claimed.Id == job.OwnerId
-            ? claimed
-            : throw new UnauthorizedAccessException("A claimed Taylor OS job owner is required.");
-        var scope = scopes.CreateUserScope(user);
+        var scope = scopes.CreateScope();
         try
         {
-            var attempt = new CopilotSessionAttempt(this, scope, user.Id, job.Id, job.Attempts);
+            scope.ServiceProvider.GetRequiredService<CurrentUserScope>().BindDatabaseOwner(ownerId);
+            var attempt = new CopilotSessionAttempt(this, scope, ownerId, jobId, attemptNumber);
             Current.Value = attempt;
             return attempt;
         }
@@ -333,6 +333,7 @@ public static class CopilotSessionServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<ICopilotSessionStore, CopilotSessionStore>();
         services.TryAddSingleton<CopilotSessionJournal>();
+        services.TryAddSingleton<IJobExecutionJournal>(provider => provider.GetRequiredService<CopilotSessionJournal>());
 
         var descriptor = services.LastOrDefault(d => d.ServiceType == typeof(IAgentFactory) && !d.IsKeyedService)
             ?? throw new InvalidOperationException("Register an IAgentFactory before Copilot session recording.");

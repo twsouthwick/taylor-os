@@ -8,6 +8,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -393,7 +394,7 @@ public sealed class CopilotJobHandlerTests
     }
 
     private static JobExecution Execution(Guid ownerId, JobKind kind) =>
-        new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = ownerId, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
+        TestUsers.Execution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = ownerId, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
 
     private sealed class RecordingClassificationStore : IMailClassificationStore
     {

@@ -35,6 +35,7 @@
     <Using Include="TayOs.Feeds" />
     <Using Include="TayOs.Mail" />
     <Using Include="TayOs.Plugins" />
+    <Using Include="TayOs.Jobs" />
   </ItemGroup>
 
 </Project>

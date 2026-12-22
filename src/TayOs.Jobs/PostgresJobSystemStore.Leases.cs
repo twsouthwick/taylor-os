@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 using TayOs.Models;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 /// <summary>
 /// System lease operations: renewal, checkpoints and finish.
@@ -17,15 +17,20 @@ namespace TayOs.Services;
 /// </summary>
 internal sealed partial class PostgresJobSystemStore
 {
-    public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(job);
+    public JobResult? ReadResult(JobSnapshot job) => cache.ReadResult(job);
 
     public bool PreservesWriteReceipts(JobKind kind) => _receiptKinds.Contains(kind);
 
     public async Task<bool> IsCancellationRequestedAsync(JobSnapshot job, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        db.SetOwner(job.OwnerId);
-        return await db.Jobs.AnyAsync(j => j.Id == job.Id && j.LeaseToken == job.LeaseToken && j.CancelRequested, ct);
+        return await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT 1 FROM jobs.jobs
+                WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id}
+                  AND "LeaseToken" = {job.LeaseToken} AND "CancelRequested"
+            ) AS "Value"
+            """).SingleAsync(ct);
     }
 
     public async Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct)
@@ -34,7 +39,7 @@ internal sealed partial class PostgresJobSystemStore
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await LockCapacityAsync(db, ct);
         var updated = await db.Database.ExecuteSqlAsync($"""
-            UPDATE jobs SET "LeaseUntil" = clock_timestamp() + {_options.LeaseDuration}
+            UPDATE jobs.jobs SET "LeaseUntil" = clock_timestamp() + {_options.LeaseDuration}
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
               AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
               AND (NOT "CancelRequested" OR {PreservesWriteReceipts(job.Kind)})
@@ -56,8 +61,8 @@ internal sealed partial class PostgresJobSystemStore
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         var updated = await db.Database.ExecuteSqlAsync($"""
-            UPDATE jobs SET "Checkpoint" = {checkpoint}, "Progress" = {progress}, "Message" = {message},
-                            "Result" = CAST({cache.SealJobResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result))} AS jsonb),
+            UPDATE jobs.jobs SET "Checkpoint" = {checkpoint}, "Progress" = {progress}, "Message" = {message},
+                            "Result" = CAST({cache.SealResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result))} AS jsonb),
                             "UpdatedAt" = clock_timestamp()
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
               AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
@@ -78,12 +83,12 @@ internal sealed partial class PostgresJobSystemStore
         // The attempt's running Copilot sessions end in the same statement, from the job's final status.
         var updated = (await db.Database.SqlQuery<int>($"""
             WITH finished AS (
-                UPDATE jobs
+                UPDATE jobs.jobs
                 SET "Status" = CASE WHEN "CancelRequested" THEN 'Cancelled' ELSE {status.ToString()} END,
                     "Message" = CASE WHEN "CancelRequested" THEN 'Cancelled.' ELSE {message} END,
                     "Error" = CASE WHEN "CancelRequested" THEN NULL ELSE {error} END,
                     "Result" = CASE WHEN "CancelRequested" THEN "Result"
-                               ELSE COALESCE(CAST({(result is null ? null : cache.SealJobResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result)))} AS jsonb), "Result") END,
+                               ELSE COALESCE(CAST({(result is null ? null : cache.SealResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result)))} AS jsonb), "Result") END,
                     "Progress" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Completed} THEN 100 ELSE "Progress" END,
                     "UpdatedAt" = clock_timestamp(), "AvailableAt" = clock_timestamp() + {delay},
                     "CompletedAt" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Queued} THEN NULL ELSE clock_timestamp() END,
@@ -117,7 +122,7 @@ internal sealed partial class PostgresJobSystemStore
         return updated != 0;
     }
 
-    internal static Task LockCapacityAsync(TayOsDbContext db, CancellationToken ct) =>
+    internal static Task LockCapacityAsync(TayOsDbContextBase db, CancellationToken ct) =>
         // Serialize capacity checks with renewals so an uncommitted renewal cannot hide an occupied slot.
         db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended('taylor-os:web-job-capacity', 0))", ct);
 

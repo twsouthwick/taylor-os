@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
+using TayOs.Services;
 
 namespace TayOs.Data;
 
@@ -23,4 +24,9 @@ internal static class TransientDatabaseFailure
         AggregateException aggregate => aggregate.InnerExceptions.Any(inner => IsTransient(inner, depth + 1)),
         _ => IsTransient(exception.InnerException, depth + 1)
     };
+}
+
+internal sealed class TransientDatabaseFailureDetector : ITransientFailureDetector
+{
+    public bool IsTransient(Exception? exception) => TransientDatabaseFailure.IsTransient(exception);
 }

@@ -468,7 +468,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var recent = DateTimeOffset.UtcNow.AddMinutes(-15);
         (Guid, string)[] Both() => [.. new[] { (test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias) }.OrderBy(d => d.Item2)];
         async Task<(Guid, string)[]> DueAsync(JobKind kind, DateTimeOffset dueBefore) =>
-            [.. (await schedule.ListDueAsync(kind, dueBefore, default)).Select(d => (d.User.Id, d.Alias)).OrderBy(d => d.Alias)];
+            [.. (await schedule.ListDueAsync(kind, dueBefore, default)).Select(d => (d.OwnerId, d.Alias)).OrderBy(d => d.Alias)];
 
         Assert.Equal(Both(), await DueAsync(MailJobKinds.SyncInbox, recent));
 

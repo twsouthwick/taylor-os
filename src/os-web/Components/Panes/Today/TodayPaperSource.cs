@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components.Panes.News;
 using TayOs.Data;
@@ -14,7 +15,7 @@ internal interface ITodayPaperSource
 }
 
 internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatures features, ITayOsUser user,
-    INewsGroupedDigestReader news, INewsPreferenceSettings preferences, IJobQueue jobs, IPaneFailures failures,
+    INewsGroupedDigestReader news, INewsPreferenceSettings preferences, IJobStateStore jobs, IPaneFailures failures,
     TimeProvider clock, ILogger<TodayPaperSource> logger) : ITodayPaperSource
 {
     public async Task<TodayPaperEdition> ReadAsync(TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
@@ -210,6 +211,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
             && job.Status is WorkItemStatus.Failed or WorkItemStatus.Reconnect or WorkItemStatus.Cancelled);
 
     private static PaperSection<T> Section<T>(PaperSourceState state, string text) => new([], [new(state, text)]);
+
 }
 
 internal static class TodayPaperRegistration

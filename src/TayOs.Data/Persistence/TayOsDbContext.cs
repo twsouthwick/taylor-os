@@ -36,10 +36,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
 
-    internal DbSet<Job> Jobs => Set<Job>();
-
-    internal DbSet<JobRequestAlias> JobRequestAliases => Set<JobRequestAlias>();
-
     internal DbSet<PrivateAgentDefinition> PrivateAgentDefinitions => Set<PrivateAgentDefinition>();
 
     internal DbSet<PrivateAgentRevision> PrivateAgentRevisions => Set<PrivateAgentRevision>();
@@ -99,8 +95,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new ConnectedAccountConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());
 
-        modelBuilder.ApplyConfiguration(new JobConfiguration());
-        modelBuilder.ApplyConfiguration(new JobRequestAliasConfiguration());
         modelBuilder.ApplyConfiguration(new PrivateAgentDefinitionConfiguration());
         modelBuilder.ApplyConfiguration(new PrivateAgentRevisionConfiguration());
         modelBuilder.ApplyConfiguration(new AgentScheduleConfiguration());

@@ -5,10 +5,10 @@ using System.Threading.Channels;
 using TayOs.Data;
 using TayOs.Models;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 internal sealed class JobLogStore(ISharedCache cache, IJobQueue queue, IOwnerChangePublisher changes, TimeProvider time,
-    ILogger<JobLogStore> logger)
+    ILogger<JobLogStore> logger) : IJobLogReader
 {
     private const int RetainedAttempts = 3;
     private const int EntriesPerAttempt = 40;

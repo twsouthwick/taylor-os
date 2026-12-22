@@ -1,6 +1,6 @@
 using System.Threading.Channels;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 internal sealed class JobSignal
 {

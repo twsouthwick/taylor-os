@@ -14,6 +14,8 @@ internal sealed class CurrentUserScope : ICurrentUser
 
     internal void Bind(TayOsUser user) => Bind(() => user);
 
+    internal void BindDatabaseOwner(Guid ownerId) => Bind(TayOsUser.FromDatabaseOwner(ownerId));
+
     internal void Bind(Func<TayOsUser> getUser)
     {
         if (Interlocked.CompareExchange(ref _getUser, getUser, null) is not null)

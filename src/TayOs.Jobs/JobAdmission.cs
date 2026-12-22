@@ -1,6 +1,6 @@
 using TayOs.Models;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 /// <summary>
 /// Queue admission rules that don't need the database: request shape, connection rules and idempotency keys. Each kind's

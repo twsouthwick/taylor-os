@@ -8,6 +8,10 @@ internal sealed class PersistenceAccessException(Exception cause) : Exception("U
 {
     internal static bool IsWriteConflict(Exception exception) => exception is DbUpdateConcurrencyException;
 
+    internal static bool IsDatabaseAccessFailure(Exception exception) =>
+        exception is DbException or DbUpdateException or TimeoutException or RetryLimitExceededException
+        || exception is InvalidOperationException { InnerException: DbException or TimeoutException };
+
     internal static bool IsNonTransientWriteFailure(Exception exception) =>
         exception is DbUpdateException && !TransientDatabaseFailure.IsTransient(exception);
 
@@ -17,8 +21,7 @@ internal sealed class PersistenceAccessException(Exception cause) : Exception("U
         {
             return await operation();
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException or RetryLimitExceededException
-            || ex is InvalidOperationException { InnerException: DbException or TimeoutException })
+        catch (Exception ex) when (IsDatabaseAccessFailure(ex))
         {
             throw new PersistenceAccessException(ex);
         }

@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222193852_AddWeatherPreferences";
+    public override string LastMigrationId => "20261222200343_MoveJobsToModule";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -261,8 +261,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("JobId", "Attempt");
 
-                b.HasIndex("OwnerId", "JobId");
-
                 b.HasIndex("OwnerId", "StartedAtUtc");
 
                 b.ToTable("copilot_sessions");
@@ -315,145 +313,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("FriendlyName");
 
                 b.ToTable("data_protection_keys");
-            });
-
-        modelBuilder.Entity("TayOs.Data.Job", b =>
-            {
-                b.Property<Guid>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("uuid");
-
-                b.Property<int>("Attempts")
-                    .HasColumnType("integer");
-
-                b.Property<DateTimeOffset>("AvailableAt")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<bool>("CancelRequested")
-                    .HasColumnType("boolean");
-
-                b.Property<int>("Checkpoint")
-                    .HasColumnType("integer");
-
-                b.Property<DateTimeOffset?>("CompletedAt")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("ConnectionAlias")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<DateTimeOffset>("CreatedAt")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("Error")
-                    .HasColumnType("text");
-
-                b.Property<Guid>("ExecutionId")
-                    .HasColumnType("uuid");
-
-                b.Property<string>("IdempotencyKey")
-                    .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
-
-                b.Property<string>("Kind")
-                    .IsRequired()
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)");
-
-                b.Property<string>("Lane")
-                    .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<Guid?>("LeaseToken")
-                    .HasColumnType("uuid");
-
-                b.Property<DateTimeOffset?>("LeaseUntil")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("Message")
-                    .IsRequired()
-                    .HasColumnType("text");
-
-                b.Property<Guid>("OwnerId")
-                    .IsConcurrencyToken()
-                    .HasColumnType("uuid");
-
-                b.Property<string>("Payload")
-                    .IsRequired()
-                    .HasColumnType("jsonb");
-
-                b.Property<int>("Progress")
-                    .HasColumnType("integer");
-
-                b.Property<string>("ProtectedInput")
-                    .HasColumnType("text");
-
-                b.Property<bool>("ReplaySafe")
-                    .HasColumnType("boolean");
-
-                b.Property<string>("Result")
-                    .HasColumnType("jsonb");
-
-                var sequence = b.Property<long>("Sequence")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bigint");
-
-                NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(sequence);
-
-                b.Property<DateTimeOffset?>("StartedAt")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("Status")
-                    .IsRequired()
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)");
-
-                b.Property<DateTimeOffset>("UpdatedAt")
-                    .HasColumnType("timestamp with time zone");
-
-                b.HasKey("Id");
-
-                b.HasIndex("CompletedAt")
-                    .HasFilter(" \"CompletedAt\" IS NOT NULL ");
-
-                b.HasIndex("LeaseUntil")
-                    .HasFilter(" \"Status\" = 'Running' ");
-
-                b.HasIndex("Sequence")
-                    .HasFilter(" \"Status\" IN ('Queued', 'Running') ");
-
-                b.HasIndex("OwnerId", "ConnectionAlias");
-
-                b.HasIndex("OwnerId", "IdempotencyKey")
-                    .IsUnique();
-
-                b.HasIndex("OwnerId", "UpdatedAt");
-
-                b.HasIndex("OwnerId", "Lane", "Sequence")
-                    .HasFilter(" \"Status\" IN ('Queued', 'Running') ");
-
-                b.ToTable("jobs");
-            });
-
-        modelBuilder.Entity("TayOs.Data.JobRequestAlias", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<string>("IdempotencyKey")
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
-
-                b.Property<Guid>("JobId")
-                    .HasColumnType("uuid");
-
-                b.HasKey("OwnerId", "IdempotencyKey");
-
-                b.HasIndex("JobId");
-
-                b.ToTable("job_request_aliases");
             });
 
         modelBuilder.Entity("TayOs.Data.NewsCredential", b =>
@@ -955,13 +814,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
-
-                b.HasOne("TayOs.Data.Job", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId", "JobId")
-                    .HasPrincipalKey("OwnerId", "Id")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Data.CopilotSessionEvent", b =>
@@ -970,35 +822,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("OwnerId", "SessionId")
                     .HasPrincipalKey("OwnerId", "Id")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("TayOs.Data.Job", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-
-                b.HasOne("TayOs.Data.AccountConnection", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId", "ConnectionAlias")
-                    .OnDelete(DeleteBehavior.Cascade);
-            });
-
-        modelBuilder.Entity("TayOs.Data.JobRequestAlias", b =>
-            {
-                b.HasOne("TayOs.Data.Job", null)
-                    .WithMany()
-                    .HasForeignKey("JobId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

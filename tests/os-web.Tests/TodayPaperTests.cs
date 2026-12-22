@@ -123,15 +123,15 @@ public sealed class TodayPaperTests
 
         var reader = Substitute.For<INewsGroupedDigestReader>();
         reader.ReadLatestAsync(default).Returns(Task.FromException<NewsGroupedDigest?>(new PersistenceAccessException(new IOException())));
-        var queue = Substitute.For<IJobQueue>();
-        queue.ReadLatestTerminalStatusesAsync(CalendarJobKinds.SyncCalendar, default).Returns([new("office", WorkItemStatus.Failed)]);
+        var jobs = Substitute.For<IJobStateStore>();
+        jobs.ReadLatestTerminalStatusesAsync(CalendarJobKinds.SyncCalendar, default).Returns([new("office", WorkItemStatus.Failed)]);
         var features = new FeatureCollection();
         features.Set(Substitute.For<IUserAccounts>());
         var user = Substitute.For<ITayOsUser>();
         user.Features.Returns(features);
         await using var services = new ServiceCollection().AddSingleton(calendar).AddSingleton(inbox).AddSharedPaneInputs().BuildServiceProvider();
         var source = new TodayPaperSource(services, new(true, true), user, reader, Substitute.For<INewsPreferenceSettings>(),
-            queue, services.GetRequiredService<IPaneFailures>(), new FakeTimeProvider(Now), NullLogger<TodayPaperSource>.Instance);
+            jobs, services.GetRequiredService<IPaneFailures>(), new FakeTimeProvider(Now), NullLogger<TodayPaperSource>.Instance);
 
         var edition = await source.ReadAsync(Pacific, null, default);
 

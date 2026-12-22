@@ -52,7 +52,7 @@ public sealed class AccountSyncSchedulerTests : IDisposable
     public async Task OnlyDueAccountsWithTheFeatureAreQueuedInTheirOwnersScopeOncePerSlot()
     {
         _store.ListDueAsync(default, default, default).ReturnsForAnyArgs(
-            [(TestUsers.Identity(Alice), "mail"), (TestUsers.Identity(Alice), "calendar-only"), (TestUsers.Identity(Bob), "mail")]);
+            [(Alice, "mail"), (Alice, "calendar-only"), (Bob, "mail")]);
         var scheduler = Scheduler(Inbox);
 
         Assert.Equal(1, await scheduler.EnqueueDueAsync(Inbox, default));
@@ -82,7 +82,7 @@ public sealed class AccountSyncSchedulerTests : IDisposable
     {
         _accounts[Bob]["mail"] = [typeof(IInboxChangesFeature)];
         _store.ListDueAsync(default, default, default).ReturnsForAnyArgs(
-            [(TestUsers.Identity(Alice), "removed"), (TestUsers.Identity(Alice), "mail"), (TestUsers.Identity(Bob), "mail")]);
+            [(Alice, "removed"), (Alice, "mail"), (Bob, "mail")]);
         _orchestrators[Alice].QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "mail"), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("The selected connection does not belong to this owner."));
 
@@ -105,7 +105,7 @@ public sealed class AccountSyncSchedulerTests : IDisposable
             calls.Release();
             return kinds.Count == 1
                 ? throw new NpgsqlException("Simulated transient failure.", new TimeoutException())
-                : Task.FromResult<IReadOnlyList<(TayOsUser, string)>>([]);
+                : Task.FromResult<IReadOnlyList<(Guid, string)>>([]);
         });
         using var scheduler = Scheduler(Inbox, calendar);
 
@@ -140,7 +140,15 @@ public sealed class AccountSyncSchedulerTests : IDisposable
     }
 
     private AccountSyncScheduler Scheduler(params AccountSyncSchedule[] schedules) =>
-        new(_services.GetRequiredService<IServiceScopeFactory>(), schedules, _time, NullLogger<AccountSyncScheduler>.Instance);
+        new(_services.GetRequiredService<IOwnerScopeFactory>(), schedules, _time,
+            TransientFailures(), NullLogger<AccountSyncScheduler>.Instance);
+
+    private static ITransientFailureDetector TransientFailures()
+    {
+        var failures = Substitute.For<ITransientFailureDetector>();
+        failures.IsTransient(Arg.Any<Exception>()).Returns(true);
+        return failures;
+    }
 
     private sealed class Accounts(Dictionary<string, Type[]> accounts) : IUserAccounts
     {

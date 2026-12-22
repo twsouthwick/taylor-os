@@ -16,8 +16,8 @@ public sealed class TayOsDbContextModelTests
         using var second = CreateContext(secondOwner);
 
         // Both contexts share the cached model, which the first context built.
-        var firstSql = first.Jobs.ToQueryString();
-        var secondSql = second.Jobs.ToQueryString();
+        var firstSql = first.AccountConnections.ToQueryString();
+        var secondSql = second.AccountConnections.ToQueryString();
 
         Assert.Contains(firstOwner.ToString(), firstSql);
         Assert.DoesNotContain(secondOwner.ToString(), firstSql);

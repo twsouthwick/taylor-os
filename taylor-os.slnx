@@ -12,6 +12,7 @@
     <Project Path="src/TayOs.Core/TayOs.Core.csproj" />
     <Project Path="src/TayOs.Data/TayOs.Data.csproj" />
     <Project Path="src/TayOs.Google/TayOs.Google.csproj" />
+    <Project Path="src/TayOs.Jobs/TayOs.Jobs.csproj" />
     <Project Path="src/TayOs.Mail/TayOs.Mail.csproj" />
     <Project Path="src/TayOs.Microsoft/TayOs.Microsoft.csproj" />
     <Project Path="src/TayOs.News.Rss/TayOs.News.Rss.csproj" />

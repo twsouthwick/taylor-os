@@ -1,7 +1,7 @@
 using TayOs.Services;
 using TayOs.Models;
 
-namespace TayOs.Data;
+namespace TayOs.Jobs;
 
 internal sealed class Job : IOwnedEntity
 {

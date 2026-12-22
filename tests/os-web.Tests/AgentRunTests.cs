@@ -64,7 +64,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var claims = system.ServiceProvider.GetRequiredService<IJobClaimStore>();
         var leases = system.ServiceProvider.GetRequiredService<IJobLeaseStore>();
         var stale = Assert.IsType<JobSnapshot>(await claims.ClaimAsync(default));
-        await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() - interval '1 minute' WHERE "Id" = {id}""");
+        await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "LeaseUntil" = clock_timestamp() - interval '1 minute' WHERE "Id" = {id}""");
 
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         Assert.True(await worker.ClaimAndRunAsync(default));
@@ -144,7 +144,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         {
             access.Revision = Guid.NewGuid();
             await using var db = factory.CreateDbContext();
-            await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {id}""");
+            await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {id}""");
             Assert.True(await worker.ClaimAndRunAsync(default));
             Assert.Equal("agent_target_access", (await runs.GetAsync(id, default))!.Error);
             Assert.Single(agent.Requests);
@@ -368,9 +368,11 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var access = new ToolAccess(owner, new AgentFeedTarget(feed.Id), new AgentAccountTarget("inbox"),
             new AgentCalendarTarget("calendar", "selected"));
         var agent = new FakeAgent();
-        var protection = new ProtectedCache(new EphemeralDataProtectionProvider());
+        var protectionProvider = new EphemeralDataProtectionProvider();
+        var protection = new ProtectedCache(protectionProvider);
         await using var services = BuildServices(factory, agent, access, configure: builder =>
         {
+            builder.Services.AddSingleton<IDataProtectionProvider>(protectionProvider);
             builder.Services.AddSingleton(protection);
             builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
             builder.Services.AddSingleton(mail);
@@ -430,7 +432,10 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
 
         var pending = Assert.IsType<Guid>((await catalog.StartAsync(card.Id, card.Version, selections, true, default)).RunId);
         await using var withoutPlugin = BuildServices(factory, agent, access, configure: builder =>
-            builder.Services.AddSingleton(protection));
+        {
+            builder.Services.AddSingleton<IDataProtectionProvider>(protectionProvider);
+            builder.Services.AddSingleton(protection);
+        });
         using var newWorker = ActivatorUtilities.CreateInstance<JobWorker>(withoutPlugin);
         Assert.True(await newWorker.ClaimAndRunAsync(default));
         await using var newScope = withoutPlugin.CreateUserScope(owner);
@@ -675,7 +680,9 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.True(await worker.ClaimAndRunAsync(default));
         var retained = (await history.ReadAsync(completed, default))!;
         var clock = new FakeTimeProvider(retained.Run.CompletedAt!.Value.AddDays(30).AddSeconds(-1));
-        var retention = new DatabaseRetentionStore(factory, clock);
+        var jobStates = aliceScope.ServiceProvider.GetRequiredService<IJobStateStore>();
+        var jobLifecycle = aliceScope.ServiceProvider.GetRequiredService<IJobLifecycleStore>();
+        var retention = new DatabaseRetentionStore(factory, clock, jobStates, jobLifecycle);
         await retention.PruneAsync(default);
         Assert.Equal("Synthetic result.", (await history.ReadAsync(completed, default))!.Result!.Text);
         Assert.Equal("Synthetic result.", (await history.ReadAsync(queued, default))!.LastSuccessful!.Text);
@@ -707,7 +714,10 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         var services = builder.Services;
         services.AddLogging();
+        services.AddOwnerChanges();
         services.AddTaylorOsExecutionScopes();
+        builder.TayOs.AddSystemDbContextFactory();
+        services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(factory);
         var protection = new EphemeralDataProtectionProvider();
         services.AddSingleton<IDataProtectionProvider>(protection);

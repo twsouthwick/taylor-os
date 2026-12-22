@@ -33,7 +33,8 @@ internal interface IConnectedAccountStore
 
 internal sealed class ConnectedAccountStore(
     IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes,
-    IEnumerable<JobRegistration>? jobs = null, IEnumerable<IAccountReconnectObserver>? reconnectObservers = null) : IConnectedAccountStore
+    IJobLifecycleStore jobLifecycle, IJobStateStore jobStates, IEnumerable<JobRegistration>? jobs = null,
+    IEnumerable<IAccountReconnectObserver>? reconnectObservers = null) : IConnectedAccountStore
 {
     public async Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct)
     {
@@ -116,24 +117,12 @@ internal sealed class ConnectedAccountStore(
 
             // Confirmation and retry share this owner lock with the job queue. Work that must not outlive the old grant
             // is dropped; a running job stops before its next write because the grant revision changed.
-            jobs ??= [];
-            var deleteAll = jobs.Where(j => j.Reconnect == JobReconnect.DeleteAll).Select(j => j.Kind).Distinct().ToArray();
-            var deleteQueued = jobs.Where(j => j.Reconnect == JobReconnect.DeleteQueued).Select(j => j.Kind).Distinct().ToArray();
-            if (deleteAll.Length + deleteQueued.Length > 0)
-            {
-                await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && (deleteAll.Contains(j.Kind)
-                    || (deleteQueued.Contains(j.Kind) && j.Status == WorkItemStatus.Queued))).ExecuteDeleteAsync(ct);
-            }
+            await jobLifecycle.OnAccountReconnectedAsync(db, account.ConnectionId, jobs ?? [], ct);
 
             foreach (var observer in reconnectObservers ?? [])
             {
                 await observer.OnReconnectedAsync(db, account.ConnectionId, ct);
             }
-
-            // The old grant's Reconnect outcomes no longer apply, so scheduled syncs and Today's agenda refresh resume.
-            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && j.Status == WorkItemStatus.Reconnect)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, WorkItemStatus.Failed)
-                    .SetProperty(x => x.Message, "Reconnected. Waiting for the next sync."), ct);
         }
 
         // Older code must not interpret a replaced grant using stale legacy settings.
@@ -159,7 +148,7 @@ internal sealed class ConnectedAccountStore(
         // The generation outlives the connection, so entries cached for it stay unreachable.
         await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
         // The connection's own jobs and their Copilot sessions cascade; cross-connection sessions may hold its mail too.
-        await CopilotSessionStore.DeleteCrossConnectionAsync(db, ct);
+        await CopilotSessionStore.DeleteCrossConnectionAsync(db, jobStates, ct);
         db.AccountConnections.Remove(account.Mailbox);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

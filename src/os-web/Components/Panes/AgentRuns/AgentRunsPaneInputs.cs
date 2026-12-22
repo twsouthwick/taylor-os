@@ -9,7 +9,7 @@ using TayOs.Services.AgentRuns;
 
 namespace TayOs.Components.Panes.AgentRuns;
 
-internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, ProtectedCache protection,
+internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, IJobStateStore jobStates,
     IAgentOrchestratorService jobs, ILogger<AgentRunsPaneSource> logger) : IAgentRunsPaneSource
 {
     private const int PageSize = 50;
@@ -24,7 +24,7 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
             query = query.Where(job => job.Sequence < cursor);
         }
         var rows = await query.OrderByDescending(job => job.Sequence).Take(PageSize + 1).ToListAsync(ct);
-        return new([.. rows.Take(PageSize).Select(job => Summarize(job, AgentRunStore.ReadInput(job, protection)))],
+        return new([.. rows.Take(PageSize).Select(job => Summarize(job, AgentRunStore.ReadInput(job, jobStates)))],
             rows.Count > PageSize ? rows[PageSize - 1].Sequence : null);
     }
 
@@ -37,7 +37,7 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
             return null;
         }
 
-        var input = AgentRunStore.ReadInput(current, protection);
+        var input = AgentRunStore.ReadInput(current, jobStates);
         var summary = Summarize(current, input);
         if (current.Status == WorkItemStatus.Completed)
         {
@@ -50,12 +50,12 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         return new(summary, null, previous);
     }
 
-    private async Task<AgentRunResult?> FindLastSuccessfulDigestAsync(IQueryable<Job> runs, CancellationToken ct) =>
+    private async Task<AgentRunResult?> FindLastSuccessfulDigestAsync(IQueryable<JobState> runs, CancellationToken ct) =>
         await runs.Where(job => job.Kind == NewsJobKinds.DigestNews && job.Status == WorkItemStatus.Completed)
             .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct) is { } digest
-                ? Result(digest, DigestRevision(digest, AgentRunStore.ReadInput(digest, protection))) : null;
+                ? Result(digest, DigestRevision(digest, AgentRunStore.ReadInput(digest, jobStates))) : null;
 
-    private async Task<AgentRunResult?> FindLastSuccessfulAsync(IQueryable<Job> runs, string definitionId, CancellationToken ct)
+    private async Task<AgentRunResult?> FindLastSuccessfulAsync(IQueryable<JobState> runs, string definitionId, CancellationToken ct)
     {
         var successes = runs.Where(job => job.Kind == AgentRunService.Kind && job.Status == WorkItemStatus.Completed)
             .OrderByDescending(job => job.CompletedAt).ThenByDescending(job => job.Sequence);
@@ -68,10 +68,13 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
             if (candidates.Length > 0)
             {
                 var snapshots = successes.Where(job => candidates.Contains(job.Id))
-                    .Select(job => new { job.Id, job.OwnerId, job.ExecutionId, job.ProtectedInput });
+                    .Select(job => new JobState
+                    {
+                        Id = job.Id, OwnerId = job.OwnerId, ExecutionId = job.ExecutionId, ProtectedInput = job.ProtectedInput
+                    });
                 await foreach (var candidate in snapshots.AsAsyncEnumerable().WithCancellation(ct))
                 {
-                    if (AgentRunStore.ReadInput(candidate.OwnerId, candidate.ExecutionId, candidate.ProtectedInput, protection)
+                    if (AgentRunStore.ReadInput(candidate, jobStates)
                         ?.Definition is { } definition && definition.Id == definitionId)
                     {
                         match = new(candidate.Id, definition.Revision);
@@ -93,13 +96,13 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         return await Runs(db).AnyAsync(job => job.Id == id, ct) && await jobs.CancelAsync(id.ToString(), ct);
     }
 
-    private static IQueryable<Job> Runs(TayOsDbContext db) =>
-        db.Jobs.AsNoTracking().Where(job => job.Kind == AgentRunService.Kind || job.Kind == NewsJobKinds.DigestNews);
+    private IQueryable<JobState> Runs(TayOsDbContext db) =>
+        jobStates.Query(db).Where(job => job.Kind == AgentRunService.Kind || job.Kind == NewsJobKinds.DigestNews);
 
-    private static string DigestRevision(Job job, AgentRunInput? input) =>
+    private static string DigestRevision(JobState job, AgentRunInput? input) =>
         input?.Definition.Revision ?? (job.ProtectedInput is null ? "Legacy" : "Unavailable");
 
-    private static AgentRunSummary Summarize(Job job, AgentRunInput? input) => new(job.Id,
+    private static AgentRunSummary Summarize(JobState job, AgentRunInput? input) => new(job.Id,
         input?.Definition.PrivateTitle ?? input?.Definition.BuiltInTitle ?? input?.Definition.Id
             ?? (job.Kind == NewsJobKinds.DigestNews ? "News digest" : null),
         job.Kind == NewsJobKinds.DigestNews ? DigestRevision(job, input) : input?.Definition.Revision, input?.Trigger switch
@@ -113,12 +116,12 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         job.Error == "handler_failed" ? "The run failed unexpectedly. Try again or ask the operator to check the job."
             : CopilotReplies.Clean(job.Message, 400));
 
-    private AgentRunResult Result(Job job, string revision)
+    private AgentRunResult Result(JobState job, string revision)
     {
         var unreadable = new AgentRunResult(revision, job.CompletedAt, null, []);
         try
         {
-            if (protection.TryReadJobResult(job.ToSnapshot(), out var result))
+            if (jobStates.TryReadResult(job, out var result))
             {
                 if (job.Kind == NewsJobKinds.DigestNews && result?.NewsDigest is { } digest)
                 {
@@ -150,7 +153,7 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         return unreadable;
     }
 
-    private (Card? Card, bool Unavailable) ReadCard(Job job, JobResult result)
+    private (Card? Card, bool Unavailable) ReadCard(JobState job, JobResult result)
     {
         if (result.Sections?.ContainsKey(AgentRunCards.Section) != true)
         {

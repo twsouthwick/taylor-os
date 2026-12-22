@@ -1,19 +1,19 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Services.AgentRuns;
+using TayOs.Plugins;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 internal sealed class JobWorker(
     JobSignals signals,
-    IServiceScopeFactory scopes,
+    IOwnerScopeFactory scopes,
     IEnumerable<JobRegistration> handlers,
     IOptions<JobRunnerOptions> options,
     TimeProvider time,
     ILogger<JobWorker> logger,
-    CopilotSessionJournal? copilotSessions = null) : BackgroundService
+    ITransientFailureDetector failures,
+    IJobExecutionJournal? copilotSessions = null) : BackgroundService
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly IReadOnlyDictionary<JobKind, JobRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
@@ -63,7 +63,7 @@ internal sealed class JobWorker(
             job = await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(stoppingToken);
             _claimFailures = 0;
         }
-        catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
+        catch (Exception exception) when (failures.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
         {
             var delay = ClaimBackoff(++_claimFailures);
             logger.LogWarning(exception, "Could not claim a job; retrying in {Delay}.", delay);
@@ -113,18 +113,18 @@ internal sealed class JobWorker(
             JobResult? result = null;
             var backoff = TimeSpan.Zero;
             var requireCancellation = false;
-            await using var userScope = scopes.CreateAsyncScope();
-            var services = userScope.ServiceProvider;
+            var services = systemScope.ServiceProvider;
             // These jobs retain their result, not their instructions, tool inputs or retrieved source text.
-            using var sessions = job.Kind.IsAnyOf(MailJobKinds.TriageInbox, AgentRunService.Kind, NewsJobKinds.DigestNews,
-                TodayPaperJobKinds.CurateTodayPaper)
-                ? null : copilotSessions?.Begin(job);
+            using var sessions = job.Kind.IsAnyOf(MailJobKinds.TriageInbox, new JobKind("RunAgent"), NewsJobKinds.DigestNews,
+                TodayPaperJobKinds.CurateTodayPaper) || copilotSessions is null
+                ? null : copilotSessions.Begin(job.OwnerId, job.Id, job.Attempts);
 
             try
             {
-                services.GetRequiredService<CurrentUserScope>().Bind(WorkerJobExecution.RequireUser(job));
+                await using var userScope = await scopes.CreateOwnerScopeAsync(job.OwnerId);
+                services = userScope.ServiceProvider;
                 log = services.GetService<JobLogStore>()?.StartAttempt(job, stoppingToken);
-                var jobExecution = new WorkerJobExecution(job, leases, log);
+                var jobExecution = new WorkerJobExecution(job, services.GetRequiredService<ICurrentUser>().User, leases, log);
                 jobExecution.Log.LogInformation("Started.");
                 var outcome = await _handlers[job.Kind].RunAsync(services, job.Payload, jobExecution, execution.Token);
                 result = outcome.Result;
@@ -263,46 +263,6 @@ internal sealed class JobWorker(
             {
                 logger.LogError(cancellationError, "Job {JobId} cancellation callbacks failed.", job.Id);
             }
-        }
-    }
-}
-
-internal static class JobWorkerExtensions
-{
-    extension(ITayOsBuilder tayOs)
-    {
-        /// <summary>
-        /// Registers the PostgreSQL job queue, its options and signals, the orchestrator the dashboard uses, the job log,
-        /// the worker and the sample dashboard jobs.
-        /// </summary>
-        public ITayOsBuilder AddJobs()
-        {
-            var services = tayOs.Builder.Services;
-            if (services.Any(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker)))
-            {
-                return tayOs;
-            }
-
-            services.AddOptions<JobRunnerOptions>()
-                .BindConfiguration("JobRunner")
-                .Validate(options => options.MaxConcurrency > 0 && options.MaxAttempts > 0
-                    && options.PollInterval >= TimeSpan.FromMilliseconds(10)
-                    && options.LeaseDuration >= options.PollInterval * 3 && options.RetryDelay > TimeSpan.Zero,
-                    "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
-                .ValidateOnStart();
-            services.TryAddSingleton(TimeProvider.System);
-            services.TryAddSingleton<JobSignals>();
-            services.AddOwnerChanges();
-            services.TryAddScoped<PostgresJobQueue>();
-            services.TryAddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
-            services.TryAddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
-            services.TryAddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
-            // AnalyzeDashboard uses only samples.
-            tayOs.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(JobKind.AnalyzeDashboard, replaySafe: true);
-            services.TryAddScoped<JobLogStore>();
-            services.AddHostedService<JobWorker>();
-            services.AddAccountSyncScheduler();
-            return tayOs;
         }
     }
 }

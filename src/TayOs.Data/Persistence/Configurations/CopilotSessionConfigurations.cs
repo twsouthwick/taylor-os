@@ -18,9 +18,6 @@ internal sealed class CopilotSessionConfiguration : IEntityTypeConfiguration<Cop
         entity.HasIndex(s => new { s.JobId, s.Attempt });
         entity.HasIndex(s => s.EndedAtUtc).HasFilter(""" "EndedAtUtc" IS NOT NULL """);
         entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(s => s.OwnerId).OnDelete(DeleteBehavior.Cascade);
-        // The composite key ties a session to a job of the same owner; deleting the job deletes its sessions.
-        entity.HasOne<Job>().WithMany().HasForeignKey(s => new { s.OwnerId, s.JobId })
-            .HasPrincipalKey(j => new { j.OwnerId, j.Id }).OnDelete(DeleteBehavior.Cascade);
     }
 }
 

@@ -192,7 +192,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
                 else
                 {
                     await using var db = harness!.Factory.CreateDbContext();
-                    await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() - interval '1 second' WHERE "Id" = {jobId}""");
+                    await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "LeaseUntil" = clock_timestamp() - interval '1 second' WHERE "Id" = {jobId}""");
                 }
             }
         };
