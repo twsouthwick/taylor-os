@@ -1,0 +1,85 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.Weather;
+
+namespace TayOs.Components.Panes.Weather;
+
+internal sealed class WeatherPaneInputs(WeatherPlaceStore store, IWeatherProvider weather, ICurrentUser user,
+    IOwnerChangePublisher changes) : IWeatherPaneInputs
+{
+    public Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct) => store.ListAsync(ct);
+
+    public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
+    {
+        _ = user.User;
+        return weather.SearchAsync(query, ct);
+    }
+
+    public Task<CurrentWeather?> ReadCurrentAsync(WeatherLocation location, CancellationToken ct)
+    {
+        _ = user.User;
+        return weather.ReadCurrentAsync(location.Latitude, location.Longitude, ct);
+    }
+
+    public async Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)
+    {
+        var owner = user.User.Id;
+        var result = await store.SaveAsync(location, ct);
+        if (result == SaveWeatherPlaceResult.Saved)
+            changes.Publish(owner, WeatherPaneView.SavedPlacesChanged);
+        return result;
+    }
+
+    public Task<bool> RenameAsync(long id, string label, CancellationToken ct) =>
+        NotifyAsync(() => store.RenameAsync(id, label, ct));
+
+    public Task<bool> RemoveAsync(long id, CancellationToken ct) => NotifyAsync(() => store.RemoveAsync(id, ct));
+
+    public Task<bool> SetDefaultAsync(long id, CancellationToken ct) => NotifyAsync(() => store.SetDefaultAsync(id, ct));
+
+    private async Task<bool> NotifyAsync(Func<Task<bool>> update)
+    {
+        var owner = user.User.Id;
+        if (!await update()) return false;
+        changes.Publish(owner, WeatherPaneView.SavedPlacesChanged);
+        return true;
+    }
+}
+
+internal static class WeatherPaneRegistration
+{
+    extension(IServiceCollection services)
+    {
+        internal IServiceCollection AddWeatherPaneInputs()
+        {
+            services.TryAddScoped<IWeatherPaneInputs, WeatherPaneInputs>();
+            services.TryAddScoped<WeatherPlaceStore>();
+            services.TryAddSingleton<WeatherRequestBudget>();
+            services.TryAddSingleton<IWeatherProvider, OpenMeteoProvider>();
+            AddClient(OpenMeteoProvider.GeocodingClient, "Weather:GeocodingUrl");
+            AddClient(OpenMeteoProvider.ForecastClient, "Weather:ForecastUrl");
+            return services;
+
+            void AddClient(string name, string setting)
+            {
+                services.AddHttpClient(name, (provider, client) =>
+                    {
+                        var value = provider.GetRequiredService<IConfiguration>()[setting];
+                        if (!Uri.TryCreate(value, UriKind.Absolute, out var address) || address.Scheme != Uri.UriSchemeHttps)
+                            throw new InvalidOperationException($"{setting} must be an absolute HTTPS URL.");
+                        client.BaseAddress = address;
+                        client.Timeout = TimeSpan.FromSeconds(10);
+                        client.MaxResponseContentBufferSize = 128 * 1024;
+                    })
+                    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                    {
+                        UseCookies = false,
+                        AllowAutoRedirect = false,
+                        ActivityHeadersPropagator = null,
+                    })
+                    .RemoveAllLoggers();
+            }
+        }
+    }
+}

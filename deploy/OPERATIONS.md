@@ -152,6 +152,27 @@ News digest jobs. The old dashboard cannot read their payloads, even after the j
 are canceled. Use a forward fix, or wait for all versioned digest jobs to expire under normal
 retention before returning to the older release.
 
+### Hosted Weather
+
+Weather is off by default. Set `Weather__AllowNonCommercialOpenMeteo=true` on the web host only
+for an eligible non-commercial installation, such as a personal dashboard without subscriptions
+or advertising. The free hosted API has no uptime guarantee and does not permit commercial use.
+Taylor OS does not configure the commercial API in this release. See the [terms](https://open-meteo.com/en/terms),
+[pricing](https://open-meteo.com/en/pricing), and [attribution requirements](https://open-meteo.com/en/licence).
+
+Allow outbound HTTPS to `geocoding-api.open-meteo.com` and `api.open-meteo.com`. The free tier
+limits use to below 600 calls/minute, 5,000/hour and 10,000/day, with a 300,000/month allowance.
+The host caps the two APIs together at 250 requests per rolling hour per process and does not
+retry or poll the provider. Limits apply at the provider by application and egress IP: account
+for other callers, process restarts and replicas before enabling the pane. Usage across
+replicas or other apps on the same egress IP is not coordinated.
+
+Open-Meteo receives the submitted city or postal code for search and the selected coordinates
+for weather, not account identities or private place labels. No device location is requested.
+Saved places and defaults are stored in PostgreSQL for their owner; turning the pane off
+doesn't delete them. The pane credits Open-Meteo and GeoNames; timestamped current conditions
+are model estimates, marked stale when at least one hour old.
+
 ## Data retention
 
 Retention runs at startup and hourly. Summary of the

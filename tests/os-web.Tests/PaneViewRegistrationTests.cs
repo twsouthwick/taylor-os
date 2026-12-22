@@ -12,6 +12,7 @@ using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Weather;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Services.News;
 using TayOs.Data;
@@ -65,19 +66,20 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar)
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar, bool weather)
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        var services = context.Services.AddPaneViews(includeMail: mail, includeCalendar: calendar);
+        var services = context.Services.AddPaneViews(includeMail: mail, includeCalendar: calendar, includeWeather: weather);
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var tabs = manager.Compose(new([], null, default, default));
 
         List<(string, string)> expectedTabs = [("today", "Today")];
+        if (weather) expectedTabs.Add(("weather", "Weather"));
         if (calendar) expectedTabs.Add(("calendar", "Calendar"));
         if (mail) expectedTabs.Add(("mail", "Mail"));
         expectedTabs.Add(("news", "News"));
@@ -99,8 +101,10 @@ public sealed class PaneViewRegistrationTests
 
         Assert.Equal(mail, services.Any(descriptor => descriptor.ServiceType == typeof(ITodayPaneInbox)));
         Assert.Equal(calendar, services.Any(descriptor => descriptor.ServiceType == typeof(ICalendarPaneSource)));
+        Assert.Equal(weather, services.Any(descriptor => descriptor.ServiceType == typeof(IWeatherPaneInputs)));
 
         List<Type> expectedControllers = [typeof(TodayTab)];
+        if (weather) expectedControllers.Add(typeof(WeatherTab));
         if (calendar) expectedControllers.Add(typeof(CalendarTab));
         if (mail) expectedControllers.Add(typeof(MailTab));
         expectedControllers.Add(typeof(NewsTab));

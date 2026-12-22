@@ -7,16 +7,20 @@ using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Weather;
 using TayOs.Components.Panes.Workstreams;
 
 namespace TayOs.Components.Panes;
 
 internal static class PaneViewExtensions
 {
-    public static IServiceCollection AddPaneViews(this IServiceCollection services, bool includeMail = true, bool includeCalendar = true)
+    public static IServiceCollection AddPaneViews(this IServiceCollection services, bool includeMail = true, bool includeCalendar = true,
+        bool includeWeather = false)
     {
         services.AddSharedPaneInputs();
         services.AddTodayPaneInputs(includeMail, includeCalendar).AddPaneView<TodayPaneView>();
+        if (includeWeather)
+            services.AddWeatherPaneInputs().AddPaneView<WeatherPaneView>();
         if (includeCalendar)
             services.AddCalendarPaneInputs().AddPaneView<CalendarPaneView>();
         if (includeMail)

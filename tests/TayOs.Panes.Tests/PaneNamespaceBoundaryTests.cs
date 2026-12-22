@@ -9,6 +9,7 @@ using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Weather;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Panes.Tests.BoundaryFixtures;
 using TayOs.Panes.Tests.BoundaryFixtures.Alpha;
@@ -27,7 +28,7 @@ public sealed class PaneNamespaceBoundaryTests
     // Concrete panes. Other TayOs.Components.Panes namespaces, such as the root contracts and Layout, are shared.
     private static readonly IReadOnlySet<string> Panes = new HashSet<string>(StringComparer.Ordinal)
     {
-        "Today", "Calendar", "Mail", "News", "Messages", "Workstreams", "AgentRuns", "CopilotSessions", "Accounts",
+        "Today", "Calendar", "Mail", "News", "Messages", "Workstreams", "AgentRuns", "CopilotSessions", "Accounts", "Weather",
     };
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
@@ -69,6 +70,7 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
     [InlineData("Today", typeof(TodayPaneView), typeof(TodayTab))]
+    [InlineData("Weather", typeof(WeatherPaneView), typeof(WeatherTab))]
     [InlineData("Workstreams", typeof(TasksPaneView), typeof(TasksTab))]
     public void ColocatedPanesAreScannedFromTheSharedPaneAssembly(string pane, Type descriptor, Type component)
     {
