@@ -66,13 +66,14 @@ public sealed class OpenMeteoProviderTests
     [Fact]
     public async Task ForecastKeepsChronologicalOrderAcrossTheFallBackHourAndMarksMissingValues()
     {
-        // 2026-11-01: New York clocks go back at 02:00 EDT, so 01:00 local happens twice.
+        // 2026-11-01: New York clocks go back at 02:00 EDT, so 01:00 local happens twice. Daily boundaries stay
+        // at midnight in the response's fixed EDT offset, so November 2 starts at 23:00 EST on November 1.
         var clients = new FakeClients("""
-            {"timezone":"America/New_York","utc_offset_seconds":-18000,
+            {"timezone":"America/New_York","utc_offset_seconds":-14400,
              "hourly":{"time":[1793516400,1793509200,1793512800],
                 "temperature_2m":[4.5,6.1,5],"precipitation_probability":[20,10,null],
                 "wind_speed_10m":[12,14,13],"wind_gusts_10m":[30,null,28]},
-             "daily":{"time":[1793595600,1793505600],
+             "daily":{"time":[1793592000,1793505600],
                 "temperature_2m_max":[12,11],"temperature_2m_min":[2,null],"precipitation_probability_max":[35,40],
                 "wind_speed_10m_max":[20,22],"wind_gusts_10m_max":[45,50],
                 "sunrise":[1793620800,null],"sunset":[1793657400,1793571000]}}

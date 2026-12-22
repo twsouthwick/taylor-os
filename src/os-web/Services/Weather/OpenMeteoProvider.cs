@@ -81,7 +81,7 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
             : [];
         var days = reply.Daily is { Time: { Length: > 0 } dayTimes } daily
             ? dayTimes.Select((time, index) => new DailyForecast(
-                    DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Instant(time), zone).DateTime),
+                    DailyDate(time, reply.UtcOffsetSeconds, zone),
                     At(daily.High, index, dayTimes), At(daily.Low, index, dayTimes),
                     At(daily.PrecipitationChance, index, dayTimes), At(daily.WindSpeed, index, dayTimes),
                     At(daily.WindGusts, index, dayTimes), OptionalInstant(At(daily.Sunrise, index, dayTimes)),
@@ -91,11 +91,19 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
         return new(zone, hours, days);
     }
 
+    // Open-Meteo starts each day at midnight in the response's fixed UTC offset, even across a DST change.
+    private static DateOnly DailyDate(long time, int? offsetSeconds, TimeZoneInfo zone) =>
+        DateOnly.FromDateTime((offsetSeconds is { } seconds && Math.Abs(seconds) <= MaxOffsetSeconds
+            ? Instant(time).ToOffset(TimeSpan.FromSeconds(seconds))
+            : TimeZoneInfo.ConvertTime(Instant(time), zone)).DateTime);
+
+    private const int MaxOffsetSeconds = 14 * 60 * 60;
+
     private static TimeZoneInfo Zone(string? name, int? offsetSeconds)
     {
         if (name is { Length: > 0 and <= 64 } && TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone))
             return zone;
-        if (offsetSeconds is not { } seconds || Math.Abs(seconds) > 14 * 60 * 60)
+        if (offsetSeconds is not { } seconds || Math.Abs(seconds) > MaxOffsetSeconds)
             throw new InvalidDataException("Missing or invalid forecast time zone.");
 
         // Without a recognised zone, a fixed offset still keeps times in the place's local clock.

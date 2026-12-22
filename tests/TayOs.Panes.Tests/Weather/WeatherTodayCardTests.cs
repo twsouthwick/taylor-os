@@ -87,6 +87,30 @@ public sealed class WeatherTodayCardTests
         Assert.Contains("Today's forecast is unavailable", card.Find("[data-state=weather-today-no-forecast]").TextContent);
     }
 
+    [Fact]
+    public async Task AgesTheSummaryWhileTodayStaysOpenWithoutRefetching()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true));
+        var clock = new FakeTimeProvider(WeatherFakes.Now);
+        await using var context = CreateContext(inputs, clock: clock);
+        var card = Render(context);
+        Assert.DoesNotContain("Stale", card.Markup);
+
+        // The estimate is 45 minutes old when loaded, so it ages first; the retrieval follows an hour after loading.
+        clock.Advance(TimeSpan.FromMinutes(15));
+        card.WaitForAssertion(() => Assert.Contains("Stale estimate", card.Find(".weather-today__now").TextContent));
+        Assert.DoesNotContain("Stale", card.Find(".weather-today__source").TextContent);
+        clock.Advance(TimeSpan.FromMinutes(45));
+        card.WaitForAssertion(() => Assert.Contains("Stale", card.Find(".weather-today__source").TextContent));
+        Assert.Equal("12 °C", card.FindAll(".weather-today__facts dd")[0].TextContent);
+
+        // Past midnight in Portland, the fake forecast's next day has no low or precipitation chance.
+        clock.Advance(TimeSpan.FromHours(15));
+        card.WaitForAssertion(() =>
+            Assert.Equal(["9 °C", "Unavailable", "Unavailable"], card.FindAll(".weather-today__facts dd").Select(dd => dd.TextContent)));
+        Assert.Single(inputs.Reads);
+    }
+
     private static IRenderedComponent<WeatherTodayCard> Render(BunitContext context) => context.Render<WeatherTodayCard>(parameters => parameters
         .Add(card => card.Context, new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 

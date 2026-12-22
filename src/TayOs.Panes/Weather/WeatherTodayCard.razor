@@ -29,7 +29,11 @@
         {
             <p class="weather-today__now">
                 <span class="weather-today__temperature">@WeatherFormat.Temperature(current.Temperature, _unit, whole: true)</span>
-                <span>now</span>
+                <span>model estimate</span>
+                @if (Clock.GetUtcNow() - current.ModelTime >= WeatherTab.StaleAfter)
+                {
+                    <StatusChip Tone="StatusTone.Warning">Stale estimate</StatusChip>
+                }
             </p>
         }
         else
@@ -68,6 +72,7 @@
 </section>
 
 @code {
+    private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _load;
     private bool _loading = true, _hasPlaces;
     private string? _failure;
@@ -83,6 +88,24 @@
     {
         Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged], LoadAsync);
         return LoadAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = UpdateFreshnessAsync();
+    }
+
+    // Redraws without refetching so staleness and the place's current day keep up while Today stays open.
+    private async Task UpdateFreshnessAsync()
+    {
+        var ct = _lifetime.Token;
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+                await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private async Task LoadAsync()
@@ -141,6 +164,8 @@
     protected override void Dispose(bool disposing)
     {
         _load?.Cancel();
+        _lifetime.Cancel();
+        _lifetime.Dispose();
         base.Dispose(disposing);
     }
 }
