@@ -16,7 +16,6 @@ internal sealed class NwsAlertProvider(IHttpClientFactory clients, TimeProvider 
     : IAlertProvider
 {
     internal const string AlertsClient = "weather-alerts";
-    internal const int MaxAlerts = 20;
     internal const string DefaultUserAgent = "TayOs (+https://github.com/twsouthwick/taylor-os)";
     internal static readonly Uri DefaultIssuerLink = new("https://www.weather.gov/");
 
@@ -50,7 +49,7 @@ internal sealed class NwsAlertProvider(IHttpClientFactory clients, TimeProvider 
                 .DistinctBy(alert => alert.Id)
                 .OrderByDescending(alert => alert.Severity)
                 .ThenBy(alert => alert.Expires ?? DateTimeOffset.MaxValue)
-                .Take(MaxAlerts).ToArray();
+                .ToArray();
             return new(now, AlertCoverage.Covered, alerts);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidDataException

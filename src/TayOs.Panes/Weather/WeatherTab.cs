@@ -145,7 +145,10 @@ public sealed class WeatherTab : ControlPane
 
     private IEnumerable<PaneControl> AlertControls(SavedWeatherPlace selected, TimeZoneInfo? zone)
     {
-        if (_alerts is null)
+        var now = Clock.GetUtcNow();
+        var active = _alerts?.Alerts.Where(alert => alert.IsActive(now)).ToArray() ?? [];
+        // After a failed refresh, an empty list would read as an all-clear, so show the feed as unavailable instead.
+        if (_alerts is null || _alertsFailed && _alerts.Coverage == AlertCoverage.Covered && active.Length == 0)
         {
             if (_alertsRequest is not null)
                 yield return new PaneStateControl("weather-alerts-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading weather alerts…");
@@ -166,9 +169,8 @@ public sealed class WeatherTab : ControlPane
             yield break;
         }
 
-        var now = Clock.GetUtcNow();
         yield return PaneControl.For<WeatherAlertsView, WeatherAlertsControl>("weather-alerts", PaneRegion.Main,
-            new(selected.Label ?? PlaceName(selected.Location), _alerts.Alerts.Where(alert => alert.IsActive(now)).ToArray(),
+            new(selected.Label ?? PlaceName(selected.Location), active,
                 _alerts.RetrievedAt, _alertsRequest is not null, Bind(selected, ReadAlertsAsync)) { TimeZone = zone });
     }
 

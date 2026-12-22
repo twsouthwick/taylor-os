@@ -53,6 +53,16 @@ public sealed class NwsAlertProviderTests
     }
 
     [Fact]
+    public async Task KeepsEveryActiveAlert()
+    {
+        var alerts = Enumerable.Range(0, 30).Select(i => Alert($"a{i}", "Minor", expires: Now.AddMinutes(10 + i))).ToArray();
+
+        var report = await Provider(new(HttpStatusCode.OK, Features(alerts))).ReadAlertsAsync(40, -100, default);
+
+        Assert.Equal(30, report.Alerts.Count);
+    }
+
+    [Fact]
     public async Task ValidEmptyResultIsCoveredWithNoAlerts()
     {
         var report = await Provider(new(HttpStatusCode.OK, Features())).ReadAlertsAsync(40, -100, default);

@@ -362,6 +362,21 @@ public sealed class WeatherTabTests
             Assert.NotNull(tab.Find("[data-state=weather-alerts-refresh-failed]"));
             Assert.Single(tab.FindAll("li.weather-alerts__alert"));
         }
+
+        // A failed refresh with nothing still active must not read as an all-clear.
+        inputs.AlertsOverride = null;
+        inputs.Alerts = WeatherFakes.Alerts();
+        await using (var context = CreateContext(inputs))
+        {
+            var tab = Render(context);
+            Assert.NotNull(tab.Find("[data-state=weather-alerts-none]"));
+
+            inputs.AlertsOverride = (_, _) => Task.FromException<AlertReport>(new AlertsUnavailableException());
+            await Button(tab, "Refresh alerts");
+            Assert.Contains("temporarily unavailable", tab.Find("[data-state=weather-alerts-unavailable]").TextContent);
+            Assert.Empty(tab.FindAll("[data-state=weather-alerts-none]"));
+            Assert.Empty(tab.FindAll("[aria-labelledby=weather-alerts-title]"));
+        }
     }
 
     private static string? AlertFact(AngleSharp.Dom.IElement alert, string name) =>
