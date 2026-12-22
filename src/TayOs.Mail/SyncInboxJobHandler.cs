@@ -75,6 +75,13 @@ internal sealed class SyncInboxJobHandler(
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
             }
 
+            // Index the saved Inbox changes before folder sync, so a failing folder can't keep them unindexed.
+            if (embeddings.Settings is not null)
+            {
+                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
+                        ConnectionAlias: alias), ct);
+            }
+
             // Watched folders sync after the Inbox, each from its own cursor. A rejected grant stops the whole sync.
             var folders = folderSync is null ? new MailFolderSyncSummary(0, 0, false)
                 : await folderSync.SyncAsync(alias, account.Folders, fence, execution.Id, ct);
@@ -92,12 +99,6 @@ internal sealed class SyncInboxJobHandler(
             {
                 // The Inbox and the other folders were saved; the retry reads every folder from its saved cursor.
                 throw new TransientJobException("Some folders could not be synced. Sync will retry.", "folder_sync_failed");
-            }
-
-            if (embeddings.Settings is not null)
-            {
-                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
-                        ConnectionAlias: alias), ct);
             }
 
             var detail = $"{applied.Added} new, {applied.Updated} updated, {applied.Removed} removed" + (batch.CursorReset ? " after a full refresh" : "")

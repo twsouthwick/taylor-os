@@ -144,6 +144,45 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var missing = (await selection.GetWatchedAsync(alias, default)).Single(f => f.Id == "receipts");
         Assert.Equal((InboxSyncStatus.Failed, "This folder no longer exists in the mailbox."), (missing.Status, missing.LastError));
         Assert.Equal(["archive/a1", "receipts/r1"], await RowsAsync(test, test.OwnerId));
+
+        // A rejected grant needs a reconnect; the folder that hit it shows that too.
+        folders.Failures["archive"] = AccountProviderFailure.ReconnectRequired;
+        await Assert.ThrowsAsync<JobReconnectException>(() => test.SyncAsync(test.OwnerId, alias));
+        var reconnect = (await selection.GetWatchedAsync(alias, default)).Single(f => f.Id == "archive");
+        Assert.Equal((InboxSyncStatus.Reconnect, "Reconnect the account to resume folder sync."), (reconnect.Status, reconnect.LastError));
+    }
+
+    [PostgresFact]
+    public async Task AFolderWatchedAgainDuringASyncStartsFromASnapshot()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        await selection.SetWatchedAsync(alias, "archive", true, default);
+        folders.Add("archive", Message("a1", "Unchanged"));
+        await test.SyncAsync(test.OwnerId, alias);
+
+        // The owner unwatches and watches the folder again while its incremental read is in flight.
+        folders.BeforeRead = async (_, cursor) =>
+        {
+            if (cursor is not null)
+            {
+                folders.BeforeRead = null;
+                await selection.SetWatchedAsync(alias, "archive", false, default);
+                await selection.SetWatchedAsync(alias, "archive", true, default);
+            }
+        };
+        Assert.Equal("0 new, 0 updated, 0 removed", Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
+        Assert.Empty(await RowsAsync(test, test.OwnerId));
+        Assert.Equal(InboxSyncStatus.NeverSynced, Assert.Single(await selection.GetWatchedAsync(alias, default)).Status);
+
+        // The earlier watch's cursor wasn't saved, so the new watch takes a snapshot and restores the unchanged message.
+        folders.Reads.Clear();
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal([("archive", null)], folders.Reads);
+        Assert.Equal(["archive/a1"], await RowsAsync(test, test.OwnerId));
     }
 
     private static string? Prefix(string? cursor) => cursor?.Split(':')[0];
@@ -173,6 +212,9 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         public int PageSize { get; set; } = 50;
         public List<(string Folder, string? Cursor)> Reads { get; } = [];
         public Dictionary<string, AccountProviderFailure> Failures { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Runs before each folder read, with the folder and cursor.</summary>
+        public Func<string, string?, Task>? BeforeRead { get; set; }
 
         public static FakeFolders Standard()
         {
@@ -213,9 +255,13 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
 
         public Task<MailFolder?> GetAsync(string folderId, CancellationToken ct) => Task.FromResult(Tree.FirstOrDefault(f => f.Id == folderId));
 
-        public Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
+        public async Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
         {
             Reads.Add((folderId, cursor));
+            if (BeforeRead is { } before)
+            {
+                await before(folderId, cursor);
+            }
             if (Failures.TryGetValue(folderId, out var failure))
             {
                 throw new AccountProviderException(failure);
@@ -232,16 +278,16 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
                 var all = Contents(folderId).Values.OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
                 var page = all.Skip(offset).Take(PageSize).ToList();
                 var more = offset + PageSize < all.Count;
-                return Task.FromResult(new MailFolderChanges([.. page.Select(Read)], [],
-                    more ? $"full:{parts[1]}:{offset + PageSize}" : $"seq:{parts[1]}", more, true));
+                return new MailFolderChanges([.. page.Select(Read)], [],
+                    more ? $"full:{parts[1]}:{offset + PageSize}" : $"seq:{parts[1]}", more, true);
             }
 
             var since = long.Parse(parts[1]);
             var changed = _log.Where(e => e.Sequence > since && e.Folder == folderId).Select(e => e.Id).Distinct().ToList();
             var contents = Contents(folderId);
-            return Task.FromResult(new MailFolderChanges(
+            return new MailFolderChanges(
                 [.. changed.Where(contents.ContainsKey).Select(id => Read(contents[id]))],
-                [.. changed.Where(id => !contents.ContainsKey(id))], $"seq:{_sequence}", false, false));
+                [.. changed.Where(id => !contents.ContainsKey(id))], $"seq:{_sequence}", false, false);
         }
 
         private MailFolderMessage Read(InboxMessage message) =>

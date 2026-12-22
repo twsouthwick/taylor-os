@@ -14,6 +14,12 @@ internal sealed class WatchedMailFolderRecord : IOwnedEntity
     public string DisplayName { get; set; } = "";
     public DateTimeOffset WatchedAtUtc { get; set; }
 
+    /// <summary>
+    /// Identifies this watch. A folder unwatched and watched again gets a new one, so a sync that read the earlier watch's
+    /// cursor can't save into the new watch, which starts from a snapshot.
+    /// </summary>
+    public Guid WatchId { get; set; }
+
     /// <summary>The protected provider cursor; null until the first snapshot completes.</summary>
     public string? Cursor { get; set; }
     public InboxSyncStatus Status { get; set; }

@@ -17,7 +17,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222004904_AddMailFolders";
+    public override string LastMigrationId => "20261222010443_AddMailFolders";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -942,6 +942,9 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)");
+
+                b.Property<Guid>("WatchId")
+                    .HasColumnType("uuid");
 
                 b.Property<DateTimeOffset>("WatchedAtUtc")
                     .HasColumnType("timestamp with time zone");

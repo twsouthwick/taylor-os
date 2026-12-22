@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Mail.Migrations;
 
 /// <inheritdoc />
-internal partial class _20261222004904_AddMailFolders : Migration
+internal partial class _20261222010443_AddMailFolders : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -21,6 +21,7 @@ internal partial class _20261222004904_AddMailFolders : Migration
                 FolderId = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: false, collation: "C"),
                 DisplayName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 WatchedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                WatchId = table.Column<Guid>(type: "uuid", nullable: false),
                 Cursor = table.Column<string>(type: "text", nullable: true),
                 Status = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
                 LastAttemptAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),

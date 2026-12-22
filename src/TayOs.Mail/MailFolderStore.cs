@@ -2,8 +2,8 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace TayOs.Mail;
 
-/// <summary>A watched folder's saved cursor, or null when the next sync takes a snapshot.</summary>
-internal sealed record WatchedFolderCursor(string FolderId, string? Cursor);
+/// <summary>A watched folder's saved cursor, or null when the next sync takes a snapshot, for one watch of the folder.</summary>
+internal sealed record WatchedFolderCursor(string FolderId, Guid WatchId, string? Cursor);
 
 /// <summary>Changes read from one folder in one sync, applied atomically.</summary>
 internal sealed record MailFolderSyncBatch(
@@ -41,8 +41,8 @@ internal sealed class MailFolderStore(IUserDbContextFactory contexts, TimeProvid
         var ownerId = db.RequiredOwnerId;
         var rows = await db.WatchedMailFolders.AsNoTracking().Where(f => f.MailboxAlias == alias)
             .OrderBy(f => f.WatchedAtUtc).ThenBy(f => f.FolderId)
-            .Select(f => new { f.FolderId, f.Cursor }).ToListAsync(ct);
-        return [.. rows.Select(r => new WatchedFolderCursor(r.FolderId,
+            .Select(f => new { f.FolderId, f.WatchId, f.Cursor }).ToListAsync(ct);
+        return [.. rows.Select(r => new WatchedFolderCursor(r.FolderId, r.WatchId,
             r.Cursor is not null && ProtectedCache.TryUnprotect(CursorProtector(ownerId, alias, r.FolderId), r.Cursor, out var cursor)
                 ? cursor : null))];
     }
@@ -61,7 +61,8 @@ internal sealed class MailFolderStore(IUserDbContextFactory contexts, TimeProvid
         {
             db.WatchedMailFolders.Add(row = new WatchedMailFolderRecord
             {
-                MailboxAlias = alias, FolderId = folder.Id, WatchedAtUtc = time.GetUtcNow(), Status = InboxSyncStatus.NeverSynced
+                MailboxAlias = alias, FolderId = folder.Id, WatchedAtUtc = time.GetUtcNow(), WatchId = Guid.NewGuid(),
+                Status = InboxSyncStatus.NeverSynced
             });
         }
         row.DisplayName = InboxText.Clean(folder.DisplayName, 256);
@@ -92,10 +93,11 @@ internal sealed class MailFolderStore(IUserDbContextFactory contexts, TimeProvid
     /// <summary>
     /// Applies one folder's complete sync in a single transaction. Each upserted message leaves the other watched folders it
     /// is no longer in, so a message moved between watched folders isn't kept twice. Nothing is written unless
-    /// <paramref name="fence"/> holds and the folder is still watched.
+    /// <paramref name="fence"/> holds and the folder is still watched by <paramref name="watchId"/>, the watch whose cursor the
+    /// sync read from.
     /// </summary>
-    public async Task<MailFolderApplyResult> ApplyAsync(string alias, string folderId, MailFolderSyncBatch batch, InboxWriteFence fence,
-        CancellationToken ct)
+    public async Task<MailFolderApplyResult> ApplyAsync(string alias, string folderId, Guid watchId, MailFolderSyncBatch batch,
+        InboxWriteFence fence, CancellationToken ct)
     {
         if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id))
         {
@@ -110,7 +112,8 @@ internal sealed class MailFolderStore(IUserDbContextFactory contexts, TimeProvid
         {
             return new MailFolderApplyResult(fenced);
         }
-        var folder = await db.WatchedMailFolders.SingleOrDefaultAsync(f => f.MailboxAlias == alias && f.FolderId == folderId, ct);
+        var folder = await db.WatchedMailFolders.SingleOrDefaultAsync(f => f.MailboxAlias == alias && f.FolderId == folderId
+            && f.WatchId == watchId, ct);
         if (folder is null)
         {
             return new MailFolderApplyResult(InboxWriteResult.Saved, Unwatched: true);
@@ -185,9 +188,9 @@ internal sealed class MailFolderStore(IUserDbContextFactory contexts, TimeProvid
 
     /// <summary>
     /// Records a failed folder sync. Its messages and cursor stay as they were. A failure from a superseded grant or attempt,
-    /// or for a folder no longer watched, is discarded.
+    /// or for a folder no longer watched by <paramref name="watchId"/>, is discarded.
     /// </summary>
-    public async Task<bool> RecordFailureAsync(string alias, string folderId, InboxSyncStatus status, string error,
+    public async Task<bool> RecordFailureAsync(string alias, string folderId, Guid watchId, InboxSyncStatus status, string error,
         InboxWriteFence fence, CancellationToken ct)
     {
         if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id))
@@ -203,7 +206,8 @@ internal sealed class MailFolderStore(IUserDbContextFactory contexts, TimeProvid
         {
             return false;
         }
-        var folder = await db.WatchedMailFolders.SingleOrDefaultAsync(f => f.MailboxAlias == alias && f.FolderId == folderId, ct);
+        var folder = await db.WatchedMailFolders.SingleOrDefaultAsync(f => f.MailboxAlias == alias && f.FolderId == folderId
+            && f.WatchId == watchId, ct);
         if (folder is null)
         {
             return false;

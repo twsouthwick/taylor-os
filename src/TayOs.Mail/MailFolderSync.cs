@@ -25,7 +25,7 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
 
         int synced = 0, failed = 0;
         var retry = false;
-        foreach (var (folderId, cursor) in folders)
+        foreach (var (folderId, watchId, cursor) in folders)
         {
             MailFolderSyncBatch batch;
             try
@@ -40,11 +40,18 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
                     batch = await ReadAsync(feature, folderId, null, true, ct);
                 }
             }
-            catch (AccountProviderException ex) when (ex.Failure != AccountProviderFailure.ReconnectRequired)
+            catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
+            {
+                // The whole sync needs a reconnect; the job records it on the Inbox and this folder shows it too.
+                await RecordFailureAsync(alias, folderId, watchId, InboxSyncStatus.Reconnect,
+                    "Reconnect the account to resume folder sync.", fence);
+                throw;
+            }
+            catch (AccountProviderException ex)
             {
                 failed++;
                 retry |= ex.Failure != AccountProviderFailure.NotFound;
-                await RecordFailureAsync(alias, folderId, FailureMessage(ex.Failure), fence);
+                await RecordFailureAsync(alias, folderId, watchId, InboxSyncStatus.Failed, FailureMessage(ex.Failure), fence);
                 if (ex.Failure == AccountProviderFailure.Throttled)
                 {
                     // Don't keep calling a provider that asked to slow down; the retry syncs the rest.
@@ -58,21 +65,23 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
                 logger.LogWarning("Folder sync for job {JobId} could not read the provider: {ExceptionType}.", jobId, ex.GetType().Name);
                 failed++;
                 retry = true;
-                await RecordFailureAsync(alias, folderId, "The provider could not be reached. Sync will retry.", fence);
+                await RecordFailureAsync(alias, folderId, watchId, InboxSyncStatus.Failed, "The provider could not be reached. Sync will retry.",
+                    fence);
                 continue;
             }
 
             MailFolderApplyResult applied;
             try
             {
-                applied = await store.ApplyAsync(alias, folderId, batch, fence, ct);
+                applied = await store.ApplyAsync(alias, folderId, watchId, batch, fence, ct);
             }
             catch (Exception ex) when (TransientDatabaseFailure.IsNonTransientWriteFailure(ex))
             {
                 logger.LogWarning("Folder sync for job {JobId} could not save its changes: {ExceptionType}.", jobId, ex.GetType().Name);
                 failed++;
                 retry = true;
-                await RecordFailureAsync(alias, folderId, "Taylor OS could not save the latest folder changes. Sync will retry.", fence);
+                await RecordFailureAsync(alias, folderId, watchId, InboxSyncStatus.Failed,
+                    "Taylor OS could not save the latest folder changes. Sync will retry.", fence);
                 continue;
             }
             if (applied.Result != InboxWriteResult.Saved)
@@ -128,11 +137,12 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
         throw new AccountProviderException(full ? AccountProviderFailure.Transient : AccountProviderFailure.CursorExpired);
     }
 
-    private async Task RecordFailureAsync(string alias, string folderId, string message, InboxWriteFence fence)
+    private async Task RecordFailureAsync(string alias, string folderId, Guid watchId, InboxSyncStatus status, string message,
+        InboxWriteFence fence)
     {
         try
         {
-            if (!await store.RecordFailureAsync(alias, folderId, InboxSyncStatus.Failed, message, fence, CancellationToken.None))
+            if (!await store.RecordFailureAsync(alias, folderId, watchId, status, message, fence, CancellationToken.None))
             {
                 logger.LogInformation("Discarded a folder sync failure from a superseded grant or attempt, or an unwatched folder.");
             }

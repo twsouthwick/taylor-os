@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Mail.Migrations;
 
 [DbContext(typeof(PluginMigrationsDbContext<MailModel>))]
-[Migration("20261222004904_AddMailFolders")]
-partial class _20261222004904_AddMailFolders
+[Migration("20261222010443_AddMailFolders")]
+partial class _20261222010443_AddMailFolders
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -940,6 +940,9 @@ partial class _20261222004904_AddMailFolders
                     .IsRequired()
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)");
+
+                b.Property<Guid>("WatchId")
+                    .HasColumnType("uuid");
 
                 b.Property<DateTimeOffset>("WatchedAtUtc")
                     .HasColumnType("timestamp with time zone");
