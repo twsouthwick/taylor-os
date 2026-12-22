@@ -1,0 +1,19 @@
+@inherits PaneControlComponent<WeatherEditorControl>
+
+<PaneCard Title="Manage this place" HeadingId="weather-manage-title">
+    <form class="weather-form" @onsubmit="() => Model.Rename.InvokeAsync()" @onsubmit:preventDefault>
+        <label for="weather-place-label">Private label</label>
+        <div class="weather-form__row">
+            <input id="weather-place-label" value="@Model.Label" @oninput="e => Model.LabelChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+                   maxlength="@SavedWeatherPlace.MaxLabelLength" placeholder="Use city name" disabled="@Model.Busy" />
+            <button type="submit" class="button-secondary" disabled="@Model.Busy">Rename</button>
+        </div>
+    </form>
+    <div class="weather-form__row">
+        @if (!Model.IsDefault)
+        {
+            <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="Model.SetDefault">Set as default</button>
+        }
+        <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="Model.Remove">Remove place</button>
+    </div>
+</PaneCard>

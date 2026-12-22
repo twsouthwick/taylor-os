@@ -1,0 +1,307 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.Logging;
+using TayOs.Components.Panes.Layout;
+using TayOs.Models;
+
+namespace TayOs.Components.Panes.Weather;
+
+public sealed class WeatherTab : ControlPane
+{
+    [Inject] private IWeatherPaneInputs Inputs { get; set; } = default!;
+    [Inject] private TimeProvider Clock { get; set; } = default!;
+    [Inject] private IPaneFailures Failures { get; set; } = default!;
+    [Inject] private ILogger<WeatherTab> Logger { get; set; } = default!;
+
+    private List<SavedWeatherPlace>? _places;
+    private long? _selectedId, _preferredId;
+    private int _loadVersion;
+    private bool _loadFailed, _writing, _searching, _searchFailed, _weatherFailed;
+    private string? _writeError, _notice;
+    private string _query = "", _label = "";
+    private IReadOnlyList<WeatherLocation>? _results;
+    private CurrentWeather? _current;
+    private CancellationTokenSource? _weatherRequest;
+
+    private SavedWeatherPlace? Selected => _places?.Find(place => place.Location.Id == _selectedId);
+
+    protected override PaneArrangement Arrangement => PaneArrangement.Overview;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(WeatherPaneView.SavedPlacesChanged, LoadSavedAsync);
+        await LoadSavedAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = UpdateFreshnessAsync();
+    }
+
+    protected override IEnumerable<PaneControl> DescribeControls()
+    {
+        if (_loadFailed)
+            yield return new PaneStateControl("weather-saved-unavailable", PaneRegion.Top, PaneStateKind.Error,
+                "Saved places are temporarily unavailable.", new("Try again", Handle(LoadSavedAsync)));
+        if (_writeError is { } error)
+            yield return new PaneStateControl("weather-write-error", PaneRegion.Top, PaneStateKind.Error, error);
+        if (_notice is { } notice)
+            yield return new PaneStateControl("weather-write-notice", PaneRegion.Top, PaneStateKind.Notice, notice);
+
+        if (_places is null && !_loadFailed)
+            yield return new PaneStateControl("weather-saved-loading", PaneRegion.Primary, PaneStateKind.Loading, "Loading saved places…");
+        if (_places is { Count: 0 })
+            yield return new PaneStateControl("weather-saved-empty", PaneRegion.Primary, PaneStateKind.Empty, "No saved places yet. Search for a city or postal code to add one.");
+        if (_places is { Count: > 0 } places)
+        {
+            yield return new PaneListControl("weather-saved", PaneRegion.Primary, "Saved places", "weather-saved-title",
+                places.Select(place => new PaneListRow(place.Location.Id, place.Label ?? place.Location.City,
+                    PlaceName(place.Location), Status: place.IsDefault ? new("Default", StatusTone.Accent) : null,
+                    Actions: [new("View weather", Bind(place, SelectAsync))
+                    {
+                        AccessibleLabel = $"View weather for {place.Label ?? PlaceName(place.Location)}",
+                        Disabled = place.Location.Id == _selectedId,
+                    }])).ToArray());
+            yield return Attribution("weather-saved-credit", PaneRegion.Primary, geography: true);
+        }
+
+        yield return PaneControl.For<WeatherPlaceSearch, WeatherSearchControl>("weather-search", PaneRegion.Side,
+            new(_query, _searching, Handle<string>(query => { _query = query; return Task.CompletedTask; }), Handle(SearchAsync)));
+        if (_searchFailed)
+            yield return new PaneStateControl("weather-search-error", PaneRegion.Side, PaneStateKind.Error,
+                "Place search is temporarily unavailable. Try again shortly.");
+        else if (_searching)
+            yield return new PaneStateControl("weather-searching", PaneRegion.Side, PaneStateKind.Loading, "Searching places…");
+        else if (_results is { Count: 0 })
+            yield return new PaneStateControl("weather-no-results", PaneRegion.Side, PaneStateKind.Notice, "No places found. Try a different city or postal code.");
+        else if (_results is { Count: > 0 } results)
+        {
+            yield return new PaneListControl("weather-search-results", PaneRegion.Side, "Choose a search result", "weather-results-title",
+                results.Select(location =>
+                {
+                    var saved = _places?.Exists(place => place.Location.Id == location.Id) == true;
+                    return new PaneListRow(location.Id, PlaceName(location), Actions:
+                        [new(saved ? "Saved" : "Save place", Bind(location, SaveAsync))
+                        {
+                            AccessibleLabel = saved ? $"{PlaceName(location)} is saved" : $"Save {PlaceName(location)}",
+                            Disabled = _writing || saved || _places is null,
+                        }]);
+                }).ToArray());
+            yield return Attribution("weather-search-credit", PaneRegion.Side, geography: true);
+        }
+
+        if (_places is { Count: > 0 } available && !available.Exists(place => place.IsDefault))
+            yield return new PaneStateControl("weather-choose-default", PaneRegion.Main, PaneStateKind.Notice,
+                "No default place is set. Choose a saved place and select Set as default.");
+
+        if (Selected is not { } selected)
+            yield break;
+
+        if (_weatherRequest is not null)
+            yield return new PaneStateControl("weather-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading current conditions…");
+        else if (_current is null)
+            yield return new PaneStateControl("weather-unavailable", PaneRegion.Main, PaneStateKind.Notice,
+                "Current conditions are unavailable for this place.");
+        else if (_weatherFailed)
+            yield return new PaneStateControl("weather-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
+                "Couldn't refresh. Showing the last available estimates.");
+
+        yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
+            new(selected.Label ?? PlaceName(selected.Location), _current,
+                _current is { } current && Clock.GetUtcNow() - current.ModelTime >= TimeSpan.FromHours(1),
+                _weatherRequest is not null, Bind(selected, ReadCurrentAsync)));
+        yield return PaneControl.For<WeatherPlaceEditor, WeatherEditorControl>("weather-edit-place", PaneRegion.Main,
+            new(_label, _writing || _loadFailed, selected.IsDefault,
+                Handle<string>(label => { _label = label; return Task.CompletedTask; }),
+                Bind(selected.Location.Id, RenameAsync),
+                Bind(selected.Location.Id, id => UpdateAsync(() => Inputs.SetDefaultAsync(id, Lifetime), "Default place updated.")),
+                Bind(selected, RemoveAsync)));
+    }
+
+    private static PaneControl Attribution(string id, PaneRegion region, bool geography) =>
+        PaneControl.For<WeatherAttribution, bool>(id, region, geography);
+
+    private static string PlaceName(WeatherLocation location) => string.Join(", ",
+        new[] { location.City, location.Region, location.Country }
+            .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase));
+
+    private async Task LoadSavedAsync()
+    {
+        var version = ++_loadVersion;
+        try
+        {
+            var places = await Inputs.ListAsync(Lifetime);
+            if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
+
+            var previous = Selected;
+            _places = places;
+            _loadFailed = false;
+            var next = places.Find(place => place.Location.Id == _preferredId) ?? Selected
+                ?? places.Find(place => place.IsDefault);
+            _preferredId = null;
+            if (_selectedId != next?.Location.Id)
+            {
+                if (next is not null)
+                    await SelectAsync(next);
+                else
+                    ClearSelection();
+            }
+            else if (_label == (previous?.Label ?? ""))
+                _label = next?.Label ?? "";
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (IsStoreFailure(ex))
+        {
+            Logger.LogWarning("Cannot load saved weather places ({FailureType}).", ex.GetType().Name);
+            if (!Lifetime.IsCancellationRequested && version == _loadVersion) _loadFailed = true;
+        }
+    }
+
+    private void ClearSelection()
+    {
+        _weatherRequest?.Cancel();
+        _weatherRequest = null;
+        _current = null;
+        _weatherFailed = false;
+        _selectedId = null;
+        _label = "";
+    }
+
+    private Task SelectAsync(SavedWeatherPlace place)
+    {
+        ClearSelection();
+        _selectedId = place.Location.Id;
+        _label = place.Label ?? "";
+        return ReadCurrentAsync(place);
+    }
+
+    private async Task ReadCurrentAsync(SavedWeatherPlace place)
+    {
+        if (place.Location.Id != _selectedId) return;
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+        _weatherRequest?.Cancel();
+        _weatherRequest = request;
+        _weatherFailed = false;
+        StateHasChanged();
+        try
+        {
+            var current = await Inputs.ReadCurrentAsync(place.Location, request.Token);
+            if (!request.IsCancellationRequested) _current = current;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (WeatherUnavailableException)
+        {
+            if (!request.IsCancellationRequested) _weatherFailed = true;
+        }
+        finally
+        {
+            if (ReferenceEquals(_weatherRequest, request)) _weatherRequest = null;
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        if (_searching) return;
+        var query = _query.Trim();
+        _results = null;
+        _searchFailed = false;
+        if (query.Length is < 2 or > WeatherPlaceSearch.MaxQueryLength)
+        {
+            _notice = $"Enter a city or postal code (2–{WeatherPlaceSearch.MaxQueryLength} characters).";
+            return;
+        }
+
+        _notice = null;
+        _searching = true;
+        try
+        {
+            var results = await Inputs.SearchAsync(query, Lifetime);
+            if (!Lifetime.IsCancellationRequested) _results = results;
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (WeatherUnavailableException)
+        {
+            if (!Lifetime.IsCancellationRequested) _searchFailed = true;
+        }
+        finally
+        {
+            _searching = false;
+        }
+    }
+
+    private Task SaveAsync(WeatherLocation location) => WriteAsync(async () =>
+    {
+        switch (await Inputs.SaveAsync(location, Lifetime))
+        {
+            case SaveWeatherPlaceResult.Saved:
+                _preferredId = location.Id;
+                _notice = "Place saved.";
+                break;
+            case SaveWeatherPlaceResult.AlreadySaved:
+                _notice = "That place is already saved.";
+                break;
+            case SaveWeatherPlaceResult.LimitReached:
+                _writeError = "Your saved places are full. Remove one before adding another.";
+                break;
+        }
+    });
+
+    private Task RenameAsync(long id)
+    {
+        var label = _label.Trim();
+        if (label.Length > SavedWeatherPlace.MaxLabelLength)
+        {
+            _writeError = $"Enter a label up to {SavedWeatherPlace.MaxLabelLength} characters.";
+            return Task.CompletedTask;
+        }
+        return UpdateAsync(() => Inputs.RenameAsync(id, label, Lifetime), "Place name updated.");
+    }
+
+    private Task RemoveAsync(SavedWeatherPlace place) =>
+        UpdateAsync(() => Inputs.RemoveAsync(place.Location.Id, Lifetime), !place.IsDefault ? "Place removed."
+            : _places?.Count == 1 ? "Default place removed. Save another place to set a new default."
+            : "Default place removed.");
+
+    private Task UpdateAsync(Func<Task<bool>> update, string success) => WriteAsync(async () =>
+    {
+        if (await update())
+            _notice = success;
+        else
+            _writeError = "This place is no longer saved.";
+    });
+
+    private async Task WriteAsync(Func<Task> write)
+    {
+        if (_writing) return;
+        _writing = true;
+        _writeError = _notice = null;
+        try
+        {
+            await write();
+            if (!Lifetime.IsCancellationRequested) await LoadSavedAsync();
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (IsStoreFailure(ex))
+        {
+            Logger.LogWarning("Cannot update saved weather places ({FailureType}).", ex.GetType().Name);
+            if (!Lifetime.IsCancellationRequested) _writeError = "Couldn't update saved places. Try again.";
+        }
+        finally
+        {
+            _writing = false;
+        }
+    }
+
+    private bool IsStoreFailure(Exception ex) => Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex);
+
+    private async Task UpdateFreshnessAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(Lifetime))
+                await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+    }
+}

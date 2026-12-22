@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261222172835_TodayPaperSchedules")]
-partial class _20261222172835_TodayPaperSchedules
+[Migration("20261222172846_AddWeatherPlaces")]
+partial class _20261222172846_AddWeatherPlaces
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -811,36 +811,47 @@ partial class _20261222172835_TodayPaperSchedules
                 b.ToTable("private_agent_revisions");
             });
 
-        modelBuilder.Entity("TayOs.Data.TodayPaperSchedule", b =>
+        modelBuilder.Entity("TayOs.Data.WeatherPlaceRecord", b =>
             {
                 b.Property<Guid>("OwnerId")
                     .HasColumnType("uuid");
 
-                b.Property<bool>("Enabled")
+                b.Property<long>("Id")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("City")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<string>("Country")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<bool>("IsDefault")
                     .HasColumnType("boolean");
 
-                b.Property<DateOnly?>("LastEditionDate")
-                    .HasColumnType("date");
+                b.Property<string>("Label")
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)");
 
-                b.Property<TimeOnly>("LocalTime")
-                    .HasColumnType("time without time zone");
+                b.Property<double>("Latitude")
+                    .HasColumnType("double precision");
 
-                b.Property<DateTimeOffset?>("NextDueUtc")
-                    .HasColumnType("timestamp with time zone");
+                b.Property<double>("Longitude")
+                    .HasColumnType("double precision");
 
-                b.Property<string>("TimeZoneId")
-                    .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                b.Property<string>("Region")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
 
-                b.Property<DateTimeOffset>("UpdatedAtUtc")
-                    .HasColumnType("timestamp with time zone");
+                b.HasKey("OwnerId", "Id");
 
-                b.HasKey("OwnerId");
+                b.HasIndex("OwnerId")
+                    .IsUnique()
+                    .HasFilter("\"IsDefault\"");
 
-                b.HasIndex("Enabled", "NextDueUtc");
-
-                b.ToTable("today_paper_schedules");
+                b.ToTable("weather_places");
             });
 
         modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
@@ -1022,7 +1033,7 @@ partial class _20261222172835_TodayPaperSchedules
                     .IsRequired();
             });
 
-        modelBuilder.Entity("TayOs.Data.TodayPaperSchedule", b =>
+        modelBuilder.Entity("TayOs.Data.WeatherPlaceRecord", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

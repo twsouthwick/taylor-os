@@ -1,0 +1,18 @@
+@inherits PaneControlComponent<WeatherSearchControl>
+
+<PaneCard Title="Find a place" HeadingId="weather-search-title">
+    <form class="weather-form" @onsubmit="() => Model.Submit.InvokeAsync()" @onsubmit:preventDefault>
+        <label for="weather-query">City or postal code</label>
+        <div class="weather-form__row">
+            <input id="weather-query" value="@Model.Query" @oninput="e => Model.QueryChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+                   placeholder="e.g. Portland or 97201" autocomplete="off" minlength="2" maxlength="@MaxQueryLength"
+                   aria-describedby="weather-search-privacy" required disabled="@Model.Busy" />
+            <button type="submit" class="button-primary" disabled="@Model.Busy">Search</button>
+        </div>
+        <small id="weather-search-privacy">Your search is sent to Open-Meteo. Saved labels aren't shared.</small>
+    </form>
+</PaneCard>
+
+@code {
+    public const int MaxQueryLength = 100;
+}

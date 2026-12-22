@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261222172835_TodayPaperSchedules : Migration
+public partial class _20261222180150_TodayPaperSchedules : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
