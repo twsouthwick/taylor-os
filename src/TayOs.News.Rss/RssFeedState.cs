@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 using TayOs.Feeds;
 
-namespace TayOs.Rss;
+namespace TayOs.News.Rss;
 
 internal sealed class RssFeedState : IOwnedEntity
 {

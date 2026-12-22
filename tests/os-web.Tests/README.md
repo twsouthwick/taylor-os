@@ -13,7 +13,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, and durable job wiring. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads, Data Protection registration, and the key repository against an offline Npgsql context. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
-| `TayOs.Rss.Tests` | RSS, Atom and OPML parsing. The host's `RssFeedStateTests` cover the provider's migrations, credential fencing and atomic state writes. | None for parser tests. |
+| `TayOs.News.Rss.Tests` | RSS, Atom and OPML parsing. The host's `RssFeedStateTests` cover the provider's migrations, credential fencing and atomic state writes. | None for parser tests. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
 | `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`, matching the pane folders in `src/TayOs.Panes/`. | Nothing. |
@@ -151,7 +151,7 @@ the composed platform model. To run the EF guards locally without a database or 
 ```powershell
 dotnet tool restore
 dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data
-dotnet ef migrations has-pending-model-changes --project src/TayOs.Rss --startup-project src/TayOs.Rss
+dotnet ef migrations has-pending-model-changes --project src/TayOs.News.Rss --startup-project src/TayOs.News.Rss
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~ProviderBoundaryTests
 ```
 

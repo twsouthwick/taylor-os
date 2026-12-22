@@ -3,7 +3,7 @@ using TayOs.Feeds;
 using TayOs.Services.News;
 using Xunit;
 
-namespace TayOs.Rss.Tests;
+namespace TayOs.News.Rss.Tests;
 
 public sealed partial class FeedXmlTests
 {

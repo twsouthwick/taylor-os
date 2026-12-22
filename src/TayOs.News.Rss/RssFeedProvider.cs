@@ -6,7 +6,7 @@ using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Services.News;
 
-namespace TayOs.Rss;
+namespace TayOs.News.Rss;
 
 internal sealed class RssFeedProvider(FeedSourceKind kind, IUserDbContextFactory contexts) : IFeedProvider
 {

@@ -3,7 +3,7 @@ using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Plugins;
 
-namespace TayOs.Rss;
+namespace TayOs.News.Rss;
 
 public static class RssExtensions
 {

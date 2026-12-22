@@ -2,8 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using TayOs.Data;
+using TayOs.News.Rss;
 using TayOs.Plugins;
-using TayOs.Rss;
 using TayOs.Services.News;
 
 namespace TayOs.Tests.Infrastructure;

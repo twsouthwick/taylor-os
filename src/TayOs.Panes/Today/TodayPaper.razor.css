@@ -181,6 +181,20 @@
     font-size: 0.875rem;
 }
 
+.paper-toolbar ::deep .paper-schedule {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    flex-basis: 100%;
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--paper-rule, currentColor);
+}
+
+.paper-toolbar ::deep .paper-schedule legend { font-weight: 600; padding-inline: 0.25rem; }
+.paper-toolbar ::deep .paper-schedule-status { margin: 0; font-size: 0.875rem; flex-basis: 100%; }
+
 .paper-print-panel {
     max-width: 8.5in;
     margin: 0 auto 0.5rem;
