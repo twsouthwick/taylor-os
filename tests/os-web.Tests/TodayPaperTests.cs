@@ -393,6 +393,7 @@ public sealed class TodayPaperTests
         fit.SetResult(new(PaperPrintFit.Fits, [], ["mail-0"], null));
         await paper.FindAll(".paper-layouts button")[0].ClickAsync(new());
         paper.WaitForAssertion(() => Assert.False(paper.Find(".paper-print-action").HasAttribute("disabled")));
+        Assert.DoesNotContain("whole edition", paper.Find(".paper-print-status").TextContent);
         await paper.Find(".paper-print-omissions .paper-link").ClickAsync(new());
         Assert.Empty(paper.FindAll(".paper-print-panel"));
         Assert.False(paper.Find("article.paper").HasAttribute("hidden"));

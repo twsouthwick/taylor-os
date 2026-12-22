@@ -45,7 +45,7 @@ public static class PaperPrint
     }
 
     /// <summary>The removal order of an event's calendar name and location: after every optional story, latest event first.</summary>
-    public static int DetailRank(TodayPaperEdition edition, int index) => edition.Agenda.Items.Count - index;
+    public static int DetailRank(TodayPaperEdition edition, int index) => index + 1;
 
     /// <summary>
     /// The order loaded full messages are shortened to their labeled summary once no optional story is left to remove

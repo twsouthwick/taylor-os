@@ -140,7 +140,7 @@
             <TodayPaperSheet Edition="Edition" Desk="_desk" />
         </div>
         <div class="paper-print-frame">
-            <div class="paper-print-sheet" role="img" aria-label="One-sheet US Legal print preview" aria-hidden="@(_preview ? "false" : "true")"></div>
+            <div class="paper-print-sheet" role="region" aria-label="One-sheet US Legal print preview" aria-hidden="@(_preview ? "false" : "true")"></div>
         </div>
         <div class="paper-print-blocked">
             <p>The Today Paper can't be printed on one US Legal sheet right now.</p>
@@ -172,7 +172,7 @@
     private string PrintStatus => _fit switch
     {
         null => "Measuring the edition on a Legal sheet...",
-        { IsValid: true, Dropped.Count: 0, Summarized.Count: 0 } => "The whole edition fits on one Legal sheet.",
+        { IsValid: true, Dropped.Count: 0, Summarized.Count: 0, Details.Count: 0 } => "The whole edition fits on one Legal sheet.",
         { IsValid: true } => "Fits on one Legal sheet. The sheet notes what isn't printed in full; it's listed below.",
         { Reason: var reason } => $"This edition can't be printed on one Legal sheet. {reason}"
     };

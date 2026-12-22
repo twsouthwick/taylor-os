@@ -131,6 +131,9 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
                 // Optional stories go before any full message is shortened.
                 Assert.NotEmpty(fit.Dropped);
                 Assert.Empty(fit.Summarized);
+                // Calendar names and locations go from the latest event first.
+                var trimmed = fit.Details.Select(id => int.Parse(id["agenda-detail-".Length..])).ToArray();
+                Assert.Equal(trimmed.OrderByDescending(index => index), trimmed);
                 break;
             case "oversized":
                 // Only the message that can't fit even alone is shortened; the other stays whole.

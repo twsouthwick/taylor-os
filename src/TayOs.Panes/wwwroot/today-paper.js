@@ -72,6 +72,19 @@ export function compose(page) {
             continue;
         }
 
+        // In a reflowing layout, an optional story placed under the other column still takes space a full message
+        // could move into, so it goes before any full message is shortened.
+        const movable = lowest([...page.querySelectorAll('[data-fit-move]')], '[data-fit-drop]', 'fitDrop');
+        if (movable) {
+            const section = movable.closest('[data-fit-section]');
+            movable.remove();
+            dropped.push(movable.dataset.fitId);
+            if (section) {
+                markOmitted(section);
+            }
+            continue;
+        }
+
         const full = lowest(over, '[data-fit-summary]:not([data-fit-summarized])', 'fitSummary');
         if (full) {
             summarize(full, summarized);
@@ -101,9 +114,15 @@ function loadStyles() {
     if (link.sheet) {
         return Promise.resolve();
     }
-    return new Promise(resolve => {
+    // Without the print styles nothing can be measured, so a failed load fails the fit and printing stays disabled.
+    return new Promise((resolve, reject) => {
         link.addEventListener('load', resolve, { once: true });
-        link.addEventListener('error', resolve, { once: true });
+        link.addEventListener('error', () => {
+            if (link.hasAttribute('data-today-paper')) {
+                link.remove();
+            }
+            reject(new Error('The Today Paper print styles could not be loaded.'));
+        }, { once: true });
     });
 }
 
