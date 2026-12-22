@@ -349,6 +349,9 @@ internal interface ITodayPaperCurations
 {
     Task<TodayPaperCurationState> ReadAsync(CancellationToken ct);
     Task QueueAsync(TimeZoneInfo zone, CancellationToken ct);
+
+    /// <summary>Queues the scheduled curation of one local edition date. Repeating it for the same date is acknowledged as the first.</summary>
+    Task QueueDailyAsync(TimeZoneInfo zone, DateOnly editionDate, CancellationToken ct);
 }
 
 internal sealed class TodayPaperCurations(IJobQueue jobs, IAgentOrchestratorService orchestrator,
@@ -378,5 +381,12 @@ internal sealed class TodayPaperCurations(IJobQueue jobs, IAgentOrchestratorServ
     public Task QueueAsync(TimeZoneInfo zone, CancellationToken ct) =>
         orchestrator.QueueAsync(new($"today-paper:{Guid.NewGuid():N}", "today", "Curate The Today Paper",
             "Copilot chooses the lead and what to read in full from your saved sources.", zone.Id,
+            TodayPaperJobKinds.CurateTodayPaper), ct);
+
+    // The request ID is the job's per-owner idempotency key, so restarts, repeated ticks and other instances can't add a
+    // second scheduled run for the same day. An active manual run is acknowledged instead by the kind's coalescing.
+    public Task QueueDailyAsync(TimeZoneInfo zone, DateOnly editionDate, CancellationToken ct) =>
+        orchestrator.QueueAsync(new(TodayPaperDailySchedule.RequestId(editionDate), "today", "Curate The Today Paper",
+            "Your daily edition, curated by Copilot from your saved sources.", zone.Id,
             TodayPaperJobKinds.CurateTodayPaper), ct);
 }

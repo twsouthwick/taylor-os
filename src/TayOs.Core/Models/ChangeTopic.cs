@@ -11,6 +11,7 @@ public sealed record ChangeTopic(string Name, string? Alias = null)
     public static ChangeTopic AgentSchedules { get; } = new("agent-schedules");
     public static ChangeTopic News { get; } = new("news");
     public static ChangeTopic FeedSources { get; } = new("feed-sources");
+    public static ChangeTopic TodayPaperSchedule { get; } = new("today-paper-schedule");
 
     public static ChangeTopic Account(string? alias = null) => new("account", alias);
 }

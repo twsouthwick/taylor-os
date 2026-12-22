@@ -218,6 +218,7 @@ internal static class TodayPaperRegistration
     {
         services.TryAddScoped<ITodayPaperSource, TodayPaperSource>();
         services.TryAddScoped<ITodayPaperCurations, TodayPaperCurations>();
+        services.AddTodayPaperSchedule();
         return services.AddJob<TodayPaperCurationPayload, TodayPaperCurationJobHandler>(TodayPaperJobKinds.CurateTodayPaper,
             replaySafe: true, lane: ":today-paper", coalescing: JobCoalescing.SameKind, connection: JobConnection.None,
             createPayload: request => new(CalendarAgenda.FindZone(request.Detail ?? "")?.Id ?? TimeZoneInfo.Utc.Id));
