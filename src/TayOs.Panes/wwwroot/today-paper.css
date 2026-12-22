@@ -1,0 +1,286 @@
+/* The Today Paper on one sheet of US Legal paper (8.5 x 14 in, portrait). The same sheet is the on-screen preview
+   and the printed page; it is sized and set in print units so measurement on screen matches print. */
+
+@page {
+    size: 8.5in 14in;
+    margin: 0;
+}
+
+.paper-print-source,
+.paper-print-blocked {
+    display: none;
+}
+
+/* Off screen but laid out, so it can be measured and printed even when the preview is closed. */
+.paper-print-sheet {
+    position: fixed;
+    top: 0;
+    left: -10000px;
+    width: 8.5in;
+    height: 14in;
+    overflow: hidden;
+    visibility: hidden;
+    pointer-events: none;
+    background: #fff;
+}
+
+.paper-print--preview .paper-print-frame {
+    overflow-x: auto;
+    padding: 1rem 0.5rem 2rem;
+}
+
+.paper-print--preview .paper-print-sheet {
+    position: relative;
+    left: auto;
+    margin-inline: auto;
+    visibility: visible;
+    pointer-events: auto;
+    box-shadow: 0 0.4rem 1.75rem #24201933;
+    outline: 1px solid #b7ad9a;
+}
+
+.paper-print--preview .paper-print-sheet[data-fit="overflow"] {
+    outline: 3px dashed #a1260d;
+}
+
+.print-page {
+    box-sizing: border-box;
+    width: 8.5in;
+    height: 14in;
+    padding: 0.5in 0.55in 0.45in;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color-scheme: light;
+    color: #1d1b16;
+    background: #fff;
+    font: 10.5pt/1.38 Georgia, "Times New Roman", "Liberation Serif", serif;
+    text-align: start;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+}
+
+.print-page *,
+.print-page *::before,
+.print-page *::after {
+    box-sizing: border-box;
+    margin: 0;
+}
+
+.print-page [hidden] {
+    display: none !important;
+}
+
+.print-page a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.print-page :is(h2, h3) {
+    font-weight: 600;
+    line-height: 1.12;
+}
+
+.print-page h2 { font-size: 14pt; }
+.print-page h3 { font-size: 11pt; }
+.print-lead h2 { font-size: 20pt; font-weight: 500; }
+
+.print-masthead {
+    flex: none;
+    text-align: center;
+}
+
+.print-kicker,
+.print-edition-line,
+.print-byline,
+.print-label,
+.print-note,
+.print-source-note,
+.print-omitted,
+.print-route,
+.print-time,
+.print-footer {
+    font: 600 8pt/1.35 Arial, Helvetica, "Liberation Sans", sans-serif;
+}
+
+.print-kicker,
+.print-footer {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+
+.print-kicker,
+.print-time,
+.print-source-note,
+.print-omitted,
+.print-label--warn {
+    color: #813c2b;
+}
+
+.print-byline,
+.print-note,
+.print-label,
+.print-route {
+    color: #4f4a3e;
+}
+
+.print-title {
+    font: 500 34pt/1 Georgia, "Times New Roman", "Liberation Serif", serif;
+    letter-spacing: -0.04em;
+    margin-block: 2pt 6pt;
+}
+
+.print-edition-line {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2pt 12pt;
+    padding-block: 3pt;
+    border-top: 1pt solid #1d1b16;
+    border-bottom: 3pt double #1d1b16;
+}
+
+.print-masthead > .print-source-note,
+.print-masthead > .print-note {
+    margin-top: 3pt;
+}
+
+.print-standfirst {
+    margin-top: 6pt;
+    font-size: 12pt;
+    font-style: italic;
+}
+
+.print-columns {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0 14pt;
+    margin-top: 10pt;
+}
+
+.print-columns--front { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+
+.print-columns--desk { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.print-slot:not(:first-child) > .print-section:first-child { margin-top: 10pt; }
+
+.print-column {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.print-column + .print-column {
+    border-inline-start: 0.75pt solid #b7ad9a;
+    padding-inline-start: 14pt;
+}
+
+.print-section {
+    border-top: 1.5pt solid #813c2b;
+    padding-top: 4pt;
+}
+
+.print-section + .print-section { margin-top: 10pt; }
+.print-section :is(p, h2, h3, div, ul) + :is(p, h2, h3, div, ul) { margin-top: 3pt; }
+
+.print-rows {
+    list-style: none;
+    padding: 0;
+}
+
+.print-rows > li + li {
+    border-top: 0.5pt solid #b7ad9a;
+    padding-top: 5pt;
+    margin-top: 5pt;
+}
+
+.print-appointment {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 6pt;
+}
+
+.print-time { white-space: nowrap; padding-top: 1pt; }
+.print-appointment h3 { font-size: 10pt; }
+
+.print-appointment > div > * + * { margin-top: 1pt; }
+
+.print-full-text {
+    white-space: pre-wrap;
+    padding-inline-start: 6pt;
+    border-inline-start: 2pt solid #b7ad9a;
+    font-size: 10pt;
+}
+
+.print-footer {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2pt 12pt;
+    margin-top: 8pt;
+    padding-top: 4pt;
+    border-top: 3pt double #1d1b16;
+    color: #4f4a3e;
+}
+
+@media print {
+    html:has(.paper-print),
+    body:has(.paper-print) {
+        margin: 0 !important;
+        padding: 0 !important;
+        min-height: 0 !important;
+        background: #fff !important;
+    }
+
+    /* Print only the sheet: no app chrome, toolbar, reader view or preview notes. */
+    body:has(.paper-print) > :not(.app-shell),
+    body:has(.paper-print) .app-shell > :not(.app-body),
+    body:has(.paper-print) .app-body > :not(.paper-reader),
+    .paper-reader > :not(.paper-print),
+    .paper-print > :not(.paper-print-frame, .paper-print-blocked) {
+        display: none !important;
+    }
+
+    body:has(.paper-print) .app-shell,
+    body:has(.paper-print) .app-body,
+    .paper-reader,
+    .paper-print,
+    .paper-print-frame {
+        display: block !important;
+        min-height: 0 !important;
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        overflow: visible !important;
+    }
+
+    .paper-print-sheet {
+        position: static !important;
+        visibility: visible !important;
+        box-shadow: none !important;
+        outline: 0 !important;
+        margin: 0 !important;
+        break-inside: avoid;
+    }
+
+    /* Never print a composition that hasn't been measured to fit; say why instead. */
+    .paper-print-sheet:not([data-fit="fits"]) {
+        display: none !important;
+    }
+
+    .paper-print-blocked {
+        display: block !important;
+        padding: 0.75in;
+        font: 12pt/1.45 Georgia, "Times New Roman", serif;
+        color: #000;
+    }
+
+    .paper-print:has(.paper-print-sheet[data-fit="fits"]) .paper-print-blocked {
+        display: none !important;
+    }
+}

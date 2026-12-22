@@ -1,0 +1,254 @@
+@using TayOs.Models
+
+@* The one-sheet US Legal composition. Rendered hidden; today-paper.js clones it into the print sheet, measures the
+   columns with the print fonts and removes optional stories or shortens full messages until it fits. *@
+<div class="print-page print-page--@(Desk ? "desk" : "front")">
+    <header class="print-masthead">
+        <p class="print-kicker">Taylor OS / Private daily briefing</p>
+        <p class="print-title">The Today Paper</p>
+        <p class="print-edition-line">
+            <span>@Edition.Date.ToString("D")</span>
+            <span>@(Desk ? "Desk Edition" : "Front Page")</span>
+            <span>Prepared @Time.Format(Edition.PreparedAt, "t") · @Edition.Zone.Id</span>
+        </p>
+        @if (Edition.ZoneNotice is { } notice)
+        {
+            <p class="print-source-note">@notice</p>
+        }
+        @if (Edition.Curation is { } curation)
+        {
+            <p class="print-standfirst">@curation.Standfirst</p>
+            <p class="print-note">Curated by Copilot at @Time.Format(curation.CuratedAt, "t") from the saved stories below</p>
+        }
+    </header>
+
+    @if (Desk)
+    {
+        @* Desk Edition reflows: the feed and Inbox sections may sit under either column, whichever arrangement fits. *@
+        <div class="print-columns print-columns--desk">
+            <div class="print-column" data-fit-label="schedule column">
+                @Agenda
+                <div class="print-slot" data-fit-slot></div>
+            </div>
+            <div class="print-column" data-fit-label="second column">
+                @if (Edition.Lead is PaperMailStory deskLead)
+                {
+                    <section class="print-section" data-fit-section data-fit-one="Needs you item" data-fit-many="Needs you items">
+                        <p class="print-kicker">From your Inbox / Needs you</p>
+                        <div class="print-block" @attributes="Fit(deskLead)">
+                            <h2>@PaperPrint.Subject(deskLead)</h2>
+                            @MailStory(deskLead)
+                        </div>
+                    </section>
+                }
+                <div class="print-slot" data-fit-slot>
+                    @NewsSection(Edition.News.Items, movable: true)
+                    @MailSection(SupportingMail, Edition.Lead is PaperMailStory ? "In brief" : "Needs you", movable: true)
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="print-columns print-columns--front">
+            <div class="print-column" data-fit-label="lead column">
+                @if (Edition.Lead is { } lead)
+                {
+                    <section class="print-section print-lead" @attributes="Fit(lead)">
+                        <p class="print-kicker">The lead / @(lead is PaperMailStory ? "Needs you" : lead is PaperNewsStory ? "News" : "Calendar")</p>
+                        @switch (lead)
+                        {
+                            case PaperMailStory mail:
+                                <h2>@PaperPrint.Subject(mail)</h2>
+                                @MailStory(mail)
+                                break;
+                            case PaperNewsStory news:
+                                <h2>@news.Statements[0].Text</h2>
+                                @Attribution(news, news.Statements[0])
+                                @NewsStory(news, skipFirst: true)
+                                break;
+                            case PaperAppointment appointment:
+                                <h2>@appointment.Event.Title</h2>
+                                <p>@Time.EventTime(appointment.Event, Edition.Date) · @appointment.Source.CalendarName</p>
+                                break;
+                        }
+                    </section>
+                }
+                @NewsSection(Edition.News.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray())
+            </div>
+            <div class="print-column" data-fit-label="schedule rail">
+                @Agenda
+                @MailSection(SupportingMail, "Needs you")
+            </div>
+        </div>
+    }
+    <footer class="print-footer">
+        <span>Private · From your saved sources</span>
+        <span data-fit-note></span>
+    </footer>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TodayPaperEdition Edition { get; set; } = default!;
+    [Parameter] public bool Desk { get; set; }
+
+    private TodayTime Time => new(Edition.Zone);
+    private PaperMailStory[] SupportingMail => Edition.Mail.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray();
+
+    private Dictionary<string, object> Fit(PaperStory story)
+    {
+        var attributes = new Dictionary<string, object>();
+        if (story is PaperAppointment)
+            return attributes;
+        attributes["data-fit-id"] = PaperPrint.Id(Edition, story);
+        if (PaperPrint.DropRank(Edition, story) is { } drop)
+            attributes["data-fit-drop"] = drop;
+        if (story is PaperMailStory mail && PaperPrint.SummaryRank(Edition, mail) is { } summary)
+            attributes["data-fit-summary"] = summary;
+        return attributes;
+    }
+
+    private RenderFragment Agenda => @<section class="print-section">
+        <p class="print-kicker">On the calendar</p>
+        <h2>Today at a glance</h2>
+        @Notices(Edition.Agenda.Notices)
+        @if (Edition.Agenda.Items.Count > 0)
+        {
+            <ul class="print-rows">
+                @foreach (var (appointment, index) in Edition.Agenda.Items.Select((appointment, index) => (appointment, index)))
+                {
+                    var entry = appointment.Event;
+                    <li class="print-appointment">
+                        <p class="print-time">@Time.EventTime(entry, Edition.Date)</p>
+                        <div>
+                            <h3>@entry.Title</h3>
+                            <p class="print-byline" data-fit-id="agenda-detail-@index" data-fit-drop="@PaperPrint.DetailRank(Edition, index)" data-fit-detail>@appointment.Source.CalendarName@(string.IsNullOrWhiteSpace(entry.Location) ? "" : $" · {entry.Location}")</p>
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+        else if (Edition.Agenda.Notices.Count == 0)
+        {
+            <p>No events today on your selected calendars.</p>
+        }
+    </section>;
+
+    private RenderFragment MailSection(IReadOnlyList<PaperMailStory> stories, string heading, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="Needs you item" data-fit-many="Needs you items" data-fit-move="@movable">
+        <p class="print-kicker">From your Inbox</p>
+        <h2>@heading</h2>
+        @Notices(Edition.Mail.Notices)
+        @if (stories.Count > 0)
+        {
+            <ul class="print-rows">
+                @foreach (var story in stories)
+                {
+                    <li @attributes="Fit(story)">
+                        <h3>@PaperPrint.Subject(story)</h3>
+                        @MailStory(story)
+                    </li>
+                }
+            </ul>
+        }
+        else if (Edition.Mail.Items.Count == 0 && Edition.Curation is not null)
+        {
+            <p>Copilot didn't choose any Inbox items for this edition.</p>
+        }
+        else if (Edition.Mail.Items.Count == 0 && Edition.Mail.Notices.Count == 0)
+        {
+            <p>No saved Needs you items.</p>
+        }
+        <p class="print-omitted" hidden></p>
+    </section>;
+
+    private RenderFragment MailStory(PaperMailStory story) => @<text>
+        <p class="print-byline">@story.Facts.Sender · @story.Facts.MailboxName · @Time.Format(story.Facts.ReceivedAt, "MMM d"), @Time.Format(story.Facts.ReceivedAt, "t")</p>
+        @if (story.FullText is { State: PaperFullTextState.Loaded, Text: var body })
+        {
+            <div class="print-variant-full">
+                <p class="print-label">Full message · Plain text</p>
+                <div class="print-full-text">@body</div>
+            </div>
+            <div class="print-variant-summary" hidden>
+                @Shortened(story, null)
+            </div>
+        }
+        else
+        {
+            @Shortened(story, story.FullText?.Text)
+        }
+    </text>;
+
+    // A story printed without its full message says so, and where the reader can find it.
+    private RenderFragment Shortened(PaperMailStory story, string? unavailable) => @<text>
+        @if (unavailable is not null)
+        {
+            <p class="print-source-note">Full message unavailable · @unavailable</p>
+        }
+        @if (!string.IsNullOrWhiteSpace(story.SavedSummary))
+        {
+            <p class="print-label@(story.FullText is null ? "" : " print-label--warn")">Saved briefing summary@(story.FullText is null ? "" : " · Not the full message")</p>
+            <p>@story.SavedSummary</p>
+        }
+        else
+        {
+            <p class="print-label@(story.FullText is null ? "" : " print-label--warn")">Subject only@(story.FullText is null ? " · No current saved summary" : " · Not the full message")</p>
+        }
+        @if (story.FullText is { State: PaperFullTextState.Loaded })
+        {
+            <p class="print-route">Not in full on this sheet. Read it in the web edition: Today › The Today Paper.</p>
+        }
+        else if (story.FullText is { State: PaperFullTextState.Unavailable })
+        {
+            <p class="print-route">Read it in Mail.</p>
+        }
+    </text>;
+
+    private RenderFragment NewsSection(IReadOnlyList<PaperNewsStory> stories, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="feed story" data-fit-many="feed stories" data-fit-move="@movable">
+        <p class="print-kicker">From your feeds</p>
+        <h2>Worth reading</h2>
+        @Notices(Edition.News.Notices)
+        @if (stories.Count > 0)
+        {
+            <ul class="print-rows">
+                @foreach (var story in stories)
+                {
+                    <li @attributes="Fit(story)">@NewsStory(story, skipFirst: false)</li>
+                }
+            </ul>
+        }
+        else if (Edition.News.Items.Count == 0 && Edition.Curation is not null)
+        {
+            <p>Copilot didn't choose any feed stories for this edition.</p>
+        }
+        else if (Edition.News.Items.Count == 0 && Edition.News.Notices.Count == 0)
+        {
+            <p>No saved stories match your News preferences.</p>
+        }
+        <p class="print-omitted" hidden></p>
+    </section>;
+
+    private RenderFragment NewsStory(PaperNewsStory story, bool skipFirst) => @<text>
+        @if (story.ConflictingReports)
+        {
+            <p class="print-label">Conflicting reports</p>
+        }
+        @foreach (var statement in story.Statements.Skip(skipFirst ? 1 : 0))
+        {
+            <p>@statement.Text</p>
+            @Attribution(story, statement)
+        }
+    </text>;
+
+    private RenderFragment Attribution(PaperNewsStory story, NewsDigestStatement statement) => @<p class="print-byline">
+        @string.Join(" · ", story.Sources.Where(source => statement.ArticleIds.Contains(source.Id))
+            .Select(source => source.ExcerptOnly ? $"{source.Publisher} (feed excerpt)" : source.Publisher))
+    </p>;
+
+    private static RenderFragment Notices(IReadOnlyList<PaperSourceNotice> notices) => @<text>
+        @foreach (var notice in notices)
+        {
+            <p class="print-source-note">@notice.Text</p>
+        }
+    </text>;
+}

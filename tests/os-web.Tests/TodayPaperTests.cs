@@ -44,6 +44,7 @@ public sealed class TodayPaperTests
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
@@ -88,6 +89,7 @@ public sealed class TodayPaperTests
             new([], [new(PaperSourceState.Disabled, "Mail is disabled.")]),
             new([], [new(PaperSourceState.Failed, "Saved News data could not be loaded.")]), null);
         await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, edition));
 
         Assert.Empty(paper.FindAll(".paper-lead, a[href='./?pane=mail']"));
@@ -266,6 +268,7 @@ public sealed class TodayPaperTests
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
@@ -306,6 +309,7 @@ public sealed class TodayPaperTests
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         var clock = new FakeTimeProvider(Now);
         await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(changes).AddSingleton<TimeProvider>(clock);
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
@@ -333,12 +337,69 @@ public sealed class TodayPaperTests
         };
         var unavailable = baseline with { Mail = new([story], []), Lead = story };
         await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, unavailable));
 
         Assert.Contains("Full message unavailable", paper.Find(".paper-lead").TextContent);
         Assert.Contains("Saved briefing summary · Not the full message", paper.Find(".paper-lead").TextContent);
         Assert.NotNull(paper.Find(".paper-lead a[href='./?pane=mail']"));
         Assert.Empty(paper.FindAll(".paper-full-text, .paper-standfirst"));
+    }
+
+    [Fact]
+    public async Task LegalPreviewShowsTheMeasuredOmissionsAndRefitsTheSameEditionWhenTheLayoutChanges()
+    {
+        var baseline = CurationEdition(out var proofs, out _);
+        var edition = baseline with
+        {
+            Mail = new([proofs with { FullText = new(PaperFullTextState.Loaded, "Line one") }, baseline.Mail.Items[1]], []),
+        };
+        edition = edition with { Lead = edition.Mail.Items[0] };
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/today-paper.js");
+        var fit = module.Setup<PaperPrintFit?>("fit", _ => true);
+        fit.SetResult(new(PaperPrintFit.Fits, ["news-0"], ["mail-0"], null) { Details = ["agenda-detail-0"] });
+        module.SetupVoid("printSheet").SetVoidResult();
+        module.SetupVoid("release").SetVoidResult();
+        module.SetupVoid("reveal", _ => true).SetVoidResult();
+        var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, edition));
+
+        Assert.Empty(paper.FindAll(".paper-print-panel"));
+        Assert.Single(fit.Invocations);
+        Assert.Contains("data-fit-summary", paper.Find(".paper-print-source").InnerHtml);
+        await paper.Find(".paper-preview-toggle").ClickAsync(new());
+
+        Assert.True(paper.Find("article.paper").HasAttribute("hidden"));
+        Assert.Contains("Fits on one Legal sheet", paper.Find(".paper-print-status").TextContent);
+        Assert.Contains("choose Legal", paper.Find(".paper-print-panel").TextContent);
+        var omissions = paper.Find(".paper-print-omissions").TextContent;
+        Assert.Contains("Not in full on the sheet", omissions);
+        Assert.Contains("Review the proofs", omissions);
+        Assert.Contains("The library will pilot later hours.", omissions);
+        Assert.Contains("Handoff", omissions);
+        await paper.Find(".paper-print-action").ClickAsync(new());
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "printSheet");
+
+        // Switching layouts measures the same snapshot again; it doesn't rebuild or curate the edition.
+        fit.SetResult(new(PaperPrintFit.Overflow, [], [], "The schedule column needs 0.4 in more."));
+        await paper.FindAll(".paper-layouts button")[1].ClickAsync(new());
+        paper.WaitForAssertion(() => Assert.Contains("can't be printed on one Legal sheet. The schedule column needs 0.4 in more.",
+            paper.Find(".paper-print-status").TextContent));
+        Assert.Equal(2, fit.Invocations.Count);
+        Assert.True(paper.Find(".paper-print-action").HasAttribute("disabled"));
+        Assert.Contains("print-page--desk", paper.Find(".paper-print-source").InnerHtml);
+        Assert.Same(edition, paper.Instance.Edition);
+
+        fit.SetResult(new(PaperPrintFit.Fits, [], ["mail-0"], null));
+        await paper.FindAll(".paper-layouts button")[0].ClickAsync(new());
+        paper.WaitForAssertion(() => Assert.False(paper.Find(".paper-print-action").HasAttribute("disabled")));
+        Assert.DoesNotContain("whole edition", paper.Find(".paper-print-status").TextContent);
+        await paper.Find(".paper-print-omissions .paper-link").ClickAsync(new());
+        Assert.Empty(paper.FindAll(".paper-print-panel"));
+        Assert.False(paper.Find("article.paper").HasAttribute("hidden"));
+        paper.WaitForAssertion(() => Assert.Equal("paper-story-mail-0",
+            Assert.Single(module.Invocations, invocation => invocation.Identifier == "reveal").Arguments[0]));
+        Assert.NotNull(paper.Find("#paper-story-mail-0"));
     }
 
     private static TodayPaperEdition CurationEdition(out PaperMailStory proofs, out PaperMailStory invoice)
