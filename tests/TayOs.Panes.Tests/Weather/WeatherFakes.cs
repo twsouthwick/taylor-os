@@ -19,6 +19,21 @@ internal static class WeatherFakes
             new(new(2026, 12, 23), 9, null, null, 10, 25, null, null),
         ]);
 
+    /// <summary>Three frames five minutes apart ending ten minutes before <see cref="Now"/>.</summary>
+    public static RadarReport Radar(params RadarFrameState[] states)
+    {
+        states = states.Length > 0 ? states : [RadarFrameState.Precipitation, RadarFrameState.NoPrecipitation, RadarFrameState.Precipitation];
+        var first = Now.AddMinutes(-10 - 5 * (states.Length - 1));
+        return new(Now, RadarCoverage.Covered, states.Select((state, index) => new RadarFrame(first.AddMinutes(5 * index), state,
+            state == RadarFrameState.Unavailable ? null : $"data:image/png;base64,frame{index}")).ToArray(), "data:image/png;base64,base");
+    }
+
+    public static WeatherAlert Alert(string id, AlertSeverity severity, DateTimeOffset? expires, DateTimeOffset? ends = null) =>
+        new(id, $"{severity} Test Warning", severity, $"{id} headline", "Multnomah County", Now.AddHours(-1), expires, ends,
+            "NWS Portland OR", new("https://www.weather.gov/pqr/"), "Heavy snow expected.", "Avoid travel.");
+
+    public static AlertReport Alerts(params WeatherAlert[] alerts) => new(Now.AddMinutes(-2), AlertCoverage.Covered, alerts);
+
     public static WeatherReport Report(CurrentWeather? current = null, WeatherForecast? forecast = null) =>
         new(Now, current ?? Estimate, forecast ?? Forecast);
 }
@@ -29,6 +44,12 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public List<long> Reads { get; } = [];
     public WeatherReport Report { get; set; } = WeatherFakes.Report();
     public Func<WeatherLocation, Task<WeatherReport>>? ReadOverride { get; set; }
+    public RadarReport Radar { get; set; } = WeatherFakes.Radar();
+    public Func<WeatherLocation, CancellationToken, Task<RadarReport>>? RadarOverride { get; set; }
+    public List<long> RadarReads { get; } = [];
+    public AlertReport Alerts { get; set; } = WeatherFakes.Alerts();
+    public Func<WeatherLocation, CancellationToken, Task<AlertReport>>? AlertsOverride { get; set; }
+    public List<long> AlertReads { get; } = [];
     public TemperatureUnit Unit { get; set; }
     public List<TemperatureUnit> UnitWrites { get; } = [];
     public string? Query { get; private set; }
@@ -68,6 +89,18 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     {
         Reads.Add(location.Id);
         return ReadOverride?.Invoke(location) ?? Task.FromResult(Report);
+    }
+
+    public Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct)
+    {
+        RadarReads.Add(location.Id);
+        return RadarOverride?.Invoke(location, ct) ?? Task.FromResult(Radar);
+    }
+
+    public Task<AlertReport> ReadAlertsAsync(WeatherLocation location, CancellationToken ct)
+    {
+        AlertReads.Add(location.Id);
+        return AlertsOverride?.Invoke(location, ct) ?? Task.FromResult(Alerts);
     }
 
     public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(Unit);

@@ -652,7 +652,8 @@ hardcoding URLs or connection strings in the app.
 - **News:** Public RSS and Atom feeds don't require a provider token. For private feeds, see
   [News data sources](src/os-web/Data/README.md#news-subscriptions).
 - **Weather:** Start the AppHost with `Weather__AllowNonCommercialOpenMeteo=true` for a non-commercial
-  local run. The AppHost models Open-Meteo's geocoding and forecast APIs as separate external resources.
+  local run. The AppHost models Open-Meteo's geocoding and forecast APIs, NOAA/NWS radar and NWS
+  alerts as separate external resources.
   Leave it off for everyday development and use fake HTTP responses and pane inputs in tests.
   See [hosted Weather](deploy/OPERATIONS.md#hosted-weather) for terms and quotas.
 

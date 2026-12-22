@@ -16,4 +16,19 @@ public sealed record WeatherConditionsControl(string Place, CurrentWeather? Curr
 
 public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOffset RetrievedAt, bool IsStale, TemperatureUnit Unit);
 
+/// <summary>The alerts still active at render time; <paramref name="Alerts"/> excludes any that have expired.</summary>
+public sealed record WeatherAlertsControl(string Place, IReadOnlyList<WeatherAlert> Alerts, DateTimeOffset RetrievedAt,
+    bool Loading, EventCallback Refresh)
+{
+    public TimeZoneInfo? TimeZone { get; init; }
+}
+
+/// <summary>A radar report with the controller-owned frame selection and playback state.</summary>
+public sealed record WeatherRadarControl(string Place, RadarReport Report, int Frame, bool Playing, bool Loading,
+    EventCallback TogglePlayback, EventCallback<int> SelectFrame, EventCallback Refresh)
+{
+    public TimeZoneInfo? TimeZone { get; init; }
+    public bool IsStale { get; init; }
+}
+
 public sealed record WeatherUnitControl(TemperatureUnit Unit, bool Busy, EventCallback<TemperatureUnit> Changed);
