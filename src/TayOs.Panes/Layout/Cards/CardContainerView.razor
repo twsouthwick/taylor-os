@@ -1,4 +1,4 @@
-<div class="card-container card-container--@Tone.ToString().ToLowerInvariant() @(Style == ContainerStyle.Emphasis ? "card-container--emphasis" : null)">
+<div class="card-container card-container--@ToneOf(Style).ToString().ToLowerInvariant() @(Style == ContainerStyle.Emphasis ? "card-container--emphasis" : null)">
     @ChildContent
 </div>
 
@@ -6,7 +6,7 @@
     [Parameter, EditorRequired] public ContainerStyle Style { get; set; }
     [Parameter, EditorRequired] public RenderFragment ChildContent { get; set; } = default!;
 
-    private StatusTone Tone => Style switch
+    internal static StatusTone ToneOf(ContainerStyle style) => style switch
     {
         ContainerStyle.Accent => StatusTone.Accent,
         ContainerStyle.Good => StatusTone.Success,

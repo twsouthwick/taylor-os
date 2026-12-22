@@ -296,6 +296,12 @@ News deliberately reaches arbitrary public sites; it refuses private and loopbac
 an exact feed is allowed per owner. If you can't allow general web egress, leave News unused.
 PostgreSQL and Redis need no outbound access.
 
+Adaptive Card images load in the owner's browser, not from the app, and only from approved sources.
+None are approved by default, so cards show alt text instead. To allow images, list hosts in
+`Cards__Images__AllowedHosts__0`, `Cards__Images__AllowedHosts__1`, … (`images.example.com` or
+`*.example.com`), or set `Cards__Images__ProxyUrl` to an `https` image proxy that takes the source as
+its `url` query parameter. The app fails to start if either setting is invalid.
+
 ## Rollout gates
 
 Before enabling a provider for more people:

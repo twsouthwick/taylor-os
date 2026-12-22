@@ -1,0 +1,20 @@
+.card-image {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--radius-small);
+}
+
+.card-image--small { width: 2.5rem; }
+.card-image--medium { width: 5rem; }
+.card-image--large { width: 10rem; }
+.card-image--stretch { width: 100%; }
+
+.card-image-alt {
+    margin: 0;
+    padding: 0.35rem 0.6rem;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-small);
+    color: var(--text-muted);
+    white-space: pre-wrap;
+}

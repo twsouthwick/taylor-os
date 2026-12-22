@@ -12,7 +12,7 @@ public sealed class CardParserTests
     [Theory]
     [InlineData("""{"type":"TextBlock","text":"\u003Cscript>alert(1)</script>"}""")]
     [InlineData("""{"type":"FactSet","facts":[{"title":"Name","value":"<!-- hidden -->"}]}""")]
-    [InlineData("""{"type":"Image","fallback":{"type":"TextBlock","text":"<img src=x>"}}""")]
+    [InlineData("""{"type":"Media","fallback":{"type":"TextBlock","text":"<img src=x>"}}""")]
     public void RejectsHtmlInRenderableText(string element) =>
         AssertFailure(CardFailure.HtmlNotAllowed, Payload(element));
 
@@ -55,7 +55,7 @@ public sealed class CardParserTests
         Assert.Equal(CardParser.MaxElements, Parse(Payload(elements)).Body.Length);
         AssertFailure(CardFailure.TooManyElements, Payload(elements + "," + Text));
         AssertFailure(CardFailure.TooManyElements,
-            Payload($$"""{"type":"ColumnSet","columns":[{{elements}}],"fallback":"drop"}"""));
+            Payload($$"""{"type":"Carousel","pages":[{{elements}}],"fallback":"drop"}"""));
     }
 
     [Fact]
@@ -68,11 +68,11 @@ public sealed class CardParserTests
         Assert.Single(Parse(Payload(element)).Body);
         AssertFailure(CardFailure.TooDeep, Payload($$"""{"type":"Container","items":[{{element}}]}"""));
         var ignored = new string('[', CardParser.MaxJsonDepth) + "0" + new string(']', CardParser.MaxJsonDepth);
-        AssertFailure(CardFailure.TooDeep, Payload($$"""{"type":"Image","ignored":{{ignored}},"fallback":"drop"}"""));
+        AssertFailure(CardFailure.TooDeep, Payload($$"""{"type":"Media","ignored":{{ignored}},"fallback":"drop"}"""));
     }
 
     [Theory]
-    [InlineData("""{"type":"Image"}""")]
+    [InlineData("""{"type":"Media"}""")]
     [InlineData("""{"type":"TextBlock","text":"Hi","requires":{"unknown":"1.0"}}""")]
     public void UnsupportedElementWithoutFallbackFails(string element) =>
         AssertFailure(CardFailure.UnsupportedElement, Payload(element));
@@ -81,10 +81,10 @@ public sealed class CardParserTests
     public void ReplacesDropsAndPropagatesUnsupportedElementsToTheirNearestFallback()
     {
         var card = Parse(Payload("""
-            {"type":"Container","items":[{"type":"Image"}],
+            {"type":"Container","items":[{"type":"Media"}],
              "fallback":{"type":"TextBlock","text":"Replacement"}},
             {"type":"Input.Text","fallback":"drop"},
-            {"type":"Image","fallback":{"type":"Media","fallback":{"type":"TextBlock","text":"Chain"}}},
+            {"type":"Media","fallback":{"type":"Media","fallback":{"type":"TextBlock","text":"Chain"}}},
             {"type":"TextBlock","text":"Hidden","isVisible":false}
             """, fallback: "Entire card"));
 
@@ -97,7 +97,7 @@ public sealed class CardParserTests
     [Fact]
     public void UnhandledNestedElementFallsBackForTheWholeCard()
     {
-        var card = Parse(Payload(Text + """,{"type":"Container","items":[{"type":"Image"}]}""",
+        var card = Parse(Payload(Text + """,{"type":"Container","items":[{"type":"Media"}]}""",
             fallback: "Entire card"));
         Assert.True(card.UsesFallback);
         Assert.Empty(card.Body);
@@ -109,7 +109,7 @@ public sealed class CardParserTests
     [InlineData("""{"type":"TextBlock","text":"Hi","text":"Again"}""", CardFailure.InvalidJson)]
     [InlineData("""{"type":"FactSet","facts":[42]}""", CardFailure.InvalidCard)]
     [InlineData("""{"type":"Container","items":null}""", CardFailure.InvalidCard)]
-    [InlineData("""{"type":"Image","fallback":false}""", CardFailure.InvalidCard)]
+    [InlineData("""{"type":"Media","fallback":false}""", CardFailure.InvalidCard)]
     public void MalformedInputsReturnTypedFailures(string element, CardFailure failure) =>
         AssertFailure(failure, Payload(element));
 
@@ -214,6 +214,160 @@ public sealed class CardParserTests
         Assert.Throws<ArgumentException>(() => Card.Create().ActionSet(
             new SubmitAction("Go", "go", System.Collections.Immutable.ImmutableDictionary<string, string>.Empty.Add("k", "a\u0000"))));
         Assert.Throws<ArgumentOutOfRangeException>(() => Card.Create().ActionSet());
+    }
+
+    [Fact]
+    public void ReadsColumnsTablesRichTextAndImages()
+    {
+        var card = Parse(Payload("""
+            {"type":"ColumnSet","columns":[
+                {"type":"Column","width":"auto","items":[{"type":"TextBlock","text":"Left"}]},
+                {"width":2,"style":"good","items":[{"type":"TextBlock","text":"Right"}]},
+                {"type":"Column","width":"40px","items":[]},
+                {"type":"Column","isVisible":false,"items":[]}]},
+            {"type":"Table","columns":[{"width":1},{"width":2}],"showGridLines":false,"rows":[
+                {"type":"TableRow","cells":[{"type":"TableCell","items":[{"type":"TextBlock","text":"Name"}]}]},
+                {"cells":[{"items":[{"type":"TextBlock","text":"Ada"}]},{"items":[]}]}]},
+            {"type":"RichTextBlock","inlines":["Plain ",
+                {"type":"TextRun","text":"bold","weight":"bolder","italic":true,"color":"attention"},
+                {"type":"TextRun","text":"x()","fontType":"monospace","strikethrough":true,"isSubtle":true}]},
+            {"type":"Image","url":"https://images.example.com/a.png","altText":"Chart","size":"medium"}
+            """));
+
+        var columns = Assert.IsType<ColumnSet>(card.Body[0]).Columns;
+        Assert.Equal([ColumnWidth.Auto, ColumnWidth.Weighted(2), ColumnWidth.Auto], columns.Select(c => c.Width));
+        Assert.Equal(ContainerStyle.Good, columns[1].Style);
+        Assert.Equal("Right", Assert.IsType<TextBlock>(Assert.Single(columns[1].Items)).Text);
+
+        var table = Assert.IsType<Table>(card.Body[1]);
+        Assert.Equal((true, false, 2), (table.FirstRowAsHeader, table.ShowGridLines, table.Rows.Length));
+        Assert.Equal("Ada", Assert.IsType<TextBlock>(Assert.Single(table.Rows[1].Cells[0].Items)).Text);
+
+        var runs = Assert.IsType<RichTextBlock>(card.Body[2]).Inlines;
+        Assert.Equal(new TextRun("Plain "), runs[0]);
+        Assert.Equal(new TextRun("bold") { Strong = true, Emphasis = true }, runs[1]);
+        Assert.Equal(new TextRun("x()") { Code = true, Strikethrough = true, Subtle = true }, runs[2]);
+
+        Assert.Equal(new Image(new Uri("https://images.example.com/a.png"), "Chart", ImageSize.Medium), card.Body[3]);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"Image","url":"http://example.com/pixel.gif","altText":"Pixel"}""", CardFailure.UnsafeUrl)]
+    [InlineData("""{"type":"Image","url":"data:image/gif;base64,R0lGODlhAQABAAAAACw=","altText":"Pixel"}""", CardFailure.UnsafeUrl)]
+    [InlineData("""{"type":"Image","url":"javascript:alert(1)","altText":"Pixel"}""", CardFailure.UnsafeUrl)]
+    [InlineData("""{"type":"Image","url":"//example.com/pixel.gif","altText":"Pixel"}""", CardFailure.UnsafeUrl)]
+    [InlineData("""{"type":"Image","url":"https://user:pw@example.com/pixel.gif","altText":"Pixel"}""", CardFailure.UnsafeUrl)]
+    [InlineData("""{"type":"Image","url":"https://example.com/a.png"}""", CardFailure.MissingAltText)]
+    [InlineData("""{"type":"Image","url":"https://example.com/a.png","altText":"  "}""", CardFailure.MissingAltText)]
+    [InlineData("""{"type":"Image","url":"https://example.com/a.png","altText":"<b>x</b>"}""", CardFailure.HtmlNotAllowed)]
+    [InlineData("""{"type":"Image","altText":"Chart"}""", CardFailure.InvalidCard)]
+    [InlineData("""{"type":"RichTextBlock","inlines":["<i>no</i>"]}""", CardFailure.HtmlNotAllowed)]
+    [InlineData("""{"type":"RichTextBlock","inlines":[{"type":"TextRun","text":"<script>"}]}""", CardFailure.HtmlNotAllowed)]
+    [InlineData("""{"type":"RichTextBlock"}""", CardFailure.InvalidCard)]
+    [InlineData("""{"type":"RichTextBlock","inlines":[42]}""", CardFailure.InvalidCard)]
+    [InlineData("""{"type":"ColumnSet","columns":[{"type":"Container","items":[]}]}""", CardFailure.InvalidCard)]
+    [InlineData("""{"type":"ColumnSet","columns":[{"width":true,"items":[]}]}""", CardFailure.InvalidCard)]
+    [InlineData("""{"type":"Table","rows":[{"cells":[42]}]}""", CardFailure.InvalidCard)]
+    [InlineData("""{"type":"Table","rows":[{"cells":[{"items":[{"type":"TextBlock","text":"<b>"}]}]}]}""", CardFailure.HtmlNotAllowed)]
+    public void RejectsUnsafeOrInvalidRichElements(string element, CardFailure failure) =>
+        AssertFailure(failure, Payload(element));
+
+    [Fact]
+    public void UnsupportedContentInColumnsCellsOrInlinesUsesTheElementFallback()
+    {
+        var card = Parse(Payload("""
+            {"type":"ColumnSet","columns":[{"items":[{"type":"Media"}]}],"fallback":{"type":"TextBlock","text":"Columns"}},
+            {"type":"Table","rows":[{"cells":[{"items":[{"type":"Media"}]}]}],"fallback":{"type":"TextBlock","text":"Table"}},
+            {"type":"RichTextBlock","inlines":[{"type":"Mention","text":"x"}],"fallback":"drop"}
+            """));
+
+        Assert.Equal(["Columns", "Table"], card.Body.Select(e => Assert.IsType<TextBlock>(e).Text));
+    }
+
+    [Fact]
+    public void ColumnsAndCellsUseTheirOwnFallbacksAndKeepValidSiblings()
+    {
+        var card = Parse(Payload("""
+            {"type":"ColumnSet","columns":[
+                {"items":[{"type":"Media"}],"fallback":"drop"},
+                {"items":[{"type":"Media"}],"fallback":{"type":"Column","width":"auto","items":[{"type":"TextBlock","text":"Replaced"}]}},
+                {"items":[{"type":"TextBlock","text":"Kept"}]}]},
+            {"type":"Table","rows":[{"cells":[
+                {"items":[{"type":"Media"}],"fallback":{"items":[{"type":"TextBlock","text":"Cell"}]}},
+                {"items":[{"type":"Media"}],"fallback":"drop"},
+                {"items":[{"type":"TextBlock","text":"Next"}]}]}]}
+            """));
+
+        var columns = Assert.IsType<ColumnSet>(card.Body[0]).Columns;
+        Assert.Equal(["Replaced", "Kept"], columns.Select(c => Assert.IsType<TextBlock>(Assert.Single(c.Items)).Text));
+        Assert.True(columns[0].Width.IsAuto);
+        Assert.Equal(["Cell", "Next"], Assert.Single(Assert.IsType<Table>(card.Body[1]).Rows).Cells
+            .Select(c => Assert.IsType<TextBlock>(Assert.Single(c.Items)).Text));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"ColumnSet","fallback":"drop","columns":[{"items":[{"type":"Media"}]},{"items":[{"type":"TextBlock","text":"<b>"}]}]}""")]
+    [InlineData("""{"type":"Table","fallback":"drop","rows":[{"cells":[{"items":[{"type":"Media"}]},{"items":[{"type":"TextBlock","text":"<b>"}]}]}]}""")]
+    [InlineData("""{"type":"RichTextBlock","fallback":"drop","inlines":[{"type":"Mention"},"<b>"]}""")]
+    [InlineData("""{"type":"ColumnSet","columns":[{"items":[{"type":"TextBlock","text":"ok"}],"fallback":{"items":[{"type":"TextBlock","text":"<b>"}]}}]}""")]
+    public void ValidatesEveryChildBeforeFallingBack(string element) =>
+        AssertFailure(CardFailure.HtmlNotAllowed, Payload(element));
+
+    [Fact]
+    public void CountsColumnsRowsCellsAndInlinesWithoutTypes()
+    {
+        var cells = string.Join(",", Enumerable.Repeat("""{"items":[]}""", CardParser.MaxElements - 2));
+        Assert.Single(Parse(Payload($$"""{"type":"Table","rows":[{"cells":[{{cells}}]}]}""")).Body);
+        AssertFailure(CardFailure.TooManyElements, Payload($$"""{"type":"Table","rows":[{"cells":[{{cells}},{"items":[]}]}]}"""));
+        var inlines = string.Join(",", Enumerable.Repeat("\"a\"", CardParser.MaxElements));
+        AssertFailure(CardFailure.TooManyElements, Payload($$"""{"type":"RichTextBlock","inlines":[{{inlines}}]}"""));
+    }
+
+    [Fact]
+    public void BuilderValidatesRichElementsLikeTheParser()
+    {
+        var card = Card.Create()
+            .Columns((Card.Create().Text("A"), ColumnWidth.Auto), (Card.Create().Text("B"), ColumnWidth.Weighted(3)))
+            .Table(["Name", "Role"], ["Ada", "Engineer"])
+            .RichText(new TextRun("Hi") { Strong = true })
+            .Image(new Uri("https://images.example.com/a.png"), "Chart", ImageSize.Small)
+            .Build();
+
+        Assert.Equal(2, Assert.IsType<ColumnSet>(card.Body[0]).Columns.Length);
+        Assert.Equal("Engineer", Assert.IsType<TextBlock>(Assert.IsType<Table>(card.Body[1]).Rows[1].Cells[1].Items[0]).Text);
+        Assert.Throws<ArgumentException>(() => Card.Create().Image(new Uri("http://example.com/a.png"), "Chart"));
+        Assert.Throws<ArgumentException>(() => Card.Create().Image(new Uri("https://example.com/a.png"), " "));
+        Assert.Throws<ArgumentException>(() => Card.Create().RichText(new TextRun("<b>")));
+        Assert.Throws<ArgumentException>(() => Card.Create().Table(["<i>"]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ColumnWidth.Weighted(0));
+        Assert.Throws<InvalidOperationException>(() => Card.Create()
+            .Table(["A"], [.. Enumerable.Repeat<IReadOnlyList<string>>(["x"], CardParser.MaxElements)]).Build());
+    }
+
+    [Theory]
+    [InlineData("https://images.example.com/a.png", "https://images.example.com/a.png")]
+    [InlineData("https://IMAGES.example.com:8443/a.png", "https://images.example.com:8443/a.png")]
+    [InlineData("https://cdn.trusted.test/a.png", "https://cdn.trusted.test/a.png")]
+    [InlineData("https://trusted.test/a.png", "https://proxy.test/img?k=1&url=https%3A%2F%2Ftrusted.test%2Fa.png")]
+    [InlineData("https://images.example.com.evil.test/a.png", "https://proxy.test/img?k=1&url=https%3A%2F%2Fimages.example.com.evil.test%2Fa.png")]
+    [InlineData("http://images.example.com/a.png", null)]
+    public void ImagePolicyAllowsListedHostsAndProxiesTheRest(string source, string? expected)
+    {
+        var policy = new CardImagePolicy(["images.example.com", "*.trusted.test"], new Uri("https://proxy.test/img?k=1"));
+        Assert.Equal(expected, policy.Resolve(new Uri(source))?.AbsoluteUri);
+    }
+
+    [Fact]
+    public void ImagePolicyBlocksUnlistedHostsWithoutAProxyAndRejectsBadConfiguration()
+    {
+        Assert.Null(CardImagePolicy.BlockAll.Resolve(new Uri("https://example.com/pixel.gif")));
+        Assert.Null(new CardImagePolicy(["images.example.com"]).Resolve(new Uri("https://tracker.test/pixel.gif")));
+        Assert.Equal("https://proxy.test/?url=https%3A%2F%2Fa.test%2F",
+            new CardImagePolicy([], new Uri("https://proxy.test/")).Resolve(new Uri("https://a.test/"))!.AbsoluteUri);
+
+        Assert.Throws<ArgumentException>(() => new CardImagePolicy(["https://example.com/"]));
+        Assert.Throws<ArgumentException>(() => new CardImagePolicy(["*"]));
+        Assert.Throws<ArgumentException>(() => new CardImagePolicy([], new Uri("http://proxy.test/")));
     }
 
     private static string Actions(string actions) => $$"""{"type":"ActionSet","actions":[{{actions}}]}""";

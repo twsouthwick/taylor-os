@@ -1,0 +1,43 @@
+.card-table-scroll {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    border-radius: var(--radius-small);
+}
+
+.card-table-scroll:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.card-table {
+    width: 100%;
+    /* Separate borders stay inside the scroll container instead of being clipped at its edges. */
+    border-collapse: separate;
+    border-spacing: 0;
+    overflow-wrap: normal;
+}
+
+.card-table th,
+.card-table td {
+    min-width: 6rem;
+    padding: 0.35rem 0.6rem;
+    text-align: start;
+    vertical-align: top;
+}
+
+.card-table th {
+    font-weight: 600;
+    background: var(--surface-muted);
+}
+
+.card-table--lines {
+    border-block-start: 1px solid var(--line);
+    border-inline-start: 1px solid var(--line);
+}
+
+.card-table--lines th,
+.card-table--lines td {
+    border-block-end: 1px solid var(--line);
+    border-inline-end: 1px solid var(--line);
+}

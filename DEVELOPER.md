@@ -406,7 +406,22 @@ var control = new PaneCardControl("briefing", PaneRegion.Main, card);
 
 For incoming JSON, use only `CardParser.Parse(json)`. On `CardParseResult.Success`, use the returned `Card`; on `CardParseResult.Failure`, use the typed `Reason` and show the source's plain-text result or an explicit unavailable state. For generated output, put `<CardView Model="card" />` inside `CopilotOutput` in the presenting control to preserve the provenance label. Each `CardView` has its own error boundary and shows the card's fallback text (or an unavailable message) if rendering fails.
 
-The supported Adaptive Cards subset accepts versions 1.0–1.5, `TextBlock` (including heading and subtle styles), `FactSet`, nested `Container`, and `ActionSet` (card-level `actions` render as a trailing action set). Text and facts support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Images and other inline Markdown are not rendered. Container styles use dashboard theme tokens and status tones, not card-supplied colors.
+The supported Adaptive Cards subset accepts versions 1.0–1.5 and these elements:
+
+| Element | Supported | Builder |
+|---|---|---|
+| `TextBlock` | `text`, heading `style`, `isSubtle` | `Text(…)` |
+| `FactSet` | `facts` with `title` and `value` | `Facts(…)` |
+| `Container` | nested `items`, `style` | `Container(…)` |
+| `ColumnSet` | `columns` with `items`, `style`, and `width` of `auto`, `stretch` or a weight (pixel widths render as `auto`) | `Columns(…)` |
+| `Table` | `rows` of `cells` with `items`, `firstRowAsHeader`, `showGridLines` (column widths are left to the browser) | `Table(headers, rows…)` |
+| `RichTextBlock` | `inlines` of strings or `TextRun`s with `weight: "bolder"`, `italic`, `strikethrough`, `underline`, `fontType: "monospace"`, `isSubtle` | `RichText(…)` |
+| `Image` | `https` `url`, required `altText`, `size` | `Image(…)` |
+| `ActionSet` | see [Card actions](#card-actions); card-level `actions` render as a trailing action set | `ActionSet(…)` |
+
+Text, facts and text runs support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Other inline Markdown isn't rendered. Container and column styles use dashboard theme tokens and status tones; card-supplied colors, highlights, background images and pixel sizes are ignored. Columns stack when the card is narrower than 30rem, and tables scroll horizontally in a focusable, labeled region with `th scope="col"` headers.
+
+Images load only from approved sources, so a card can't load tracking pixels. An `Image` without `altText` fails with `CardFailure.MissingAltText`, and a source that isn't an absolute `https` URL without credentials fails with `UnsafeUrl`. At render time, `CardImagePolicy` loads a source directly when its host is listed in `Cards:Images:AllowedHosts` (`images.example.com` or `*.example.com`), sends it to `Cards:Images:ProxyUrl` as its `url` query parameter when a proxy is configured, and otherwise blocks it. Nothing is allowed by default. Blocked images and images that fail to load show their alt text. Images load lazily with `referrerpolicy="no-referrer"`.
 
 #### Card actions
 
@@ -443,7 +458,7 @@ A handler must treat the request as untrusted input. Validate the data, resolve 
 
 Test action validation in `CardParserTests` and dispatch through a fake pane with a fake handler in `AdaptiveCardTests`.
 
-JSON input is limited to 64 KiB of UTF-8, 40 levels of JSON nesting, 16 levels of rendered elements, and 128 typed nodes excluding the outer card (including fallback candidates and typed nodes in ignored fields). An unsupported element or unmet `requires` uses its replacement, honors `"fallback": "drop"`, or propagates to its parent; at the card root it uses plain `fallbackText` or fails. A newer card version uses plain `fallbackText` if present. Invalid JSON, HTML in supported text, and exceeded input bounds aren't recovered with fallback.
+JSON input is limited to 64 KiB of UTF-8, 40 levels of JSON nesting, 16 levels of rendered elements, and 128 typed nodes excluding the outer card (including fallback candidates, typed nodes in ignored fields, and columns, rows, cells and inlines that omit their type). An unsupported element or unmet `requires` uses its replacement, honors `"fallback": "drop"`, or propagates to its parent; at the card root it uses plain `fallbackText` or fails. A column or table cell with unsupported content uses its own `fallback` (a replacement or `"drop"`) before its `ColumnSet` or `Table` falls back, and every child is still validated first. A newer card version uses plain `fallbackText` if present. Invalid JSON, HTML in supported text, and exceeded input bounds aren't recovered with fallback.
 
 Test validation in `tests/TayOs.Core.Tests/CardParserTests.cs` and rendering through a fake shared-shell contribution in `tests/TayOs.Panes.Tests/AdaptiveCardTests.cs`.
 

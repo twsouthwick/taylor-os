@@ -1,0 +1,29 @@
+@inject IServiceProvider Services
+
+@if (_source is { } source && !_failed)
+{
+    <img class="card-image card-image--@Image.Size.ToString().ToLowerInvariant()" src="@source.AbsoluteUri" alt="@Image.AltText"
+         loading="lazy" decoding="async" referrerpolicy="no-referrer" @onerror="() => _failed = true" />
+}
+else
+{
+    <p class="card-image-alt" data-state="@(_source is null ? "blocked" : "failed")">@Image.AltText</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public Image Image { get; set; } = default!;
+
+    private Uri? _source;
+    private Uri? _resolvedFrom;
+    private bool _failed;
+
+    protected override void OnParametersSet()
+    {
+        if (_resolvedFrom == Image.Url)
+            return;
+
+        // Without a configured policy, no image loads.
+        var policy = Services.GetService(typeof(CardImagePolicy)) as CardImagePolicy ?? CardImagePolicy.BlockAll;
+        (_source, _resolvedFrom, _failed) = (policy.Resolve(Image.Url), Image.Url, false);
+    }
+}

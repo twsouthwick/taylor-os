@@ -32,6 +32,40 @@ public sealed class CardWriterTests
     }
 
     [Fact]
+    public void RichElementsWriteAndParseBack()
+    {
+        var card = Card.Create()
+            .Columns((Card.Create().Text("Name"), ColumnWidth.Auto), (Card.Create().Text("Status"), ColumnWidth.Weighted(2)))
+            .Table(["Name", "Status"], ["Ada", "Ready"])
+            .RichText(
+                new TextRun("Read "),
+                new TextRun("more") { Strong = true, Emphasis = true, Strikethrough = true, Underline = true, Code = true, Subtle = true })
+            .Image(new Uri("https://images.example.com/chart.png"), "Performance chart", ImageSize.Medium)
+            .Build();
+
+        var json = CardWriter.Write(card);
+        var parsed = Assert.IsType<CardParseResult.Success>(CardParser.Parse(json)).Card;
+
+        Assert.Equal(json, CardWriter.Write(parsed));
+        var columns = Assert.IsType<ColumnSet>(parsed.Body[0]).Columns;
+        Assert.Equal([ColumnWidth.Auto, ColumnWidth.Weighted(2)], columns.Select(column => column.Width));
+        Assert.Equal(["Name", "Status"], columns.Select(column => Assert.IsType<TextBlock>(Assert.Single(column.Items)).Text));
+
+        var table = Assert.IsType<Table>(parsed.Body[1]);
+        Assert.True(table.FirstRowAsHeader);
+        Assert.True(table.ShowGridLines);
+        Assert.Equal("Ready", Assert.IsType<TextBlock>(Assert.Single(table.Rows[1].Cells[1].Items)).Text);
+
+        var inlines = Assert.IsType<RichTextBlock>(parsed.Body[2]).Inlines;
+        Assert.Equal(2, inlines.Length);
+        Assert.Equal("Read ", inlines[0].Text);
+        Assert.Equal("more", inlines[1].Text);
+        Assert.Equal((true, true, true, true, true, true),
+            (inlines[1].Strong, inlines[1].Emphasis, inlines[1].Strikethrough, inlines[1].Underline, inlines[1].Code, inlines[1].Subtle));
+        Assert.Equal(new Image(new Uri("https://images.example.com/chart.png"), "Performance chart", ImageSize.Medium), parsed.Body[3]);
+    }
+
+    [Fact]
     public void RefusesACardThatOnlyHasFallbackText()
     {
         var fallback = Assert.IsType<CardParseResult.Success>(CardParser.Parse(

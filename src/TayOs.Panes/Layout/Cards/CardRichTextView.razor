@@ -1,0 +1,33 @@
+<p class="card-text">
+    @foreach (var run in Block.Inlines)
+    {
+        @Render(run)
+    }
+</p>
+
+@code {
+    [Parameter, EditorRequired] public RichTextBlock Block { get; set; } = default!;
+
+    private static RenderFragment Render(TextRun run)
+    {
+        RenderFragment content = run.Code
+            ? builder => { builder.OpenElement(0, "code"); builder.AddContent(1, run.Text); builder.CloseElement(); }
+            : builder => { builder.OpenComponent<CardInlineText>(0); builder.AddComponentParameter(1, nameof(CardInlineText.Text), run.Text); builder.CloseComponent(); };
+
+        if (run.Strong) content = Wrap("strong", content);
+        if (run.Emphasis) content = Wrap("em", content);
+        if (run.Strikethrough) content = Wrap("s", content);
+        if (run.Underline) content = Wrap("u", content);
+        if (run.Subtle) content = Wrap("span", content, "card-text--subtle");
+        return content;
+    }
+
+    private static RenderFragment Wrap(string element, RenderFragment content, string? cssClass = null) => builder =>
+    {
+        builder.OpenElement(0, element);
+        if (cssClass is not null)
+            builder.AddAttribute(1, "class", cssClass);
+        builder.AddContent(2, content);
+        builder.CloseElement();
+    };
+}

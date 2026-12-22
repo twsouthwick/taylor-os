@@ -23,6 +23,63 @@ public sealed record Container(ImmutableArray<CardElement> Items, ContainerStyle
 
 public sealed record ActionSet(ImmutableArray<CardAction> Actions) : CardElement;
 
+/// <summary>Side-by-side columns that stack when the card is narrow.</summary>
+public sealed record ColumnSet(ImmutableArray<Column> Columns) : CardElement;
+public sealed record Column(ImmutableArray<CardElement> Items, ColumnWidth Width, ContainerStyle Style = ContainerStyle.Default);
+
+/// <summary>A column's share of the row: sized to its content, or a positive weight of the remaining space.</summary>
+public readonly record struct ColumnWidth
+{
+    public const double MaxWeight = 1000;
+
+    private ColumnWidth(double weight) => Weight = weight;
+
+    /// <summary>The column's relative weight, or 0 when it's sized to its content.</summary>
+    public double Weight { get; }
+    public bool IsAuto => Weight == 0;
+
+    public static ColumnWidth Auto => default;
+    public static ColumnWidth Stretch => new(1);
+
+    public static ColumnWidth Weighted(double weight) => double.IsFinite(weight) && weight is > 0 and <= MaxWeight
+        ? new(weight)
+        : throw new ArgumentOutOfRangeException(nameof(weight), $"A column weight is greater than 0 and at most {MaxWeight}.");
+}
+
+/// <summary>A grid of cells. When <see cref="FirstRowAsHeader"/> is set, the first row renders as column headers.</summary>
+public sealed record Table(ImmutableArray<TableRow> Rows, bool FirstRowAsHeader = true, bool ShowGridLines = true) : CardElement;
+public sealed record TableRow(ImmutableArray<TableCell> Cells);
+public sealed record TableCell(ImmutableArray<CardElement> Items);
+
+/// <summary>A paragraph of text runs. Each run supports the same limited Markdown as <see cref="TextBlock"/>.</summary>
+public sealed record RichTextBlock(ImmutableArray<TextRun> Inlines) : CardElement;
+
+public sealed record TextRun(string Text)
+{
+    public bool Strong { get; init; }
+    public bool Emphasis { get; init; }
+    public bool Strikethrough { get; init; }
+    public bool Underline { get; init; }
+    /// <summary>Monospace text, shown as code without Markdown.</summary>
+    public bool Code { get; init; }
+    public bool Subtle { get; init; }
+}
+
+/// <summary>
+/// An image from an <c>https</c> source. It loads only when <see cref="CardImagePolicy"/> allows its host or routes it
+/// through a proxy; otherwise, or if it fails to load, its <see cref="AltText"/> is shown instead.
+/// </summary>
+public sealed record Image(Uri Url, string AltText, ImageSize Size = ImageSize.Auto) : CardElement;
+
+public enum ImageSize
+{
+    Auto,
+    Stretch,
+    Small,
+    Medium,
+    Large,
+}
+
 /// <summary>A button a card suggests. The card can only request an action; the app decides whether it runs.</summary>
 public abstract record CardAction(string Title)
 {

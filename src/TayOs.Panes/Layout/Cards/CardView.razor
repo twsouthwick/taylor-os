@@ -39,6 +39,18 @@
                 case ActionSet set:
                     <CardActionSetView Set="set" Actions="Actions" />
                     break;
+                case ColumnSet columns:
+                    <CardColumnSetView Set="columns" Items="RenderElements" />
+                    break;
+                case Table table:
+                    <CardTableView Model="table" Items="RenderElements" />
+                    break;
+                case RichTextBlock richText:
+                    <CardRichTextView Block="richText" />
+                    break;
+                case Image image:
+                    <CardImageView Image="image" />
+                    break;
                 default:
                     throw new NotSupportedException($"Unsupported card element {element.GetType().Name}.");
             }
