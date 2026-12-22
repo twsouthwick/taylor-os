@@ -26,6 +26,9 @@ public sealed class WeatherTab : ControlPane
     private CancellationTokenSource? _radarRequest, _playback;
     private bool _radarFailed;
     private int _radarFrame;
+    private AlertReport? _alerts;
+    private CancellationTokenSource? _alertsRequest;
+    private bool _alertsFailed;
 
     private SavedWeatherPlace? Selected => _places?.Find(place => place.Location.Id == _selectedId);
 
@@ -122,6 +125,8 @@ public sealed class WeatherTab : ControlPane
             new(selected.Label ?? PlaceName(selected.Location), current,
                 current is not null && Clock.GetUtcNow() - current.ModelTime >= StaleAfter,
                 _weatherRequest is not null, Bind(selected, ReadWeatherAsync)) { Unit = _unit, TimeZone = forecast?.TimeZone });
+        foreach (var control in AlertControls(selected, forecast?.TimeZone))
+            yield return control;
         foreach (var control in RadarControls(selected, forecast?.TimeZone))
             yield return control;
         if (forecast is not null && _report is { } report)
@@ -136,6 +141,37 @@ public sealed class WeatherTab : ControlPane
                 Bind(selected.Location.Id, RenameAsync),
                 Bind(selected.Location.Id, id => UpdateAsync(() => Inputs.SetDefaultAsync(id, Lifetime), "Default place updated.")),
                 Bind(selected, RemoveAsync)));
+    }
+
+    private IEnumerable<PaneControl> AlertControls(SavedWeatherPlace selected, TimeZoneInfo? zone)
+    {
+        var now = Clock.GetUtcNow();
+        var active = _alerts?.Alerts.Where(alert => alert.IsActive(now)).ToArray() ?? [];
+        // After a failed refresh, an empty list would read as an all-clear, so show the feed as unavailable instead.
+        if (_alerts is null || _alertsFailed && _alerts.Coverage == AlertCoverage.Covered && active.Length == 0)
+        {
+            if (_alertsRequest is not null)
+                yield return new PaneStateControl("weather-alerts-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading weather alerts…");
+            else if (_alertsFailed)
+                yield return new PaneStateControl("weather-alerts-unavailable", PaneRegion.Main, PaneStateKind.Notice,
+                    "Weather alerts are temporarily unavailable. Try again shortly.",
+                    new("Try again", Bind(selected, ReadAlertsAsync)) { AccessibleLabel = "Try loading weather alerts again" });
+            yield break;
+        }
+
+        if (_alertsFailed)
+            yield return new PaneStateControl("weather-alerts-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
+                "Couldn't refresh weather alerts. Showing alerts from the last check that haven't expired.");
+        if (_alerts.Coverage == AlertCoverage.NotCovered)
+        {
+            yield return new PaneStateControl("weather-alerts-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
+                "Official weather alerts aren't available for this place. NWS alerts cover only the United States and its territories.");
+            yield break;
+        }
+
+        yield return PaneControl.For<WeatherAlertsView, WeatherAlertsControl>("weather-alerts", PaneRegion.Main,
+            new(selected.Label ?? PlaceName(selected.Location), active,
+                _alerts.RetrievedAt, _alertsRequest is not null, Bind(selected, ReadAlertsAsync)) { TimeZone = zone });
     }
 
     private IEnumerable<PaneControl> RadarControls(SavedWeatherPlace selected, TimeZoneInfo? zone)
@@ -225,6 +261,10 @@ public sealed class WeatherTab : ControlPane
         _radar = null;
         _radarFailed = false;
         _radarFrame = 0;
+        _alertsRequest?.Cancel();
+        _alertsRequest = null;
+        _alerts = null;
+        _alertsFailed = false;
         _selectedId = null;
         _label = "";
     }
@@ -234,15 +274,43 @@ public sealed class WeatherTab : ControlPane
         ClearSelection();
         _selectedId = place.Location.Id;
         _label = place.Label ?? "";
-        // Radar is independent: it renders when it arrives and never delays current weather or the forecast.
-        _ = ReadRadarInBackgroundAsync(place);
+        // Radar and alerts are independent: each renders when it arrives and never delays current weather or the forecast.
+        _ = ReadInBackgroundAsync(() => ReadAlertsAsync(place));
+        _ = ReadInBackgroundAsync(() => ReadRadarAsync(place));
         return ReadWeatherAsync(place);
     }
 
-    private async Task ReadRadarInBackgroundAsync(SavedWeatherPlace place)
+    private async Task ReadInBackgroundAsync(Func<Task> read)
     {
-        await ReadRadarAsync(place);
+        await read();
         if (!Lifetime.IsCancellationRequested) StateHasChanged();
+    }
+
+    private async Task ReadAlertsAsync(SavedWeatherPlace place)
+    {
+        if (place.Location.Id != _selectedId) return;
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+        _alertsRequest?.Cancel();
+        _alertsRequest = request;
+        _alertsFailed = false;
+        StateHasChanged();
+        try
+        {
+            var report = await Inputs.ReadAlertsAsync(place.Location, request.Token);
+            if (!request.IsCancellationRequested) _alerts = report;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (ex is not AlertsUnavailableException)
+                Logger.LogWarning("Cannot read weather alerts ({FailureType}).", ex.GetType().Name);
+            if (!request.IsCancellationRequested) _alertsFailed = true;
+        }
+        finally
+        {
+            if (ReferenceEquals(_alertsRequest, request)) _alertsRequest = null;
+        }
     }
 
     private async Task ReadRadarAsync(SavedWeatherPlace place)

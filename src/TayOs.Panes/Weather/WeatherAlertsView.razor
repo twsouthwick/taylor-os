@@ -1,0 +1,93 @@
+@using System.Globalization
+@inherits PaneControlComponent<WeatherAlertsControl>
+
+<PaneCard Title="Weather alerts" HeadingId="weather-alerts-title">
+    <div class="weather-alerts__header">
+        <p class="weather-alerts__source">
+            Checked <time datetime="@Iso(Model.RetrievedAt)">@Format(Model.RetrievedAt, "ddd d MMM HH:mm")</time>@(Model.TimeZone is null ? "" : " · times are place time")
+        </p>
+        <button type="button" class="button-secondary" disabled="@Model.Loading" @onclick="Model.Refresh">Refresh alerts</button>
+    </div>
+
+    @if (Model.Alerts.Count == 0)
+    {
+        <p data-state="weather-alerts-none">No active alerts for @Model.Place.</p>
+    }
+    else
+    {
+        <ul class="weather-alerts__list">
+            @foreach (var alert in Model.Alerts)
+            {
+                <li @key="alert.Id" class="weather-alerts__alert" data-severity="@alert.Severity">
+                    <h3 class="weather-alerts__event">
+                        <span>@alert.Event</span>
+                        <StatusChip Tone="Tone(alert.Severity)">@Severity(alert.Severity)</StatusChip>
+                    </h3>
+                    @if (!string.IsNullOrWhiteSpace(alert.Headline))
+                    {
+                        <p class="weather-alerts__headline">@alert.Headline</p>
+                    }
+                    <dl class="weather-alerts__facts">
+                        @if (alert.Effective is { } effective)
+                        {
+                            <dt>Effective</dt>
+                            <dd><time datetime="@Iso(effective)">@Format(effective, "ddd d MMM HH:mm")</time></dd>
+                        }
+                        @if (alert.Expires is { } expires)
+                        {
+                            <dt>Expires</dt>
+                            <dd><time datetime="@Iso(expires)">@Format(expires, "ddd d MMM HH:mm")</time></dd>
+                        }
+                        @if (alert.Ends is { } ends && ends != alert.Expires)
+                        {
+                            <dt>Ends</dt>
+                            <dd><time datetime="@Iso(ends)">@Format(ends, "ddd d MMM HH:mm")</time></dd>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(alert.Area))
+                        {
+                            <dt>Area</dt>
+                            <dd>@alert.Area</dd>
+                        }
+                        <dt>Issued by</dt>
+                        <dd><a href="@alert.IssuerLink" rel="noopener noreferrer" target="_blank">@alert.Issuer</a></dd>
+                    </dl>
+                    @if (!string.IsNullOrWhiteSpace(alert.Description) || !string.IsNullOrWhiteSpace(alert.Instruction))
+                    {
+                        <details class="weather-alerts__details">
+                            <summary>Details</summary>
+                            @if (!string.IsNullOrWhiteSpace(alert.Description))
+                            {
+                                <p class="weather-alerts__text">@alert.Description</p>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(alert.Instruction))
+                            {
+                                <p class="weather-alerts__text"><strong>What to do:</strong> @alert.Instruction</p>
+                            }
+                        </details>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    <small class="weather-alerts__credit">
+        <a href="https://www.weather.gov/documentation/services-web-api">Alerts from the National Weather Service</a>
+        <span> · United States and territories only</span>
+    </small>
+</PaneCard>
+
+@code {
+    private static string Severity(AlertSeverity severity) => severity == AlertSeverity.Unknown ? "Severity unknown" : severity.ToString();
+
+    private static StatusTone Tone(AlertSeverity severity) => severity switch
+    {
+        AlertSeverity.Extreme or AlertSeverity.Severe => StatusTone.Danger,
+        AlertSeverity.Moderate => StatusTone.Warning,
+        _ => StatusTone.Neutral,
+    };
+
+    private string Format(DateTimeOffset time, string format) => Model.TimeZone is { } zone
+        ? WeatherFormat.Time(time, zone, format)
+        : time.ToUniversalTime().ToString(format, CultureInfo.InvariantCulture) + " UTC";
+
+    private static string Iso(DateTimeOffset time) => time.ToString("O", CultureInfo.InvariantCulture);
+}

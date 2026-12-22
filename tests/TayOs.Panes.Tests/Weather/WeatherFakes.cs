@@ -28,6 +28,12 @@ internal static class WeatherFakes
             state == RadarFrameState.Unavailable ? null : $"data:image/png;base64,frame{index}")).ToArray(), "data:image/png;base64,base");
     }
 
+    public static WeatherAlert Alert(string id, AlertSeverity severity, DateTimeOffset? expires, DateTimeOffset? ends = null) =>
+        new(id, $"{severity} Test Warning", severity, $"{id} headline", "Multnomah County", Now.AddHours(-1), expires, ends,
+            "NWS Portland OR", new("https://www.weather.gov/pqr/"), "Heavy snow expected.", "Avoid travel.");
+
+    public static AlertReport Alerts(params WeatherAlert[] alerts) => new(Now.AddMinutes(-2), AlertCoverage.Covered, alerts);
+
     public static WeatherReport Report(CurrentWeather? current = null, WeatherForecast? forecast = null) =>
         new(Now, current ?? Estimate, forecast ?? Forecast);
 }
@@ -41,6 +47,9 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public RadarReport Radar { get; set; } = WeatherFakes.Radar();
     public Func<WeatherLocation, CancellationToken, Task<RadarReport>>? RadarOverride { get; set; }
     public List<long> RadarReads { get; } = [];
+    public AlertReport Alerts { get; set; } = WeatherFakes.Alerts();
+    public Func<WeatherLocation, CancellationToken, Task<AlertReport>>? AlertsOverride { get; set; }
+    public List<long> AlertReads { get; } = [];
     public TemperatureUnit Unit { get; set; }
     public List<TemperatureUnit> UnitWrites { get; } = [];
     public string? Query { get; private set; }
@@ -86,6 +95,12 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     {
         RadarReads.Add(location.Id);
         return RadarOverride?.Invoke(location, ct) ?? Task.FromResult(Radar);
+    }
+
+    public Task<AlertReport> ReadAlertsAsync(WeatherLocation location, CancellationToken ct)
+    {
+        AlertReads.Add(location.Id);
+        return AlertsOverride?.Invoke(location, ct) ?? Task.FromResult(Alerts);
     }
 
     public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(Unit);
