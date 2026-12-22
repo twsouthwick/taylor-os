@@ -69,6 +69,31 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts)
         place.IsDefault = true;
     }, ct);
 
+    public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) =>
+        PersistenceAccessException.TranslateAsync(async () =>
+        {
+            await using var db = await contexts.CreatePlatformDbContextAsync(ct);
+            return await db.WeatherPreferences.AsNoTracking().Select(preference => (TemperatureUnit?)preference.Unit)
+                .SingleOrDefaultAsync(ct) ?? TemperatureUnit.Celsius;
+        });
+
+    public Task<bool> SetUnitAsync(TemperatureUnit unit, CancellationToken ct)
+    {
+        if (!Enum.IsDefined(unit))
+            throw new ArgumentOutOfRangeException(nameof(unit));
+
+        return ChangeAsync(async db =>
+        {
+            var preference = await db.WeatherPreferences.SingleOrDefaultAsync(ct);
+            if (preference?.Unit == unit) return false;
+            if (preference is null)
+                db.WeatherPreferences.Add(new() { Unit = unit });
+            else
+                preference.Unit = unit;
+            return true;
+        }, ct);
+    }
+
     private Task<bool> ChangePlaceAsync(long id, Func<TayOsDbContext, WeatherPlaceRecord, Task> change, CancellationToken ct) =>
         ChangeAsync(async db =>
         {

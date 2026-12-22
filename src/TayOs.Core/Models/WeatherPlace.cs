@@ -20,3 +20,10 @@ public enum SaveWeatherPlaceResult
     AlreadySaved,
     LimitReached,
 }
+
+/// <summary>The owner's weather units. Fahrenheit also shows wind in mph and precipitation in inches.</summary>
+public enum TemperatureUnit
+{
+    Celsius,
+    Fahrenheit,
+}

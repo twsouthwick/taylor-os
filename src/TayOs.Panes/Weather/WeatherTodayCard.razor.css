@@ -1,0 +1,43 @@
+.weather-today {
+    display: grid;
+    gap: 0.45rem;
+    min-width: 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.weather-today h3 { margin: 0; font-size: 1rem; }
+.weather-today p { margin: 0; }
+.weather-today [data-state] { color: var(--text-muted); }
+
+.weather-today__now {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+}
+
+.weather-today__temperature {
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.weather-today__facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 1rem;
+    margin: 0;
+}
+
+.weather-today__facts dt { font-size: 0.8rem; color: var(--text-muted); }
+.weather-today__facts dd { margin: 0; font-weight: 600; }
+
+.weather-today__source {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    color: var(--text-muted);
+}

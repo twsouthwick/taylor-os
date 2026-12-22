@@ -16,10 +16,19 @@ internal sealed class WeatherPaneInputs(WeatherPlaceStore store, IWeatherProvide
         return weather.SearchAsync(query, ct);
     }
 
-    public Task<CurrentWeather?> ReadCurrentAsync(WeatherLocation location, CancellationToken ct)
+    public Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct)
     {
         _ = user.User;
-        return weather.ReadCurrentAsync(location.Latitude, location.Longitude, ct);
+        return weather.ReadWeatherAsync(location.Latitude, location.Longitude, ct);
+    }
+
+    public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => store.ReadUnitAsync(ct);
+
+    public async Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct)
+    {
+        var owner = user.User.Id;
+        if (await store.SetUnitAsync(unit, ct))
+            changes.Publish(owner, WeatherPaneView.PreferencesChanged);
     }
 
     public async Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)

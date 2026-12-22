@@ -1,0 +1,125 @@
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Weather;
+using TayOs.Models;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Panes.Tests.Weather;
+
+[Trait("Category", "Unit")]
+public sealed class WeatherTodayCardTests
+{
+    private static readonly Guid OwnerId = Guid.NewGuid();
+
+    [Fact]
+    public async Task SummarizesTheDefaultPlaceInTheSavedUnitAndLinksToWeather()
+    {
+        var inputs = new WeatherInputsFake(new(WeatherFakes.Maine, null, false), new(WeatherFakes.Oregon, "Home", true))
+        {
+            Unit = TemperatureUnit.Fahrenheit,
+        };
+        await using var context = CreateContext(inputs);
+        PaneDestination? destination = null;
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
+        var card = Render(context);
+
+        Assert.Equal([WeatherFakes.Oregon.Id], inputs.Reads);
+        Assert.Contains("Home", card.Find(".weather-today__place").TextContent);
+        Assert.Contains("50 °F", card.Find(".weather-today__now").TextContent);
+        Assert.Equal(["54 °F", "39 °F", "60 %"], card.FindAll(".weather-today__facts dd").Select(dd => dd.TextContent));
+        Assert.Contains("08:00 place time", card.Find(".weather-today__source").TextContent);
+        Assert.NotNull(card.Find("a[href='https://open-meteo.com/']"));
+
+        await card.FindAll("button").Single(button => button.TextContent == "Open Weather").ClickAsync(new());
+        Assert.Equal(new PaneDestination("weather"), destination);
+    }
+
+    [Theory]
+    [InlineData(true, "No default place is set")]
+    [InlineData(false, "Save a place in Weather")]
+    public async Task NeverChoosesADefaultOnTheUsersBehalf(bool hasPlaces, string message)
+    {
+        var inputs = hasPlaces ? new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, false)) : new WeatherInputsFake();
+        await using var context = CreateContext(inputs);
+        var card = Render(context);
+
+        Assert.Contains(message, card.Find("[data-state=weather-today-no-default]").TextContent);
+        Assert.Empty(inputs.Reads);
+        Assert.Empty(card.FindAll(".weather-today__place"));
+    }
+
+    [Fact]
+    public async Task ReloadsOnPreferenceChangesWithoutAnotherProviderRequest()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true));
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(inputs, changes);
+        var card = Render(context);
+        Assert.Contains("10 °C", card.Find(".weather-today__now").TextContent);
+
+        inputs.Unit = TemperatureUnit.Fahrenheit;
+        changes.Publish(OwnerId, WeatherPaneView.PreferencesChanged);
+
+        card.WaitForAssertion(() => Assert.Contains("50 °F", card.Find(".weather-today__now").TextContent));
+        Assert.Single(inputs.Reads);
+    }
+
+    [Fact]
+    public async Task ShowsProviderFailuresAndStaleSummaries()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true))
+        {
+            ReadOverride = _ => Task.FromException<WeatherReport>(new WeatherUnavailableException()),
+        };
+        await using (var context = CreateContext(inputs))
+            Assert.Contains("temporarily unavailable", Render(context).Find("[data-state=weather-today-unavailable]").TextContent);
+
+        inputs.ReadOverride = null;
+        await using var later = CreateContext(inputs, clock: new FakeTimeProvider(WeatherFakes.Now.AddDays(2)));
+        var card = Render(later);
+        Assert.Contains("Stale", card.Find(".weather-today__source").TextContent);
+        Assert.Contains("Today's forecast is unavailable", card.Find("[data-state=weather-today-no-forecast]").TextContent);
+    }
+
+    [Fact]
+    public async Task AgesTheSummaryWhileTodayStaysOpenWithoutRefetching()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true));
+        var clock = new FakeTimeProvider(WeatherFakes.Now);
+        await using var context = CreateContext(inputs, clock: clock);
+        var card = Render(context);
+        Assert.DoesNotContain("Stale", card.Markup);
+
+        // The estimate is 45 minutes old when loaded, so it ages first; the retrieval follows an hour after loading.
+        clock.Advance(TimeSpan.FromMinutes(15));
+        card.WaitForAssertion(() => Assert.Contains("Stale estimate", card.Find(".weather-today__now").TextContent));
+        Assert.DoesNotContain("Stale", card.Find(".weather-today__source").TextContent);
+        clock.Advance(TimeSpan.FromMinutes(45));
+        card.WaitForAssertion(() => Assert.Contains("Stale", card.Find(".weather-today__source").TextContent));
+        Assert.Equal("12 °C", card.FindAll(".weather-today__facts dd")[0].TextContent);
+
+        // Past midnight in Portland, the fake forecast's next day has no low or precipitation chance.
+        clock.Advance(TimeSpan.FromHours(15));
+        card.WaitForAssertion(() =>
+            Assert.Equal(["9 °C", "Unavailable", "Unavailable"], card.FindAll(".weather-today__facts dd").Select(dd => dd.TextContent)));
+        Assert.Single(inputs.Reads);
+    }
+
+    private static IRenderedComponent<WeatherTodayCard> Render(BunitContext context) => context.Render<WeatherTodayCard>(parameters => parameters
+        .Add(card => card.Context, new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+
+    private static BunitContext CreateContext(WeatherInputsFake inputs, FakeOwnerChanges? changes = null, FakeTimeProvider? clock = null)
+    {
+        var context = new BunitContext();
+        context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
+            .AddSingleton<TimeProvider>(clock ?? new(WeatherFakes.Now)).AddSingleton(Substitute.For<IPaneFailures>())
+            .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId));
+        return context;
+    }
+}

@@ -1,0 +1,171 @@
+@using System.Globalization
+@using Microsoft.Extensions.Logging
+@inherits PaneControlComponent
+@inject IWeatherPaneInputs Inputs
+@inject TimeProvider Clock
+@inject IPaneFailures Failures
+@inject ILogger<WeatherTodayCard> Logger
+
+<section class="weather-today" aria-labelledby="weather-today-title">
+    <h3 id="weather-today-title">Weather</h3>
+    @if (_loading)
+    {
+        <TodaySkeleton Label="Loading weather" />
+    }
+    else if (_failure is { } failure)
+    {
+        <p data-state="weather-today-unavailable">@failure</p>
+    }
+    else if (_place is not { } place)
+    {
+        <p data-state="weather-today-no-default">
+            @(_hasPlaces ? "No default place is set. Choose one in Weather." : "Save a place in Weather and set it as your default.")
+        </p>
+    }
+    else
+    {
+        <p class="weather-today__place"><strong>@PlaceName(place)</strong></p>
+        @if (_report?.Current is { } current)
+        {
+            <p class="weather-today__now">
+                <span class="weather-today__temperature">@WeatherFormat.Temperature(current.Temperature, _unit, whole: true)</span>
+                <span>model estimate</span>
+                @if (Clock.GetUtcNow() - current.ModelTime >= WeatherTab.StaleAfter)
+                {
+                    <StatusChip Tone="StatusTone.Warning">Stale estimate</StatusChip>
+                }
+            </p>
+        }
+        else
+        {
+            <p data-state="weather-today-no-current">Current conditions are unavailable.</p>
+        }
+        @if (Today is { } day)
+        {
+            <dl class="weather-today__facts">
+                <div><dt>High</dt><dd>@WeatherFormat.Temperature(day.High, _unit, whole: true)</dd></div>
+                <div><dt>Low</dt><dd>@WeatherFormat.Temperature(day.Low, _unit, whole: true)</dd></div>
+                <div><dt>Precipitation</dt><dd>@WeatherFormat.Percent(day.PrecipitationChance)</dd></div>
+            </dl>
+        }
+        else
+        {
+            <p data-state="weather-today-no-forecast">Today's forecast is unavailable.</p>
+        }
+        @if (_report is { } report)
+        {
+            <p class="weather-today__source">
+                <small>
+                    Updated <time datetime="@report.RetrievedAt.ToString("O", CultureInfo.InvariantCulture)">@Retrieved(report)</time>
+                    · <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>
+                </small>
+                @if (Clock.GetUtcNow() - report.RetrievedAt >= WeatherTab.StaleAfter)
+                {
+                    <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
+                }
+            </p>
+        }
+    }
+    <div class="weather-today__actions">
+        <button type="button" class="button-secondary" @onclick="OpenWeatherAsync">Open Weather</button>
+    </div>
+</section>
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _load;
+    private bool _loading = true, _hasPlaces;
+    private string? _failure;
+    private SavedWeatherPlace? _place;
+    private WeatherReport? _report;
+    private TemperatureUnit _unit;
+
+    private DailyForecast? Today => _report?.Forecast is { } forecast
+        ? forecast.Days.FirstOrDefault(day => day.Date == DateOnly.FromDateTime(WeatherFormat.Local(Clock.GetUtcNow(), forecast.TimeZone).DateTime))
+        : null;
+
+    protected override Task OnInitializedAsync()
+    {
+        Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged], LoadAsync);
+        return LoadAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = UpdateFreshnessAsync();
+    }
+
+    // Redraws without refetching so staleness and the place's current day keep up while Today stays open.
+    private async Task UpdateFreshnessAsync()
+    {
+        var ct = _lifetime.Token;
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+                await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (Context.OwnerId is null)
+        {
+            _loading = false;
+            return;
+        }
+
+        _load?.Cancel();
+        var load = _load = new CancellationTokenSource();
+        var ct = load.Token;
+        try
+        {
+            var places = await Inputs.ListAsync(ct);
+            var unit = await Inputs.ReadUnitAsync(ct);
+            var place = places.Find(saved => saved.IsDefault);
+            // Label, unit and other saved-place changes reuse the report; only a new default place fetches again.
+            var report = place is null ? null
+                : _report is not null && _place?.Location == place.Location ? _report
+                : await Inputs.ReadWeatherAsync(place.Location, ct);
+            ct.ThrowIfCancellationRequested();
+            (_hasPlaces, _place, _unit, _report, _failure) = (places.Count > 0, place, unit, report, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (WeatherUnavailableException)
+        {
+            if (!ct.IsCancellationRequested) _failure = "Weather is temporarily unavailable.";
+        }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Cannot load the Today weather summary ({FailureType}).", ex.GetType().Name);
+            if (!ct.IsCancellationRequested) _failure = "Weather is unavailable right now.";
+        }
+        finally
+        {
+            if (ReferenceEquals(_load, load))
+            {
+                _loading = false;
+                _load = null;
+            }
+            load.Dispose();
+        }
+    }
+
+    private static string PlaceName(SavedWeatherPlace place) => place.Label ?? place.Location.City;
+
+    private static string Retrieved(WeatherReport report) => report.Forecast is { } forecast
+        ? WeatherFormat.Time(report.RetrievedAt, forecast.TimeZone) + " place time"
+        : report.RetrievedAt.ToString("HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    private Task OpenWeatherAsync() =>
+        Navigation?.Navigate.InvokeAsync(new PaneDestination(WeatherPaneView.PaneId)) ?? Task.CompletedTask;
+
+    protected override void Dispose(bool disposing)
+    {
+        _load?.Cancel();
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        base.Dispose(disposing);
+    }
+}

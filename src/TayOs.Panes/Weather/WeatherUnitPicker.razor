@@ -1,0 +1,15 @@
+@inherits PaneControlComponent<WeatherUnitControl>
+
+<PaneCard Title="Units" HeadingId="weather-units-title">
+    <fieldset class="weather-units" aria-labelledby="weather-units-title" disabled="@Model.Busy">
+        @foreach (var unit in Enum.GetValues<TemperatureUnit>())
+        {
+            <label>
+                <input type="radio" name="weather-unit" value="@unit" checked="@(unit == Model.Unit)"
+                       @onchange="() => Model.Changed.InvokeAsync(unit)" />
+                @(unit == TemperatureUnit.Fahrenheit ? "°F, mph, in" : "°C, km/h, mm")
+            </label>
+        }
+    </fieldset>
+    <small>Applies to Weather and Today.</small>
+</PaneCard>

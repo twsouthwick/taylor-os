@@ -1,0 +1,81 @@
+using TayOs.Components.Panes.Weather;
+using TayOs.Models;
+
+namespace TayOs.Panes.Tests.Weather;
+
+internal static class WeatherFakes
+{
+    public static readonly DateTimeOffset Now = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
+    public static readonly WeatherLocation Oregon = new(1, "Portland", "Oregon", "United States", 45.52, -122.68);
+    public static readonly WeatherLocation Maine = new(2, "Portland", "Maine", "United States", 43.66, -70.26);
+    public static readonly CurrentWeather Estimate = new(Now.AddMinutes(-45), 10, null, 8, 91, 0);
+    public static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+
+    /// <summary>Today in Portland, Oregon (08:00 local at <see cref="Now"/>) and the next day.</summary>
+    public static readonly WeatherForecast Forecast = new(Pacific,
+        [new(Now, 10, 40, 8, 20), new(Now.AddHours(1), null, 45, 9, null)],
+        [
+            new(new(2026, 12, 22), 12, 4, 60, 15, 35, Now.AddMinutes(-30), Now.AddHours(8.5)),
+            new(new(2026, 12, 23), 9, null, null, 10, 25, null, null),
+        ]);
+
+    public static WeatherReport Report(CurrentWeather? current = null, WeatherForecast? forecast = null) =>
+        new(Now, current ?? Estimate, forecast ?? Forecast);
+}
+
+internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWeatherPaneInputs
+{
+    public List<SavedWeatherPlace> Places { get; } = [..saved];
+    public List<long> Reads { get; } = [];
+    public WeatherReport Report { get; set; } = WeatherFakes.Report();
+    public Func<WeatherLocation, Task<WeatherReport>>? ReadOverride { get; set; }
+    public TemperatureUnit Unit { get; set; }
+    public List<TemperatureUnit> UnitWrites { get; } = [];
+    public string? Query { get; private set; }
+
+    public Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct) => Task.FromResult(Places.ToList());
+
+    public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
+    {
+        Query = query;
+        return Task.FromResult<IReadOnlyList<WeatherLocation>>([WeatherFakes.Oregon, WeatherFakes.Maine]);
+    }
+
+    public Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)
+    {
+        Places.Add(new(location, null, false));
+        return Task.FromResult(SaveWeatherPlaceResult.Saved);
+    }
+
+    public Task<bool> RenameAsync(long id, string label, CancellationToken ct)
+    {
+        var index = Places.FindIndex(place => place.Location.Id == id);
+        Places[index] = Places[index] with { Label = label };
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> RemoveAsync(long id, CancellationToken ct) =>
+        Task.FromResult(Places.RemoveAll(place => place.Location.Id == id) != 0);
+
+    public Task<bool> SetDefaultAsync(long id, CancellationToken ct)
+    {
+        for (var i = 0; i < Places.Count; i++)
+            Places[i] = Places[i] with { IsDefault = Places[i].Location.Id == id };
+        return Task.FromResult(true);
+    }
+
+    public Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct)
+    {
+        Reads.Add(location.Id);
+        return ReadOverride?.Invoke(location) ?? Task.FromResult(Report);
+    }
+
+    public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(Unit);
+
+    public Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct)
+    {
+        UnitWrites.Add(unit);
+        Unit = unit;
+        return Task.CompletedTask;
+    }
+}

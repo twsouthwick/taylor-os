@@ -44,4 +44,24 @@ public sealed class WeatherPlaceStoreTests(PostgresFixture postgres)
         Assert.Equal(new SavedWeatherPlace(oregon, "Home", false), Assert.Single(await Store(alice).ListAsync(default)));
         Assert.True(Assert.Single(await Store(bob).ListAsync(default)).IsDefault);
     }
+
+    [PostgresFact]
+    public async Task UnitPreferenceIsPrivateAndDefaultsToCelsius()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var users = new AppUserStore(factory, new FakeTimeProvider());
+        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        WeatherPlaceStore Store(Guid owner) => new(new OwnerContexts(factory).For(owner));
+
+        Assert.Equal(TemperatureUnit.Celsius, await Store(alice).ReadUnitAsync(default));
+        Assert.True(await Store(alice).SetUnitAsync(TemperatureUnit.Fahrenheit, default));
+        Assert.False(await Store(alice).SetUnitAsync(TemperatureUnit.Fahrenheit, default));
+        Assert.Equal(TemperatureUnit.Fahrenheit, await Store(alice).ReadUnitAsync(default));
+        Assert.Equal(TemperatureUnit.Celsius, await Store(bob).ReadUnitAsync(default));
+
+        Assert.True(await Store(alice).SetUnitAsync(TemperatureUnit.Celsius, default));
+        Assert.Equal(TemperatureUnit.Celsius, await Store(alice).ReadUnitAsync(default));
+    }
 }
