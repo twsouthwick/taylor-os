@@ -29,10 +29,18 @@
             {
                 <div class="paper-column">
                     @Agenda
-                    @MailSection(Edition.Mail.Items)
+                    @if (Edition.Lead is PaperMailStory deskLead)
+                    {
+                        <section class="paper-section" aria-labelledby="paper-desk-lead">
+                            <p class="paper-kicker">From your Inbox / Needs you</p>
+                            <h2 id="paper-desk-lead">@Subject(deskLead)</h2>
+                            @MailStory(deskLead)
+                        </section>
+                    }
                 </div>
                 <div class="paper-column">
                     @NewsSection(Edition.News.Items)
+                    @MailSection(SupportingMail, Edition.Lead is PaperMailStory ? "In brief" : "Needs you")
                 </div>
             }
             else
@@ -64,7 +72,7 @@
                 </div>
                 <div class="paper-column">
                     @Agenda
-                    @MailSection(Edition.Mail.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray())
+                    @MailSection(SupportingMail, "Needs you")
                 </div>
             }
         </div>
@@ -77,6 +85,7 @@
 
     private bool _desk;
     private TodayTime Time => new(Edition.Zone);
+    private PaperMailStory[] SupportingMail => Edition.Mail.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray();
 
     private RenderFragment Agenda => @<section class="paper-section" aria-labelledby="paper-agenda">
         <p class="paper-kicker">On the calendar</p>
@@ -119,9 +128,9 @@
         }
     </section>;
 
-    private RenderFragment MailSection(IReadOnlyList<PaperMailStory> stories) => @<section class="paper-section" aria-labelledby="paper-mail">
+    private RenderFragment MailSection(IReadOnlyList<PaperMailStory> stories, string heading) => @<section class="paper-section" aria-labelledby="paper-mail">
         <p class="paper-kicker">From your Inbox</p>
-        <h2 id="paper-mail">Needs you</h2>
+        <h2 id="paper-mail">@heading</h2>
         @Notices(Edition.Mail.Notices)
         @if (stories.Count > 0)
         {
@@ -147,7 +156,7 @@
 
     private RenderFragment MailStory(PaperMailStory story) => @<text>
         <p class="paper-byline">@story.Facts.Sender · @story.Facts.MailboxName ·
-            <time datetime="@story.Facts.ReceivedAt.ToString("O")">@Time.Format(story.Facts.ReceivedAt, "MMM d, t")</time>
+            <time datetime="@story.Facts.ReceivedAt.ToString("O")">@Time.Format(story.Facts.ReceivedAt, "MMM d"), @Time.Format(story.Facts.ReceivedAt, "t")</time>
         </p>
         @if (!string.IsNullOrWhiteSpace(story.SavedSummary))
         {

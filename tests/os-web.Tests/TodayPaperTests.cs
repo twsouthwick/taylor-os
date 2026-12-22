@@ -47,6 +47,8 @@ public sealed class TodayPaperTests
         Assert.Equal("2026-12-21", page.Find(".paper-edition-line time").GetAttribute("datetime"));
         Assert.Contains(Pacific.Id, page.Find(".paper-edition-line").TextContent);
         Assert.Equal(Now, DateTimeOffset.Parse(page.Find(".paper-edition-line span time").GetAttribute("datetime")!));
+        Assert.Contains(TimeZoneInfo.ConvertTime(mail.Facts.ReceivedAt, Pacific).ToString("t"),
+            page.Find(".paper-lead .paper-byline time").TextContent);
         Assert.Collection(page.FindAll(".paper-columns > .paper-column"),
             editorial => Assert.NotNull(editorial.QuerySelector(".paper-lead")),
             rail => Assert.NotNull(rail.QuerySelector("#paper-agenda")));
@@ -57,7 +59,7 @@ public sealed class TodayPaperTests
         Assert.Empty(page.FindAll(".paper-lead"));
         Assert.Equal("paper-agenda", page.Find(".paper-columns--desk section:first-child h2").Id);
         Assert.Equal(["false", "true"], page.FindAll(".paper-layouts button").Select(button => button.GetAttribute("aria-pressed")));
-        Assert.Contains("Confirm the proofs", page.Find("#paper-mail").ParentElement!.TextContent);
+        Assert.Contains("Confirm the proofs", page.Find("#paper-desk-lead").ParentElement!.TextContent);
         Assert.Contains("Subject only", page.Find("#paper-mail").ParentElement!.TextContent);
         Assert.Empty(page.FindAll("[href^='javascript:']"));
         Assert.Equal("Civic Ledger", page.Find("a[href='https://ledger.example.com/library']").TextContent);
