@@ -179,6 +179,16 @@ and is marked stale after one hour. When the pane is on, Today shows a compact s
 owner's default place. It makes one forecast request when Today opens and asks the owner to
 choose a default rather than picking one.
 
+Radar uses a separate NOAA/NWS provider, so allow outbound HTTPS to `mapservices.weather.noaa.gov`
+as well (override it with `Weather__RadarUrl`). For a selected place, the host queries the
+[MRMS base reflectivity image service](https://www.weather.gov/gis/cloudgiswebservices) with the
+place's coordinates rounded to two decimal places, then downloads up to 10 recent frames and an NWS
+reference map for a 400 km view. Images are validated and embedded in the page, so the browser
+never contacts NOAA. Frames are cached in memory per process; each view costs one catalog request
+plus any frames not already cached. Places outside NOAA/NWS coverage (the United States and its
+territories) show that radar isn't available. Radar failures don't affect current conditions or
+the forecast.
+
 ## Data retention
 
 Retention runs at startup and hourly. Summary of the
