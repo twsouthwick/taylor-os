@@ -14,9 +14,9 @@
     <Project Path="src/TayOs.Google/TayOs.Google.csproj" />
     <Project Path="src/TayOs.Mail/TayOs.Mail.csproj" />
     <Project Path="src/TayOs.Microsoft/TayOs.Microsoft.csproj" />
+    <Project Path="src/TayOs.News.Rss/TayOs.News.Rss.csproj" />
     <Project Path="src/TayOs.Panes/TayOs.Panes.csproj" />
     <Project Path="src/TayOs.Plugins/TayOs.Plugins.csproj" />
-    <Project Path="src/TayOs.Rss/TayOs.Rss.csproj" />
     <Project Path="src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -27,7 +27,7 @@
     <Project Path="tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj" />
     <Project Path="tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj" />
     <Project Path="tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj" />
-    <Project Path="tests/TayOs.Rss.Tests/TayOs.Rss.Tests.csproj" />
+    <Project Path="tests/TayOs.News.Rss.Tests/TayOs.News.Rss.Tests.csproj" />
     <Project Path="tests/TayOs.Testing.AppHost/TayOs.Testing.AppHost.csproj" />
     <Project Path="tests/TayOs.Testing.Plugin/TayOs.Testing.Plugin.csproj" />
   </Folder>

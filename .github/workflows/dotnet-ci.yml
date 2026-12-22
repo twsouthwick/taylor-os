@@ -97,7 +97,7 @@ jobs:
         run: |
           dotnet tool restore
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data --configuration Release --no-build
-          dotnet ef migrations has-pending-model-changes --project src/TayOs.Rss --startup-project src/TayOs.Rss --configuration Release --no-build
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.News.Rss --startup-project src/TayOs.News.Rss --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Calendar --startup-project src/TayOs.Calendar --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Mail --startup-project src/TayOs.Mail --configuration Release --no-build
 
