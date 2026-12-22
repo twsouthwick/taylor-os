@@ -28,7 +28,18 @@
                 <div class="cleanup-reply" role="status">
                     @if (reply.Title == "Copilot")
                     {
-                        <CopilotOutput>@Reply(reply, outcome)</CopilotOutput>
+                        <CopilotOutput>
+                            @if (_cards.Read(outcome.CardJson) is { } card)
+                            {
+                                @* No action dispatch: the card can't act, and cleanup changes only go through the preview. *@
+                                <CardView Context="Context" Model="card" />
+                                <span class="generated-note">@outcome.Message</span>
+                            }
+                            else
+                            {
+                                @Reply(reply, outcome)
+                            }
+                        </CopilotOutput>
                     }
                     else
                     {
@@ -73,10 +84,19 @@
 </div>
 
 @code {
+    private readonly StoredCards _cards = new();
+
+    [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
     [Parameter, EditorRequired] public PaneInboxMailbox Mailbox { get; set; } = default!;
     [Parameter, EditorRequired] public MailCleanupState State { get; set; } = default!;
 
     private string Draft => State.Draft(Mailbox.Alias);
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        _cards.NextRender();
+    }
 
     private static RenderFragment Reply(TabSummary reply, MailCleanupChatOutcome outcome) =>
         @<text>
