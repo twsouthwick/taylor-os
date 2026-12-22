@@ -18,12 +18,12 @@ internal sealed class SyncInboxJobHandler(
 {
     internal const int MaxPages = 200;
 
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        var ownerId = execution.User.Id;
-        var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Inbox sync requires a connection.");
+        var ownerId = context.User.Id;
+        var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Inbox sync requires a connection.");
         // Until the grant is read, failures are bound only to the lease; afterwards also to the grant revision.
-        var fence = new InboxWriteFence(null, execution.Lease);
+        var fence = new InboxWriteFence(null, context.Job.Lease);
         try
         {
             var grant = await accounts.GetGrantAsync(alias, ct)
@@ -46,7 +46,7 @@ internal sealed class SyncInboxJobHandler(
             catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.CursorExpired && cursor is not null)
             {
                 // The provider no longer accepts the cursor. Take a fresh snapshot; it replaces the old one only if it completes.
-                logger.LogInformation("Inbox cursor for job {JobId} expired; taking a new snapshot.", execution.Id);
+                logger.LogInformation("Inbox cursor for job {JobId} expired; taking a new snapshot.", context.Job.Id);
                 batch = await ReadAsync(changes, null, true, consent is not null, ct);
             }
 
@@ -58,7 +58,7 @@ internal sealed class SyncInboxJobHandler(
             catch (Exception ex) when (TransientDatabaseFailure.IsNonTransientWriteFailure(ex))
             {
                 // The transaction rolled back, so the last good snapshot stays. Show the failure instead of a silently stale Inbox.
-                logger.LogWarning("Inbox sync job {JobId} could not save the mailbox changes: {ExceptionType}.", execution.Id, ex.GetType().Name);
+                logger.LogWarning("Inbox sync job {JobId} could not save the mailbox changes: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
                 await RecordFailureAsync(alias, InboxSyncStatus.Failed, "Taylor OS could not save the latest Inbox changes. Sync will retry.", fence);
                 throw;
             }
@@ -78,13 +78,13 @@ internal sealed class SyncInboxJobHandler(
             // Index the saved Inbox changes before folder sync, so a failing folder can't keep them unindexed.
             if (embeddings.Settings is not null)
             {
-                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
+                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{context.Job.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
                         ConnectionAlias: alias), ct);
             }
 
             // Watched folders sync after the Inbox, each from its own cursor. A rejected grant stops the whole sync.
             var folders = folderSync is null ? new MailFolderSyncSummary(0, 0, false)
-                : await folderSync.SyncAsync(alias, account.Folders, fence, execution.Id, ct);
+                : await folderSync.SyncAsync(alias, account.Folders, fence, context.Job.Id, ct);
             switch (folders.Stopped)
             {
                 case InboxWriteResult.ConnectionChanged:
@@ -105,7 +105,7 @@ internal sealed class SyncInboxJobHandler(
                 + (folders.Synced + folders.Failed == 0 ? ""
                     : $"; {folders.Synced} {(folders.Synced == 1 ? "folder" : "folders")} synced"
                         + (folders.Failed > 0 ? $", {folders.Failed} failed" : ""));
-            return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-inbox", payload.Title, detail, null, payload.Source)], [], 1, 0),
+            return new JobOutcome(new JobResult([new TabSummary($"{context.Job.Id}-inbox", payload.Title, detail, null, payload.Source)], [], 1, 0),
                 "Inbox synced. No mailbox changes were made.");
         }
         catch (AccountProviderException ex)
@@ -132,14 +132,14 @@ internal sealed class SyncInboxJobHandler(
         catch (Exception ex) when (ex is HttpRequestException or JsonException
             || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
-            logger.LogWarning("Inbox sync job {JobId} could not read the provider: {ExceptionType}.", execution.Id, ex.GetType().Name);
+            logger.LogWarning("Inbox sync job {JobId} could not read the provider: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
             await RecordFailureAsync(alias, InboxSyncStatus.Failed, "The provider could not be reached. Sync will retry.", fence);
             throw new TransientJobException();
         }
         catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !ct.IsCancellationRequested)
         {
             // The database is temporarily unavailable; nothing was saved. Let the durable retry policy try again.
-            logger.LogWarning("Inbox sync job {JobId} hit a temporary database failure: {ExceptionType}.", execution.Id, ex.GetType().Name);
+            logger.LogWarning("Inbox sync job {JobId} hit a temporary database failure: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
             await RecordFailureAsync(alias, InboxSyncStatus.Failed, "Taylor OS could not save the Inbox right now. Sync will retry.", fence);
             throw new TransientJobException("Taylor OS could not save the Inbox right now.", "database_unavailable");
         }

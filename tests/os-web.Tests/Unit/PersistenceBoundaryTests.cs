@@ -27,7 +27,7 @@ public sealed class PersistenceBoundaryTests
     {
         Type[] consumers =
         [
-            typeof(JobWorker), typeof(WorkerJobExecution), typeof(PostgresAgentOrchestrator), typeof(AccountSyncScheduler),
+            typeof(JobWorker), typeof(WorkerJobContext), typeof(PostgresAgentOrchestrator), typeof(AccountSyncScheduler),
             typeof(MailTab), typeof(NewsTab), typeof(AccountsTab), typeof(MailboxToolsFactory), typeof(MailboxTools),
             typeof(NewsRefreshJobHandler), typeof(NewsRefreshScheduler)
         ];

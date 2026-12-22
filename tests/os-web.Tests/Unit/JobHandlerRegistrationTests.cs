@@ -14,7 +14,7 @@ namespace TayOs.Tests;
 public sealed class JobRegistrationTests
 {
     private static readonly DashboardJobPayload Payload = new("mail", "Review", "Synthetic description");
-    private readonly JobExecution _execution = TestUsers.Execution(new JobSnapshot { OwnerId = Guid.NewGuid() }, Substitute.For<IJobLeaseStore>());
+    private readonly JobContext _execution = TestUsers.Execution(new JobSnapshot { OwnerId = Guid.NewGuid() }, Substitute.For<IJobLeaseStore>());
     private readonly IJobHandler<DashboardJobPayload> _handler = Substitute.For<IJobHandler<DashboardJobPayload>>();
 
     [Theory]
@@ -84,7 +84,7 @@ public sealed class JobRegistrationTests
 
     private sealed class ExplicitHandler(IJobHandler<DashboardJobPayload> handler) : IJobHandler<DashboardJobPayload>
     {
-        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken) =>
+        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext execution, CancellationToken cancellationToken) =>
             handler.RunAsync(payload, execution, cancellationToken);
     }
 }

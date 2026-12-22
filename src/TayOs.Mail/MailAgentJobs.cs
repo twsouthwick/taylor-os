@@ -281,18 +281,18 @@ internal sealed class MailAgentRunner(IChatClient agents, IMailContentSource mai
 
 internal sealed class ClassifyMessagesJobHandler(MailAgentRunner runner, IMailClassificationStore store) : IJobHandler<DashboardJobPayload>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
         var classifications = await AiJobFailures.RunAsync(
-            () => runner.ClassifyAsync(execution.ConnectionAlias, cancellationToken), cancellationToken);
-        await store.SaveAsync(execution.ConnectionAlias, classifications, cancellationToken);
+            () => runner.ClassifyAsync(context.Job.ConnectionAlias, cancellationToken), cancellationToken);
+        await store.SaveAsync(context.Job.ConnectionAlias, classifications, cancellationToken);
         var counts = string.Join(", ", classifications.GroupBy(item => item.Category).OrderBy(group => group.Key)
             .Select(group => $"{group.Count()} {Label(group.Key).ToLowerInvariant()}"));
-        var summary = new TabSummary($"{execution.Id}-classified", payload.Title,
+        var summary = new TabSummary($"{context.Job.Id}-classified", payload.Title,
             classifications.Count == 0 ? "No messages to classify." : $"Classified {classifications.Count} messages: {counts}.",
             Source: payload.Source);
         var recommendations = classifications.Where(item => item.Category != MailCategory.None)
-            .Select((item, index) => new RecommendationItem($"{execution.Id}-{index}", item.Subject,
+            .Select((item, index) => new RecommendationItem($"{context.Job.Id}-{index}", item.Subject,
                 item.Reason.Length == 0 ? Label(item.Category) : $"{Label(item.Category)}: {item.Reason}",
                 Priority(item.Category), payload.Source))
             .ToList();
@@ -319,15 +319,15 @@ internal sealed class ClassifyMessagesJobHandler(MailAgentRunner runner, IMailCl
 
 internal sealed class SummarizeMessagesJobHandler(MailAgentRunner runner) : IJobHandler<DashboardJobPayload>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
         var summary = await AiJobFailures.RunAsync(
-            () => runner.SummarizeAsync(execution.ConnectionAlias, payload.MessageId, payload.Thread,
+            () => runner.SummarizeAsync(context.Job.ConnectionAlias, payload.MessageId, payload.Thread,
                 cancellationToken),
             cancellationToken);
-        var item = new TabSummary($"{execution.Id}-summary", payload.Title, summary.Summary, Source: payload.Source);
+        var item = new TabSummary($"{context.Job.Id}-summary", payload.Title, summary.Summary, Source: payload.Source);
         var recommendations = summary.Recommendations
-            .Select((recommendation, index) => new RecommendationItem($"{execution.Id}-next-{index}", recommendation.Action,
+            .Select((recommendation, index) => new RecommendationItem($"{context.Job.Id}-next-{index}", recommendation.Action,
                 recommendation.Rationale, 1, payload.Source))
             .ToList();
         var message = summary.MessageCount == 0 ? summary.Summary

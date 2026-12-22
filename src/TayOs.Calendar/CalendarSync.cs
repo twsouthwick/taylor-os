@@ -11,25 +11,26 @@ using TayOs.Services;
 
 namespace TayOs.Calendar;
 
-internal sealed class SyncCalendarJobHandler(CalendarStore store, ITayOsUser user, CalendarAgendaCache agenda, TimeProvider clock,
+internal sealed class SyncCalendarJobHandler(CalendarStore store, CalendarAgendaCache agenda, TimeProvider clock,
     ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes)
     : IJobHandler<DashboardJobPayload>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         CalendarConnection? connected = null;
         var label = "Calendar";
         var service = "the calendar provider";
         try
         {
-            var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
-            execution.Log.LogInformation("Checking the calendar connection and permissions.");
+            var job = context.Connection ?? throw ConnectionChanged();
+            var alias = job.Alias;
+            context.Log.LogInformation("Checking the calendar connection and permissions.");
             var connection = await store.ReadConnectionAsync(alias, ct);
             if (connection is null)
             {
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
-            var (account, providerUnavailable) = await user.Accounts.ResolveAsync(alias, ct);
+            var (account, providerUnavailable) = await job.ResolveAsync(ct);
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
             if (account?.IsNotAllowed<ICalendarReadFeature>() == true)
             {
@@ -49,20 +50,20 @@ internal sealed class SyncCalendarJobHandler(CalendarStore store, ITayOsUser use
             connected = connection;
             // Read the generation before the provider: a later reconnect or disconnect bumps it, so this write can't
             // become readable under the new connection state.
-            var scope = CacheScope.Connection(execution.OwnerId, connection.Alias, connection.Generation);
+            var scope = CacheScope.Connection(context.User.Id, connection.Alias, connection.Generation);
 
             // Pad the UTC window for the viewer's zone and modest staleness between refreshes.
             var utcDay = new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date, TimeSpan.Zero);
             var from = utcDay.AddDays(-2);
             var until = utcDay.AddDays(9);
-            execution.Log.LogInformation("Reading calendars and events from {Service}.", service);
+            context.Log.LogInformation("Reading calendars and events from {Service}.", service);
             // The account renews an expiring token, and refreshes a rejected one once and reads again.
             var calendars = await calendar.ReadCalendarsAsync(from, until, ct);
 
-            execution.Log.LogInformation("Saving the refreshed agenda.");
-            EnsureSaved(await store.MarkSyncedAsync(execution.Lease, connection, ct), ct);
+            context.Log.LogInformation("Saving the refreshed agenda.");
+            EnsureSaved(await store.MarkSyncedAsync(context.Job.Lease, connection, ct), ct);
             await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
-            changes.Publish(execution.OwnerId, CalendarTopics.Calendar(connection.Alias));
+            changes.Publish(context.User.Id, CalendarTopics.Calendar(connection.Alias));
             return new(new([], [], 1, 0), $"{label} calendars refreshed.");
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
@@ -76,15 +77,15 @@ internal sealed class SyncCalendarJobHandler(CalendarStore store, ITayOsUser use
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.Throttled)
         {
-            execution.Log.LogWarning("{Service} throttled the request (HTTP 429).", service);
+            context.Log.LogWarning("{Service} throttled the request (HTTP 429).", service);
             throw new TransientJobException($"{label} is throttling calendar refresh. The cached agenda was kept.", "calendar_throttled");
         }
         catch (CalendarPayloadException ex)
         {
-            execution.Log.LogWarning("{Service} returned unreadable data during {Stage} at {JsonPath}.", service, ex.Stage, ex.JsonPath);
+            context.Log.LogWarning("{Service} returned unreadable data during {Stage} at {JsonPath}.", service, ex.Stage, ex.JsonPath);
             if (ex.Detail is not null)
             {
-                execution.Log.LogWarning("Rejected continuation: {Detail}", ex.Detail);
+                context.Log.LogWarning("Rejected continuation: {Detail}", ex.Detail);
             }
             throw new JobFailedException("calendar_unreadable", $"{label} returned unreadable data. The cached agenda was kept.");
         }
@@ -95,19 +96,19 @@ internal sealed class SyncCalendarJobHandler(CalendarStore store, ITayOsUser use
             switch (ex)
             {
                 case HttpRequestException { StatusCode: { } status }:
-                    execution.Log.LogWarning("{Service} returned HTTP {StatusCode}.", service, (int)status);
+                    context.Log.LogWarning("{Service} returned HTTP {StatusCode}.", service, (int)status);
                     break;
                 case HttpRequestException:
-                    execution.Log.LogWarning("The connection to {Service} failed before an HTTP response arrived.", service);
+                    context.Log.LogWarning("The connection to {Service} failed before an HTTP response arrived.", service);
                     break;
                 case JsonException:
-                    execution.Log.LogWarning("{Service} returned calendar or authorization data Taylor OS could not read.", service);
+                    context.Log.LogWarning("{Service} returned calendar or authorization data Taylor OS could not read.", service);
                     break;
                 case TaskCanceledException:
-                    execution.Log.LogWarning("The request to {Service} timed out.", service);
+                    context.Log.LogWarning("The request to {Service} timed out.", service);
                     break;
                 case AccountProviderException providerFailure:
-                    execution.Log.LogWarning("The {Provider} provider failed ({Failure}).", label, providerFailure.Failure);
+                    context.Log.LogWarning("The {Provider} provider failed ({Failure}).", label, providerFailure.Failure);
                     break;
             }
             throw new TransientJobException($"{label} calendars could not be refreshed. The cached agenda was kept.", "calendar_unavailable");

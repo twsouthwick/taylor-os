@@ -12,7 +12,7 @@ public sealed class TestModuleJobHandler : IJobHandler<TestModulePayload>
 {
     public static readonly JobKind Kind = new("TestModule.Digest");
 
-    public Task<JobOutcome> RunAsync(TestModulePayload payload, JobExecution execution, CancellationToken cancellationToken) =>
+    public Task<JobOutcome> RunAsync(TestModulePayload payload, JobContext context, CancellationToken cancellationToken) =>
         Task.FromResult(new JobOutcome(new JobResult([new(payload.Source, payload.Title, payload.Note)], [], 1, 0), payload.Note));
 }
 

@@ -62,17 +62,17 @@ internal sealed class NewsDigestAdmission(AgentRunAdmission admission, IOptionsM
 
 internal sealed class NewsDigestDispatch(AgentRunJobHandler runs, DigestNewsJobHandler digest) : IJobHandler<JsonElement>
 {
-    public Task<JobOutcome> RunAsync(JsonElement payload, JobExecution execution, CancellationToken ct)
+    public Task<JobOutcome> RunAsync(JsonElement payload, JobContext context, CancellationToken ct)
     {
         if (payload.ValueKind == JsonValueKind.String && payload.TryGetGuid(out var snapshotId) && snapshotId != Guid.Empty)
         {
-            return runs.RunDigestAsync(snapshotId, execution, digest, ct);
+            return runs.RunDigestAsync(snapshotId, context, digest, ct);
         }
         if (payload.ValueKind == JsonValueKind.Object
             && payload.TryGetProperty(nameof(DashboardJobPayload.Source), out var source)
             && source.ValueKind == JsonValueKind.String && source.GetString() == NewsRefreshRequest.Source)
         {
-            return runs.RunDigestAsync(null, execution, digest, ct);
+            return runs.RunDigestAsync(null, context, digest, ct);
         }
         throw AgentRunStore.UnreadableConfiguration();
     }

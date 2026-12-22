@@ -235,7 +235,7 @@ public sealed class AgentReadToolTests
             });
             var options = Substitute.For<IOptionsMonitor<TayOs.Services.AgentRuns.AgentRunOptions>>();
             options.CurrentValue.Returns(new TayOs.Services.AgentRuns.AgentRunOptions { AllowHostedInference = true });
-            var handler = new AgentRunJobHandler(store, Bindings, _user, factory, Options.Create(new CopilotOptions()), options,
+            var handler = new AgentRunJobHandler(store, Bindings, factory, Options.Create(new CopilotOptions()), options,
                 TimeProvider.System, Definitions);
 
             await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>()), default);

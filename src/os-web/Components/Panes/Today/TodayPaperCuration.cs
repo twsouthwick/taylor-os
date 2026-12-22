@@ -48,7 +48,7 @@ internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string Zone
 /// Copilot; a nominated message is read only after its owner-scoped source and version are confirmed.
 /// </summary>
 internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IChatClient chat, IServiceProvider services,
-    ITayOsUser user, TodayPaneFeatures features, TimeProvider clock) : IJobHandler<TodayPaperCurationPayload>
+    TodayPaneFeatures features, TimeProvider clock) : IJobHandler<TodayPaperCurationPayload>
 {
     internal const int MaxFullText = 2;
     internal const int MaxStandfirstChars = 240;
@@ -81,7 +81,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
               "id":{"type":"string"},"priority":{"type":"integer","enum":[1,2,3]},"fullText":{"type":"boolean"}}}}}}
         """);
 
-    public async Task<JobOutcome> RunAsync(TodayPaperCurationPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(TodayPaperCurationPayload payload, JobContext context, CancellationToken ct)
     {
         var zone = CalendarAgenda.FindZone(payload.ZoneId);
         var edition = await source.ReadAsync(zone ?? TimeZoneInfo.Utc,
@@ -121,7 +121,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
             {
                 if (pick.FullText)
                 {
-                    message = message with { FullText = await LoadFullTextAsync(message.Facts, ct) };
+                    message = message with { FullText = await LoadFullTextAsync(context.User, message.Facts, ct) };
                     nominated++;
                 }
                 if (pick.Id == selection.Lead) lead = new(PaperSectionKind.Mail, mail.Count);
@@ -142,7 +142,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         var snapshot = new TodayPaperSnapshot(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, edition.Agenda,
             new(mail, edition.Mail.Notices), new(news, edition.News.Notices), lead,
             new(clock.GetUtcNow(), selection.Standfirst, selection.Layout));
-        execution.Log.LogInformation("Curated {Selected} of {Candidates} saved stories with {FullText} full emails.",
+        context.Log.LogInformation("Curated {Selected} of {Candidates} saved stories with {FullText} full emails.",
             selection.Stories.Count, candidates.Count, nominated);
         return new(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot),
             $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");
@@ -287,7 +287,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
     /// Reads one nominated message in full, after confirming it is still the same version in the owner's readable Needs
     /// you list. Only the message's text body is kept: no attachments, markup or remote content.
     /// </summary>
-    private async Task<PaperFullText> LoadFullTextAsync(PaperMailFacts facts, CancellationToken ct)
+    private async Task<PaperFullText> LoadFullTextAsync(ITayOsUser user, PaperMailFacts facts, CancellationToken ct)
     {
         try
         {

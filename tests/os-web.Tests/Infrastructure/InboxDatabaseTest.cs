@@ -198,7 +198,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         var entry = Assert.Single(Services.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
         await using var scope = Services.CreateUserScope(job.OwnerId);
         return await entry.RunAsync(scope.ServiceProvider, job.Payload,
-            TestUsers.Execution(job, System.GetRequiredService<IJobLeaseStore>()), ct);
+            TestUsers.ExecutionIn(scope.ServiceProvider, entry, job, System.GetRequiredService<IJobLeaseStore>()), ct);
     }
 
     /// <summary>Runs a claimed job and records the outcome; a failure is recorded, then rethrown.</summary>

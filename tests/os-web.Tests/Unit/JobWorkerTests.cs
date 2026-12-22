@@ -42,8 +42,9 @@ public sealed class JobWorkerTests
             sp.GetRequiredService<CurrentUserScope>().RequireSystem();
             return queue;
         });
-        Func<IServiceProvider, JobExecution, Task<JobOutcome>>? run = null;
+        Func<IServiceProvider, JobContext, Task<JobOutcome>>? run = null;
         registrations.AddScoped<IJobHandler<DashboardJobPayload>>(sp => new DelegateHandler(sp, run!));
+        registrations.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id));
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -51,14 +52,15 @@ public sealed class JobWorkerTests
         run = async (sp, execution) =>
         {
             var user = sp.GetRequiredService<ICurrentUser>();
-            if (execution.Id == alice.Id)
+            if (execution.Job.Id == alice.Id)
             {
                 entered.SetResult();
                 await release.Task;
             }
 
-            Assert.Equal(execution.Id == alice.Id ? alice.OwnerId : bob.OwnerId, user.User.Id);
-            Assert.Same(execution.User, user.User);
+            Assert.Equal(execution.Job.Id == alice.Id ? alice.OwnerId : bob.OwnerId, user.User.Id);
+            Assert.Equal(user.User.Id, execution.User.Id);
+            Assert.Same(sp.GetRequiredService<ITayOsUser>(), execution.User);
             Assert.Throws<UnauthorizedAccessException>(sp.GetRequiredService<CurrentUserScope>().RequireSystem);
             return new(Partial, "Done.");
         };
@@ -280,7 +282,7 @@ public sealed class JobWorkerTests
         public JobSnapshot Job { get; }
 
         public Harness(Func<JobSnapshot, JobSnapshot>? configureJob = null, JobRunnerOptions? options = null,
-            Func<DashboardJobPayload, JobExecution, CancellationToken, Task<JobOutcome>>? run = null,
+            Func<DashboardJobPayload, JobContext, CancellationToken, Task<JobOutcome>>? run = null,
             CopilotSessionJournal? journal = null)
         {
             var job = new JobSnapshot
@@ -292,10 +294,11 @@ public sealed class JobWorkerTests
             Claims.ClaimAsync(default).Returns(Job);
             Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), Arg.Any<CancellationToken>())
                 .Returns(true);
-            Handler.RunAsync(Arg.Any<DashboardJobPayload>(), Arg.Any<JobExecution>(), Arg.Any<CancellationToken>())
-                .Returns(call => run?.Invoke(call.ArgAt<DashboardJobPayload>(0), call.ArgAt<JobExecution>(1), call.ArgAt<CancellationToken>(2))
+            Handler.RunAsync(Arg.Any<DashboardJobPayload>(), Arg.Any<JobContext>(), Arg.Any<CancellationToken>())
+                .Returns(call => run?.Invoke(call.ArgAt<DashboardJobPayload>(0), call.ArgAt<JobContext>(1), call.ArgAt<CancellationToken>(2))
                     ?? Task.FromResult(new JobOutcome(Partial, "Done.")));
             var services = new ServiceCollection().AddScoped(_ => Handler).AddSingleton(Queue).AddSingleton(Claims);
+            services.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id));
             services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
             var failures = Substitute.For<ITransientFailureDetector>();
@@ -318,10 +321,10 @@ public sealed class JobWorkerTests
         }
     }
 
-    private sealed class DelegateHandler(IServiceProvider services, Func<IServiceProvider, JobExecution, Task<JobOutcome>> run)
+    private sealed class DelegateHandler(IServiceProvider services, Func<IServiceProvider, JobContext, Task<JobOutcome>> run)
         : IJobHandler<DashboardJobPayload>
     {
-        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct) =>
+        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext execution, CancellationToken ct) =>
             run(services, execution);
     }
 }

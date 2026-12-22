@@ -35,7 +35,7 @@ internal sealed class NewsRefreshJobHandler(
         services.TryAddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
     }
 
-    public async Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobContext context, CancellationToken ct)
     {
         var result = new JobResult([], [], 0, 0);
         var changed = 0;
@@ -51,7 +51,7 @@ internal sealed class NewsRefreshJobHandler(
                 var listed = new List<Guid>();
                 foreach (var list in lists)
                 {
-                    var (feeds, error, transient) = await opmlSync!.SyncAsync(list, execution, ct);
+                    var (feeds, error, transient) = await opmlSync!.SyncAsync(list, context, ct);
                     listed.AddRange(feeds);
                     retry |= transient;
                     result = error is null
@@ -59,12 +59,12 @@ internal sealed class NewsRefreshJobHandler(
                         : result with { FailedSteps = result.FailedSteps + 1 };
                 }
                 ids = ids.Concat(listed).Distinct().ToArray();
-                await execution.ReportAsync(execution.Checkpoint + 1, Math.Max(execution.Progress, 10),
+                await context.ReportAsync(context.Checkpoint + 1, Math.Max(context.Progress, 10),
                     $"Checked {lists.Length} OPML {(lists.Length == 1 ? "list" : "lists")}; {result.FailedSteps} failed.", result, ct);
             }
             for (var index = 0; index < ids.Length; index++)
             {
-                var outcome = await RefreshAsync(ids[index], execution, supported, ct);
+                var outcome = await RefreshAsync(ids[index], context, supported, ct);
                 if (outcome is not null)
                 {
                     if (outcome.Error is null)
@@ -79,14 +79,14 @@ internal sealed class NewsRefreshJobHandler(
                     }
                 }
 
-                await execution.ReportAsync(execution.Checkpoint + 1,
-                    Math.Max(execution.Progress, (int)((index + 1L) * 90 / ids.Length)),
+                await context.ReportAsync(context.Checkpoint + 1,
+                    Math.Max(context.Progress, (int)((index + 1L) * 90 / ids.Length)),
                     $"Checked {index + 1} of {ids.Length} feeds; {result.FailedSteps} failed.", result, ct);
             }
         }
         catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !ct.IsCancellationRequested)
         {
-            logger.LogWarning("News job {JobId} hit a temporary database failure: {ExceptionType}.", execution.Id, ex.GetType().Name);
+            logger.LogWarning("News job {JobId} hit a temporary database failure: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
             throw new TransientJobException("Could not save refreshed news.", "database_unavailable");
         }
 
@@ -107,13 +107,13 @@ internal sealed class NewsRefreshJobHandler(
         return new JobOutcome(result, message);
     }
 
-    private async Task<NewsRefreshOutcome?> RefreshAsync(Guid id, JobExecution execution, NewsPublisherSet? supported,
+    private async Task<NewsRefreshOutcome?> RefreshAsync(Guid id, JobContext context, NewsPublisherSet? supported,
         CancellationToken ct)
     {
-        using var active = cancellation.Track(execution.OwnerId, id, ct);
+        using var active = cancellation.Track(context.User.Id, id, ct);
         try
         {
-            return await RefreshCoreAsync(id, execution, supported, active.Source.Token);
+            return await RefreshCoreAsync(id, context, supported, active.Source.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && active.Source.IsCancellationRequested)
         {
@@ -121,7 +121,7 @@ internal sealed class NewsRefreshJobHandler(
         }
     }
 
-    private async Task<NewsRefreshOutcome?> RefreshCoreAsync(Guid id, JobExecution execution, NewsPublisherSet? supported,
+    private async Task<NewsRefreshOutcome?> RefreshCoreAsync(Guid id, JobContext context, NewsPublisherSet? supported,
         CancellationToken ct)
     {
         var previous = await store.ReadAsync(id, ct);
@@ -131,8 +131,8 @@ internal sealed class NewsRefreshJobHandler(
         }
 
         // A crash between saving the feed and reporting progress must not repeat a committed success.
-        if (previous.LastRefreshExecutionId == execution.ExecutionId
-            && (previous.RefreshError is null || (!previous.RefreshErrorIsTransient && previous.LastRefreshJobId == execution.Id)))
+        if (previous.LastRefreshExecutionId == context.Job.ExecutionId
+            && (previous.RefreshError is null || (!previous.RefreshErrorIsTransient && previous.LastRefreshJobId == context.Job.Id)))
         {
             return new NewsRefreshOutcome(previous.LastRefreshChangedEntries, previous.RefreshError, previous.RefreshErrorIsTransient);
         }
@@ -177,7 +177,7 @@ internal sealed class NewsRefreshJobHandler(
         var fromInternalFeed = response?.FromInternalFeed == true;
         var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired || fromInternalFeed
             ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
-        return await store.SaveAsync(execution.Lease, execution.ExecutionId, id, response?.StateUpdate,
+        return await store.SaveAsync(context.Job.Lease, context.Job.ExecutionId, id, response?.StateUpdate,
             response?.Entries, articles, error?.Message, error?.IsTransient ?? false, ct, access);
     }
 

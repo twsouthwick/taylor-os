@@ -37,15 +37,15 @@ internal static class MailJobHost
         .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(owner))
         .AddSingleton(Microsoft.Extensions.Options.Options.Create(new CopilotOptions())));
 
-    public static JobExecution Execution(Guid owner, JobKind kind, string alias = "personal") =>
+    public static JobContext Execution(Guid owner, JobKind kind, string? alias = "personal", ITayOsUser? user = null) =>
         TestUsers.Execution(new JobSnapshot
         {
             Id = Guid.NewGuid(), OwnerId = owner, Kind = kind,
             ConnectionAlias = alias
-        }, leases: null!);
+        }, leases: null!, user: user);
 
     public static async Task<JobOutcome> RunJobAsync(this IServiceProvider services, JobKind kind, DashboardJobPayload payload,
-        JobExecution execution, CancellationToken ct)
+        JobContext execution, CancellationToken ct)
     {
         var registration = Assert.Single(services.GetServices<JobRegistration>(), registration => registration.Kind == kind);
         await using var scope = services.CreateAsyncScope();
@@ -55,7 +55,7 @@ internal static class MailJobHost
     /// <summary>Runs one job kind, as a handler would be called.</summary>
     public sealed class Job(IServiceProvider services, JobKind kind)
     {
-        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct) =>
+        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext execution, CancellationToken ct) =>
             services.RunJobAsync(kind, payload, execution, ct);
     }
 

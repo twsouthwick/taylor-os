@@ -25,6 +25,7 @@ public sealed class AgentRunDeadlineTests
         claims.ClaimAsync(default).Returns(test.Claim);
         var registrations = new ServiceCollection().AddSingleton(claims).AddSingleton(test.Leases)
             .AddScoped<IJobHandler<AgentRunPayload>>(sp => test.Handler(sp.GetRequiredService<ICurrentUser>()));
+        registrations.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id));
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
@@ -105,7 +106,7 @@ public sealed class AgentRunDeadlineTests
             _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true });
         }
 
-        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool), user, Agents,
+        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool), Agents,
             Options.Create(new CopilotOptions { RunTimeout = Deadline }), _options, Time, new(_services));
 
         public void Dispose() => _services.Dispose();

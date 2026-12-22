@@ -9,12 +9,12 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
     private const int BatchSize = 8;
     private static readonly TimeSpan ThreadDeadline = TimeSpan.FromMinutes(3);
 
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Inbox triage requires a connection.");
+        var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Inbox triage requires a connection.");
         var consent = payload.InboxTriageConsentId ?? throw new InvalidOperationException("Inbox triage requires explicit consent.");
-        var owner = execution.User.Id;
-        var lease = execution.Lease;
+        var owner = context.User.Id;
+        var lease = context.Job.Lease;
         try
         {
             if (await store.BeginAsync(lease, alias, consent, ct) is not { } attempt)
@@ -54,14 +54,14 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
                 catch (JobFailedException ex)
                 {
                     error = ex.UserMessage;
-                    execution.Log.LogWarning("A conversation was not updated ({ErrorCode}).", ex.ErrorCode);
+                    context.Log.LogWarning("A conversation was not updated ({ErrorCode}).", ex.ErrorCode);
                 }
                 catch (Exception ex) when (ex is AccountProviderException { Failure: AccountProviderFailure.Incomplete }
                     || ex is HttpRequestException { StatusCode: HttpStatusCode.NotFound })
                 {
                     var incomplete = InboxConversationReader.IncompleteThread();
                     error = incomplete.UserMessage;
-                    execution.Log.LogWarning("A conversation was not updated ({ErrorCode}).", incomplete.ErrorCode);
+                    context.Log.LogWarning("A conversation was not updated ({ErrorCode}).", incomplete.ErrorCode);
                 }
                 await store.SaveStepAsync(lease, alias, attempt, thread, results, error, ct);
             }

@@ -386,7 +386,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             await using var scope = Services.CreateUserScope(job.OwnerId);
             try
             {
-                var outcome = await entry.RunAsync(scope.ServiceProvider, job.Payload, TestUsers.Execution(job, leases, log), ct);
+                var outcome = await entry.RunAsync(scope.ServiceProvider, job.Payload, TestUsers.ExecutionIn(scope.ServiceProvider, entry, job, leases, log), ct);
                 Assert.True(await leases.FinishAsync(job, outcome.Result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed,
                     outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
             }

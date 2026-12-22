@@ -104,7 +104,7 @@ public sealed record JobOutcome(JobResult Result, string Message);
 /// <summary>Runs one kind of job. Handlers are resolved in the job owner's scope.</summary>
 public interface IJobHandler<TPayload>
 {
-    Task<JobOutcome> RunAsync(TPayload payload, JobExecution execution, CancellationToken cancellationToken);
+    Task<JobOutcome> RunAsync(TPayload payload, JobContext context, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -112,23 +112,67 @@ public interface IJobHandler<TPayload>
 /// </summary>
 public readonly record struct JobLease(Guid OwnerId, Guid JobId, Guid? Token);
 
-/// <summary>One claimed attempt of a job, running as <see cref="User"/>.</summary>
-public abstract class JobExecution
+/// <summary>The claimed job one attempt runs.</summary>
+/// <param name="Id">The job's ID, the same for each of its attempts.</param>
+/// <param name="ExecutionId">The ID shared by a job and any job the owner queues to retry it.</param>
+/// <param name="Attempt">The attempt number, starting at 1.</param>
+/// <param name="ConnectionAlias">The owner's connection the job runs on, or null when the kind covers the owner.</param>
+/// <param name="Lease">The lease that fences this attempt's writes.</param>
+public sealed record JobInfo(Guid Id, Guid ExecutionId, JobKind Kind, int Attempt, string? ConnectionAlias, JobLease Lease);
+
+/// <summary>
+/// The job's connection, resolved in the job user's scope. Each call binds the account from its current grant, so a
+/// missing or reconnected account is seen when the handler reads it.
+/// </summary>
+public sealed class JobConnectionAccount
 {
-    protected JobExecution(int checkpoint, int progress, ILogger? log)
+    private readonly ITayOsUser _user;
+
+    internal JobConnectionAccount(string alias, ITayOsUser user)
     {
+        Alias = alias;
+        _user = user;
+    }
+
+    /// <summary>The owner-scoped connection alias.</summary>
+    public string Alias { get; }
+
+    /// <summary>The bound account, or null when the connection is missing or its provider is unavailable.</summary>
+    public Task<IConnectedAccount?> GetAsync(CancellationToken ct) => _user.Accounts.GetAsync(Alias, ct);
+
+    /// <summary>The bound account, and whether a readable grant's provider is no longer configured.</summary>
+    public Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(CancellationToken ct) =>
+        _user.Accounts.ResolveAsync(Alias, ct);
+}
+
+/// <summary>One claimed attempt of a job: the job, the user it runs as, and its connection.</summary>
+public abstract class JobContext
+{
+    protected JobContext(JobInfo job, ITayOsUser user, JobConnection connection, int checkpoint, int progress, ILogger? log)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(user);
+        if (job.Lease.OwnerId == Guid.Empty || user.Id != job.Lease.OwnerId)
+        {
+            throw new UnauthorizedAccessException("A job runs only as its own owner.");
+        }
+
+        Job = job;
+        User = user;
+        Connection = connection == JobConnection.None || job.ConnectionAlias is null
+            ? null : new JobConnectionAccount(job.ConnectionAlias, user);
         Checkpoint = checkpoint;
         Progress = progress;
         Log = log ?? NullLogger.Instance;
     }
 
-    public abstract Guid Id { get; }
-    public abstract Guid ExecutionId { get; }
-    public abstract Guid OwnerId { get; }
-    public abstract TayOsUser User { get; }
-    public abstract string? ConnectionAlias { get; }
-    public abstract JobKind Kind { get; }
-    public abstract JobLease Lease { get; }
+    public JobInfo Job { get; }
+
+    /// <summary>The job's owner, bound in the job's user scope, with that user's features.</summary>
+    public ITayOsUser User { get; }
+
+    /// <summary>The job's connection, or null for kinds registered with <see cref="JobConnection.None"/>.</summary>
+    public JobConnectionAccount? Connection { get; }
 
     /// <summary>The last saved checkpoint. A retried attempt resumes after it.</summary>
     public int Checkpoint { get; private set; }
@@ -152,10 +196,10 @@ public abstract class JobExecution
             (job, ct) => job.SaveWriteReceiptAsync(checkpoint, progress, message, partialResult, ct), CancellationToken.None);
 
     protected virtual Task<bool> SaveWriteReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult,
-        CancellationToken cancellationToken) => throw new NotSupportedException("This execution does not support write receipts.");
+        CancellationToken cancellationToken) => throw new NotSupportedException("This job does not support write receipts.");
 
     protected async Task ReportCoreAsync(int checkpoint, int progress, string message, JobResult partialResult,
-        Func<JobExecution, CancellationToken, Task<bool>> save, CancellationToken cancellationToken)
+        Func<JobContext, CancellationToken, Task<bool>> save, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (checkpoint <= Checkpoint || progress < Progress || progress >= 100)
@@ -251,10 +295,10 @@ public enum JobReconnect
 /// </summary>
 public sealed record JobRegistration
 {
-    private readonly Func<IServiceProvider, string, JobExecution, CancellationToken, Task<JobOutcome>> _run;
+    private readonly Func<IServiceProvider, string, JobContext, CancellationToken, Task<JobOutcome>> _run;
 
     private JobRegistration(JobKind kind, Type payloadType,
-        Func<IServiceProvider, string, JobExecution, CancellationToken, Task<JobOutcome>> run)
+        Func<IServiceProvider, string, JobContext, CancellationToken, Task<JobOutcome>> run)
     {
         Kind = kind;
         PayloadType = payloadType;
@@ -310,17 +354,17 @@ public sealed record JobRegistration
     public string LaneFor(string? alias) => Lane ?? alias ?? "";
 
     /// <summary>Deserializes the payload and runs the handler resolved from <paramref name="services"/>.</summary>
-    public Task<JobOutcome> RunAsync(IServiceProvider services, string payload, JobExecution execution, CancellationToken ct) =>
-        _run(services, payload, execution, ct);
+    public Task<JobOutcome> RunAsync(IServiceProvider services, string payload, JobContext context, CancellationToken ct) =>
+        _run(services, payload, context, ct);
 
     /// <summary>A registration whose handler is resolved as <typeparamref name="THandler"/>.</summary>
     public static JobRegistration For<TPayload, THandler>(JobKind kind, bool replaySafe = false)
         where TPayload : notnull where THandler : IJobHandler<TPayload> =>
-        new(kind, typeof(TPayload), (services, json, execution, ct) =>
+        new(kind, typeof(TPayload), (services, json, context, ct) =>
         {
             var payload = JsonSerializer.Deserialize<TPayload>(json)
                 ?? throw new JsonException($"Missing payload for {kind}.");
-            return services.GetRequiredService<THandler>().RunAsync(payload, execution, ct);
+            return services.GetRequiredService<THandler>().RunAsync(payload, context, ct);
         })
         {
             ReplaySafe = replaySafe

@@ -7,13 +7,13 @@ internal sealed class EmbedMessagesJobHandler(
     IMessageEmbeddingStore store,
     MailEmbeddings embeddings) : IJobHandler<DashboardJobPayload>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         if (embeddings is not { Generator: { } generator, Settings: { } settings })
         {
             throw new JobFailedException("embeddings_not_configured", "The semantic Inbox index isn't configured on this server.");
         }
-        var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Embedding requires a connection.");
+        var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Embedding requires a connection.");
         var count = 0;
         // Each page is bounded; a lease is checked at the commit boundary, not while calling the provider.
         string? after = null;
@@ -37,10 +37,10 @@ internal sealed class EmbedMessagesJobHandler(
                 throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
             }
 
-            count += await store.SavePageAsync(execution.Lease, alias, settings.Model, settings.Dimensions,
+            count += await store.SavePageAsync(context.Job.Lease, alias, settings.Model, settings.Dimensions,
                 page.Pending, generated.Select(embedding => embedding.Vector).ToArray(), ct);
         }
-        return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-embeddings", payload.Title,
+        return new JobOutcome(new JobResult([new TabSummary($"{context.Job.Id}-embeddings", payload.Title,
             $"{count} messages indexed", null, payload.Source)], [], 1, 0), "Inbox semantic index updated.");
     }
 

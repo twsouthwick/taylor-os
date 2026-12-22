@@ -3,6 +3,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
@@ -23,19 +24,41 @@ internal static class TestUsers
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(TayOsUser.OwnerClaimType, owner.ToString())], "test")))
         ?? throw new ArgumentException("A Taylor OS owner ID is required.", nameof(owner));
 
-    public static WorkerJobExecution Execution(JobSnapshot job, IJobLeaseStore leases, ILogger? logger = null) =>
-        new(job, Identity(job.OwnerId), leases, logger);
+    /// <summary>
+    /// The worker's context for <paramref name="job"/>, running as <paramref name="user"/> or, by default, a user with
+    /// the snapshot's owner ID and no connected accounts.
+    /// </summary>
+    public static WorkerJobContext Execution(JobSnapshot job, IJobLeaseStore leases, ILogger? logger = null,
+        ITayOsUser? user = null, JobConnection connection = JobConnection.Required) =>
+        new(job, user ?? Features(job.OwnerId), connection, leases, logger);
 
-    public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IUserAccounts? accounts = null)
+    /// <summary>The context the worker gives <paramref name="registration"/>'s handler in the user <paramref name="scope"/>.</summary>
+    public static WorkerJobContext ExecutionIn(IServiceProvider scope, JobRegistration registration, JobSnapshot job,
+        IJobLeaseStore leases, ILogger? logger = null) =>
+        new(job, scope.GetRequiredService<ITayOsUser>(), registration.Connection, leases, logger);
+
+    /// <summary>A user with <paramref name="owner"/>'s ID whose features are the given accounts and feeds.</summary>
+    public static ITayOsUser Features(Guid owner, IUserAccounts? accounts = null, IUserFeeds? feeds = null)
     {
         var user = Substitute.For<ITayOsUser>();
         var features = new FeatureCollection();
         features.Set(accounts ?? Substitute.For<IUserAccounts>());
+        features.Set(feeds ?? Substitute.For<IUserFeeds>());
         user.Id.Returns(owner);
         user.Features.Returns(features);
         user.ChangeToken.Returns(new CancellationChangeToken(CancellationToken.None));
-        services.AddSingleton(user);
+        return user;
     }
+
+    /// <summary>Gives each user scope a user with its owner's ID and no accounts, for hosts that run jobs without user features.</summary>
+    public static IServiceCollection AddJobTestUser(this IServiceCollection services)
+    {
+        services.TryAddScoped(sp => Features(sp.GetRequiredService<ICurrentUser>().User.Id));
+        return services;
+    }
+
+    public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IUserAccounts? accounts = null) =>
+        services.AddSingleton(Features(owner, accounts));
 
     /// <summary>Creates a scope bound to <paramref name="owner"/>; the caller disposes it.</summary>
     public static AsyncServiceScope CreateUserScope(this IServiceProvider services, Guid owner)
