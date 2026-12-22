@@ -1,0 +1,34 @@
+@using System.Globalization
+@inherits PaneControlComponent<WeatherConditionsControl>
+
+<PaneCard Title="Current conditions" HeadingId="weather-conditions-title">
+    <div class="weather-conditions__header">
+        <strong>@Model.Place</strong>
+        <button type="button" class="button-secondary" disabled="@Model.Loading" @onclick="Model.Refresh">Refresh weather</button>
+    </div>
+    @if (Model.Current is { } current)
+    {
+        <p class="weather-conditions__source">
+            Model estimates for <time datetime="@current.ModelTime.ToString("O", CultureInfo.InvariantCulture)">@current.ModelTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)</time>
+            @if (Model.IsStale)
+            {
+                <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
+            }
+        </p>
+        <dl class="weather-conditions__grid">
+            @Reading("Temperature", current.Temperature, "°C")
+            @Reading("Feels like", current.FeelsLike, "°C")
+            @Reading("Wind", current.WindSpeed, "km/h")
+            @Reading("Humidity", current.Humidity, "%")
+            @Reading("Precipitation", current.Precipitation, "mm")
+        </dl>
+        <WeatherAttribution Model="false" Context="Context" />
+    }
+</PaneCard>
+
+@code {
+    private static RenderFragment Reading(string label, double? value, string unit) => @<div>
+        <dt>@label</dt>
+        <dd>@(value is { } reading ? $"{reading:0.#} {unit}" : "Unavailable")</dd>
+    </div>;
+}

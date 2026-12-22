@@ -49,6 +49,17 @@ if (isRunMode)
 
 if (!isSignInTest)
 {
+    if (builder.Configuration.GetValue<bool>("Weather:AllowNonCommercialOpenMeteo"))
+    {
+        var geocoding = builder.AddExternalService("weather-geocoding",
+            builder.Configuration["Weather:GeocodingUrl"] ?? "https://geocoding-api.open-meteo.com/");
+        var forecast = builder.AddExternalService("weather-forecast",
+            builder.Configuration["Weather:ForecastUrl"] ?? "https://api.open-meteo.com/");
+        web.WithEnvironment("Weather__AllowNonCommercialOpenMeteo", "true")
+            .WithEnvironment("Weather__GeocodingUrl", geocoding)
+            .WithEnvironment("Weather__ForecastUrl", forecast);
+    }
+
     var graph = builder.AddMicrosoftClient("graph");
     var google = builder.AddGoogleClient("google");
     web.WithReference(graph)
