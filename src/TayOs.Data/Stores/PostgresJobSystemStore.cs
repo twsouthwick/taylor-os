@@ -38,6 +38,12 @@ internal interface INewsRefreshScheduleStore
     Task<IReadOnlyList<TayOsUser>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
 }
 
+internal interface ITodayPaperScheduleOwners
+{
+    /// <summary>Owners whose enabled daily Today Paper schedule is due at <paramref name="now"/>.</summary>
+    Task<IReadOnlyList<TayOsUser>> ListDueTodayPaperOwnersAsync(DateTimeOffset now, CancellationToken ct);
+}
+
 /// <summary>
 /// Cross-owner job claims and scheduling reads. The worker must pick a job before it can bind an execution user.
 /// Schedulers only list candidates; admission rechecks eligibility under the owner lock.
@@ -45,7 +51,7 @@ internal interface INewsRefreshScheduleStore
 internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> contexts, IOptions<JobRunnerOptions> options,
     IOwnerChangePublisher changes, JobSignals signals, ProtectedCache cache, IEnumerable<IJobWriteReceiptPolicy>? receiptPolicies = null,
     IEnumerable<IJobCompletionObserver>? completionObservers = null)
-    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, INewsRefreshScheduleStore
+    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, INewsRefreshScheduleStore, ITodayPaperScheduleOwners
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly HashSet<JobKind> _receiptKinds = (receiptPolicies ?? []).Select(policy => policy.Kind).ToHashSet();
@@ -137,6 +143,16 @@ internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbCo
             .Where(owner => !coalescing.Any(job => job.OwnerId == owner)).ToListAsync(ct);
         return owners.Select(TayOsUser.FromDatabaseOwner).ToArray();
     }
+
+    public async Task<IReadOnlyList<TayOsUser>> ListDueTodayPaperOwnersAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        // Only owner IDs cross scopes; each owner's schedule is reread and queued in that owner's scope.
+        var owners = await db.TodayPaperSchedules.IgnoreQueryFilters().AsNoTracking()
+            .Where(schedule => schedule.Enabled && schedule.NextDueUtc <= now)
+            .Select(schedule => schedule.OwnerId).ToListAsync(ct);
+        return owners.Select(TayOsUser.FromDatabaseOwner).ToArray();
+    }
 }
 
 internal static class PostgresJobSystemStoreExtensions
@@ -154,6 +170,7 @@ internal static class PostgresJobSystemStoreExtensions
             services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             services.TryAddScoped<IAccountSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             services.TryAddScoped<INewsRefreshScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
+            services.TryAddScoped<ITodayPaperScheduleOwners>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             return services;
         }
     }

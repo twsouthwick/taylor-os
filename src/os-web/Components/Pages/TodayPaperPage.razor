@@ -7,6 +7,7 @@
 @implements IDisposable
 @inject ITodayPaperSource Source
 @inject ITodayPaperCurations Curations
+@inject ITodayPaperSchedule Schedule
 @inject IOwnerChanges Changes
 @inject TimeProvider Clock
 @inject IJSRuntime JS
@@ -22,6 +23,25 @@
                 <button type="button" disabled="@(_queueing || _state?.Latest?.IsActive == true)" @onclick="CurateAsync">Curate with Copilot</button>
                 <p role="status" class="paper-curation-status">@CurationStatus(edition)</p>
             </div>
+            <fieldset class="paper-schedule" disabled="@(!_scheduleLoaded)">
+                <legend>Daily edition</legend>
+                <label class="paper-schedule-toggle">
+                    <input type="checkbox" @bind="_dailyEnabled" />
+                    Curate with Copilot every day, even when Taylor OS isn't open
+                </label>
+                <label>Time <input type="time" @bind="_dailyTime" @bind:format="HH:mm" /></label>
+                <label>
+                    Time zone
+                    <select @bind="_dailyZone">
+                        @foreach (var zone in ZoneChoices(edition))
+                        {
+                            <option value="@zone">@zone</option>
+                        }
+                    </select>
+                </label>
+                <button type="button" disabled="@_savingSchedule" @onclick="SaveScheduleAsync">Save schedule</button>
+                <p role="status" class="paper-schedule-status">@ScheduleStatus()</p>
+            </fieldset>
         </Toolbar>
     </TodayPaper>
 }
@@ -44,6 +64,13 @@ else
     private string? _readError;
     private bool _queueing;
     private IDisposable? _watch;
+    private TodayPaperScheduleSettings? _schedule;
+    private bool _scheduleLoaded;
+    private bool _savingSchedule;
+    private string? _scheduleError;
+    private bool _dailyEnabled;
+    private TimeOnly _dailyTime = new(6, 0);
+    private string _dailyZone = "";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -60,7 +87,9 @@ else
             if (!ct.IsCancellationRequested)
             {
                 _edition = edition;
+                _dailyZone = edition.Zone.Id;
                 StateHasChanged();
+                await ReadScheduleAsync();
                 await ReadCurationAsync();
             }
         }
@@ -101,9 +130,12 @@ else
             return error;
         return _state?.Latest switch
         {
+            null when _schedule is { Enabled: true } => "No edition has been curated yet. Copilot will curate the next one on schedule.",
             null => "Copilot can choose the lead and which emails to read in full. Nothing runs until you ask.",
             { IsActive: true } => $"Copilot is curating this edition. Showing {shown} until it finishes.",
             { Status: WorkItemStatus.Completed } when Shown(baseline).Curation is not null => "Curated by Copilot.",
+            { Status: WorkItemStatus.Completed } when _schedule is { Enabled: true } =>
+                "The last curated edition was for another day. Today's will be curated on schedule, or curate it now.",
             { Status: WorkItemStatus.Completed } => "The last curated edition was for another day. Curate again for today.",
             { Status: WorkItemStatus.Cancelled } => $"Curation was cancelled. Showing {shown}.",
             { Message: var message } => $"Copilot couldn't curate this edition: {message} Showing {shown}."
@@ -162,6 +194,81 @@ else
             return;
         }
         StateHasChanged();
+    }
+
+    private async Task ReadScheduleAsync()
+    {
+        var ct = _lifetime.Token;
+        try
+        {
+            _schedule = await Schedule.ReadAsync(ct);
+            if (_schedule is { } saved)
+            {
+                _dailyEnabled = saved.Enabled;
+                _dailyTime = saved.LocalTime;
+                _dailyZone = saved.TimeZoneId;
+            }
+            _scheduleLoaded = true;
+            _scheduleError = null;
+        }
+        catch (Exception ex) when (IsUnavailable(ex) && !ct.IsCancellationRequested)
+        {
+            Logger.LogWarning("The Today Paper schedule could not be read ({FailureType}).", ex.GetType().Name);
+            _scheduleError = "The daily schedule couldn't be loaded.";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task SaveScheduleAsync()
+    {
+        if (_savingSchedule || !_scheduleLoaded)
+            return;
+        _savingSchedule = true;
+        _scheduleError = null;
+        try
+        {
+            _schedule = await Schedule.SaveAsync(_dailyEnabled, _dailyTime, _dailyZone, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (ArgumentException)
+        {
+            _scheduleError = "Choose a recognized time zone.";
+        }
+        catch (Exception ex) when (IsUnavailable(ex))
+        {
+            Logger.LogWarning("The Today Paper schedule could not be saved ({FailureType}).", ex.GetType().Name);
+            _scheduleError = "The daily schedule couldn't be saved. It is unchanged.";
+        }
+        finally
+        {
+            _savingSchedule = false;
+        }
+    }
+
+    private string ScheduleStatus()
+    {
+        if (_scheduleError is { } error)
+            return error;
+        if (_schedule is not { Enabled: true } schedule)
+            return _scheduleLoaded ? "Daily curation is off." : "Loading the daily schedule...";
+        var zone = CalendarAgenda.FindZone(schedule.TimeZoneId) ?? TimeZoneInfo.Utc;
+        var next = schedule.NextDueUtc is { } due && due > Clock.GetUtcNow()
+            ? $"Next: {TimeZoneInfo.ConvertTime(due, zone):ddd, MMM d} at {TimeZoneInfo.ConvertTime(due, zone):t}."
+            : "Next: due now.";
+        return $"Copilot curates a new edition every day at {schedule.LocalTime:t} ({zone.Id}). {next}";
+    }
+
+    private IEnumerable<string> ZoneChoices(TodayPaperEdition edition)
+    {
+        var zones = TimeZoneInfo.GetSystemTimeZones().Select(zone => zone.Id).ToList();
+        foreach (var id in new[] { _dailyZone, edition.Zone.Id })
+            if (!string.IsNullOrEmpty(id) && !zones.Contains(id))
+                zones.Insert(0, id);
+        return zones;
     }
 
     private static bool IsUnavailable(Exception ex) =>
