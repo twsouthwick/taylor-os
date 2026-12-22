@@ -12,15 +12,15 @@ namespace TayOs.Panes.Tests.Weather;
 [Trait("Category", "Unit")]
 public sealed class WeatherTabTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
-    private static readonly WeatherLocation Oregon = new(1, "Portland", "Oregon", "United States", 45.52, -122.68);
-    private static readonly WeatherLocation Maine = new(2, "Portland", "Maine", "United States", 43.66, -70.26);
-    private static readonly CurrentWeather Estimate = new(Now.AddMinutes(-45), 10, null, 8, 91, 0);
+    private static readonly DateTimeOffset Now = WeatherFakes.Now;
+    private static readonly WeatherLocation Oregon = WeatherFakes.Oregon;
+    private static readonly WeatherLocation Maine = WeatherFakes.Maine;
+    private static readonly CurrentWeather Estimate = WeatherFakes.Estimate;
 
     [Fact]
     public async Task SearchShowsBothMatchesAndSavesOnlyTheExplicitChoice()
     {
-        var inputs = new SavedPlacesFake();
+        var inputs = new WeatherInputsFake();
         await using var context = CreateContext(inputs);
         var tab = Render(context);
 
@@ -44,7 +44,7 @@ public sealed class WeatherTabTests
     [Fact]
     public async Task DefaultCanBeRenamedAndRemovedWithoutAutomaticallyChoosingAnother()
     {
-        var inputs = new SavedPlacesFake(new(Oregon, "Home", true), new(Maine, null, false));
+        var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false));
         await using var context = CreateContext(inputs);
         var tab = Render(context);
 
@@ -67,7 +67,7 @@ public sealed class WeatherTabTests
     [Fact]
     public async Task AgesEstimatesInPlaceAndDistinguishesRealZeroMissingAndUnavailable()
     {
-        var inputs = new SavedPlacesFake(new SavedWeatherPlace(Oregon, null, true));
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true));
         var clock = new FakeTimeProvider(Now);
         await using var context = CreateContext(inputs, clock);
         var tab = Render(context);
@@ -84,7 +84,7 @@ public sealed class WeatherTabTests
         tab.WaitForAssertion(() => Assert.Contains("Stale", conditions().TextContent));
         Assert.Single(inputs.Reads);
 
-        inputs.Current = null;
+        inputs.Report = inputs.Report with { Current = null };
         await Button(tab, "Refresh weather");
         Assert.NotNull(tab.Find("[data-state=weather-unavailable]"));
         Assert.DoesNotContain("Stale", conditions().TextContent);
@@ -94,22 +94,97 @@ public sealed class WeatherTabTests
     [Fact]
     public async Task SwitchingPlacesDiscardsThePreviousPlacesLateRefresh()
     {
-        var inputs = new SavedPlacesFake(new(Oregon, null, true), new(Maine, null, false));
+        var inputs = new WeatherInputsFake(new(Oregon, null, true), new(Maine, null, false));
         await using var context = CreateContext(inputs);
         var tab = Render(context);
-        var late = new TaskCompletionSource<CurrentWeather?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        inputs.ReadOverride = location => location.Id == Oregon.Id ? late.Task : Task.FromResult<CurrentWeather?>(Estimate with { Temperature = 3 });
+        var late = new TaskCompletionSource<WeatherReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        inputs.ReadOverride = location => location.Id == Oregon.Id ? late.Task
+            : Task.FromResult(WeatherFakes.Report(Estimate with { Temperature = 3 }));
         var refresh = Button(tab, "Refresh weather");
         tab.WaitForElement("[data-state=weather-loading]");
 
         await tab.Find("button[aria-label='View weather for Portland, Maine, United States']").ClickAsync(new());
-        late.SetResult(Estimate with { Temperature = 15 });
+        late.SetResult(WeatherFakes.Report(Estimate with { Temperature = 15 }));
         await refresh;
 
         var detail = tab.Find("[aria-labelledby=weather-conditions-title]");
         Assert.Contains("Portland, Maine", detail.TextContent);
         Assert.Equal("3 °C", detail.QuerySelector("dd")?.TextContent);
     }
+
+    [Fact]
+    public async Task ForecastShowsPlaceTimesMissingValuesAndSource()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true));
+        await using var context = CreateContext(inputs);
+        var forecast = Render(context).Find("[aria-labelledby=weather-forecast-title]");
+
+        Assert.Contains("Times in America/Los_Angeles.", forecast.TextContent);
+        Assert.Equal(Now.ToString("O"), forecast.QuerySelector(".weather-forecast__source time")?.GetAttribute("datetime"));
+        Assert.Contains("Tue 22 Dec 08:00", forecast.QuerySelector(".weather-forecast__source")!.TextContent);
+        Assert.Equal([["Tue 08:00", "10 °C", "40 %", "8 km/h", "20 km/h"], ["Tue 09:00", "Unavailable", "45 %", "9 km/h", "Unavailable"]],
+            Rows(forecast, "weather-hourly-title"));
+        Assert.Equal([
+                ["Tue 22 Dec", "12 °C", "4 °C", "60 %", "15 km/h", "35 km/h", "07:30", "16:30"],
+                ["Wed 23 Dec", "9 °C", "Unavailable", "Unavailable", "10 km/h", "25 km/h", "Unavailable", "Unavailable"],
+            ], Rows(forecast, "weather-daily-title"));
+        Assert.NotNull(forecast.QuerySelector("a[href='https://open-meteo.com/']"));
+    }
+
+    [Fact]
+    public async Task ForecastKeepsRepeatedFallBackHoursInOrderAndDistinct()
+    {
+        var eastern = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        var firstOne = new DateTimeOffset(2026, 11, 1, 5, 0, 0, TimeSpan.Zero);
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Maine, null, true))
+        {
+            Report = WeatherFakes.Report(forecast: new(eastern,
+                [new(firstOne, 6, null, null, null), new(firstOne.AddHours(1), 5, null, null, null), new(firstOne.AddHours(2), 4, null, null, null)], [])),
+        };
+        await using var context = CreateContext(inputs);
+        var forecast = Render(context).Find("[aria-labelledby=weather-forecast-title]");
+
+        Assert.Equal(["Sun 01:00 (UTC-04:00)", "Sun 01:00 (UTC-05:00)", "Sun 02:00"],
+            Rows(forecast, "weather-hourly-title").Select(row => row[0]));
+        Assert.Contains("unavailable", forecast.QuerySelector("[data-state=weather-daily-unavailable]")!.TextContent);
+    }
+
+    [Fact]
+    public async Task SavedFahrenheitPreferenceAppliesToConditionsAndForecastAndCanBeChanged()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)) { Unit = TemperatureUnit.Fahrenheit };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+        string[] Readings() => tab.FindAll("[aria-labelledby=weather-conditions-title] dd").Select(dd => dd.TextContent).ToArray();
+
+        Assert.Equal(["50 °F", "Unavailable", "5 mph", "91 %", "0 in"], Readings());
+        Assert.Equal(["Tue 08:00", "50 °F", "40 %", "5 mph", "12 mph"],
+            Rows(tab.Find("[aria-labelledby=weather-forecast-title]"), "weather-hourly-title")[0]);
+        Assert.True(tab.Find("input[value=Fahrenheit]").HasAttribute("checked"));
+
+        await tab.Find("input[value=Celsius]").ChangeAsync(new() { Value = "Celsius" });
+
+        Assert.Equal([TemperatureUnit.Celsius], inputs.UnitWrites);
+        Assert.Equal("10 °C", Readings()[0]);
+        Assert.Equal("10 °C", Rows(tab.Find("[aria-labelledby=weather-forecast-title]"), "weather-hourly-title")[0][1]);
+        Assert.Single(inputs.Reads);
+    }
+
+    [Fact]
+    public async Task MissingForecastIsDistinctFromCurrentConditions()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)) { Report = new(Now, Estimate, null) };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+
+        Assert.Contains("10 °C", tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
+        Assert.Contains("forecast is unavailable", tab.Find("[data-state=weather-forecast-unavailable]").TextContent);
+        Assert.Empty(tab.FindAll("[aria-labelledby=weather-forecast-title]"));
+    }
+
+    private static string[][] Rows(AngleSharp.Dom.IElement forecast, string heading) =>
+        forecast.QuerySelectorAll($"[aria-labelledby={heading}] tbody tr")
+            .Select(row => row.Children.Select(cell => cell.TextContent.Trim()).ToArray()).ToArray();
 
     private static Task Button(IRenderedComponent<WeatherTab> tab, string name) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == name).ClickAsync(new());
@@ -118,57 +193,11 @@ public sealed class WeatherTabTests
         .Add(tab => tab.Title, "Weather")
         .Add(tab => tab.Context, new([], null, default, default)));
 
-    private static BunitContext CreateContext(SavedPlacesFake inputs, FakeTimeProvider? clock = null)
+    private static BunitContext CreateContext(WeatherInputsFake inputs, FakeTimeProvider? clock = null)
     {
         var context = new BunitContext();
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
             .AddSingleton<TimeProvider>(clock ?? new(Now)).AddSingleton(Substitute.For<IPaneFailures>());
         return context;
-    }
-
-    private sealed class SavedPlacesFake(params SavedWeatherPlace[] saved) : IWeatherPaneInputs
-    {
-        public List<SavedWeatherPlace> Places { get; } = [..saved];
-        public List<long> Reads { get; } = [];
-        public CurrentWeather? Current { get; set; } = Estimate;
-        public Func<WeatherLocation, Task<CurrentWeather?>>? ReadOverride { get; set; }
-        public string? Query { get; private set; }
-
-        public Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct) => Task.FromResult(Places.ToList());
-
-        public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
-        {
-            Query = query;
-            return Task.FromResult<IReadOnlyList<WeatherLocation>>([Oregon, Maine]);
-        }
-
-        public Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)
-        {
-            Places.Add(new(location, null, false));
-            return Task.FromResult(SaveWeatherPlaceResult.Saved);
-        }
-
-        public Task<bool> RenameAsync(long id, string label, CancellationToken ct)
-        {
-            var index = Places.FindIndex(place => place.Location.Id == id);
-            Places[index] = Places[index] with { Label = label };
-            return Task.FromResult(true);
-        }
-
-        public Task<bool> RemoveAsync(long id, CancellationToken ct) =>
-            Task.FromResult(Places.RemoveAll(place => place.Location.Id == id) != 0);
-
-        public Task<bool> SetDefaultAsync(long id, CancellationToken ct)
-        {
-            for (var i = 0; i < Places.Count; i++)
-                Places[i] = Places[i] with { IsDefault = Places[i].Location.Id == id };
-            return Task.FromResult(true);
-        }
-
-        public Task<CurrentWeather?> ReadCurrentAsync(WeatherLocation location, CancellationToken ct)
-        {
-            Reads.Add(location.Id);
-            return ReadOverride?.Invoke(location) ?? Task.FromResult(Current);
-        }
     }
 }

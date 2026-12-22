@@ -1,0 +1,44 @@
+.weather-forecast__source {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.75rem;
+    margin: 0.4rem 0 0.75rem;
+}
+
+h3 {
+    margin: 1rem 0 0.4rem;
+    font-size: 1rem;
+}
+
+.weather-forecast__scroll {
+    max-height: 22rem;
+    overflow: auto;
+    margin-bottom: 0.75rem;
+}
+
+.weather-forecast__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.weather-forecast__table th,
+.weather-forecast__table td {
+    padding: 0.3rem 0.45rem;
+    border-bottom: 1px solid var(--line);
+    text-align: start;
+    white-space: nowrap;
+}
+
+.weather-forecast__table thead th {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.weather-forecast__table tbody th {
+    font-weight: 600;
+}

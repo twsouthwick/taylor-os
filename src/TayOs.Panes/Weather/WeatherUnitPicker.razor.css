@@ -1,0 +1,14 @@
+.weather-units {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+    margin: 0 0 0.4rem;
+    padding: 0;
+    border: 0;
+}
+
+.weather-units label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}

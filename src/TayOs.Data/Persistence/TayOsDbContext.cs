@@ -58,6 +58,7 @@ public sealed class TayOsDbContext : TayOsDbContextBase
     internal DbSet<NewsPreferenceRecord> NewsPreferences => Set<NewsPreferenceRecord>();
 
     internal DbSet<WeatherPlaceRecord> WeatherPlaces => Set<WeatherPlaceRecord>();
+    internal DbSet<WeatherPreferenceRecord> WeatherPreferences => Set<WeatherPreferenceRecord>();
 
     /// <summary>Locks the current owner's row until the active transaction ends.</summary>
     /// <exception cref="OwnerMissingException">The current owner no longer exists.</exception>
@@ -109,6 +110,7 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new NewsPreferenceConfiguration());
 
         modelBuilder.ApplyConfiguration(new WeatherPlaceConfiguration());
+        modelBuilder.ApplyConfiguration(new WeatherPreferenceConfiguration());
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
     }
 

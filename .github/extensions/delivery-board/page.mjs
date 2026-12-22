@@ -121,8 +121,7 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 20px; }
 <script>
 const STEPS = ["Open", "Reviewed", "Fixed", "Green", "Ready", "Merged"];
 const COLUMNS = [
-  ["backlog", "Backlog"], ["ready", "Ready"], ["inProgress", "In progress"], ["inReview", "In review"],
-  ["readyToMerge", "Ready to merge"], ["blocked", "Blocked / waiting"], ["done", "Done"],
+  ["backlog", "Backlog"], ["ready", "Ready"], ["inProgress", "In progress"], ["inReview", "In review"], ["blocked", "Blocked / waiting"],
 ];
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);

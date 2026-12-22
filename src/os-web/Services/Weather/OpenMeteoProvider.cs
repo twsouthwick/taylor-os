@@ -10,10 +10,10 @@ namespace TayOs.Services.Weather;
 internal interface IWeatherProvider
 {
     Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
-    Task<CurrentWeather?> ReadCurrentAsync(double latitude, double longitude, CancellationToken ct);
+    Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct);
 }
 
-internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherRequestBudget budget,
+internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherRequestBudget budget, TimeProvider clock,
     ILogger<OpenMeteoProvider> logger) : IWeatherProvider
 {
     internal const string GeocodingClient = "weather-geocoding";
@@ -35,13 +35,19 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
                 return locations.Length > 0 ? locations : throw new InvalidDataException("Missing valid geocoding results.");
             }, ct);
 
-    public Task<CurrentWeather?> ReadCurrentAsync(double latitude, double longitude, CancellationToken ct) =>
-        FetchAsync<ForecastReply, CurrentWeather?>(ForecastClient,
+    public Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct) =>
+        FetchAsync<ForecastReply, WeatherReport>(ForecastClient,
             QueryHelpers.AddQueryString("v1/forecast", new Dictionary<string, string?>
             {
                 ["latitude"] = latitude.ToString(CultureInfo.InvariantCulture),
                 ["longitude"] = longitude.ToString(CultureInfo.InvariantCulture),
                 ["current"] = "temperature_2m,apparent_temperature,wind_speed_10m,relative_humidity_2m,precipitation",
+                ["hourly"] = "temperature_2m,precipitation_probability,wind_speed_10m,wind_gusts_10m",
+                ["daily"] = "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,"
+                    + "wind_gusts_10m_max,sunrise,sunset",
+                ["forecast_hours"] = "48",
+                ["forecast_days"] = "7",
+                ["timezone"] = "auto",
                 ["temperature_unit"] = "celsius",
                 ["wind_speed_unit"] = "kmh",
                 ["precipitation_unit"] = "mm",
@@ -49,17 +55,74 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
             }), reply =>
             {
                 if (reply.Error) throw new InvalidDataException("Open-Meteo returned a forecast error.");
-                if (reply.Current is not { } current || current is
-                    { Temperature: null, FeelsLike: null, WindSpeed: null, Humidity: null, Precipitation: null })
-                    return null;
-
-                if (current.Time is not { } time
-                    || time < DateTimeOffset.MinValue.ToUnixTimeSeconds() || time > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
-                    throw new InvalidDataException("Missing or invalid model timestamp.");
-
-                return new(DateTimeOffset.FromUnixTimeSeconds(time), current.Temperature, current.FeelsLike,
-                    current.WindSpeed, current.Humidity, current.Precipitation);
+                return new(clock.GetUtcNow(), ParseCurrent(reply.Current), ParseForecast(reply));
             }, ct);
+
+    private static CurrentWeather? ParseCurrent(ForecastCurrent? current)
+    {
+        if (current is null or { Temperature: null, FeelsLike: null, WindSpeed: null, Humidity: null, Precipitation: null })
+            return null;
+
+        return new(Instant(current.Time ?? throw new InvalidDataException("Missing model timestamp.")),
+            current.Temperature, current.FeelsLike, current.WindSpeed, current.Humidity, current.Precipitation);
+    }
+
+    private static WeatherForecast? ParseForecast(ForecastReply reply)
+    {
+        if (reply.Hourly?.Time is not { Length: > 0 } && reply.Daily?.Time is not { Length: > 0 })
+            return null;
+
+        var zone = Zone(reply.Timezone, reply.UtcOffsetSeconds);
+        var hours = reply.Hourly is { Time: { Length: > 0 } hourTimes } hourly
+            ? hourTimes.Select((time, index) => new HourlyForecast(Instant(time),
+                    At(hourly.Temperature, index, hourTimes), At(hourly.PrecipitationChance, index, hourTimes),
+                    At(hourly.WindSpeed, index, hourTimes), At(hourly.WindGusts, index, hourTimes)))
+                .DistinctBy(hour => hour.Time).OrderBy(hour => hour.Time).ToArray()
+            : [];
+        var days = reply.Daily is { Time: { Length: > 0 } dayTimes } daily
+            ? dayTimes.Select((time, index) => new DailyForecast(
+                    DailyDate(time, reply.UtcOffsetSeconds, zone),
+                    At(daily.High, index, dayTimes), At(daily.Low, index, dayTimes),
+                    At(daily.PrecipitationChance, index, dayTimes), At(daily.WindSpeed, index, dayTimes),
+                    At(daily.WindGusts, index, dayTimes), OptionalInstant(At(daily.Sunrise, index, dayTimes)),
+                    OptionalInstant(At(daily.Sunset, index, dayTimes))))
+                .DistinctBy(day => day.Date).OrderBy(day => day.Date).ToArray()
+            : [];
+        return new(zone, hours, days);
+    }
+
+    // Open-Meteo starts each day at midnight in the response's fixed UTC offset, even across a DST change.
+    private static DateOnly DailyDate(long time, int? offsetSeconds, TimeZoneInfo zone) =>
+        DateOnly.FromDateTime((offsetSeconds is { } seconds && Math.Abs(seconds) <= MaxOffsetSeconds
+            ? Instant(time).ToOffset(TimeSpan.FromSeconds(seconds))
+            : TimeZoneInfo.ConvertTime(Instant(time), zone)).DateTime);
+
+    private const int MaxOffsetSeconds = 14 * 60 * 60;
+
+    private static TimeZoneInfo Zone(string? name, int? offsetSeconds)
+    {
+        if (name is { Length: > 0 and <= 64 } && TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone))
+            return zone;
+        if (offsetSeconds is not { } seconds || Math.Abs(seconds) > MaxOffsetSeconds)
+            throw new InvalidDataException("Missing or invalid forecast time zone.");
+
+        // Without a recognised zone, a fixed offset still keeps times in the place's local clock.
+        var offset = TimeSpan.FromSeconds(seconds);
+        var label = $"UTC{(offset < TimeSpan.Zero ? "-" : "+")}{offset.Duration():hh\\:mm}";
+        return TimeZoneInfo.CreateCustomTimeZone(label, offset, label, label);
+    }
+
+    private static T? At<T>(T?[]? values, int index, long[] times) where T : struct =>
+        values is null ? null
+        : values.Length == times.Length ? values[index]
+        : throw new InvalidDataException("Forecast series lengths differ.");
+
+    private static DateTimeOffset? OptionalInstant(long? time) => time is { } value ? Instant(value) : null;
+
+    private static DateTimeOffset Instant(long time) =>
+        time >= DateTimeOffset.MinValue.ToUnixTimeSeconds() && time <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+            ? DateTimeOffset.FromUnixTimeSeconds(time)
+            : throw new InvalidDataException("Invalid forecast timestamp.");
 
     private async Task<TResult> FetchAsync<TReply, TResult>(string clientName, string path, Func<TReply, TResult> parse,
         CancellationToken ct) where TReply : class
@@ -94,13 +157,29 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
     private sealed record GeocodingLocation(long Id, string? Name, double? Latitude, double? Longitude,
         [property: JsonPropertyName("admin1")] string? Region, string? Country);
 
-    private sealed record ForecastReply(bool Error, ForecastCurrent? Current);
+    private sealed record ForecastReply(bool Error, string? Timezone,
+        [property: JsonPropertyName("utc_offset_seconds")] int? UtcOffsetSeconds,
+        ForecastCurrent? Current, ForecastHourly? Hourly, ForecastDaily? Daily);
 
     private sealed record ForecastCurrent(long? Time,
         [property: JsonPropertyName("temperature_2m")] double? Temperature,
         [property: JsonPropertyName("apparent_temperature")] double? FeelsLike,
         [property: JsonPropertyName("wind_speed_10m")] double? WindSpeed,
         [property: JsonPropertyName("relative_humidity_2m")] double? Humidity, double? Precipitation);
+
+    private sealed record ForecastHourly(long[]? Time,
+        [property: JsonPropertyName("temperature_2m")] double?[]? Temperature,
+        [property: JsonPropertyName("precipitation_probability")] double?[]? PrecipitationChance,
+        [property: JsonPropertyName("wind_speed_10m")] double?[]? WindSpeed,
+        [property: JsonPropertyName("wind_gusts_10m")] double?[]? WindGusts);
+
+    private sealed record ForecastDaily(long[]? Time,
+        [property: JsonPropertyName("temperature_2m_max")] double?[]? High,
+        [property: JsonPropertyName("temperature_2m_min")] double?[]? Low,
+        [property: JsonPropertyName("precipitation_probability_max")] double?[]? PrecipitationChance,
+        [property: JsonPropertyName("wind_speed_10m_max")] double?[]? WindSpeed,
+        [property: JsonPropertyName("wind_gusts_10m_max")] double?[]? WindGusts,
+        long?[]? Sunrise, long?[]? Sunset);
 }
 
 internal sealed class WeatherRequestBudget(TimeProvider clock)
