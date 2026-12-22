@@ -15,7 +15,14 @@ internal sealed class WeatherPaneInputs(Module.IWeatherPlaces places, Module.IWe
     public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
     {
         _ = user.User;
-        return [.. (await weather.SearchAsync(query, ct)).Select(ToPane)];
+        try
+        {
+            return [.. (await weather.SearchAsync(query, ct)).Select(ToPane)];
+        }
+        catch (Module.WeatherUnavailableException)
+        {
+            throw new WeatherUnavailableException();
+        }
     }
 
     public async Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct)

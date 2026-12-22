@@ -52,9 +52,11 @@ public sealed class WeatherPaneInputsTests
         Assert.Equal(TemperatureUnit.Fahrenheit, await inputs.ReadUnitAsync(default));
 
         weather.ReadWeatherAsync(default, default, default).ReturnsForAnyArgs<Module.WeatherReport>(_ => throw new Module.WeatherUnavailableException());
+        weather.SearchAsync(default!, default).ReturnsForAnyArgs<IReadOnlyList<Module.WeatherLocation>>(_ => throw new Module.WeatherUnavailableException());
         radar.ReadRadarAsync(default, default, default).ReturnsForAnyArgs<Module.RadarReport>(_ => throw new Module.RadarUnavailableException());
         alerts.ReadAlertsAsync(default, default, default).ReturnsForAnyArgs<Module.AlertReport>(_ => throw new Module.AlertsUnavailableException());
         await Assert.ThrowsAsync<WeatherUnavailableException>(() => inputs.ReadWeatherAsync(Oregon, default));
+        await Assert.ThrowsAsync<WeatherUnavailableException>(() => inputs.SearchAsync("Portland", default));
         await Assert.ThrowsAsync<RadarUnavailableException>(() => inputs.ReadRadarAsync(Oregon, default));
         await Assert.ThrowsAsync<AlertsUnavailableException>(() => inputs.ReadAlertsAsync(Oregon, default));
     }
