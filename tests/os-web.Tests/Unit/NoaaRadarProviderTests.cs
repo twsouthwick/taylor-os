@@ -26,7 +26,7 @@ public sealed class NoaaRadarProviderTests
         clients.Frames[111] = (HttpStatusCode.OK, Png(visible: true));
         clients.Frames[110] = (HttpStatusCode.OK, Png(visible: false));
         clients.Frames[109] = (HttpStatusCode.ServiceUnavailable, []);
-        clients.Frames[108] = (HttpStatusCode.OK, "not a png"u8.ToArray());
+        clients.Frames[108] = (HttpStatusCode.OK, Png(visible: true)[..33]);
 
         var report = await Provider(clients).ReadRadarAsync(45.5234, -122.6812, default);
 
@@ -78,6 +78,17 @@ public sealed class NoaaRadarProviderTests
 
         clients.GlobalFeatures = [];
         await Assert.ThrowsAsync<RadarUnavailableException>(() => Provider(clients).ReadRadarAsync(51.5, -0.12, default));
+    }
+
+    [Fact]
+    public async Task TruncatedBaseMapIsUnavailableAndNotCached()
+    {
+        var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")], BaseMap = Png(visible: false)[..^12] };
+        var provider = Provider(clients);
+
+        Assert.Null((await provider.ReadRadarAsync(40, -100, default)).BaseMap);
+        clients.BaseMap = null;
+        Assert.NotNull((await provider.ReadRadarAsync(40, -100, default)).BaseMap);
     }
 
     [Theory]
@@ -138,6 +149,7 @@ public sealed class NoaaRadarProviderTests
         public HttpStatusCode QueryStatus { get; set; } = HttpStatusCode.OK;
         public string? QueryBody { get; set; }
         public Dictionary<long, (HttpStatusCode Status, byte[] Body)> Frames { get; } = [];
+        public byte[]? BaseMap { get; set; }
         public List<Uri> Requests { get; } = [];
 
         public HttpClient CreateClient(string name)
@@ -170,6 +182,8 @@ public sealed class NoaaRadarProviderTests
                     var id = long.Parse(query["mosaicRule"].ToString().Split('[', ']')[1]);
                     if (clients.Frames.TryGetValue(id, out var frame)) (status, body) = frame;
                 }
+                else if (clients.BaseMap is { } baseMap)
+                    body = baseMap;
                 var content = new ByteArrayContent(body);
                 content.Headers.ContentType = new("image/png");
                 return Task.FromResult(new HttpResponseMessage(status) { Content = content });

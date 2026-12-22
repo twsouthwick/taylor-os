@@ -222,63 +222,94 @@ internal static class RadarPng
 {
     private static ReadOnlySpan<byte> Signature => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-    public static bool IsPng(ReadOnlySpan<byte> png, int width, int height) => Header(png) is { } header
-        && header.Width == width && header.Height == height;
+    /// <summary>Whether <paramref name="png"/> is a complete, non-interlaced PNG of the expected size.</summary>
+    public static bool IsPng(byte[] png, int width, int height) => Inflate(png, width, height) is not null;
 
     /// <summary>Whether an 8-bit RGBA, non-interlaced PNG has any non-transparent pixel, or null for any other image.</summary>
     public static bool? HasVisiblePixels(byte[] png, int width, int height)
     {
-        if (Header(png) is not { BitDepth: 8, ColorType: 6, Interlace: 0 } header || header.Width != width || header.Height != height)
+        if (Header(png) is not { BitDepth: 8, ColorType: 6 } || Inflate(png, width, height) is not { } data)
             return null;
-
-        using var data = new MemoryStream();
-        for (var offset = Signature.Length; offset + 12 <= png.Length;)
-        {
-            var length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(offset));
-            if (length < 0 || offset + 12 + length > png.Length) return null;
-            var type = png.AsSpan(offset + 4, 4);
-            if (type.SequenceEqual("IDAT"u8)) data.Write(png, offset + 8, length);
-            else if (type.SequenceEqual("IEND"u8)) break;
-            offset += 12 + length;
-        }
 
         const int pixel = 4;
         var stride = width * pixel;
         var previous = new byte[stride];
         var row = new byte[stride];
-        var visible = false;
+        for (var y = 0; y < height; y++)
+        {
+            var start = y * (stride + 1);
+            var filter = data[start];
+            data.AsSpan(start + 1, stride).CopyTo(row);
+            for (var x = 0; x < stride; x++)
+            {
+                int left = x >= pixel ? row[x - pixel] : 0, up = previous[x], corner = x >= pixel ? previous[x - pixel] : 0;
+                row[x] = (byte)(row[x] + filter switch
+                {
+                    1 => left,
+                    2 => up,
+                    3 => (left + up) / 2,
+                    4 => Paeth(left, up, corner),
+                    _ => 0,
+                });
+            }
+            for (var x = pixel - 1; x < stride; x += pixel)
+                if (row[x] != 0) return true;
+            (previous, row) = (row, previous);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The filtered scanlines of a structurally complete PNG: every chunk in bounds, image data present, an end chunk,
+    /// and exactly one scanline per row with a valid filter. Null for anything else.
+    /// </summary>
+    private static byte[]? Inflate(byte[] png, int width, int height)
+    {
+        if (Header(png) is not { Interlace: 0 } header || header.Width != width || header.Height != height
+            || BitsPerPixel(header) is not { } bits)
+            return null;
+
+        using var data = new MemoryStream();
+        var ended = false;
+        for (var offset = Signature.Length; offset + 12 <= png.Length && !ended;)
+        {
+            var length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(offset));
+            if (length < 0 || length > png.Length - offset - 12) return null;
+            var type = png.AsSpan(offset + 4, 4);
+            if (type.SequenceEqual("IDAT"u8)) data.Write(png, offset + 8, length);
+            ended = type.SequenceEqual("IEND"u8);
+            offset += 12 + length;
+        }
+        if (!ended || data.Length == 0) return null;
+
+        var stride = (width * bits + 7) / 8;
+        var rows = new byte[height * (stride + 1)];
         data.Position = 0;
         try
         {
             using var inflate = new ZLibStream(data, CompressionMode.Decompress);
-            for (var y = 0; y < height; y++)
-            {
-                var filter = inflate.ReadByte();
-                if (filter is < 0 or > 4) return null;
-                inflate.ReadExactly(row);
-                for (var x = 0; x < stride; x++)
-                {
-                    int left = x >= pixel ? row[x - pixel] : 0, up = previous[x], corner = x >= pixel ? previous[x - pixel] : 0;
-                    row[x] = (byte)(row[x] + filter switch
-                    {
-                        1 => left,
-                        2 => up,
-                        3 => (left + up) / 2,
-                        4 => Paeth(left, up, corner),
-                        _ => 0,
-                    });
-                }
-                for (var x = pixel - 1; x < stride && !visible; x += pixel)
-                    visible = row[x] != 0;
-                (previous, row) = (row, previous);
-            }
+            inflate.ReadExactly(rows);
+            if (inflate.ReadByte() != -1) return null;
         }
         catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
         {
             return null;
         }
-        return visible;
+
+        for (var y = 0; y < height; y++)
+            if (rows[y * (stride + 1)] > 4) return null;
+        return rows;
     }
+
+    private static int? BitsPerPixel(PngHeader header) => (header.ColorType, header.BitDepth) switch
+    {
+        (0, 1 or 2 or 4 or 8 or 16) => header.BitDepth,
+        (3, 1 or 2 or 4 or 8) => header.BitDepth,
+        (2, 8 or 16) => header.BitDepth * 3,
+        (4, 8 or 16) => header.BitDepth * 2,
+        (6, 8 or 16) => header.BitDepth * 4,
+        _ => null,
+    };
 
     private static int Paeth(int left, int up, int corner)
     {

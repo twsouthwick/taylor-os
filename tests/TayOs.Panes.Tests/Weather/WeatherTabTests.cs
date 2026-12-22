@@ -227,7 +227,8 @@ public sealed class WeatherTabTests
     public async Task SlowRadarDoesNotBlockWeatherAndFollowsTheSelectedPlace()
     {
         var inputs = new WeatherInputsFake(new(Oregon, null, true), new(Maine, null, false));
-        var late = new TaskCompletionSource<RadarReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Completing on the renderer's dispatcher runs Oregon's continuation inline, so the assertions see its outcome.
+        var late = new TaskCompletionSource<RadarReport>();
         var oregonCancelled = CancellationToken.None;
         inputs.RadarOverride = (location, ct) =>
         {
@@ -244,9 +245,9 @@ public sealed class WeatherTabTests
 
         await tab.Find("button[aria-label='View weather for Portland, Maine, United States']").ClickAsync(new());
         Assert.True(oregonCancelled.IsCancellationRequested);
-        late.SetResult(WeatherFakes.Radar(RadarFrameState.Precipitation));
+        await tab.InvokeAsync(() => late.SetResult(WeatherFakes.Radar(RadarFrameState.Precipitation)));
 
-        tab.WaitForAssertion(() => Assert.Equal(3, tab.FindAll(".weather-radar__frames button").Count));
+        Assert.Equal(3, tab.FindAll(".weather-radar__frames button").Count);
         Assert.Contains("Portland, Maine", tab.Find(".weather-radar__map").GetAttribute("aria-label"));
         Assert.Equal([Oregon.Id, Maine.Id], inputs.RadarReads);
     }
