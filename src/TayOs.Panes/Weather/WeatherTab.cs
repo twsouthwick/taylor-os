@@ -15,20 +15,23 @@ public sealed class WeatherTab : ControlPane
     private List<SavedWeatherPlace>? _places;
     private long? _selectedId, _preferredId;
     private int _loadVersion;
-    private bool _loadFailed, _writing, _searching, _searchFailed, _weatherFailed;
+    private bool _loadFailed, _writing, _searching, _searchFailed, _weatherFailed, _unitSaving;
     private string? _writeError, _notice;
     private string _query = "", _label = "";
     private IReadOnlyList<WeatherLocation>? _results;
-    private CurrentWeather? _current;
+    private WeatherReport? _report;
+    private TemperatureUnit _unit;
     private CancellationTokenSource? _weatherRequest;
 
     private SavedWeatherPlace? Selected => _places?.Find(place => place.Location.Id == _selectedId);
+
+    internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
 
     protected override PaneArrangement Arrangement => PaneArrangement.Overview;
 
     protected override async Task OnInitializedAsync()
     {
-        Watch(WeatherPaneView.SavedPlacesChanged, LoadSavedAsync);
+        Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged], LoadSavedAsync);
         await LoadSavedAsync();
     }
 
@@ -64,6 +67,8 @@ public sealed class WeatherTab : ControlPane
             yield return Attribution("weather-saved-credit", PaneRegion.Primary, geography: true);
         }
 
+        yield return PaneControl.For<WeatherUnitPicker, WeatherUnitControl>("weather-units", PaneRegion.Side,
+            new(_unit, _unitSaving || _places is null, Handle<TemperatureUnit>(SetUnitAsync)));
         yield return PaneControl.For<WeatherPlaceSearch, WeatherSearchControl>("weather-search", PaneRegion.Side,
             new(_query, _searching, Handle<string>(query => { _query = query; return Task.CompletedTask; }), Handle(SearchAsync)));
         if (_searchFailed)
@@ -96,9 +101,11 @@ public sealed class WeatherTab : ControlPane
         if (Selected is not { } selected)
             yield break;
 
+        var current = _report?.Current;
+        var forecast = _report?.Forecast;
         if (_weatherRequest is not null)
-            yield return new PaneStateControl("weather-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading current conditions…");
-        else if (_current is null)
+            yield return new PaneStateControl("weather-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading weather…");
+        else if (current is null)
             yield return new PaneStateControl("weather-unavailable", PaneRegion.Main, PaneStateKind.Notice,
                 "Current conditions are unavailable for this place.");
         else if (_weatherFailed)
@@ -106,9 +113,15 @@ public sealed class WeatherTab : ControlPane
                 "Couldn't refresh. Showing the last available estimates.");
 
         yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
-            new(selected.Label ?? PlaceName(selected.Location), _current,
-                _current is { } current && Clock.GetUtcNow() - current.ModelTime >= TimeSpan.FromHours(1),
-                _weatherRequest is not null, Bind(selected, ReadCurrentAsync)));
+            new(selected.Label ?? PlaceName(selected.Location), current,
+                current is not null && Clock.GetUtcNow() - current.ModelTime >= StaleAfter,
+                _weatherRequest is not null, Bind(selected, ReadWeatherAsync)) { Unit = _unit, TimeZone = forecast?.TimeZone });
+        if (forecast is not null && _report is { } report)
+            yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
+                new(forecast, report.RetrievedAt, Clock.GetUtcNow() - report.RetrievedAt >= StaleAfter, _unit));
+        else if (_report is not null && _weatherRequest is null)
+            yield return new PaneStateControl("weather-forecast-unavailable", PaneRegion.Main, PaneStateKind.Notice,
+                "The forecast is unavailable for this place.");
         yield return PaneControl.For<WeatherPlaceEditor, WeatherEditorControl>("weather-edit-place", PaneRegion.Main,
             new(_label, _writing || _loadFailed, selected.IsDefault,
                 Handle<string>(label => { _label = label; return Task.CompletedTask; }),
@@ -130,7 +143,10 @@ public sealed class WeatherTab : ControlPane
         try
         {
             var places = await Inputs.ListAsync(Lifetime);
+            var unit = await Inputs.ReadUnitAsync(Lifetime);
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
+
+            _unit = unit;
 
             var previous = Selected;
             _places = places;
@@ -160,7 +176,7 @@ public sealed class WeatherTab : ControlPane
     {
         _weatherRequest?.Cancel();
         _weatherRequest = null;
-        _current = null;
+        _report = null;
         _weatherFailed = false;
         _selectedId = null;
         _label = "";
@@ -171,10 +187,10 @@ public sealed class WeatherTab : ControlPane
         ClearSelection();
         _selectedId = place.Location.Id;
         _label = place.Label ?? "";
-        return ReadCurrentAsync(place);
+        return ReadWeatherAsync(place);
     }
 
-    private async Task ReadCurrentAsync(SavedWeatherPlace place)
+    private async Task ReadWeatherAsync(SavedWeatherPlace place)
     {
         if (place.Location.Id != _selectedId) return;
 
@@ -185,8 +201,8 @@ public sealed class WeatherTab : ControlPane
         StateHasChanged();
         try
         {
-            var current = await Inputs.ReadCurrentAsync(place.Location, request.Token);
-            if (!request.IsCancellationRequested) _current = current;
+            var report = await Inputs.ReadWeatherAsync(place.Location, request.Token);
+            if (!request.IsCancellationRequested) _report = report;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (WeatherUnavailableException)
@@ -245,6 +261,33 @@ public sealed class WeatherTab : ControlPane
                 break;
         }
     });
+
+    private async Task SetUnitAsync(TemperatureUnit unit)
+    {
+        if (_unitSaving || unit == _unit) return;
+        var previous = _unit;
+        _unit = unit;
+        _unitSaving = true;
+        _writeError = null;
+        try
+        {
+            await Inputs.SetUnitAsync(unit, Lifetime);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (IsStoreFailure(ex))
+        {
+            Logger.LogWarning("Cannot save the weather unit ({FailureType}).", ex.GetType().Name);
+            if (!Lifetime.IsCancellationRequested)
+            {
+                _unit = previous;
+                _writeError = "Couldn't save your units. Try again.";
+            }
+        }
+        finally
+        {
+            _unitSaving = false;
+        }
+    }
 
     private Task RenameAsync(long id)
     {

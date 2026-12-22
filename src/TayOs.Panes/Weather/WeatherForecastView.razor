@@ -1,0 +1,81 @@
+@using System.Globalization
+@inherits PaneControlComponent<WeatherForecastControl>
+
+<PaneCard Title="Forecast" HeadingId="weather-forecast-title">
+    <p class="weather-forecast__source">
+        <span>Times in @Zone.Id.</span>
+        <span>
+            Retrieved <time datetime="@Model.RetrievedAt.ToString("O", CultureInfo.InvariantCulture)">@WeatherFormat.Time(Model.RetrievedAt, Zone, "ddd d MMM HH:mm")</time>
+        </span>
+        @if (Model.IsStale)
+        {
+            <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
+        }
+    </p>
+
+    <h3 id="weather-hourly-title">Next 48 hours</h3>
+    @if (Model.Forecast.Hours.Count == 0)
+    {
+        <p data-state="weather-hourly-unavailable">The hourly forecast is unavailable.</p>
+    }
+    else
+    {
+        <div class="weather-forecast__scroll" tabindex="0" role="region" aria-labelledby="weather-hourly-title">
+            <table class="weather-forecast__table">
+                <thead>
+                    <tr><th scope="col">Time</th><th scope="col">Temperature</th><th scope="col">Precipitation chance</th><th scope="col">Wind</th><th scope="col">Gusts</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var hour in Model.Forecast.Hours)
+                    {
+                        <tr @key="hour.Time">
+                            <th scope="row"><time datetime="@hour.Time.ToString("O", CultureInfo.InvariantCulture)">@WeatherFormat.Time(hour.Time, Zone, "ddd HH:mm")</time></th>
+                            <td>@WeatherFormat.Temperature(hour.Temperature, Model.Unit, whole: true)</td>
+                            <td>@WeatherFormat.Percent(hour.PrecipitationChance)</td>
+                            <td>@WeatherFormat.Wind(hour.WindSpeed, Model.Unit)</td>
+                            <td>@WeatherFormat.Wind(hour.WindGusts, Model.Unit)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <h3 id="weather-daily-title">7-day outlook</h3>
+    @if (Model.Forecast.Days.Count == 0)
+    {
+        <p data-state="weather-daily-unavailable">The 7-day outlook is unavailable.</p>
+    }
+    else
+    {
+        <div class="weather-forecast__scroll" tabindex="0" role="region" aria-labelledby="weather-daily-title">
+            <table class="weather-forecast__table">
+                <thead>
+                    <tr><th scope="col">Day</th><th scope="col">High</th><th scope="col">Low</th><th scope="col"><abbr title="Precipitation chance">Precip.</abbr></th><th scope="col">Wind</th><th scope="col">Gusts</th><th scope="col">Sunrise</th><th scope="col">Sunset</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var day in Model.Forecast.Days)
+                    {
+                        <tr @key="day.Date">
+                            <th scope="row"><time datetime="@day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@WeatherFormat.Day(day.Date)</time></th>
+                            <td>@WeatherFormat.Temperature(day.High, Model.Unit, whole: true)</td>
+                            <td>@WeatherFormat.Temperature(day.Low, Model.Unit, whole: true)</td>
+                            <td>@WeatherFormat.Percent(day.PrecipitationChance)</td>
+                            <td>@WeatherFormat.Wind(day.WindSpeed, Model.Unit)</td>
+                            <td>@WeatherFormat.Wind(day.WindGusts, Model.Unit)</td>
+                            <td>@Sun(day.Sunrise)</td>
+                            <td>@Sun(day.Sunset)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    <WeatherAttribution Model="false" Context="Context" />
+</PaneCard>
+
+@code {
+    private TimeZoneInfo Zone => Model.Forecast.TimeZone;
+
+    private string Sun(DateTimeOffset? time) => time is { } value ? WeatherFormat.Time(value, Zone) : WeatherFormat.Unavailable;
+}

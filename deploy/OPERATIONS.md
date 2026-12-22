@@ -169,9 +169,15 @@ replicas or other apps on the same egress IP is not coordinated.
 
 Open-Meteo receives the submitted city or postal code for search and the selected coordinates
 for weather, not account identities or private place labels. No device location is requested.
-Saved places and defaults are stored in PostgreSQL for their owner; turning the pane off
-doesn't delete them. The pane credits Open-Meteo and GeoNames; timestamped current conditions
-are model estimates, marked stale when at least one hour old.
+Saved places, defaults and the °C/°F unit preference are stored in PostgreSQL for their owner;
+turning the pane off doesn't delete them. The pane credits Open-Meteo and GeoNames; timestamped
+current conditions are model estimates, marked stale when at least one hour old.
+
+Each weather view uses one forecast request for current conditions, the next 48 hours and a
+7-day outlook, with times in the place's own time zone. The forecast shows when it was retrieved
+and is marked stale after one hour. When the pane is on, Today shows a compact summary for the
+owner's default place. It makes one forecast request when Today opens and asks the owner to
+choose a default rather than picking one.
 
 ## Data retention
 

@@ -9,26 +9,30 @@
     @if (Model.Current is { } current)
     {
         <p class="weather-conditions__source">
-            Model estimates for <time datetime="@current.ModelTime.ToString("O", CultureInfo.InvariantCulture)">@current.ModelTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)</time>
+            Model estimates for <time datetime="@current.ModelTime.ToString("O", CultureInfo.InvariantCulture)">@ModelTime(current.ModelTime)</time>
             @if (Model.IsStale)
             {
                 <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
             }
         </p>
         <dl class="weather-conditions__grid">
-            @Reading("Temperature", current.Temperature, "°C")
-            @Reading("Feels like", current.FeelsLike, "°C")
-            @Reading("Wind", current.WindSpeed, "km/h")
-            @Reading("Humidity", current.Humidity, "%")
-            @Reading("Precipitation", current.Precipitation, "mm")
+            @Reading("Temperature", WeatherFormat.Temperature(current.Temperature, Model.Unit))
+            @Reading("Feels like", WeatherFormat.Temperature(current.FeelsLike, Model.Unit))
+            @Reading("Wind", WeatherFormat.Wind(current.WindSpeed, Model.Unit))
+            @Reading("Humidity", WeatherFormat.Percent(current.Humidity))
+            @Reading("Precipitation", WeatherFormat.Precipitation(current.Precipitation, Model.Unit))
         </dl>
         <WeatherAttribution Model="false" Context="Context" />
     }
 </PaneCard>
 
 @code {
-    private static RenderFragment Reading(string label, double? value, string unit) => @<div>
+    private static RenderFragment Reading(string label, string value) => @<div>
         <dt>@label</dt>
-        <dd>@(value is { } reading ? $"{reading:0.#} {unit}" : "Unavailable")</dd>
+        <dd>@value</dd>
     </div>;
+
+    private string ModelTime(DateTimeOffset time) => Model.TimeZone is { } zone
+        ? WeatherFormat.Time(time, zone, "ddd d MMM HH:mm") + " place time"
+        : time.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
 }
