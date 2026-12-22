@@ -1,0 +1,9 @@
+@inherits PaneControlComponent<WatchedFolderSearchData>
+
+<div class="inbox-filters" role="search" aria-label="Search this folder">
+    <label>Search <input type="search" value="@Model.Search" @oninput="SearchAsync" placeholder="Sender or subject" maxlength="512" /></label>
+</div>
+
+@code {
+    private Task SearchAsync(ChangeEventArgs args) => Model.OnSearch.InvokeAsync(args.Value?.ToString() ?? "");
+}

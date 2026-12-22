@@ -10,6 +10,19 @@
                     <PaneRailItem @key="group" Text="@title" Count="Model.Overview.Group(group).Total"
                                   Selected="@(Model.View == MailView.Inbox && Model.Folder == group)" OnSelected="() => Model.OnOpenFolder.InvokeAsync(group)" />
                 }
+                @foreach (var mailbox in Model.Mailboxes)
+                {
+                    var watched = Model.WatchedFolders.Where(route => route.Folder.Key.Alias == mailbox.Mailbox.Alias).ToArray();
+                    if (watched.Length > 0)
+                    {
+                        <li @key="mailbox.Mailbox.Alias" class="watched-mailbox">
+                            <span class="watched-mailbox-label">@mailbox.Mailbox.DisplayName</span>
+                            <ul class="watched-folder-tree">
+                                <WatchedFolderNodes Routes="watched" Active="Model.ActiveFolder" OnOpen="Model.OnOpenWatched" />
+                            </ul>
+                        </li>
+                    }
+                }
             </PaneRailSection>
         }
         <PaneRailSection Title="Tools">
@@ -35,7 +48,7 @@
     <Footer>
         <details class="rail-about">
             <summary>About your mail data</summary>
-            <p>Taylor OS keeps a read-only copy of your connected Inboxes. Syncing, classifying, marking handled, keeping and undo never change your mail. Only cleanup you confirm moves mail.</p>
+            <p>Taylor OS keeps a read-only copy of your connected Inboxes and the folders you choose to sync. Syncing, classifying, marking handled, keeping, undo and opening a folder message never change your mail. Only cleanup you confirm moves mail.</p>
             <p class="copilot-disclosure">@CopilotDisclosure.MailData</p>
         </details>
     </Footer>

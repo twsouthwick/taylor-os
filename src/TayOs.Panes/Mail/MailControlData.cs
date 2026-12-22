@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web.Virtualization;
+using TayOs.Mail;
 using TayOs.Models;
 
 namespace TayOs.Components.Panes.Mail;
@@ -7,13 +8,22 @@ namespace TayOs.Components.Panes.Mail;
 public sealed record MailFiltersData(IReadOnlyList<PaneInboxMailbox> Mailboxes, MailInboxFilter Filter, EventCallback OnChanged);
 
 public sealed record MailRailData(PaneInboxOverview Overview, bool ShowFolders, MailView View, PaneInboxGroup Folder,
-    EventCallback<PaneInboxGroup> OnOpenFolder, EventCallback<MailView> OnShowView, IReadOnlyList<MailboxCardData> Mailboxes);
+    EventCallback<PaneInboxGroup> OnOpenFolder, EventCallback<MailView> OnShowView, IReadOnlyList<MailboxCardData> Mailboxes,
+    IReadOnlyList<WatchedFolderRoute> WatchedFolders, MailFolderKey? ActiveFolder, EventCallback<MailFolderKey> OnOpenWatched);
 
 public sealed record MailboxCardData(PaneInboxMailbox Mailbox, string Freshness, bool Syncing, bool Classifying,
     bool RequestPending, EventCallback OnSync, EventCallback OnClassify);
 
-public sealed record MailMessageListData(PaneInboxGroup Group, int Total, ItemsProviderDelegate<PaneInboxMessage> ItemsProvider,
-    (string Alias, string MessageId)? SelectedKey, DateTimeOffset Now, int Revision, EventCallback<PaneInboxMessage> OnSelect);
+public sealed record MailMessageListData(PaneInboxGroup? Group, int? Total, ItemsProviderDelegate<PaneInboxMessage> ItemsProvider,
+    (string Alias, string MessageId)? SelectedKey, DateTimeOffset Now, int Revision, EventCallback<PaneInboxMessage> OnSelect)
+{
+    public string? FolderTitle { get; init; }
+    public string EmptyText { get; init; } = "Nothing here.";
+}
+
+public sealed record WatchedFolderSearchData(string Search, EventCallback<string> OnSearch);
+
+public sealed record WatchedFolderReadingData(SavedFolderReading? Reading, bool Loading, string? Notice);
 
 public sealed record ReadingPaneData(PaneInboxGroup Group, PaneInboxMessage? Message)
 {

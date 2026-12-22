@@ -19,7 +19,7 @@ internal sealed record MailFolderApplyResult(InboxWriteResult Result, bool Unwat
 /// The owner's watched folders and their local message copies. Sync writes are fenced like Inbox writes, on the grant and
 /// the job's lease, and on the folder still being watched. Nothing here writes to the provider.
 /// </summary>
-internal sealed class MailFolderStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache, MailPlatform platform,
+internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache, MailPlatform platform,
     IOwnerChangePublisher ownerChanges, ICurrentUser currentUser)
 {
     internal const string PreviewField = "folder-preview";

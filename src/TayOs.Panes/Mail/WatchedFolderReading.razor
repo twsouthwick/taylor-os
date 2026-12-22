@@ -1,0 +1,24 @@
+@inherits PaneControlComponent<WatchedFolderReadingData>
+
+<PaneDetail Title="@(Model.Reading is { } reading ? MailFormat.Subject(reading.Message.Subject) : null)"
+            EmptyText="@(Model.Loading ? "Loading message…" : Model.Notice ?? "Select a message to read it.")">
+    <Meta>
+        @if (Model.Reading is { Message: var message })
+        {
+            <span>@MailFormat.Sender(message.Sender) · @message.ReceivedAt.ToLocalTime().ToString("g")@(message.IsRead ? "" : " · Unread")</span>
+        }
+    </Meta>
+    <ChildContent>
+        @if (Model.Reading is { } opened)
+        {
+            @if (opened.IsPreview)
+            {
+                <p>Full message unavailable. @(opened.Text is null ? "No saved preview." : "Showing the saved preview.")</p>
+            }
+            @if (opened.Text is { } text)
+            {
+                <p class="folder-message-text">@text</p>
+            }
+        }
+    </ChildContent>
+</PaneDetail>

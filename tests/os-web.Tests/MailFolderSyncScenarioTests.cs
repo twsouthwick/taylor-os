@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Mail;
 using TayOs.Data;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -16,6 +17,72 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
 {
+    [PostgresFact]
+    public async Task BrowsingUsesTheOwnerFolderAndLiteralSearchAndReadsOnlyItsMessages()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        var raw = new FakeFolderBody();
+        test.Provider.Folders = _ => folders;
+        test.Provider.RawMessages = _ => raw;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
+        folders.Add("receipts", Message("r1", "50%_ off"), Message("r2", "50XY off", isRead: true), Message("r3", "Receipt"));
+        folders.Add("archive", Message("a1", "50%_ off"));
+        await test.SyncAsync(test.OwnerId, alias);
+
+        var browsing = test.Alice.GetRequiredService<IMailFolderBrowsing>();
+        var key = new MailFolderKey(alias, "receipts");
+        Assert.Equal([("archive", 1), ("receipts", 2)],
+            (await browsing.ListAsync(default)).Select(f => (f.Key.FolderId, f.UnreadCount)));
+        Assert.Equal(["Archive", "Receipts"], (await browsing.GetPathAsync(key, default))!.Select(f => f.Name));
+        var page = await browsing.SearchAsync(key, " OFF ", 1, 1, default);
+        Assert.Equal(2, page.Total);
+        Assert.Equal("r2", Assert.Single(page.Messages).Id);
+        Assert.Equal("r1", Assert.Single((await browsing.SearchAsync(key, "%_", 0, 10, default)).Messages).Id);
+        Assert.Equal("r2", Assert.Single((await browsing.SearchAsync(key, "r2@example.test", 0, 10, default)).Messages).Id);
+        Assert.Null(await browsing.ReadAsync(key, "a1", default));
+
+        var other = test.Bob.GetRequiredService<IMailFolderBrowsing>();
+        Assert.Empty(await other.ListAsync(default));
+        Assert.Empty((await other.SearchAsync(key, "", 0, 10, default)).Messages);
+        Assert.Null(await other.ReadAsync(key, "r1", default));
+        Assert.Equal(0, raw.Reads);
+
+        var reading = Assert.IsType<SavedFolderReading>(await browsing.ReadAsync(key, "r1", default));
+        Assert.False(reading.IsPreview);
+        Assert.Equal("Your receipt is ready.", reading.Text?.Trim());
+        Assert.False(reading.Message.IsRead);
+        Assert.Equal(1, raw.Reads);
+
+        raw.Result = RawMessage.TooLarge;
+        var preview = Assert.IsType<SavedFolderReading>(await browsing.ReadAsync(key, "r1", default));
+        Assert.True(preview.IsPreview);
+        Assert.Equal("Preview of 50%_ off", preview.Text);
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", false, default));
+        Assert.Null(await browsing.ReadPreviewAsync(key, "r1", default));
+    }
+
+    private sealed class FakeFolderBody : IRawMessageFeature
+    {
+        public int Reads { get; private set; }
+        public RawMessage Result { get; set; } = RawMessage.Read("""
+            MIME-Version: 1.0
+            Content-Type: text/html; charset=utf-8
+
+            <p>Your receipt is ready.</p><script>hidden text</script><img src="https://example.test/tracker">
+            """u8.ToArray());
+
+        public async Task<RawMessage> ReadAsync(string messageId, int maxBytes, ProviderRequestCheck authorize, CancellationToken ct)
+        {
+            await authorize(ct);
+            Reads++;
+            return Result;
+        }
+    }
+
     [PostgresFact]
     public async Task TheSelectionIsSavedPerAccountAndEachFolderSyncsFromItsOwnCursor()
     {

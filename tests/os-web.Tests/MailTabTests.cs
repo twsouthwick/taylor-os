@@ -164,7 +164,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
         context.Services.AddSingleton(test.Alice.GetRequiredService<IMailboxSelectionStore>());
         foreach (var service in new[] { typeof(IMailInbox), typeof(IMessageSimilarity), typeof(ICleanupPlans), typeof(ICleanupInstructions),
-            typeof(IInboxBriefings), typeof(IInboxTriage), typeof(IMailContentSource), typeof(IMessageDigests) })
+            typeof(IInboxBriefings), typeof(IInboxTriage), typeof(IMailContentSource), typeof(IMessageDigests), typeof(IMailFolderBrowsing) })
         {
             context.Services.AddSingleton(service, test.Alice.GetRequiredService(service));
         }
