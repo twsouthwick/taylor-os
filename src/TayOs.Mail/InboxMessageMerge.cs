@@ -55,7 +55,7 @@ internal static class InboxMessageMerge
         var keep = batch.IsFullSnapshot ? batch.Upserts.Select(m => m.Id).ToHashSet(StringComparer.Ordinal) : null;
         foreach (var (id, record) in existing)
         {
-            if (batch.Removed.Contains(id) || (keep is not null && !keep.Contains(id)))
+            if (!record.PendingFolderHandoff && record.FolderId is null && (batch.Removed.Contains(id) || (keep is not null && !keep.Contains(id))))
             {
                 removed.Add(record);
                 changedThreads.Add(InboxTriageStore.ThreadKey(record));
@@ -71,23 +71,17 @@ internal static class InboxMessageMerge
     /// saved preview can't prove the content is unchanged, so it is replaced and reclassified.
     /// </summary>
     internal static bool Merge(InboxMessageRecord record, InboxMessage message, IDataProtector preview, DateTimeOffset now,
-        bool preserveDisposition = false)
+        bool preserveDisposition = false, string? folderId = null, string? folderName = null)
     {
         string? previousPreview = null;
         var previewChanged = record.Preview is null
             ? message.Preview is not null
             : !ProtectedCache.TryUnprotect(preview, record.Preview, out previousPreview) || previousPreview != message.Preview;
         var updated = true;
-        if (record.Sender != message.Sender || record.Subject != message.Subject || previewChanged)
+        if (record.Sender != message.Sender || record.Subject != message.Subject || previewChanged
+            || record.FolderId != folderId || record.FolderName != folderName || record.PendingFolderHandoff)
         {
-            record.ContentVersion++;
-            if (!preserveDisposition || record.Attention is not (MailCategory.NeedsMe or MailCategory.NotForMe))
-            {
-                record.Attention = null;
-                record.ClassifiedAtUtc = null;
-            }
-            record.Suggestion = null;
-            record.ClassificationRationale = null;
+            AdvanceContentVersion(record, preserveDisposition);
         }
         else
         {
@@ -99,7 +93,31 @@ internal static class InboxMessageMerge
             record.Preview = message.Preview is null ? null : preview.Protect(message.Preview);
         }
         Copy(message, record, now);
+        record.FolderId = folderId;
+        record.FolderName = folderName;
+        record.PendingFolderHandoff = false;
         return updated;
+    }
+
+    // An approved Gmail archive removed only one label. Keep the latest cached content and the owner's state.
+    internal static void ChangeFolder(InboxMessageRecord row, string folderId, string folderName)
+    {
+        AdvanceContentVersion(row, preserveDisposition: true);
+        row.FolderId = folderId;
+        row.FolderName = folderName;
+        row.TriageStale = row.Triage is not null;
+    }
+
+    private static void AdvanceContentVersion(InboxMessageRecord record, bool preserveDisposition)
+    {
+        record.ContentVersion++;
+        if (!preserveDisposition || record.Attention is not (MailCategory.NeedsMe or MailCategory.NotForMe))
+        {
+            record.Attention = null;
+            record.ClassifiedAtUtc = null;
+        }
+        record.Suggestion = null;
+        record.ClassificationRationale = null;
     }
 
     internal static InboxMessageRecord Create(Guid ownerId, string alias, InboxMessage message, IDataProtector preview, DateTimeOffset now)

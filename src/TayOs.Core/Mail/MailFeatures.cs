@@ -11,19 +11,27 @@ public sealed record InboxMessage(string Id, string Sender, string Subject, Date
 /// while <see cref="HasMore"/> is true; only the cursor of the final page is a resumable cursor.
 /// </summary>
 public sealed record InboxChanges(
-    IReadOnlyList<InboxMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot);
+    IReadOnlyList<InboxMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot)
+{
+    /// <summary>Messages confirmed deleted or outside every synced folder, such as Gmail Trash and Spam.</summary>
+    public IReadOnlyList<string> RemovedFromAllFolders { get; init; } = [];
+}
 
 /// <summary>One message of a conversation read for Inbox triage. Untrusted provider text.</summary>
 public sealed record ConversationMessage(string Id, DateTimeOffset Sent, string From, string Subject, string Body);
 
-/// <summary>One Inbox message of a triage thread, at the version and fingerprint triage last saw.</summary>
-public sealed record TriageTarget(string Id, int Version, string? Fingerprint);
+/// <summary>One synced message of a triage thread, at the version and fingerprint triage last saw.</summary>
+public sealed record TriageTarget(string Id, int Version, string? Fingerprint)
+{
+    public string? FolderId { get; init; }
+    public string? FolderName { get; init; }
+}
 
-/// <summary>An Inbox conversation to triage, by its provider conversation ID and its Inbox messages.</summary>
+/// <summary>A conversation to triage, by its provider conversation ID and its synced messages.</summary>
 public sealed record TriageThread(string Key, string? ConversationId, TriageTarget[] Targets);
 
 /// <summary>The provider's answer to one cleanup move.</summary>
-public enum CleanupWriteResult { Moved, NotFound, NotInInbox, ReconnectRequired, Throttled, Failed, Unknown }
+public enum CleanupWriteResult { Moved, NotFound, NotInExpectedFolder, ReconnectRequired, Throttled, Failed, Unknown }
 
 /// <summary>
 /// Rechecks the caller's grant, lease or attempt before a provider request. It throws when the request must not be sent.
@@ -128,4 +136,9 @@ public interface IMailMoveFeature
     /// <returns>The provider's result, or null when <paramref name="authorize"/> declined and nothing was sent.</returns>
     Task<CleanupWriteResult?> MoveAsync(string messageId, string destinationId, Func<bool, CancellationToken, Task<bool>> authorize,
         CancellationToken ct);
+
+    /// <summary>Moves from the expected provider folder or label. Null specifies the Inbox.</summary>
+    Task<CleanupWriteResult?> MoveAsync(string messageId, string? sourceFolderId, string destinationId,
+        Func<bool, CancellationToken, Task<bool>> authorize, CancellationToken ct) =>
+        sourceFolderId is null ? MoveAsync(messageId, destinationId, authorize, ct) : Task.FromResult<CleanupWriteResult?>(CleanupWriteResult.Failed);
 }

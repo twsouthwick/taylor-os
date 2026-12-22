@@ -111,6 +111,7 @@ public sealed class MailTabTests
         ShowView(tab, "Briefing");
         Assert.Equal("page", RailItem(tab, "Briefing").GetAttribute("aria-current"));
         Assert.Contains("Why it needs you: You were asked to sign.", tab.Find(".inbox-briefing").TextContent);
+        Assert.Contains(tab.FindAll(".inbox-briefing summary"), summary => summary.TextContent.Contains("Projects"));
         Assert.Contains("Junk to approve", tab.Find(".inbox-briefing").TextContent);
         await tab.Find(".inbox-briefing details button").ClickAsync(new());
         Assert.Contains("Synthetic &lt;preview&gt;", tab.Markup);
@@ -128,6 +129,7 @@ public sealed class MailTabTests
                 "Ready", Now, [], [], MailJobKinds.PrepareBriefingCleanup, "outlook-1"))));
         var review = tab.Find(".briefing-review");
         Assert.Contains("Move to Archive", review.TextContent);
+        Assert.Contains("From Receipts", review.TextContent);
         Assert.Contains("Move to Deleted Items", review.TextContent);
         Assert.DoesNotContain("Budget", review.TextContent);
         await review.QuerySelectorAll("input")[1].ChangeAsync(new ChangeEventArgs { Value = false });
@@ -1016,7 +1018,7 @@ public sealed class MailTabTests
         ShowView(tab, "Cleanup");
 
         var results = tab.Find(".cleanup-results").TextContent;
-        Assert.Contains("news@example.test · Weekly digest · Move to Archive", results);
+        Assert.Contains("news@example.test · Weekly digest · From Inbox · Move to Archive", results);
         Assert.Contains("2 moved, 1 skipped, 0 failed, 1 unknown", results);
         Assert.Empty(tab.FindAll("button.review-cleanup"));
     }

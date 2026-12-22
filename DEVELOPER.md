@@ -903,12 +903,20 @@ also finds children of unopened branches. For Outlook, the filter searches folde
 The Inbox is always synced and existing accounts
 stay Inbox-only until folders are chosen. Each Inbox sync then syncs every watched folder from its own
 cursor into `mail.folder_messages`, recording a folder's failure on its `mail.watched_folders` row. Unwatching a folder
-removes its messages. Triage, cleanup and Needs you still read only the Inbox. `IMailMoveFeature` moves one
+removes its saved memberships. The shared mail index gives each message one row for classification, triage, Needs you,
+briefings and cleanup. Inbox membership takes precedence; otherwise a message has one watched source even when Gmail
+shows it under several labels. When the source changes, its content version changes so old triage and approvals
+can't authorize a move from another folder. A removal reported before its destination is synced hides the row until
+the folder pass can resolve the move without losing the owner's state. Gmail Trash and Spam are outside all synced
+folders, even if the message still carries a watched label. `IMailMoveFeature` moves one
 confirmed message for cleanup. It's bound only when the account has move mail access and the
 provider's `IMailboxCleanupWriter` is registered under its
 provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`
-callback, so the plan, lease and grant are rechecked before every send. Each cleanup preview (Mail,
-briefing or agent) runs the verifier on its newest deleted message per group and stores only the
+callback, so the plan, lease and grant are rechecked before the write. A cleanup preview names the expected source;
+Outlook moves through that folder's message endpoint. Gmail checks source label membership before removing just
+that label for archive or moving the message to Trash. Gmail's check and write are separate requests. A message
+missing from its expected folder is skipped. Each cleanup preview (Mail, briefing or agent) runs the verifier
+on its newest deleted message per group and stores only the
 verified endpoint, protected per mailbox. The owner's per-group unsubscribe choice is off by default
 and part of the confirmation digest; apply sends it through `IOneClickUnsubscribeSender` before the
 group's message moves, saving a write receipt before and after the request. Both providers bind

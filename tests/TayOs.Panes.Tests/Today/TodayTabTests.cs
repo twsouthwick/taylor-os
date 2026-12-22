@@ -416,7 +416,10 @@ public sealed class TodayTabTests
     [InlineData("Not for me", PaneInboxDismissal.NotForMe)]
     public async Task NeedsYouDismissesImmediatelyAndOffersUndo(string label, PaneInboxDismissal disposition)
     {
-        var message = Message("a", "Contract to sign") with { BriefingWhy = "The contract requires your signature.", BriefingSummary = "Legal sent a contract." };
+        var message = Message("a", "Contract to sign") with
+        {
+            BriefingWhy = "The contract requires your signature.", BriefingSummary = "Legal sent a contract.", FolderName = "Projects"
+        };
         var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 2,
             [message, Message("b", "Reply to Bob")]))) { PauseDismissal = new() };
         await using var context = CreateContext(inbox: inbox);
@@ -424,6 +427,7 @@ public sealed class TodayTabTests
 
         Assert.Contains(message.BriefingWhy, tab.Find(".today-message__why").TextContent);
         Assert.Contains(message.BriefingSummary, tab.Find(".today-message__summary").TextContent);
+        Assert.Contains("Projects", tab.Find(".today-message__meta").TextContent);
         Assert.Equal("1 h ago", tab.Find(".today-message time").TextContent);
 
         var click = tab.FindAll(".today-row-actions button").First(button => button.TextContent.Trim() == label).ClickAsync(new());

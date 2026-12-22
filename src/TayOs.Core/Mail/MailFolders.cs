@@ -23,7 +23,11 @@ public sealed record MailFolderMessage(InboxMessage Message, IReadOnlyList<strin
 /// <see cref="HasMore"/> is true; only the cursor of the final page is a resumable cursor.
 /// </summary>
 public sealed record MailFolderChanges(
-    IReadOnlyList<MailFolderMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot);
+    IReadOnlyList<MailFolderMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot)
+{
+    /// <inheritdoc cref="InboxChanges.RemovedFromAllFolders"/>
+    public IReadOnlyList<string> RemovedFromAllFolders { get; init; } = [];
+}
 
 /// <summary>
 /// Lists an account's folder tree and reads one folder's changes from its own cursor: Graph delta per folder, or Gmail history

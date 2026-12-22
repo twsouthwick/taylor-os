@@ -82,6 +82,7 @@ internal static class GmailInboxReader
         list.PageToken = pageToken;
         var page = await GetAsync(client, request, list, ct) ?? throw new AccountProviderException(AccountProviderFailure.Transient);
         List<InboxMessage> upserts = [];
+        HashSet<string> excluded = new(StringComparer.Ordinal);
         foreach (var entry in page.Messages ?? [])
         {
             if (entry?.Id is not { } id || !IsToken(id))
@@ -89,7 +90,7 @@ internal static class GmailInboxReader
                 if (request.EntireInbox) throw new AccountProviderException(AccountProviderFailure.Incomplete);
                 continue;
             }
-            if (await GetMessageAsync(client, request, id, label, labels, ct) is { } message)
+            if (await GetMessageAsync(client, request, id, label, labels, excluded, ct) is { } message)
             {
                 upserts.Add(message);
             }
@@ -99,9 +100,10 @@ internal static class GmailInboxReader
         if (page.NextPageToken is { } next && (request.EntireInbox || count < SnapshotLimit))
         {
             if (!IsToken(next)) throw new AccountProviderException(AccountProviderFailure.Incomplete);
-            return new InboxChanges(upserts, [], $"{FullPrefix}{historyId}:{count}:{next}", true, true);
+            return new InboxChanges(upserts, [], $"{FullPrefix}{historyId}:{count}:{next}", true, true)
+                { RemovedFromAllFolders = [.. excluded] };
         }
-        return new InboxChanges(upserts, [], historyId, false, true);
+        return new InboxChanges(upserts, [], historyId, false, true) { RemovedFromAllFolders = [.. excluded] };
     }
 
     private static async Task<InboxChanges> ReadHistoryAsync(HttpClient client, InboxReadRequest request, string label,
@@ -138,9 +140,10 @@ internal static class GmailInboxReader
 
         List<InboxMessage> upserts = [];
         List<string> removed = [.. deleted];
+        HashSet<string> excluded = new(deleted, StringComparer.Ordinal);
         foreach (var id in changed.Where(id => !deleted.Contains(id)))
         {
-            if (await GetMessageAsync(client, request, id, label, labels, ct) is { } message)
+            if (await GetMessageAsync(client, request, id, label, labels, excluded, ct) is { } message)
             {
                 upserts.Add(message);
             }
@@ -152,15 +155,16 @@ internal static class GmailInboxReader
 
         if (page.NextPageToken is { } next)
         {
-            if (IsToken(next)) return new InboxChanges(upserts, removed, $"{HistoryPrefix}{startHistoryId}:{next}", true, false);
+            if (IsToken(next)) return new InboxChanges(upserts, removed, $"{HistoryPrefix}{startHistoryId}:{next}", true, false)
+                { RemovedFromAllFolders = [.. excluded] };
             if (request.EntireInbox) throw new AccountProviderException(AccountProviderFailure.Incomplete);
         }
-        return new InboxChanges(upserts, removed, HistoryId(page.HistoryId), false, false);
+        return new InboxChanges(upserts, removed, HistoryId(page.HistoryId), false, false) { RemovedFromAllFolders = [.. excluded] };
     }
 
-    // Returns null when the message no longer exists or no longer carries the label. Records the labels it carries.
+    // Trash and spam can retain watched labels. Treat them as removals from the whole local index.
     private static async Task<InboxMessage?> GetMessageAsync(HttpClient client, InboxReadRequest request, string id, string label,
-        Dictionary<string, IReadOnlyList<string>> labels, CancellationToken ct)
+        Dictionary<string, IReadOnlyList<string>> labels, HashSet<string> excluded, CancellationToken ct)
     {
         var get = GoogleSdkSession.Gmail.Users.Messages.Get(Me, id);
         get.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Metadata;
@@ -171,6 +175,11 @@ internal static class GmailInboxReader
         }
 
         var messageLabels = (message.LabelIds ?? []).OfType<string>().Where(IsToken).ToHashSet(StringComparer.Ordinal);
+        if (messageLabels.Contains("TRASH") || messageLabels.Contains("SPAM"))
+        {
+            excluded.Add(id);
+            return null;
+        }
         if (!messageLabels.Contains(label))
         {
             return null;

@@ -17,6 +17,7 @@ internal sealed record InboxSyncBatch(
     IReadOnlyCollection<InboxMessage> Upserts, IReadOnlyCollection<string> Removed, bool IsFullSnapshot, string Cursor, bool CursorReset)
 {
     public Guid? TriageConsentId { get; init; }
+    public IReadOnlySet<string> RemovedFromAllFolders { get; init; } = new HashSet<string>();
 }
 
 internal interface IInboxStore
@@ -74,7 +75,10 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
 
         var now = time.GetUtcNow();
         var state = await GetOrAddStateAsync(db, alias, ct);
-        var existing = await db.InboxMessages.Where(m => m.MailboxAlias == alias)
+        await WatchedMailIndex.RemoveExcludedAsync(db, cache, alias, batch.RemovedFromAllFolders, ct);
+        var upsertIds = batch.Upserts.Select(m => m.Id).ToArray();
+        var existing = await db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias
+                && ((m.FolderId == null && !m.PendingFolderHandoff) || upsertIds.Contains(m.ProviderMessageId)))
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var triage = await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias
             && s.GrantRevision == fence.GrantRevision, ct);
@@ -82,8 +86,27 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
         var changes = InboxMessageMerge.Reconcile(ownerId, alias, existing, batch,
             id => cache.ForMailbox(ownerId, alias, "preview", id), now, triageReported: triage?.ReportId is not null);
         db.InboxMessages.AddRange(changes.Added);
-        db.InboxMessages.RemoveRange(changes.Removed);
-        var changedThreads = changes.ChangedThreads;
+        var memberships = await WatchedMailIndex.ReadAsync(db, alias, changes.Removed.Select(m => m.ProviderMessageId).ToArray(), ct);
+        var deferUnmatched = changes.Removed.Count > 0 && await db.WatchedMailFolders.AnyAsync(f => f.MailboxAlias == alias, ct);
+        var changedThreads = changes.ChangedThreads.ToHashSet(StringComparer.Ordinal);
+        List<InboxMessageRecord> removed = [];
+        foreach (var row in changes.Removed)
+        {
+            if (WatchedMailIndex.Choose(memberships[row.ProviderMessageId], null) is { } membership)
+            {
+                WatchedMailIndex.Merge(row, cache, membership, now, preserveDisposition: triage?.ReportId is not null && row.Triage is not null);
+                changedThreads.Add(InboxTriageStore.ThreadKey(row));
+            }
+            else if (deferUnmatched)
+            {
+                row.PendingFolderHandoff = true;
+            }
+            else
+            {
+                removed.Add(row);
+            }
+        }
+        db.InboxMessages.RemoveRange(removed);
 
         state.Cursor = cache.ForMailbox(ownerId, alias, "cursor").Protect(batch.Cursor);
         state.Status = InboxSyncStatus.Succeeded;
@@ -102,25 +125,13 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
                 // An empty Inbox delta can still hide a changed sent or archived message in one of its conversations.
                 triage.SyncId = Guid.NewGuid();
             }
-            if (changedThreads.Count > 0)
-            {
-                foreach (var row in existing.Values.Where(r => r.Triage != null && changedThreads.Contains(InboxTriageStore.ThreadKey(r))))
-                {
-                    if (db.Entry(row).State != EntityState.Deleted) row.TriageStale = true;
-                }
-                if (triage.ReportId is not null) triage.Revision = Guid.NewGuid();
-            }
-            if (changes.Removed.Count > 0 && InboxTriageStore.ReadCorrections(cache, triage) is { } corrections)
-            {
-                foreach (var entry in db.ChangeTracker.Entries<InboxMessageRecord>().Where(e => e.State == EntityState.Deleted))
-                    corrections.Remove(entry.Entity.ProviderMessageId);
-                InboxTriageStore.SaveCorrections(cache, triage, corrections);
-            }
+            await InboxTriageStore.InvalidateAsync(db, cache, triage, changedThreads, removed, ct);
         }
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         ownerChanges.Publish(ownerId, MailChangeTopics.Inbox(alias));
+        if (batch.RemovedFromAllFolders.Count > 0) ownerChanges.Publish(ownerId, MailChangeTopics.Folders(alias));
         return new InboxApplyResult(InboxWriteResult.Saved, changes.Added.Count, changes.Updated, changes.Removed.Count);
     }
 

@@ -17,6 +17,7 @@ public sealed record InboxMessageView(
     SenderKeep SenderKeep = SenderKeep.None)
 {
     public int ContentVersion { get; init; }
+    public string? FolderName { get; init; }
 
     public InboxGroup Group => HandledAtUtc is not null ? InboxGroup.LeftAlone
         : NeedsAttention(Attention) ? InboxGroup.NeedsYou

@@ -71,7 +71,7 @@
                     @foreach (var message in page.Messages.OrderBy(m => m.Section))
                     {
                         <details @key="message.Id">
-                            <summary>@SectionLabel(message.Section): @MailFormat.Subject(message.Subject)</summary>
+                            <summary>@SectionLabel(message.Section): @MailFormat.Subject(message.Subject)@FolderSuffix(message)</summary>
                             @if (message.Stale)
                             {
                                 <p>This is the last good summary; the conversation needs to be checked again.</p>
@@ -128,7 +128,8 @@
                 {
                     <details>
                         <summary>Set up automatic triage for @SelectedMailbox?.DisplayName</summary>
-                        <p>Taylor OS sends readable text from entire accessible conversations to the configured Copilot service.
+                        <p>Taylor OS triages the Inbox and any folders you choose to watch. It sends their folder names
+                            and readable text from entire accessible conversations to the configured Copilot service.
                             This includes sent or archived messages in the same thread, with sender, subject and time.
                             It does not send attachments, load images or follow links. Taylor OS does not save full bodies or prompts.
                             It keeps protected summaries, categories, suggested actions and your corrections for this mailbox.
@@ -269,6 +270,8 @@
         _notice = job.Message;
         await Context.JobsChanged.InvokeAsync();
     });
+
+    private static string FolderSuffix(BriefingMessage message) => message.FolderName is { } folder ? $" · {folder}" : "";
 
     private static string SectionLabel(BriefingSection section) => section switch
     {

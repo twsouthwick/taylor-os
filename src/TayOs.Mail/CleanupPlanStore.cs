@@ -21,7 +21,7 @@ internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, Can
 /// One message an ApplyCleanupPlan job may move after revalidation. <paramref name="UnsubscribeSelected"/> marks the message
 /// whose group's approved one-click unsubscribe is sent first.
 /// </summary>
-internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey, bool UnsubscribeSelected = false);
+internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey, bool UnsubscribeSelected, string? SourceFolderId);
 
 internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId = default, string Provider = "",
     Guid GrantRevision = default, IReadOnlyList<CleanupApplyItem>? Items = null, int Skipped = 0);
@@ -63,7 +63,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         var total = await candidates.CountAsync(ct);
         var messages = await candidates.OrderBy(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(MaxItems)
             .Select(m => new CleanupCandidate(m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc,
-                m.Suggestion))
+                m.Suggestion, m.FolderId, m.FolderName))
             .ToListAsync(ct);
         var plan = CleanupPlanBuilder.NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic, CleanupPlanSource.Suggestions);
         plan.Omitted = total - messages.Count;
@@ -135,7 +135,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         var requested = groups.SelectMany(g => g.MessageIds).Distinct(StringComparer.Ordinal).ToList();
         var eligible = await CleanupEligibility.Eligible(db, platform, alias, semantic).Where(m => requested.Contains(m.ProviderMessageId))
             .Select(m => new CleanupCandidate(m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc,
-                null))
+                null, m.FolderId, m.FolderName))
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var plan = CleanupPlanBuilder.NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic,
             briefingRequest is null ? CleanupPlanSource.Agent : CleanupPlanSource.Briefing);
@@ -285,7 +285,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
                 return new CleanupGroupView(g.Key, anchor.Sender, anchor.Subject, anchor.DestinationId, shown.Count, g.All(i => i.Excluded),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Moved), g.Count(i => i.Outcome == CleanupItemOutcome.Skipped),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Failed), g.Count(i => i.Outcome == CleanupItemOutcome.Attempting),
-                    reason) { Unsubscribe = UnsubscribeView(g) };
+                    reason) { Unsubscribe = UnsubscribeView(g), SourceFolderName = anchor.SourceFolderName };
             })
             .OrderBy(g => g.Excluded).ThenByDescending(g => g.Count).ThenBy(g => g.Sender, StringComparer.OrdinalIgnoreCase)
             .ThenBy(g => g.Key, StringComparer.Ordinal)

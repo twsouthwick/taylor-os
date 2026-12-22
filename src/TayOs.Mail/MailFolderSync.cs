@@ -18,15 +18,11 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
         CancellationToken ct)
     {
         var folders = await store.GetCursorsAsync(alias, ct);
-        if (folders.Count == 0 || feature is null)
-        {
-            return new MailFolderSyncSummary(0, 0, false);
-        }
-
         int synced = 0, failed = 0;
         var retry = false;
         foreach (var (folderId, watchId, cursor) in folders)
         {
+            if (feature is null) break;
             MailFolderSyncBatch batch;
             try
             {
@@ -93,7 +89,8 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
                 synced++;
             }
         }
-        return new MailFolderSyncSummary(synced, failed, retry);
+        var completed = retry ? InboxWriteResult.Saved : await store.CompleteHandoffsAsync(alias, fence, ct);
+        return new MailFolderSyncSummary(synced, failed, retry, completed != InboxWriteResult.Saved ? completed : null);
     }
 
     internal static string FailureMessage(AccountProviderFailure failure) => failure switch
@@ -110,6 +107,7 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
     {
         Dictionary<string, MailFolderMessage> upserts = new(StringComparer.Ordinal);
         HashSet<string> removed = new(StringComparer.Ordinal);
+        HashSet<string> excluded = new(StringComparer.Ordinal);
         var full = false;
         for (var page = 0; page < SyncInboxJobHandler.MaxPages; page++)
         {
@@ -119,6 +117,7 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
             foreach (var message in changes.Upserts)
             {
                 removed.Remove(message.Message.Id);
+                excluded.Remove(message.Message.Id);
                 upserts[message.Message.Id] = message;
             }
             foreach (var id in changes.Removed)
@@ -126,9 +125,16 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
                 upserts.Remove(id);
                 removed.Add(id);
             }
+            foreach (var id in changes.RemovedFromAllFolders)
+            {
+                upserts.Remove(id);
+                removed.Add(id);
+                excluded.Add(id);
+            }
             if (!changes.HasMore)
             {
-                return new MailFolderSyncBatch(upserts.Values, removed, full, changes.NextCursor, reset);
+                return new MailFolderSyncBatch(upserts.Values, removed, full, changes.NextCursor, reset)
+                    { RemovedFromAllFolders = excluded };
             }
             cursor = changes.NextCursor;
         }

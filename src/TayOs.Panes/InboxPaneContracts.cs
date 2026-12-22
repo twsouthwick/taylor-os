@@ -13,6 +13,7 @@ public sealed record PaneInboxMessage(string MailboxAlias, string MessageId, str
     int ThreadCount = 1, string? LeftAloneReason = null)
 {
     public int ContentVersion { get; init; }
+    public string? FolderName { get; init; }
     public string? BriefingWhy { get; init; }
     public string? BriefingSummary { get; init; }
 }

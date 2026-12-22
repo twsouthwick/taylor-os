@@ -34,7 +34,8 @@ internal sealed class GmailMailFoldersFeature(AccountBinding binding) : IMailFol
             GmailInboxReader.ReadAsync(binding.Http, new(token, cursor), folderId, ct), ct);
         return new MailFolderChanges(
             [.. changes.Upserts.Select(m => new MailFolderMessage(m, labels.TryGetValue(m.Id, out var l) ? l : [folderId]))],
-            changes.Removed, changes.NextCursor, changes.HasMore, changes.IsFullSnapshot);
+            changes.Removed, changes.NextCursor, changes.HasMore, changes.IsFullSnapshot)
+            { RemovedFromAllFolders = changes.RemovedFromAllFolders };
     }
 }
 

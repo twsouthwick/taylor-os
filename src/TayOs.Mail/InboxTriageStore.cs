@@ -5,7 +5,11 @@ namespace TayOs.Mail;
 
 internal sealed record TriageAttempt(Guid Grant, Guid Consent, Guid Sweep);
 internal sealed record SavedTriage(Guid Grant, int Version, string Fingerprint, BriefingSection Section,
-    string Summary, string Why, string[] Actions);
+    string Summary, string Why, string[] Actions)
+{
+    public string? FolderId { get; init; }
+    public string? FolderName { get; init; }
+}
 internal sealed class InboxTriageNotDueException() : InvalidOperationException("This mailbox no longer needs automatic triage.");
 internal sealed class InboxTriageSupersededException() : InvalidOperationException("Automatic triage was turned off or the account changed.");
 internal sealed class InboxTriageChangedException() : InvalidOperationException("The Inbox changed during triage.");
@@ -150,7 +154,8 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         return new(key, key[0] == 't' ? key[2..] : null, rows.Select(m =>
         {
             var saved = ReadTriage(cache, owner, m, attempt.Grant);
-            return new TriageTarget(m.ProviderMessageId, m.ContentVersion, saved?.Fingerprint);
+            return new TriageTarget(m.ProviderMessageId, m.ContentVersion, saved?.Fingerprint)
+                { FolderId = m.FolderId, FolderName = m.FolderName };
         }).ToArray());
     }
 
@@ -180,7 +185,8 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         else
         {
             var rows = await ThreadRows(db, alias, thread.Key).OrderBy(m => m.ProviderMessageId).ToArrayAsync(ct);
-            if (!rows.Select(m => (m.ProviderMessageId, m.ContentVersion)).SequenceEqual(thread.Targets.Select(m => (m.Id, m.Version))))
+            if (!rows.Select(m => (m.ProviderMessageId, m.ContentVersion, m.FolderId, m.FolderName))
+                .SequenceEqual(thread.Targets.Select(m => (m.Id, m.Version, m.FolderId, m.FolderName))))
                 throw new InboxTriageChangedException();
             if (results is not null)
             {
@@ -227,6 +233,28 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 
     internal static string ThreadKey(InboxMessageRecord row) =>
         row.ConversationId is { } thread ? "t:" + thread : "m:" + row.ProviderMessageId;
+
+    internal static async Task InvalidateAsync(TayOsDbContextBase db, ProtectedCache cache, InboxTriageState state,
+        IReadOnlySet<string> changedThreads, IReadOnlyCollection<InboxMessageRecord> removed, CancellationToken ct)
+    {
+        if (changedThreads.Count > 0)
+        {
+            var keys = changedThreads.ToArray();
+            var members = await db.InboxMessages.Where(m => m.MailboxAlias == state.MailboxAlias && m.Triage != null
+                && keys.Contains(m.ConversationId == null ? "m:" + m.ProviderMessageId : "t:" + m.ConversationId))
+                .ToArrayAsync(ct);
+            foreach (var row in members)
+            {
+                if (db.Entry(row).State != EntityState.Deleted) row.TriageStale = true;
+            }
+            if (state.ReportId is not null) state.Revision = Guid.NewGuid();
+        }
+        if (removed.Count > 0 && ReadCorrections(cache, state) is { } corrections)
+        {
+            foreach (var row in removed) corrections.Remove(row.ProviderMessageId);
+            SaveCorrections(cache, state, corrections);
+        }
+    }
 
     private async Task<InboxTriageState> CheckAsync(TayOsDbContextBase db, JobLease lease, string alias, Guid consent,
         CancellationToken ct, TriageAttempt? attempt = null)

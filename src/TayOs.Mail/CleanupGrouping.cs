@@ -59,8 +59,8 @@ internal static partial class CleanupGrouping
         return value.Length > 128 ? value[..128] : value;
     }
 
-    internal static string GroupKey(string senderKey, string normalizedSubject, string destinationId) =>
-        Hash($"{senderKey}\n{normalizedSubject}\n{destinationId}")[..32];
+    internal static string GroupKey(string senderKey, string normalizedSubject, string destinationId, string? sourceFolderId = null) =>
+        Hash($"{senderKey}\n{normalizedSubject}\n{destinationId}" + (sourceFolderId is null ? "" : $"\n{sourceFolderId}"))[..32];
 
     /// <summary>Hashes the exact plan the owner reviews: its identity, grant revision and included items.</summary>
     internal static string Digest(Guid planId, Guid grantRevision, IEnumerable<CleanupPlanItem> items)
@@ -71,6 +71,10 @@ internal static partial class CleanupGrouping
         {
             builder.Append('\n').Append(item.ProviderMessageId).Append('\t')
                 .Append(item.ContentVersion.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(item.DestinationId);
+            if (item.SourceFolderId is { } folder)
+            {
+                builder.Append("\tfolder\t").Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(folder)));
+            }
             if (item.UnsubscribeSelected)
             {
                 // Binds the approval to the exact verified endpoint and signer the owner saw.
@@ -116,7 +120,8 @@ internal static partial class CleanupGrouping
         foreach (var group in groups)
         {
             var joined = false;
-            foreach (var anchor in anchors.Where(a => a[0].DestinationId == group[0].DestinationId))
+            foreach (var anchor in anchors.Where(a => a[0].DestinationId == group[0].DestinationId
+                && a[0].SourceFolderId == group[0].SourceFolderId))
             {
                 if (BestSimilarity(group, anchor, vectors) is { } similarity && similarity >= threshold)
                 {

@@ -171,7 +171,7 @@ internal sealed partial class CleanupPlanStore
                 .Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId))
             .Select(row => new CleanupMessageState(row.Message.ContentVersion, row.Message.HandledAtUtc, row.Category, row.Message.Suggestion,
                 keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey), false,
-                row.Automatic && row.Message.TriageStale))
+                row.Automatic && row.Message.TriageStale, row.Message.FolderId))
             .SingleOrDefaultAsync(ct);
         if (current is not null && (await CleanupEligibility.NearKeptAsync(db, plan, [messageId], ct)).Count > 0)
         {

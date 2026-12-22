@@ -11,6 +11,7 @@ public sealed record BriefingMessage(string Id, int ContentVersion, string Sende
 {
     public bool KeepLocked { get; init; }
     public bool Stale { get; init; }
+    public string? FolderName { get; init; }
 
     public bool CanMove => CanCleanUp && !Keep && !KeepLocked && OriginalSection != BriefingSection.NeedsYou
         && Section is BriefingSection.Fyi or BriefingSection.Junk;

@@ -218,7 +218,7 @@ public sealed class ConnectedAccountResolverTests
     public async Task MovesUseTheAccountsTokenAndRecheckAuthorizationBeforeSending()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
-        _writer.MoveAsync(default!, default!, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Moved);
+        _writer.MoveAsync(default!, default!, default!, default, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Moved);
         var move = (await CreateResolver().GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
         List<bool> checks = [];
 
@@ -228,9 +228,9 @@ public sealed class ConnectedAccountResolverTests
 
         Assert.Equal([false], checks);
         await _writer.Received(1).MoveAsync(Arg.Any<HttpClient>(), "synthetic-access",
-            "message-1", GmailCleanupDestination.Archive, Arg.Any<CancellationToken>());
+            "message-1", null, GmailCleanupDestination.Archive, Arg.Any<Func<CancellationToken, Task<bool>>>(), Arg.Any<CancellationToken>());
         await _writer.DidNotReceive().MoveAsync(Arg.Any<HttpClient>(), Arg.Any<string>(),
-            "message-2", Arg.Any<string>(), Arg.Any<CancellationToken>());
+            "message-2", Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<Func<CancellationToken, Task<bool>>>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -239,34 +239,34 @@ public sealed class ConnectedAccountResolverTests
     public async Task ARejectedMoveIsSentOnceMoreWithARefreshedTokenOnlyIfStillAuthorized(bool stillAuthorized, bool resent)
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
-        _writer.MoveAsync(Arg.Any<HttpClient>(), "synthetic-access", Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<CancellationToken>()).Returns(CleanupWriteResult.ReconnectRequired);
-        _writer.MoveAsync(Arg.Any<HttpClient>(), "synthetic-refreshed", Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<CancellationToken>()).Returns(CleanupWriteResult.Moved);
+        _writer.MoveAsync(Arg.Any<HttpClient>(), "synthetic-access", Arg.Any<string>(), "Label_1", Arg.Any<string>(),
+            Arg.Any<Func<CancellationToken, Task<bool>>>(), Arg.Any<CancellationToken>()).Returns(CleanupWriteResult.ReconnectRequired);
+        _writer.MoveAsync(Arg.Any<HttpClient>(), "synthetic-refreshed", Arg.Any<string>(), "Label_1", Arg.Any<string>(),
+            Arg.Any<Func<CancellationToken, Task<bool>>>(), Arg.Any<CancellationToken>()).Returns(CleanupWriteResult.Moved);
         var move = (await CreateResolver(refresher: Refresher()).GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
         List<bool> checks = [];
 
-        var result = await move.MoveAsync("message-1", GmailCleanupDestination.Archive,
+        var result = await move.MoveAsync("message-1", "Label_1", GmailCleanupDestination.Archive,
             (retry, _) => { checks.Add(retry); return Task.FromResult(!retry || stillAuthorized); }, default);
 
         Assert.Equal(resent ? CleanupWriteResult.Moved : null, result);
         Assert.Equal([false, true], checks);
         await _writer.Received(resent ? 1 : 0).MoveAsync(Arg.Any<HttpClient>(), "synthetic-refreshed",
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+            Arg.Any<string>(), "Label_1", Arg.Any<string>(), Arg.Any<Func<CancellationToken, Task<bool>>>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task AnUnconfirmedMoveIsNeverRetried()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
-        _writer.MoveAsync(default!, default!, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Unknown);
+        _writer.MoveAsync(default!, default!, default!, default, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Unknown);
         var refresher = Refresher();
         var move = (await CreateResolver(refresher: refresher).GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
 
         Assert.Equal(CleanupWriteResult.Unknown,
             await move.MoveAsync("message-1", GmailCleanupDestination.Archive, (_, _) => Task.FromResult(true), default));
 
-        await _writer.ReceivedWithAnyArgs(1).MoveAsync(default!, default!, default!, default!, default);
+        await _writer.ReceivedWithAnyArgs(1).MoveAsync(default!, default!, default!, default, default!, default!, default);
         await refresher.DidNotReceiveWithAnyArgs().RefreshAsync(default!, default!, default!, default, default);
     }
 

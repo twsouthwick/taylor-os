@@ -54,6 +54,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     MailAccounts accounts,
     CleanupPlanStore plans,
     IOneClickUnsubscribeSender unsubscribe,
+    IOwnerChangePublisher changes,
     ILogger<ApplyCleanupPlanJobHandler> logger) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -117,6 +118,12 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 if (outcome is not (CleanupItemOutcome.Attempting or CleanupItemOutcome.Skipped) || reason is not null)
                 {
                     await plans.RecordOutcomeAsync(start.PlanId, item.MessageId, outcome.Value, reason, CancellationToken.None);
+                    if (outcome == CleanupItemOutcome.Moved)
+                    {
+                        changes.Publish(ownerId, MailChangeTopics.Inbox(alias));
+                        if (item.SourceFolderId is not null || item.DestinationId == GmailCleanupDestination.Trash)
+                            changes.Publish(ownerId, MailChangeTopics.Folders(alias));
+                    }
                 }
                 stop = halt;
                 await ReportAsync(index + 1, receipt: false);
@@ -257,7 +264,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
         CleanupWriteResult? moved;
         try
         {
-            moved = await mover.MoveAsync(item.MessageId, item.DestinationId, async (retry, token) =>
+            moved = await mover.MoveAsync(item.MessageId, item.SourceFolderId, item.DestinationId, async (retry, token) =>
                 (denied = await AuthorizeAsync(start, item, lease, retry, token)) is null, ct);
         }
         catch (Exception ex) when (ex is AccountProviderException or HttpRequestException)
@@ -272,7 +279,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
         return result switch
         {
             CleanupWriteResult.Moved => (CleanupItemOutcome.Moved, null, null),
-            CleanupWriteResult.NotFound or CleanupWriteResult.NotInInbox => (CleanupItemOutcome.Skipped, "No longer in the mailbox's Inbox.", null),
+            CleanupWriteResult.NotFound or CleanupWriteResult.NotInExpectedFolder => (CleanupItemOutcome.Skipped, "No longer in the expected folder.", null),
             CleanupWriteResult.Failed => (CleanupItemOutcome.Failed, "The provider rejected the move.", null),
             CleanupWriteResult.Throttled => (CleanupItemOutcome.Failed, "The provider asked Taylor OS to slow down.",
                 "The provider asked Taylor OS to slow down. Prepare a new preview later."),

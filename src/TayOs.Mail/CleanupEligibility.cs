@@ -5,7 +5,7 @@ namespace TayOs.Mail;
 
 /// <summary>The synced state of one planned message when apply revalidates it.</summary>
 internal sealed record CleanupMessageState(int ContentVersion, DateTimeOffset? HandledAtUtc, MailCategory? Attention,
-    MailSuggestion? Suggestion, bool Kept, bool NearKept, bool Stale);
+    MailSuggestion? Suggestion, bool Kept, bool NearKept, bool Stale, string? FolderId);
 
 /// <summary>
 /// Which mail a cleanup plan may include, and why a planned message must be skipped when it is applied. Building a
@@ -29,8 +29,10 @@ internal static class CleanupEligibility
         SemanticCleanupOptions? semantic)
     {
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
+        var gmail = platform.Mailboxes(db).Where(a => a.Alias == alias && a.Provider == ConnectedAccountProviders.Google);
         var candidates = InboxQueries.WithEffectiveAttention(db, platform, db.InboxMessages.Where(m =>
-                m.MailboxAlias == alias && m.ClassifiedAtUtc != null && m.HandledAtUtc == null))
+                m.MailboxAlias == alias && m.ClassifiedAtUtc != null && m.HandledAtUtc == null
+                && (m.FolderId != "SENT" || !gmail.Any())))
             .Where(row => row.Category == MailCategory.None && (!row.Automatic || !row.Message.TriageStale)
                 && !keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey))
             .Select(row => row.Message);
@@ -73,7 +75,7 @@ internal static class CleanupEligibility
     }
 
     internal static string? IneligibleReason(CleanupPlan plan, CleanupPlanItem item, CleanupMessageState? message) =>
-        message is null ? "No longer in the synced Inbox."
+        message is null || message.FolderId != item.SourceFolderId ? "No longer in the expected folder."
         : message.ContentVersion != item.ContentVersion ? "Changed since the preview."
         : message.HandledAtUtc is not null ? "Marked handled after the preview."
         : message.Attention == MailCategory.NotForMe ? "Marked as not for you after the preview."

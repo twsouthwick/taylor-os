@@ -55,7 +55,7 @@
     }
     else if (_state.Briefing is not { } briefing)
     {
-        <p>@(_state.Triage?.Enabled == true ? "Waiting for the first automatic briefing." : "Refresh the briefing to summarize your synced Inbox.")</p>
+        <p>@(_state.Triage?.Enabled == true ? "Waiting for the first automatic briefing." : "Refresh the briefing to summarize your synced mail.")</p>
     }
     else
     {
@@ -75,7 +75,7 @@
         @foreach (var message in needs)
         {
             <details @key="message.Id">
-                <summary><strong>@MailFormat.Sender(message.Sender)</strong> · @message.Summary</summary>
+                <summary><strong>@MailFormat.Sender(message.Sender)</strong>@FolderSuffix(message) · @message.Summary</summary>
                 <div class="briefing-details">
                     <p><strong>@MailFormat.Subject(message.Subject)</strong></p>
                     <p>Why it needs you: @message.Why</p>
@@ -109,12 +109,12 @@
             var kept = group.Messages.All(m => m.Keep);
             var editable = group.Messages.Where(m => !m.KeepLocked).ToArray();
             <details @key="group.Messages[0].Id">
-                <summary><strong>@group.Title</strong> · @group.Summary (@group.Messages.Length)@(kept ? " · Kept in Inbox" : "")</summary>
+                <summary><strong>@group.Title</strong> · @group.Summary (@group.Messages.Length)@(kept ? " · Kept" : "")</summary>
                 <div class="briefing-details">
                     @foreach (var message in group.Messages)
                     {
                         <details @key="message.Id">
-                            <summary>@MailFormat.Sender(message.Sender) · @MailFormat.Subject(message.Subject)</summary>
+                            <summary>@MailFormat.Sender(message.Sender) · @MailFormat.Subject(message.Subject)@FolderSuffix(message)</summary>
                             <p>@message.Summary</p>
                             @Original(message)
                             <button type="button" disabled="@_state.Busy" @onclick="() => EditAsync(BriefingEditKind.NeedsMe, [message.Id])">Needs me</button>
@@ -124,7 +124,7 @@
                     {
                         var editableKept = editable.All(m => m.Keep);
                         <button type="button" disabled="@_state.Busy" @onclick="() => EditAsync(editableKept ? BriefingEditKind.Include : BriefingEditKind.Keep,
-                            editable.Select(m => m.Id).ToArray())">@(editableKept ? "Include again" : "Keep these in Inbox")</button>
+                            editable.Select(m => m.Id).ToArray())">@(editableKept ? "Include again" : "Keep these messages")</button>
                     }
                 </div>
             </details>
@@ -147,12 +147,12 @@
             @foreach (var message in junk)
             {
                 <details @key="message.Id">
-                    <summary><strong>@MailFormat.Sender(message.Sender)</strong> · @message.Summary@(message.Keep ? " · Kept in Inbox" : "")</summary>
+                    <summary><strong>@MailFormat.Sender(message.Sender)</strong>@FolderSuffix(message) · @message.Summary@(message.Keep ? " · Kept" : "")</summary>
                     <div class="briefing-details">
                         <p>@MailFormat.Subject(message.Subject)</p>
                         @Original(message)
                         <button type="button" disabled="@_state.Busy" @onclick="() => EditAsync(message.Keep ? BriefingEditKind.Include : BriefingEditKind.Keep, [message.Id])">
-                            @(message.Keep ? "Include again" : "Keep in Inbox")
+                            @(message.Keep ? "Include again" : "Keep message")
                         </button>
                     </div>
                 </details>
@@ -177,7 +177,7 @@
         {
             <section class="briefing-review" aria-labelledby="briefing-review-title">
                 <h4 id="briefing-review-title">Review mailbox changes</h4>
-                <p>Account: @_state.Mailbox?.DisplayName. Needs you stays in your Inbox.</p>
+                <p>Account: @_state.Mailbox?.DisplayName. Messages that need you stay where they are.</p>
                 @if (_state.Plan is { Status: PaneCleanupStatus.Prepared } plan)
                 {
                     @foreach (var group in plan.Groups)
@@ -186,7 +186,7 @@
                             <label class="briefing-action">
                                 <input type="checkbox" checked="@(!group.Excluded)" disabled="@_state.Busy"
                                     @onchange="e => _state.SelectAsync(group.Key, e.Value is true)" />
-                                @group.Destination · @MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject)
+                                From @(group.SourceFolderName ?? "Inbox") · @group.Destination · @MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject)
                             </label>
                             <CleanupUnsubscribeChoice Group="group" Disabled="@_state.Busy" LabelClass="briefing-action"
                                 SelectedChanged="selected => _state.SetUnsubscribeSelectedAsync(group.Key, selected)" />
@@ -244,10 +244,12 @@
             }
             else
             {
-                <p>This email is no longer available in the synced Inbox.</p>
+                <p>This email is no longer available in synced mail.</p>
             }
         }
     </div>;
+
+    private static string FolderSuffix(BriefingMessage message) => message.FolderName is { } folder ? $" · {folder}" : "";
 
     private static IEnumerable<(string Title, string Summary, BriefingMessage[] Messages)> Groups(
         IReadOnlyList<BriefingGroup> groups, BriefingMessage[] fyi)

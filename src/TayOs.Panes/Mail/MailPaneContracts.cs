@@ -36,6 +36,7 @@ public enum PaneCleanupStatus { Prepared, Confirmed, Applying, Applied, Expired 
 public sealed record PaneCleanupGroup(string Key, string Sender, string Subject, string Destination, int Count, bool Excluded,
     int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "")
 {
+    public string? SourceFolderName { get; init; }
     /// <summary>The group's verified one-click unsubscribe, or null when the group isn't deleted mail or wasn't checked yet.</summary>
     public PaneCleanupUnsubscribe? Unsubscribe { get; init; }
 }

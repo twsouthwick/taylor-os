@@ -156,6 +156,7 @@ internal sealed class SyncInboxJobHandler(
     {
         Dictionary<string, InboxMessage> upserts = new(StringComparer.Ordinal);
         HashSet<string> removed = new(StringComparer.Ordinal);
+        HashSet<string> excluded = new(StringComparer.Ordinal);
         var full = false;
         for (var page = 0; page < MaxPages; page++)
         {
@@ -166,6 +167,7 @@ internal sealed class SyncInboxJobHandler(
             foreach (var message in changes.Upserts)
             {
                 removed.Remove(message.Id);
+                excluded.Remove(message.Id);
                 upserts[message.Id] = message;
             }
             foreach (var id in changes.Removed)
@@ -173,9 +175,16 @@ internal sealed class SyncInboxJobHandler(
                 upserts.Remove(id);
                 removed.Add(id);
             }
+            foreach (var id in changes.RemovedFromAllFolders)
+            {
+                upserts.Remove(id);
+                removed.Add(id);
+                excluded.Add(id);
+            }
             if (!changes.HasMore)
             {
-                return new InboxSyncBatch(upserts.Values, removed, full, changes.NextCursor, reset);
+                return new InboxSyncBatch(upserts.Values, removed, full, changes.NextCursor, reset)
+                    { RemovedFromAllFolders = excluded };
             }
             cursor = changes.NextCursor;
         }

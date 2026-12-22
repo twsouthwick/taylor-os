@@ -172,20 +172,33 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         folders.Add("archive", Message("m2", "Labelled twice"));
         await test.SyncAsync(test.OwnerId, alias);
         Assert.Equal(["archive/m2", "projects/m1", "projects/m2"], await RowsAsync(test, test.OwnerId));
+        Assert.Equal(2, (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Count);
 
         // Archive syncs first, so its new copy replaces the Projects row before Projects reports the move.
         folders.Move("projects", "archive", "m1");
         await test.SyncAsync(test.OwnerId, alias);
         Assert.Equal(["archive/m1", "archive/m2", "projects/m2"], await RowsAsync(test, test.OwnerId));
+        Assert.Equal("Archive", (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Single(m => m.MessageId == "m1").FolderName);
 
         // Moving back: Archive reports the removal first, then Projects adds it.
+        Assert.True(await test.Inbox.SetHandledAsync(alias, "m1", true, default));
+        var before = (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Single(m => m.MessageId == "m1");
         folders.Move("archive", "projects", "m1");
+        folders.BeforeRead = async (folder, _) =>
+        {
+            if (folder == "projects")
+                Assert.DoesNotContain((await test.Inbox.GetOverviewAsync(new(), default)).Messages, m => m.MessageId == "m1");
+        };
         await test.SyncAsync(test.OwnerId, alias);
+        folders.BeforeRead = null;
         Assert.Equal(["archive/m2", "projects/m1", "projects/m2"], await RowsAsync(test, test.OwnerId));
+        var after = (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Single(m => m.MessageId == "m1");
+        Assert.Equal(("Projects", before.HandledAtUtc, before.ContentVersion + 1), (after.FolderName, after.HandledAtUtc, after.ContentVersion));
 
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", false, default));
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", false, default));
         Assert.Equal(["archive/m2"], await RowsAsync(test, test.OwnerId));
+        Assert.Equal("m2", Assert.Single((await test.Inbox.GetOverviewAsync(new(), default)).Messages).MessageId);
         Assert.Equal(["archive"], (await selection.GetWatchedAsync(alias, default)).Select(f => f.Id));
 
         folders.Reads.Clear();
@@ -193,6 +206,59 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.EndsWith("; 1 folder synced", Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
         Assert.Equal(["archive"], folders.Reads.Select(r => r.Folder));
         Assert.Equal(["archive/m2"], await RowsAsync(test, test.OwnerId));
+    }
+
+    [PostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InboxHandoffPreservesHandledStateEvenWhenTheDestinationHasNotSynced(bool overlappingLabel)
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
+        var message = Message("m1", "Labelled receipt");
+        if (overlappingLabel) folders.Add("receipts", message);
+        folders.Add("INBOX", message);
+        test.Provider.Deliver(mailbox, message);
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.True(await test.Inbox.SetHandledAsync(alias, message.Id, true, default));
+        var inbox = Assert.Single((await test.Inbox.GetOverviewAsync(new(), default)).Messages);
+        Assert.Null(inbox.FolderName);
+
+        folders.Remove("INBOX", message.Id);
+        if (!overlappingLabel) folders.Add("receipts", message);
+        test.Provider.RemoveFromInbox(mailbox, message.Id);
+        await test.SyncAsync(test.OwnerId, alias);
+        var watched = Assert.Single((await test.Inbox.GetOverviewAsync(new(), default)).Messages);
+        Assert.Equal((inbox.MessageId, "Receipts"), (watched.MessageId, watched.FolderName));
+        Assert.Equal(inbox.HandledAtUtc, watched.HandledAtUtc);
+        Assert.True(watched.ContentVersion > inbox.ContentVersion);
+    }
+
+    [PostgresFact]
+    public async Task AGlobalRemovalClearsOtherWatchedMembershipsWithoutWaitingForTheirDeltas()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        await selection.SetWatchedAsync(alias, "archive", true, default);
+        await selection.SetWatchedAsync(alias, "receipts", true, default);
+        var message = Message("m1", "Labelled twice");
+        folders.Add("archive", message);
+        folders.Add("receipts", message);
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal(["archive/m1", "receipts/m1"], await RowsAsync(test, test.OwnerId));
+
+        folders.ExcludeFromSync("archive", message.Id);
+        await test.SyncAsync(test.OwnerId, alias);
+
+        Assert.Empty(await RowsAsync(test, test.OwnerId));
+        Assert.Empty((await test.Inbox.GetOverviewAsync(new(), default)).Messages);
     }
 
     [PostgresFact]
@@ -287,10 +353,11 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
     /// An in-memory folder tree with per-folder change logs. Snapshot cursors are <c>full:seq:offset</c> and delta cursors
     /// <c>seq:n</c>, so each folder's reads show which cursor they resumed from.
     /// </summary>
-    private sealed class FakeFolders : IMailFoldersFeature
+    internal sealed class FakeFolders : IMailFoldersFeature
     {
         private readonly Dictionary<string, Dictionary<string, InboxMessage>> _contents = new(StringComparer.Ordinal);
         private readonly List<(long Sequence, string Folder, string Id)> _log = [];
+        private readonly HashSet<string> _excluded = new(StringComparer.Ordinal);
         private long _sequence;
 
         public List<MailFolder> Tree { get; } = [];
@@ -335,6 +402,12 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
             Add(to, message);
         }
 
+        public void ExcludeFromSync(string observedFolder, string id)
+        {
+            _excluded.Add(id);
+            _log.Add((++_sequence, observedFolder, id));
+        }
+
         public Task<IReadOnlyList<MailFolder>> ListAsync(string? parentId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<MailFolder>>([.. Tree.Where(f => f.ParentId == parentId)]);
 
@@ -367,7 +440,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
             if (parts[0] == "full")
             {
                 var offset = int.Parse(parts[2]);
-                var all = Contents(folderId).Values.OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
+                var all = Contents(folderId).Values.Where(m => !_excluded.Contains(m.Id)).OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
                 var page = all.Skip(offset).Take(PageSize).ToList();
                 var more = offset + PageSize < all.Count;
                 return new MailFolderChanges([.. page.Select(Read)], [],
@@ -378,8 +451,9 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
             var changed = _log.Where(e => e.Sequence > since && e.Folder == folderId).Select(e => e.Id).Distinct().ToList();
             var contents = Contents(folderId);
             return new MailFolderChanges(
-                [.. changed.Where(contents.ContainsKey).Select(id => Read(contents[id]))],
-                [.. changed.Where(id => !contents.ContainsKey(id))], $"seq:{_sequence}", false, false);
+                [.. changed.Where(id => contents.ContainsKey(id) && !_excluded.Contains(id)).Select(id => Read(contents[id]))],
+                [.. changed.Where(id => !contents.ContainsKey(id) || _excluded.Contains(id))], $"seq:{_sequence}", false, false)
+                { RemovedFromAllFolders = [.. changed.Where(_excluded.Contains)] };
         }
 
         private MailFolderMessage Read(InboxMessage message) =>

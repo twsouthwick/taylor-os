@@ -94,6 +94,8 @@ internal static class MailModelRegistration
         internal Task LockUserAsync(CancellationToken ct) => db.LockOwnerAsync(ct);
 
         internal DbSet<InboxMessageRecord> InboxMessages => db.Set<InboxMessageRecord>();
+        internal IQueryable<InboxMessageRecord> InboxMessagesWithHandoffs =>
+            db.InboxMessages.IgnoreQueryFilters([InboxMessageConfiguration.VisibleMembership]);
         internal DbSet<InboxSyncState> InboxSyncStates => db.Set<InboxSyncState>();
         internal DbSet<InboxTriageState> InboxTriageStates => db.Set<InboxTriageState>();
         internal DbSet<MessageEmbedding> MessageEmbeddings => db.Set<MessageEmbedding>();
