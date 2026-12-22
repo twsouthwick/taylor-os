@@ -26,6 +26,23 @@ public sealed class BuiltInAgentTests
     }
 
     [Fact]
+    public void CardOutputIsPartOfTheVersionedSnapshot()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.TayOs.AddBuiltInAgent(Brief).AddBuiltInAgent(Brief with { Version = "2", CardOutput = true }).AddTestAgentTools();
+        using var services = builder.Services.BuildServiceProvider();
+        var catalog = new BuiltInAgentCatalog(services);
+
+        Assert.False(catalog.Snapshot(Brief.Id, "1", [Feed]).CardOutput);
+        var card = catalog.Snapshot(Brief.Id, "2", [Feed]);
+        Assert.True(card.CardOutput);
+        Assert.Equal("agent_definition_changed",
+            Assert.Throws<JobFailedException>(() => catalog.Validate(card with { CardOutput = false })).ErrorCode);
+        // Definitions that don't opt in keep the fingerprint queued runs were saved with.
+        Assert.DoesNotContain(nameof(BuiltInAgentDefinition.CardOutput), System.Text.Json.JsonSerializer.Serialize(Brief));
+    }
+
+    [Fact]
     public void DefinitionsCanRegisterBeforeToolsAndRequireOnlyDeclaredBindings()
     {
         var builder = Host.CreateApplicationBuilder();

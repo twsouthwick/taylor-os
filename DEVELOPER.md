@@ -232,6 +232,25 @@ credential-free links come from the tool binding, never the model. Cancellation 
 existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.
 See [retention and deletion](src/os-web/Data/README.md#retention-and-deletion).
 
+#### Card output
+
+A definition can show its result as an [Adaptive Card](#adaptive-cards) instead of plain text. A built-in
+definition opts in with `CardOutput = true` in an object initializer on its `BuiltInAgentDefinition`, which is
+part of its version, so publish a new version to change it. A private definition opts in with **Show the result
+as a card** in its draft, which saves a new revision. When a definition opts in, `AgentRunJobHandler` sends the
+card schema as `AgentRequest.ResponseSchema`. It allows only the supported `TextBlock`, `FactSet` and one level
+of `Container`, and requires a plain-text `fallbackText`. The worker validates the reply with
+`CardParser.Parse` and saves the card JSON in the run result's optional `AgentRunCard` section, next to the
+text. The run detail parses it again and shows it inside `CopilotOutput`. Sources and source statuses show as
+they do for text results.
+
+If the reply is malformed, oversized, uses HTML, actions or only unsupported elements, nests a `Container` in another
+`Container`, has no visible text or facts, or needs card-level fallback, the run saves `fallbackText` (or the
+cleaned raw reply) as its text. The run detail shows that text with a short notice that the card couldn't be
+shown. The detail applies the same checks when it reads a saved card. A reply over four times the card size
+limit isn't parsed; the run saves a bounded excerpt of it. Definitions that don't opt in, and runs saved before card output, have no card
+section and show exactly as before. Daily Briefing ignores card output because it builds its own prompt.
+
 #### Scheduled runs
 
 In **Agent runs → Schedules**, owners schedule a built-in agent (with its sources) or a private agent using
@@ -387,11 +406,60 @@ var control = new PaneCardControl("briefing", PaneRegion.Main, card);
 
 For incoming JSON, use only `CardParser.Parse(json)`. On `CardParseResult.Success`, use the returned `Card`; on `CardParseResult.Failure`, use the typed `Reason` and show the source's plain-text result or an explicit unavailable state. For generated output, put `<CardView Model="card" />` inside `CopilotOutput` in the presenting control to preserve the provenance label. Each `CardView` has its own error boundary and shows the card's fallback text (or an unavailable message) if rendering fails.
 
-The supported Adaptive Cards subset accepts versions 1.0–1.5, `TextBlock` (including heading and subtle styles), `FactSet`, and nested `Container`. Text and facts support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Links, images, actions, and other inline Markdown are not rendered. Container styles use dashboard theme tokens and status tones, not card-supplied colors.
+The supported Adaptive Cards subset accepts versions 1.0–1.5, `TextBlock` (including heading and subtle styles), `FactSet`, nested `Container`, and `ActionSet` (card-level `actions` render as a trailing action set). Text and facts support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Images and other inline Markdown are not rendered. Container styles use dashboard theme tokens and status tones, not card-supplied colors.
+
+#### Card actions
+
+Cards support `Action.OpenUrl`, `Action.Submit` and `Action.Execute`, with `title`, `isEnabled`, and `positive` or `destructive` style. Both render as `PaneButton`s. Other action types use their `fallback` action or are dropped.
+
+- `Action.OpenUrl` accepts only absolute `https` URLs without credentials; anything else fails with `CardFailure.UnsafeUrl`. Links open in a new tab with `rel="noopener noreferrer"`.
+- `Action.Submit` and `Action.Execute` carry only a `verb` (lowercase dot- or dash-separated, such as `mail.archive`) and an optional flat `data` object of up to 16 string, number or boolean values. Invalid verbs fail with `InvalidAction` and other payloads with `InvalidActionData`. Limits are in `CardActionRules`. A submit action without a verb uses its fallback.
+- Build actions with `CardAction.OpenUrl(…)` and `CardAction.Submit(…)` in `Card.Create().ActionSet(…)`; the builder applies the same rules.
+
+A pane enables submit actions by passing its dispatch to the control: `new PaneCardControl(id, region, card) { Actions = CardActions }`. `ControlPane.CardActions` runs each action through the pane's `Handle(...)`, in the circuit's user scope, with the pane's `Lifetime` token, so actions are cancelled when the pane is disposed. Actions captured for a previous owner are refused. A verb with no registered handler, or a card without `Actions`, renders its submit buttons disabled. Links don't need a handler.
+
+Register one scoped handler per verb, next to the feature that owns it:
+
+```csharp
+internal sealed class ArchiveCardAction(ICurrentUser user, IMailArchive archive) : ICardActionHandler
+{
+    public string Verb => "mail.archive";
+
+    public async Task<CardActionResult> RunAsync(CardActionRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.Data.TryGetValue("messageId", out var id))
+            return CardActionResult.Failed("This card is missing its message.");
+        // Use the owner from ICurrentUser and keep the feature's own checks.
+        return await archive.ArchiveAsync(user.User, id, cancellationToken)
+            ? CardActionResult.Done("Archived.")
+            : CardActionResult.Failed("The message couldn't be archived.");
+    }
+}
+
+services.AddCardActionHandler<ArchiveCardAction>();
+```
+
+A handler must treat the request as untrusted input. Validate the data, resolve the owner from `ICurrentUser` (never from the card), and keep every server-side capability, connected-account grant and explicit-approval check the typed path already has. A card can request an action but can never approve one: a mailbox or calendar change that needs approval must still go through its approval flow. The returned message is shown as plain text below the actions.
+
+Test action validation in `CardParserTests` and dispatch through a fake pane with a fake handler in `AdaptiveCardTests`.
 
 JSON input is limited to 64 KiB of UTF-8, 40 levels of JSON nesting, 16 levels of rendered elements, and 128 typed nodes excluding the outer card (including fallback candidates and typed nodes in ignored fields). An unsupported element or unmet `requires` uses its replacement, honors `"fallback": "drop"`, or propagates to its parent; at the card root it uses plain `fallbackText` or fails. A newer card version uses plain `fallbackText` if present. Invalid JSON, HTML in supported text, and exceeded input bounds aren't recovered with fallback.
 
 Test validation in `tests/TayOs.Core.Tests/CardParserTests.cs` and rendering through a fake shared-shell contribution in `tests/TayOs.Panes.Tests/AdaptiveCardTests.cs`.
+
+#### Job result cards
+
+A job handler, including one in a module, can attach a card to its result and to each recommendation. Build it with `Card.Create()` and save it with `JobResult.WithCard(card)` or `RecommendationItem.WithCard(card)`, which write the card's Adaptive Card JSON with `CardWriter.Write`:
+
+```csharp
+var recommendation = new RecommendationItem(id, "Archive newsletters", "Five weekly digests")
+    .WithCard(Card.Create().Text("Archive newsletters", heading: true)
+        .ActionSet(CardAction.Submit("Archive", "mail.archive", new Dictionary<string, string> { ["messageId"] = messageId }))
+        .Build("Archive newsletters: five weekly digests"));
+var result = new JobResult(summaries, [recommendation], 1, 0).WithCard(resultCard);
+```
+
+The optional `CardJson` fields are saved in `Jobs.Result` only when set, so results saved before cards load and show as they did. `WorkItemProgress.ResultCardJson` carries the result's card to panes. The Queue job detail shows the result card in place of its summaries and each recommendation's card in place of its title and description. Today's Recommended actions and Mail's Copilot summary do the same. `CardWriter.Write` refuses a card whose JSON exceeds the parser's 64 KiB limit. Each pane reads the JSON with one `StoredCards` per pane or component, calling `NextRender()` before each render's reads so shown cards keep their action state; it uses `CardParser.Parse`, and a missing or invalid card shows the plain list instead and doesn't affect the rest of the view. Today keeps its shared list when no recommendation has a valid card. Submit actions run only through the pane's `CardActions` and a registered `ICardActionHandler`; unregistered verbs render disabled. Keep the title, description and summaries meaningful, because they're the fallback.
 
 ### Pane layout components
 

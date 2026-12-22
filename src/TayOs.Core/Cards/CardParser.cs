@@ -16,6 +16,9 @@ public enum CardFailure
     TooDeep,
     TooManyElements,
     HtmlNotAllowed,
+    UnsafeUrl,
+    InvalidAction,
+    InvalidActionData,
 }
 
 public abstract record CardParseResult
@@ -87,9 +90,12 @@ public static partial class CardParser
             return FallbackCard(fallbackText, CardFailure.UnsupportedVersion);
 
         var body = ReadElements(root, "body", 1, required: false);
-        return body is { } elements
-            ? new Card(elements, fallbackText)
-            : FallbackCard(fallbackText, CardFailure.UnsupportedElement);
+        if (body is not { } elements)
+            return FallbackCard(fallbackText, CardFailure.UnsupportedElement);
+
+        // Card-level actions render after the body, like a trailing action set.
+        var actions = ReadActions(root, required: false);
+        return new Card(actions.IsEmpty ? elements : elements.Add(new ActionSet(actions)), fallbackText);
     }
 
     private static Card FallbackCard(string? fallbackText, CardFailure failure) =>
@@ -189,8 +195,133 @@ public static partial class CardParser
                 _ => ContainerStyle.Default,
             })
             : null,
+        "ActionSet" => new ActionSet(ReadActions(value, required: true)),
         _ => null,
     };
+
+    private static ImmutableArray<CardAction> ReadActions(JsonElement parent, bool required)
+    {
+        if (!parent.TryGetProperty("actions", out var array))
+            return required ? throw new RejectedCard(CardFailure.InvalidCard) : [];
+        if (array.ValueKind != JsonValueKind.Array)
+            Reject(CardFailure.InvalidCard);
+
+        var actions = ImmutableArray.CreateBuilder<CardAction>();
+        foreach (var item in array.EnumerateArray())
+        {
+            if (ReadAction(item) is { } action)
+                actions.Add(action);
+        }
+
+        return actions.Count > CardActionRules.MaxActionsPerSet
+            ? throw new RejectedCard(CardFailure.TooManyElements)
+            : actions.ToImmutable();
+    }
+
+    // An unsupported action uses its fallback action or is dropped; it never replaces the card.
+    private static CardAction? ReadAction(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object || ReadString(value, "type") is not { Length: > 0 } type)
+            throw new RejectedCard(CardFailure.InvalidCard);
+
+        CardAction? fallback = null;
+        if (value.TryGetProperty("fallback", out var candidate))
+        {
+            fallback = candidate.ValueKind switch
+            {
+                JsonValueKind.Object => ReadAction(candidate),
+                JsonValueKind.String when candidate.ValueEquals("drop") => null,
+                _ => throw new RejectedCard(CardFailure.InvalidCard),
+            };
+        }
+
+        var action = ReadActionBody(value, type);
+        if (value.TryGetProperty("requires", out var requires))
+        {
+            if (requires.ValueKind != JsonValueKind.Object)
+                Reject(CardFailure.InvalidCard);
+            if (requires.EnumerateObject().Any())
+                action = null;
+        }
+
+        return action is null ? fallback : action with
+        {
+            Enabled = ReadBool(value, "isEnabled", defaultValue: true),
+            Style = ReadString(value, "style") switch
+            {
+                "positive" => CardActionStyle.Positive,
+                "destructive" => CardActionStyle.Destructive,
+                _ => CardActionStyle.Default,
+            },
+        };
+    }
+
+    private static CardAction? ReadActionBody(JsonElement value, string type)
+    {
+        switch (type)
+        {
+            case "Action.OpenUrl":
+                var title = ReadActionTitle(value);
+                var url = ReadString(value, "url");
+                return url is not null && Uri.TryCreate(url, UriKind.Absolute, out var parsed) && CardActionRules.IsAllowedUrl(parsed)
+                    ? new OpenUrlAction(title, parsed)
+                    : throw new RejectedCard(CardFailure.UnsafeUrl);
+            case "Action.Submit" or "Action.Execute":
+                // Without a verb there is nothing the app could register, so the action falls back.
+                if (ReadString(value, "verb") is not { } verb)
+                    return null;
+                if (!CardActionRules.IsValidVerb(verb))
+                    Reject(CardFailure.InvalidAction);
+                return new SubmitAction(ReadActionTitle(value), verb, ReadData(value));
+            default:
+                return null;
+        }
+    }
+
+    private static string ReadActionTitle(JsonElement value) =>
+        ReadText(value, "title", required: false) is { } title && !string.IsNullOrWhiteSpace(title)
+            ? title
+            : throw new RejectedCard(CardFailure.InvalidAction);
+
+    private static ImmutableDictionary<string, string> ReadData(JsonElement value)
+    {
+        var data = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+        if (!value.TryGetProperty("data", out var payload))
+            return data.ToImmutable();
+        if (payload.ValueKind != JsonValueKind.Object)
+            Reject(CardFailure.InvalidActionData);
+
+        try
+        {
+            foreach (var property in payload.EnumerateObject())
+                ReadDataEntry(property, data);
+        }
+        catch (InvalidOperationException)
+        {
+            // Escaped Unicode in names and strings is decoded lazily when read.
+            throw new RejectedCard(CardFailure.InvalidJson);
+        }
+
+        return data.ToImmutable();
+    }
+
+    private static void ReadDataEntry(JsonProperty property, ImmutableDictionary<string, string>.Builder data)
+    {
+        if (data.Count == CardActionRules.MaxDataEntries || !CardActionRules.IsValidDataKey(property.Name))
+            Reject(CardFailure.InvalidActionData);
+
+        var entry = property.Value.ValueKind switch
+        {
+            JsonValueKind.String => property.Value.GetString(),
+            JsonValueKind.Number => property.Value.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => null,
+        };
+        if (entry is null || !CardActionRules.IsValidDataValue(entry))
+            Reject(CardFailure.InvalidActionData);
+        data.Add(property.Name, entry);
+    }
 
     private static FactSet ReadFacts(JsonElement value)
     {

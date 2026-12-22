@@ -39,6 +39,7 @@ public abstract record PaneControl(string Id, PaneRegion Region)
     {
         Type Type { get; }
         object? Model { get; }
+        IEnumerable<KeyValuePair<string, object?>> Parameters => [];
     }
 
     private sealed record CustomControl(string Id, PaneRegion Region, Type Type, object? Model)
@@ -58,8 +59,10 @@ public sealed record PaneTextControl(string Id, PaneRegion Region, string Text, 
 public sealed record PaneStateControl(string Id, PaneRegion Region, PaneStateKind Kind, string Text, PaneButton? Action = null)
     : PaneControl(Id, Region);
 
+/// <summary>A button, or a link styled as one when <see cref="Href"/> is set. Links open in a new tab without an opener.</summary>
 public sealed record PaneButton(string Text, EventCallback Click)
 {
+    public string? Href { get; init; }
     public string? AccessibleLabel { get; init; }
     public string? Class { get; init; }
     public string? Icon { get; init; }

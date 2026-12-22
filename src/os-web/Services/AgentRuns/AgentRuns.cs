@@ -37,6 +37,9 @@ internal sealed record AgentDefinitionSnapshot(string Id, string Revision, strin
     public string? BuiltInTitle { get; init; }
     public string? BuiltInFingerprint { get; init; }
     public string? PrivateTitle { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CardOutput { get; init; }
 }
 
 /// <summary>The schedule revision and due instant a cron run was dispatched for.</summary>

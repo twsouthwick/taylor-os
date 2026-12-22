@@ -49,6 +49,6 @@ public sealed class TasksTab : ControlPane
                 })));
         yield return PaneControl.For<JobDetail, JobDetailData>("job-detail", PaneRegion.Detail,
             new(selected, Handle<WorkItemProgress>(item => Context.Cancel.InvokeAsync(item)),
-                Handle<WorkItemProgress>(item => Context.Retry.InvokeAsync(item)), Context.ReadJobLog));
+                Handle<WorkItemProgress>(item => Context.Retry.InvokeAsync(item)), Context.ReadJobLog, CardActions));
     }
 }

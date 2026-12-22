@@ -25,6 +25,7 @@ public sealed record ReadingPaneData(PaneInboxGroup Group, PaneInboxMessage? Mes
     public EventCallback OnSetHandled { get; init; }
     public EventCallback OnKeepSender { get; init; }
     public EventCallback OnToggleSimilar { get; init; }
+    public PaneCardActions? CardActions { get; init; }
 }
 
 public sealed record CleanupMailboxData(PaneInboxMailbox Mailbox, MailCleanupState State,

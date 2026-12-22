@@ -43,7 +43,8 @@ internal sealed class BuiltInAgentCatalog
         var snapshot = new AgentDefinitionSnapshot(id, version, definition.Instructions, selections)
         {
             BuiltInTitle = definition.Title,
-            BuiltInFingerprint = Fingerprint(definition)
+            BuiltInFingerprint = Fingerprint(definition),
+            CardOutput = definition.CardOutput
         };
         Validate(snapshot);
         return snapshot;
@@ -57,7 +58,7 @@ internal sealed class BuiltInAgentCatalog
         }
         var definition = Get(snapshot.Id, snapshot.Revision);
         if (definition.Instructions != snapshot.Instructions || definition.Title != snapshot.BuiltInTitle
-            || Fingerprint(definition) != snapshot.BuiltInFingerprint)
+            || Fingerprint(definition) != snapshot.BuiltInFingerprint || definition.CardOutput != snapshot.CardOutput)
         {
             throw new JobFailedException("agent_definition_changed",
                 "This built-in agent changed without a new version. Ask the operator to publish a new version.");

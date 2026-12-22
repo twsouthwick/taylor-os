@@ -100,6 +100,65 @@ public sealed class TasksTabTests
     }
 
     [Fact]
+    public async Task DetailShowsSavedCardsInPlaceOfTheirListsAndFallsBackForInvalidCards()
+    {
+        await using var ui = new BunitContext();
+        var item = Job("r1", WorkItemStatus.Completed) with
+        {
+            Summaries = [new TabSummary("s1", "Inbox", "12 messages synced")],
+            Recommendations =
+            [
+                new RecommendationItem("rec1", "Archive", "5 newsletters") { CardJson = JobCards.Json("Archive") },
+                new RecommendationItem("rec2", "Reply", "Confirm the date") { CardJson = JobCards.Invalid },
+                new RecommendationItem("rec3", "Review", "Saved before cards"),
+            ],
+            ResultCardJson = JobCards.Json("Synced"),
+        };
+        var rendered = Render(ui, [item]);
+
+        await rendered.Find(".job-row").ClickAsync(new());
+
+        Assert.Empty(rendered.FindAll("[aria-label=Summaries]"));
+        Assert.Equal("Synced", rendered.Find("[aria-label=Result] .adaptive-card h3").TextContent);
+        var recommendations = rendered.FindAll("[aria-label=Recommendations] li");
+        Assert.Contains("Archive", recommendations[0].QuerySelector(".adaptive-card")!.TextContent);
+        Assert.Equal(["Reply: Confirm the date", "Review: Saved before cards"], recommendations.Skip(1).Select(li => li.TextContent));
+        // Without a registered handler, submit actions stay disabled.
+        Assert.All(rendered.FindAll(".card-actions button"), button => Assert.True(button.HasAttribute("disabled")));
+
+        rendered.Render(parameters => parameters.Add(tab => tab.Context,
+            new PaneViewContext([item with { ResultCardJson = JobCards.Invalid }], null, default, default)));
+        Assert.Equal("12 messages synced", rendered.Find("[aria-label=Summaries] li").TextContent);
+        Assert.Empty(rendered.FindAll("[aria-label=Result]"));
+    }
+
+    [Fact]
+    public async Task DetailCardActionsRunOnlyThroughTheRegisteredVerbHandler()
+    {
+        var owner = Guid.NewGuid();
+        await using var ui = new BunitContext();
+        var handler = JobCards.AddHandler(ui, owner);
+        ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(owner));
+        var item = Job("r1", WorkItemStatus.Completed) with
+        {
+            Recommendations =
+            [
+                new RecommendationItem("rec1", "Archive", "5 newsletters") { CardJson = JobCards.Json("Archive") },
+                new RecommendationItem("rec2", "Delete", "Old mail") { CardJson = JobCards.Json("Delete", "test.unregistered") },
+            ],
+        };
+        var rendered = Render(ui, new PaneViewContext([item], null, default, default, OwnerId: owner));
+        await rendered.Find(".job-row").ClickAsync(new());
+
+        Assert.True(rendered.FindAll(".card-actions button")[1].HasAttribute("disabled"));
+        await rendered.FindAll(".card-actions button")[0].ClickAsync(new());
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal((JobCards.Verb, "Archive"), (request.Verb, request.Data["id"]));
+        Assert.Equal("Followed up on Archive", rendered.Find(".card-action-status").TextContent);
+    }
+
+    [Fact]
     public async Task SelectedJobShowsNewLogEntriesEvenWhenItsProgressHasNotChanged()
     {
         await using var ui = new BunitContext();
