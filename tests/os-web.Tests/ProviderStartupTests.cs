@@ -22,6 +22,7 @@ using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Google;
 using TayOs.Models;
+using TayOs.News;
 using TayOs.News.Rss;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
@@ -96,8 +97,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             ? [provider] : [];
         Assert.Equal(expectedAccountProviders.Select(id => $"/auth/accounts/{id}/connect"),
             services.GetRequiredService<IAccountsPaneSource>().EnabledProviders.Select(account => account.ConnectAction));
-        var feed = services.GetRequiredService<FeedSourceBinder>().Bind(FeedSourceKind.Feed, new Uri("https://feed.example.test/rss"));
-        Assert.Equal(provider == "rss", feed.Features.Get<IFeedEntriesFeature>() is not null);
+        Assert.Equal(provider == "rss", services.GetKeyedService<IFeedProvider>(FeedSourceKind.Feed.Id) is not null);
+        // News starts and reads the owner's sources whether or not a feed provider is installed.
+        Assert.Empty(await services.GetRequiredService<INewsSubscriptionStore>().ListAsync(ct));
+        Assert.Empty(await services.GetRequiredService<INewsAgentFeeds>().ListAsync(ct));
+        Assert.Null(await services.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(ct));
 
         var jobs = services.GetRequiredService<IAgentOrchestratorService>();
         var queued = await jobs.QueueAsync(new("startup-probe", "dashboard", "Provider startup test"), ct);
@@ -172,11 +176,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal("today", panes[0]);
         Assert.Contains("workstreams", panes);
 
-        // Both module migrations have foreign keys to platform tables. Applying them on this empty database
+        // The module migrations have foreign keys to platform tables. Applying them on this empty database
         // verifies the startup migrator brings the platform up first, without any other migration runner.
         await using var system = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var migrations = system.ServiceProvider.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
-        Assert.Equal(new[] { (Enabled: true, Name: "jobs"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar") }
+        Assert.Equal(new[] { (Enabled: true, Name: "jobs"), (Enabled: true, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar") }
             .Where(module => module.Enabled).Select(module => module.Name).Order(), migrations.Keys.Order());
         foreach (var migration in migrations.Values)
         {

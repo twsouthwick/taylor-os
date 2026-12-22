@@ -45,10 +45,9 @@ public sealed class PaneViewRegistrationTests
                 .ToArray());
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxToolsFactory));
         Assert.Equal(typeof(CopilotSessionsPaneSource), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)).ImplementationType);
-        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PublicHttpFetcher));
-        var subscriptions = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
-        Assert.Equal(typeof(NewsSubscriptions), subscriptions.ImplementationType);
-        Assert.Equal(ServiceLifetime.Scoped, subscriptions.Lifetime);
+        // News inputs come from the module's AddNews(); the host adds only the digest start.
+        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsDigestRuns));
     }
 
     [Fact]

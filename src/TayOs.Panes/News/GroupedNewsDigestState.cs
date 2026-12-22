@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using TayOs.Models;
+using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
 

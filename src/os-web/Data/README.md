@@ -65,7 +65,7 @@ those rows; removing the connection also deletes its triage state.
 
 ## News subscriptions
 
-`news_subscriptions` stores feed URLs, display names, site links, optional groups, pause state,
+`news.subscriptions` stores feed URLs, display names, site links, optional groups, pause state,
 the last successful refresh, HTTP validators, content hash and latest source error per owner.
 The database enforces one subscription per normalized URL per owner.
 A URL that reaches its feed through only permanent (301/308) redirects is saved under its
@@ -130,7 +130,7 @@ source failures use the job worker's bounded backoff; successful
 feeds are not fetched again when an attempt resumes.
 
 Each successful feed transaction preserves unchanged entries. It uses ETag/Last-Modified only at
-the URL that supplied them, skips unchanged documents by hash, and upserts `news_entries` by RSS
+the URL that supplied them, skips unchanged documents by hash, and upserts `news.entries` by RSS
 GUID or Atom ID within a subscription. RSS items without a GUID can use a valid article link,
 including its fragment, as their identity; items without a stable identity are skipped. A failed source does not replace its
 saved entries, and **All stories** shows the most recently collected entries even after unsubscribe.
@@ -154,7 +154,7 @@ uses publisher hosts and coverage times, not model output. The encrypted job res
 validated digest, window, model, prompt version, and hashes of the bounded inputs under the
 normal job-history retention period. A failed generation leaves the last successful digest intact.
 
-`news_preferences` stores each owner's topic and source boosts and mutes (at most 100), keyed by
+`news.preferences` stores each owner's topic and source boosts and mutes (at most 100), keyed by
 kind and normalized value: topics are lower-case, single-spaced words or phrases, and sources are
 publisher hosts without `www.`. They are applied when What matters is read, so they change ranking
 and visibility immediately without rerunning the digest or affecting feed refresh. The saved digest

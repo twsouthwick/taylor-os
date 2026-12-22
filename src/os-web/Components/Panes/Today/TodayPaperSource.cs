@@ -5,6 +5,7 @@ using TayOs.Data;
 using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.News;
 using static TayOs.Components.Panes.Today.PaperSourceState;
 
 namespace TayOs.Components.Panes.Today;

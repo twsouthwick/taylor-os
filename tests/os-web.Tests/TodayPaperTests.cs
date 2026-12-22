@@ -12,6 +12,7 @@ using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Mail;
 using TayOs.Models;
+using TayOs.Services.News;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
 using Xunit;

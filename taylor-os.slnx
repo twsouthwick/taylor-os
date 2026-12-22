@@ -15,6 +15,7 @@
     <Project Path="src/TayOs.Jobs/TayOs.Jobs.csproj" />
     <Project Path="src/TayOs.Mail/TayOs.Mail.csproj" />
     <Project Path="src/TayOs.Microsoft/TayOs.Microsoft.csproj" />
+    <Project Path="src/TayOs.News/TayOs.News.csproj" />
     <Project Path="src/TayOs.News.Rss/TayOs.News.Rss.csproj" />
     <Project Path="src/TayOs.Panes/TayOs.Panes.csproj" />
     <Project Path="src/TayOs.Plugins/TayOs.Plugins.csproj" />
@@ -28,6 +29,7 @@
     <Project Path="tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj" />
     <Project Path="tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj" />
     <Project Path="tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj" />
+    <Project Path="tests/TayOs.News.Tests/TayOs.News.Tests.csproj" />
     <Project Path="tests/TayOs.News.Rss.Tests/TayOs.News.Rss.Tests.csproj" />
     <Project Path="tests/TayOs.Testing.AppHost/TayOs.Testing.AppHost.csproj" />
     <Project Path="tests/TayOs.Testing.Plugin/TayOs.Testing.Plugin.csproj" />

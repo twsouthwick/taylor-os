@@ -1,0 +1,98 @@
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace TayOs.News;
+
+internal sealed class NewsSubscriptionConfiguration : IEntityTypeConfiguration<NewsSubscription>
+{
+    public void Configure(EntityTypeBuilder<NewsSubscription> entity)
+    {
+        entity.ToTable(NewsModel.SubscriptionsTable);
+        entity.HasKey(feed => new { feed.OwnerId, feed.Id });
+        entity.Property(feed => feed.FeedUrl).HasMaxLength(2048).UseCollation("C");
+        entity.Property(feed => feed.Title).HasMaxLength(256);
+        entity.Property(feed => feed.SiteUrl).HasMaxLength(2048);
+        entity.Property(feed => feed.Group).HasMaxLength(256);
+        entity.Property(feed => feed.RefreshError).HasMaxLength(256);
+        entity.Property(feed => feed.Version).IsRowVersion();
+        entity.HasIndex(feed => new { feed.OwnerId, feed.FeedUrl }).IsUnique();
+        entity.Property(feed => feed.OpmlEntryUrl).HasMaxLength(2048).UseCollation("C");
+        // Unfollowing a list removes the feeds it added (and their credentials); saved digest entries are kept.
+        entity.HasOne<NewsOpmlList>().WithMany().HasForeignKey(feed => new { feed.OwnerId, feed.OpmlListId })
+            .IsRequired(false).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class NewsOpmlListConfiguration : IEntityTypeConfiguration<NewsOpmlList>
+{
+    public void Configure(EntityTypeBuilder<NewsOpmlList> entity)
+    {
+        entity.ToTable(NewsModel.OpmlListsTable);
+        entity.HasKey(list => new { list.OwnerId, list.Id });
+        entity.Property(list => list.Url).HasMaxLength(2048).UseCollation("C");
+        entity.Property(list => list.Title).HasMaxLength(256);
+        entity.Property(list => list.SyncError).HasMaxLength(256);
+        entity.HasIndex(list => new { list.OwnerId, list.Url }).IsUnique();
+    }
+}
+
+internal sealed class NewsEntryConfiguration : IEntityTypeConfiguration<NewsEntry>
+{
+    public void Configure(EntityTypeBuilder<NewsEntry> entity)
+    {
+        entity.ToTable("entries");
+        entity.HasKey(entry => new { entry.OwnerId, entry.SubscriptionId, entry.Key });
+        entity.Property(entry => entry.Key).HasMaxLength(64);
+        entity.Property(entry => entry.ContentHash).HasMaxLength(64);
+        entity.Property(entry => entry.FeedTitle).HasMaxLength(256);
+        entity.Property(entry => entry.Title).HasMaxLength(256);
+        entity.Property(entry => entry.Url).HasMaxLength(2048);
+        entity.Property(entry => entry.Excerpt).HasMaxLength(1024);
+        entity.Property(entry => entry.ArticleReason).HasMaxLength(256);
+        entity.Property(entry => entry.ArticleText).HasMaxLength(32768);
+        entity.Property(entry => entry.ArticleTitle).HasMaxLength(256);
+        entity.Property(entry => entry.ArticleAuthor).HasMaxLength(256);
+        entity.Property(entry => entry.ArticleCredentialOrigin).HasMaxLength(2048).UseCollation("C");
+        entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc }).IsDescending(false, true);
+        entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc, entry.SubscriptionId, entry.Key })
+            .IsDescending(false, true, false, false).HasFilter("\"ArticleText\" IS NOT NULL");
+        entity.HasIndex(entry => new { entry.OwnerId, entry.SubscriptionId, entry.FirstSeenAtUtc, entry.Key })
+            .HasFilter("\"ArticleStatus\" IS NULL OR \"ArticleRetryAtUtc\" IS NOT NULL");
+    }
+}
+
+internal sealed class NewsCredentialConfiguration : IEntityTypeConfiguration<NewsCredential>
+{
+    public void Configure(EntityTypeBuilder<NewsCredential> entity)
+    {
+        entity.ToTable("credentials");
+        entity.HasKey(credential => new { credential.OwnerId, credential.SubscriptionId, credential.Use });
+        entity.Property(credential => credential.Origin).HasMaxLength(2048).UseCollation("C");
+        entity.HasOne<NewsSubscription>().WithMany()
+            .HasForeignKey(credential => new { credential.OwnerId, credential.SubscriptionId })
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class NewsPublisherConfiguration : IEntityTypeConfiguration<NewsPublisherRecord>
+{
+    public void Configure(EntityTypeBuilder<NewsPublisherRecord> entity)
+    {
+        entity.ToTable("publishers");
+        entity.HasKey(publisher => new { publisher.OwnerId, publisher.PublisherId });
+        entity.Property(publisher => publisher.PublisherId).HasMaxLength(64).UseCollation("C");
+        entity.Property(publisher => publisher.Name).HasMaxLength(128);
+        entity.Property(publisher => publisher.Origin).HasMaxLength(2048).UseCollation("C");
+        entity.Property(publisher => publisher.SignInUrl).HasMaxLength(2048);
+        entity.HasIndex(publisher => new { publisher.OwnerId, publisher.Origin }).IsUnique();
+    }
+}
+
+internal sealed class NewsPreferenceConfiguration : IEntityTypeConfiguration<NewsPreferenceRecord>
+{
+    public void Configure(EntityTypeBuilder<NewsPreferenceRecord> entity)
+    {
+        entity.ToTable("preferences");
+        entity.HasKey(preference => new { preference.OwnerId, preference.Kind, preference.Value });
+        entity.Property(preference => preference.Value).HasMaxLength(TayOs.Models.NewsPreferences.MaxSourceLength).UseCollation("C");
+    }
+}

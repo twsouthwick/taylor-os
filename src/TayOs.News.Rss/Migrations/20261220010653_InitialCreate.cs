@@ -33,18 +33,8 @@ internal partial class _20261220010653_InitialCreate : Migration
             {
                 table.PrimaryKey("PK_rss_feed_state", x => x.Id);
                 table.CheckConstraint("ck_rss_feed_state_one_source", "(\"SubscriptionId\" IS NULL) <> (\"OpmlListId\" IS NULL)");
-                table.ForeignKey(
-                    name: "FK_rss_feed_state_news_opml_lists_OwnerId_OpmlListId",
-                    columns: x => new { x.OwnerId, x.OpmlListId },
-                    principalTable: "news_opml_lists",
-                    principalColumns: new[] { "OwnerId", "Id" },
-                    onDelete: ReferentialAction.Cascade);
-                table.ForeignKey(
-                    name: "FK_rss_feed_state_news_subscriptions_OwnerId_SubscriptionId",
-                    columns: x => new { x.OwnerId, x.SubscriptionId },
-                    principalTable: "news_subscriptions",
-                    principalColumns: new[] { "OwnerId", "Id" },
-                    onDelete: ReferentialAction.Cascade);
+                // The keys to the platform news tables were removed when News moved to TayOs.News, which drops those tables
+                // before this migration runs on a new database. AddOwnerKey replaces them.
             });
 
         migrationBuilder.CreateIndex(

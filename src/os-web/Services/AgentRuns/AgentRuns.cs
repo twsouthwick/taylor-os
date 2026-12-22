@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Services.News;
 
 namespace TayOs.Services.AgentRuns;
 
@@ -81,7 +80,8 @@ internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revisi
     DateTimeOffset? CompletedAt, string Message, string? Error);
 
 /// <summary>One owner-scoped start path for all triggers. Callers must obtain explicit hosted inference authorization.</summary>
-internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunStore store, AgentRunToolBindings tools)
+internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunStore store, AgentRunToolBindings tools,
+    AgentWorkflows workflows)
 {
     internal static readonly JobKind Kind = new("RunAgent");
 
@@ -104,10 +104,10 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
             throw new ArgumentException("The agent definition revision or run configuration is invalid.", nameof(definition));
         }
 
-        var digest = NewsDigestAgent.Matches(definition) && trigger == AgentRunTrigger.EntryPoint;
-        return await jobs.QueueAsync(new TabWorkRequest(requestId, digest ? NewsRefreshRequest.Source : "agents",
-            digest ? NewsDigestAgent.ActionTitle : "Run agent",
-            Detail: JsonSerializer.Serialize(input), Kind: digest ? NewsJobKinds.DigestNews : Kind), ct);
+        var workflow = trigger == AgentRunTrigger.EntryPoint ? workflows.Find(definition) : null;
+        return await jobs.QueueAsync(new TabWorkRequest(requestId, workflow?.Source ?? "agents",
+            workflow?.ActionTitle ?? "Run agent",
+            Detail: JsonSerializer.Serialize(input), Kind: workflow?.Kind ?? Kind), ct);
     }
 
     // A scheduler must save this approval with the owner's schedule, not mint a new approval when a slot fires.
@@ -124,7 +124,7 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
 }
 
 internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgentCatalog definitions,
-    PrivateAgentStore privateAgents, IJobStateStore jobs) : IJobAdmissionPolicy, IJobRetryPolicy
+    PrivateAgentStore privateAgents, IJobStateStore jobs, AgentWorkflows workflows) : IJobAdmissionPolicy, IJobRetryPolicy
 {
     public JobKind Kind => AgentRunService.Kind;
 
@@ -145,11 +145,12 @@ internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgent
         TayOsDbContextBase db, CancellationToken ct)
     {
         definitions.Validate(input.Definition);
-        if (NewsDigestAgent.Matches(input.Definition)
-            ? kind != NewsJobKinds.DigestNews || input.Trigger != AgentRunTrigger.EntryPoint
+        var workflow = workflows.Find(input.Definition);
+        if (workflow is not null
+            ? kind != workflow.Kind || input.Trigger != AgentRunTrigger.EntryPoint
             : kind != Kind)
         {
-            throw NewsDigestAgent.EntryPointRequired();
+            throw (workflow ?? workflows.ForKind(kind))?.EntryPointRequired() ?? AgentRunStore.UnreadableConfiguration();
         }
         if (input.Definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
         {
@@ -279,6 +280,8 @@ internal static class AgentRunRegistration
             services.TryAddScoped<AgentRunToolBindings>();
             services.TryAddScoped<AgentRunAdmission>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
+            services.TryAddSingleton<AgentWorkflows>();
+            services.TryAddScoped<IAgentWorkflowRuns, AgentWorkflowRuns>();
             return builder.AddAgentSourceAccess().AddBuiltInAgentCatalog().AddPrivateAgentStore()
                 .AddAgentSchedules()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",

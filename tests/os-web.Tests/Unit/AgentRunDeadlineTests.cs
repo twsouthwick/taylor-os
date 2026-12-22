@@ -107,7 +107,7 @@ public sealed class AgentRunDeadlineTests
         }
 
         public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool), Agents,
-            Options.Create(new CopilotOptions { RunTimeout = Deadline }), _options, Time, new(_services));
+            Options.Create(new CopilotOptions { RunTimeout = Deadline }), _options, Time, new(_services), new AgentWorkflows([]));
 
         public void Dispose() => _services.Dispose();
     }

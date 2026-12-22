@@ -28,12 +28,13 @@ For self-hosting, see [README.md](README.md).
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
 | `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox tools and the `mail` schema. Only references Core, `TayOs.Plugins` and the packages it needs (such as Pgvector); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
+| `src/TayOs.News` | News: owner-scoped feed subscriptions and followed OPML lists, refresh and its schedule, public fetching with the SSRF policy and robots handling, article reading, publisher sign-in, the News digest agent and the `news` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNews()` and exposes only Core interfaces. Only the host references it. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces. Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, platform EF migrations, owner-scoped stores and platform persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. |
 | `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
-| `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host. |
+| `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host or the News module. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in `TayOs.Jobs`. |
@@ -43,7 +44,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
 
 The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread counts and sender/subject search come from the local copy. Opening a message reads it without marking it read, converts HTML to plain text, and falls back to the saved preview when the full body is unavailable. Folder browsing does not run Inbox triage or offer cleanup actions.
-| `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy) and article reading stay in the host and `TayOs.Data`; the refresh job and scheduler live in `TayOs.Jobs`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
+| `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and its scheduler live in `TayOs.News`; the pane reads them through the Core contracts in `TayOs.Services.News`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Today` | The default pane. It shows job attention and recommendations even when mail and calendar are disabled. With calendar enabled, it reads the selected calendars through `ICalendarPaneSource` and builds the agenda with Core's `CalendarAgenda` and the device time zone. With mail enabled, it reads and marks Needs you mail through `ITodayPaneInbox`. It queues refreshes for enabled sources through Core's `IAgentOrchestratorService`. Legacy `overview` destinations open Today. |
 | `src/TayOs.Panes/Calendar` | A read-only week/day hour grid over `ICalendarPaneSource` (events placed by time, overlaps side by side, sized by `calendar.js` to fill the viewport), with a read-only color legend and on-demand sync through `IAgentOrchestratorService`. It shows only the calendars selected in Accounts, the same selection Today and agents use. Calendar change jobs remain in Queue. |
@@ -54,6 +55,7 @@ The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread coun
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail and calendar adapter tests using fake HTTP responses. No real accounts or host. |
+| `tests/TayOs.News.Tests` | News module tests: fetching and the SSRF policy, robots handling, refresh, OPML, subscriptions, publishers, the digest agent and the news stores, plus the News pane against the module's real inputs. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.News.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render Queue from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
@@ -84,7 +86,7 @@ The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread coun
 
 ### Application workflows
 
-`os-web` composes `TayOs.Data`, `TayOs.Panes` and the modules (`TayOs.Mail`, `TayOs.Calendar`).
+`os-web` composes `TayOs.Data`, `TayOs.Panes` and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`).
 Each of them points inward to `TayOs.Core` and `TayOs.Plugins`, not to the host or to each other.
 The Aspire AppHost owns runtime resources and supplies their configuration to `os-web`.
 
@@ -316,7 +318,7 @@ require a provider change, and a module never assumes that a provider is configu
    packages. Expose a public `AddX()` extension on `ITayOsBuilder` and compose the module from
    internal registrations next to the classes they configure. The host calls `AddX()`; Core,
    Plugins, Data, Panes, providers and other modules must not reference the assembly. Do not
-   grant friend access, including to tests. The standard dashboard composes both modules;
+   grant friend access, including to tests. The standard dashboard composes every module;
    a dashboard host omitting one also excludes its dependent panes via `AddDashboard()`.
 2. For persisted state, give the module its own schema, internal entities and
    [model plugin and migrations](#database-model-plugins). Keep settings out of platform
@@ -803,19 +805,30 @@ hooks: job registrations (lanes, coalescing and admission policies), `IAccountRe
 for a replaced grant, `IJobCompletionObserver` and `IAccountFeaturePolicy`; no platform query
 reads a mail table.
 
+`TayOs.News` owns subscriptions, entries, OPML lists, publishers, credentials, preferences and the
+grouped digest in the `news` schema, with its own `news.__ef_migrations_news` history. The platform
+migration `MoveNewsToModule` drops the old `news_*` tables without copying their data, so News
+starts empty and each owner re-adds their feeds. The platform reaches News only through generic
+hooks: job registrations and the `RefreshNews` admission policy, which saves the owner's active
+feeds and lists in the job payload, and the `AgentWorkflow` registration through which host agent
+runs admit and run the News digest. Agents read feeds through Core's `INewsAgentFeeds`, which is
+absent when News isn't installed. Feed providers keep their own state: News calls each registered
+`IDbFeedStateCleanup` in the transaction that removes a feed or list, so `TayOs.News.Rss` needs no
+foreign key to a News table.
+
 ### Feed sources and RSS state
 
 Resolve a followed feed or OPML list with `user.Feeds.GetAsync(id, ct)` or the scoped `IFeedSourceResolver`. A source has a change
 token and exposes `IFeedEntriesFeature` or `IFeedListFeature` when it can be read. The platform
 binds transport and the owner's current credential; `TayOs.News.Rss` parses the document and supplies
 an opaque pending state update. Both news stores apply it on their user context in the transaction
-that saves the read. The RSS provider ignores cached state from earlier credential revisions and
-PostgreSQL removes the state when the source is unfollowed.
+that saves the read. The RSS provider ignores cached state from earlier credential revisions, and
+its `IDbFeedStateCleanup` removes the state when the source is unfollowed.
 
 The frozen RSS baseline is separate from the platform baseline. It owns `rss.rss_feed_state`
 and the history table `rss.__ef_migrations_rss`; `builder.TayOs.AddRss()` registers the provider
 and the model plugin. Add later RSS migrations in `src/TayOs.News.Rss`. They run after the platform
-migrations for the tables RSS references.
+migrations for the `owners` table RSS references.
 
 ## Sign-in and ownership
 

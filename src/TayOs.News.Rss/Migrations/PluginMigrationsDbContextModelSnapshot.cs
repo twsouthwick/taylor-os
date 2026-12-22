@@ -16,7 +16,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220010653_InitialCreate";
+    public override string LastMigrationId => "20261222225442_AddOwnerKey";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -41,9 +41,6 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("DisplayName")
                     .HasColumnType("text");
-
-                b.Property<bool>("IsSelected")
-                    .HasColumnType("boolean");
 
                 b.Property<DateTimeOffset?>("LastUsedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -110,33 +107,15 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.HasAnnotation("TayOs:ModelPlugin", "rss");
             });
 
-        modelBuilder.Entity("news_opml_lists", b =>
+        modelBuilder.Entity("owners", b =>
             {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
                 b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
                     .HasColumnType("uuid");
 
-                b.HasKey("OwnerId", "Id");
+                b.HasKey("Id");
 
-                b.ToTable("news_opml_lists", t =>
-                    {
-                        t.ExcludeFromMigrations();
-                    });
-            });
-
-        modelBuilder.Entity("news_subscriptions", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<Guid>("Id")
-                    .HasColumnType("uuid");
-
-                b.HasKey("OwnerId", "Id");
-
-                b.ToTable("news_subscriptions", t =>
+                b.ToTable("owners", t =>
                     {
                         t.ExcludeFromMigrations();
                     });
@@ -144,15 +123,11 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("TayOs.News.Rss.RssFeedState", b =>
             {
-                b.HasOne("news_opml_lists", null)
+                b.HasOne("owners", null)
                     .WithMany()
-                    .HasForeignKey("OwnerId", "OpmlListId")
-                    .OnDelete(DeleteBehavior.Cascade);
-
-                b.HasOne("news_subscriptions", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId", "SubscriptionId")
-                    .OnDelete(DeleteBehavior.Cascade);
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 #pragma warning restore 612, 618
     }

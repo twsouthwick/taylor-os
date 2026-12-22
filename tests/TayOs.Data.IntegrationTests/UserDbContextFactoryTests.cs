@@ -119,9 +119,6 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             user.ServiceProvider.GetRequiredService<IAccountSyncScheduleStore>()
                 .ListDueAsync(JobKind.AnalyzeDashboard, DateTimeOffset.UnixEpoch, default));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            user.ServiceProvider.GetRequiredService<INewsRefreshScheduleStore>()
-                .ListDueOwnersAsync(DateTimeOffset.UnixEpoch, default));
     }
 
     private static ServiceProvider CreateServices(PostgresTestDatabase database)

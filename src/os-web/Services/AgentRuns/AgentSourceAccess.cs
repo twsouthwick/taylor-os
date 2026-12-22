@@ -15,7 +15,7 @@ internal interface IAgentSourceAccess
 }
 
 internal sealed class AgentSourceAccess(IConnectedAccountStore accounts, IConnectedAccountBinder binder,
-    NewsSubscriptionStore news, IServiceProvider services) : IAgentSourceAccess
+    IServiceProvider services) : IAgentSourceAccess
 {
     public async Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct) => target switch
     {
@@ -26,7 +26,8 @@ internal sealed class AgentSourceAccess(IConnectedAccountStore accounts, IConnec
             && await ReadCalendarGrantAsync(selected.AccountAlias, ct) is { } grant
             && await calendar.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct) is { } selection
                 ? new(grant, selection.Revision) : null,
-        AgentFeedTarget feed => await news.ReadModelFeedRevisionAsync(feed.FeedId, ct) is { } grant ? new(grant) : null,
+        AgentFeedTarget feed => services.GetService<INewsAgentFeeds>() is { } news
+            && await news.ReadRevisionAsync(feed.FeedId, ct) is { } grant ? new(grant) : null,
         _ => null
     };
 
@@ -45,7 +46,6 @@ internal static class AgentSourceAccessRegistration
     {
         internal ITayOsBuilder AddAgentSourceAccess()
         {
-            builder.Builder.Services.TryAddScoped<NewsSubscriptionStore>();
             builder.Builder.Services.TryAddScoped<IAgentSourceAccess, AgentSourceAccess>();
             return builder;
         }

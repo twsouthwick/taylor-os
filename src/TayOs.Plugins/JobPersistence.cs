@@ -127,12 +127,6 @@ public interface IJobLifecycleStore
     Task PruneAsync(TayOsDbContextBase db, DateTimeOffset jobCutoff, CancellationToken ct);
 }
 
-/// <summary>Finds owners due for the scheduled owner-wide News refresh.</summary>
-public interface INewsRefreshScheduleStore
-{
-    Task<IReadOnlyList<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
-}
-
 /// <summary>Finds owners whose enabled daily Today Paper schedule is due.</summary>
 public interface ITodayPaperScheduleOwners
 {

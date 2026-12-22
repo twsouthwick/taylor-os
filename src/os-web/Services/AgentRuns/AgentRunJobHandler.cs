@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Services.News;
+using TayOs.Plugins;
 
 namespace TayOs.Services.AgentRuns;
 
@@ -12,7 +12,7 @@ internal sealed class AgentRunOptions
 
 internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindings tools,
     IAgentFactory agents, IOptions<CopilotOptions> copilot, IOptionsMonitor<AgentRunOptions> options, TimeProvider time,
-    BuiltInAgentCatalog definitions)
+    BuiltInAgentCatalog definitions, AgentWorkflows workflows)
     : IJobHandler<AgentRunPayload>
 {
     internal const int MaxOutputLength = 8_000;
@@ -22,11 +22,11 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
     public Task<JobOutcome> RunAsync(AgentRunPayload payload, JobContext context, CancellationToken ct) =>
         RunWithDeadlineAsync(payload.SnapshotId, context, null, ct);
 
-    internal Task<JobOutcome> RunDigestAsync(Guid? snapshotId, JobContext context, DigestNewsJobHandler digest,
-        CancellationToken ct) => RunWithDeadlineAsync(snapshotId, context, digest, ct);
+    internal Task<JobOutcome> RunWorkflowAsync(AgentWorkflow workflow, Guid? snapshotId, JobContext context,
+        AgentWorkflowStep step, CancellationToken ct) => RunWithDeadlineAsync(snapshotId, context, (workflow, step), ct);
 
-    private async Task<JobOutcome> RunWithDeadlineAsync(Guid? snapshotId, JobContext context, DigestNewsJobHandler? digest,
-        CancellationToken ct)
+    private async Task<JobOutcome> RunWithDeadlineAsync(Guid? snapshotId, JobContext context,
+        (AgentWorkflow Workflow, AgentWorkflowStep Step)? digest, CancellationToken ct)
     {
         using var deadline = new CancellationTokenSource(copilot.Value.RunTimeout, time);
         using var run = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
@@ -44,8 +44,8 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         }
     }
 
-    private async Task<JobOutcome> ExecuteAsync(Guid? snapshotId, JobContext context, DigestNewsJobHandler? digest,
-        CancellationToken ct)
+    private async Task<JobOutcome> ExecuteAsync(Guid? snapshotId, JobContext context,
+        (AgentWorkflow Workflow, AgentWorkflowStep Step)? digest, CancellationToken ct)
     {
         if (context.Job.ConnectionAlias is not null)
         {
@@ -59,7 +59,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
                 throw AgentRunStore.UnreadableConfiguration();
             }
             RequireInferenceEnabled();
-            return await digest.RunAsync(DigestNewsJobHandler.Instructions, context.User.Id, token =>
+            return await digest.Value.Step(digest.Value.Workflow.Definition.Instructions, context, token =>
             {
                 token.ThrowIfCancellationRequested();
                 RequireInferenceEnabled();
@@ -78,11 +78,12 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         }
         var definition = saved.Input.Definition;
         definitions.Validate(definition);
-        if (digest is not null
-            ? !NewsDigestAgent.Matches(definition) || saved.Input.Trigger != AgentRunTrigger.EntryPoint
-            : NewsDigestAgent.Matches(definition))
+        var workflow = workflows.Find(definition);
+        if (digest is { } expected
+            ? workflow != expected.Workflow || saved.Input.Trigger != AgentRunTrigger.EntryPoint
+            : workflow is not null)
         {
-            throw NewsDigestAgent.EntryPointRequired();
+            throw (digest?.Workflow ?? workflow)!.EntryPointRequired();
         }
         var approval = saved.Input.Authorization ?? throw AgentRunToolBindings.NotAuthorized();
         if (!approval.Matches(definition.Tools) || approval.OwnerId != context.User.Id)
@@ -92,7 +93,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         var bound = await tools.BindApprovedAsync(approval, ct);
         if (digest is not null)
         {
-            return await digest.RunAsync(definition.Instructions, context.User.Id, RecheckAsync, ct);
+            return await digest.Value.Step(definition.Instructions, context, RecheckAsync, ct);
         }
         var toolSession = tools.OpenSession(approval, () => RequireInference(saved.Input), ct);
         var isBriefing = DailyBriefing.Matches(definition);

@@ -12,6 +12,7 @@ COPY src/TayOs.Google/TayOs.Google.csproj src/TayOs.Google/
 COPY src/TayOs.Jobs/TayOs.Jobs.csproj src/TayOs.Jobs/
 COPY src/TayOs.Mail/TayOs.Mail.csproj src/TayOs.Mail/
 COPY src/TayOs.Microsoft/TayOs.Microsoft.csproj src/TayOs.Microsoft/
+COPY src/TayOs.News/TayOs.News.csproj src/TayOs.News/
 COPY src/TayOs.News.Rss/TayOs.News.Rss.csproj src/TayOs.News.Rss/
 COPY src/TayOs.Panes/TayOs.Panes.csproj src/TayOs.Panes/
 COPY src/TayOs.Plugins/TayOs.Plugins.csproj src/TayOs.Plugins/
@@ -25,6 +26,7 @@ COPY src/TayOs.Google/ src/TayOs.Google/
 COPY src/TayOs.Jobs/ src/TayOs.Jobs/
 COPY src/TayOs.Mail/ src/TayOs.Mail/
 COPY src/TayOs.Microsoft/ src/TayOs.Microsoft/
+COPY src/TayOs.News/ src/TayOs.News/
 COPY src/TayOs.News.Rss/ src/TayOs.News.Rss/
 COPY src/TayOs.Panes/ src/TayOs.Panes/
 COPY src/TayOs.Plugins/ src/TayOs.Plugins/

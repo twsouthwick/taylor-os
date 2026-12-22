@@ -6,7 +6,7 @@ using TayOs.News.Rss;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
-using TayOs.Services.News;
+using TayOs.News;
 
 namespace TayOs;
 

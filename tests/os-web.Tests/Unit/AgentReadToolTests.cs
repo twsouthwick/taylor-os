@@ -112,7 +112,7 @@ public sealed class AgentReadToolTests
         var approval = await test.Bindings.AuthorizeAsync(definition.Tools, default);
         test.GrantRevision = Guid.NewGuid();
 
-        var admission = new AgentRunAdmission(test.Bindings, test.Definitions, null!, null!);
+        var admission = new AgentRunAdmission(test.Bindings, test.Definitions, null!, null!, new AgentWorkflows([]));
         await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(), null!, default));
         var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(approval), null!, default));
         Assert.Equal("agent_target_access", stale.ErrorCode);
@@ -236,7 +236,7 @@ public sealed class AgentReadToolTests
             var options = Substitute.For<IOptionsMonitor<TayOs.Services.AgentRuns.AgentRunOptions>>();
             options.CurrentValue.Returns(new TayOs.Services.AgentRuns.AgentRunOptions { AllowHostedInference = true });
             var handler = new AgentRunJobHandler(store, Bindings, factory, Options.Create(new CopilotOptions()), options,
-                TimeProvider.System, Definitions);
+                TimeProvider.System, Definitions, new AgentWorkflows([]));
 
             await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>()), default);
         }

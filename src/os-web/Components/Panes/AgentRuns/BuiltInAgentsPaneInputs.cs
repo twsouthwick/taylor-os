@@ -10,7 +10,7 @@ using TayOs.Services.News;
 namespace TayOs.Components.Panes.AgentRuns;
 
 internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, AgentRunToolBindings tools,
-    AgentRunService runs, AgentSourceChoices choices) : IBuiltInAgentsPaneSource
+    AgentRunService runs, AgentSourceChoices choices, AgentWorkflows workflows) : IBuiltInAgentsPaneSource
 {
     public async Task<BuiltInAgentsPage> LoadAsync(CancellationToken ct)
     {
@@ -35,7 +35,7 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
             cards.Add(new(definition.Id, definition.Version, definition.Title, definition.Description, sources,
                 definition.Id == DailyBriefing.Id && definition.Version == DailyBriefing.Version ? 1 : 0)
             {
-                StartsOutsideCatalog = definition.Id == NewsDigestAgent.Id
+                StartsOutsideCatalog = workflows.Find(definition.Id) is not null
             });
         }
         return new(cards, await choices.BlockerAsync(ct));
@@ -79,7 +79,7 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
 }
 
 internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> options,
-    IAgentSourceAccess access, NewsSubscriptionStore news, IServiceProvider services)
+    IAgentSourceAccess access, IServiceProvider services)
 {
     public Task<string?> BlockerAsync(CancellationToken ct) => Task.FromResult(options.CurrentValue.AllowHostedInference
         ? null : AgentRunJobHandler.InferenceDisabled().UserMessage);
@@ -112,8 +112,10 @@ internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> option
         }
         if (scope == typeof(AgentFeedResource))
         {
-            return [.. (await news.ListModelFeedsAsync(ct)).Select(feed =>
-                new SourceOption(new(feed.Id.ToString(), feed.Title), new AgentFeedTarget(feed.Id)))];
+            return services.GetService<INewsAgentFeeds>() is { } news
+                ? [.. (await news.ListAsync(ct)).Select(feed =>
+                    new SourceOption(new(feed.Id.ToString(), feed.Title), new AgentFeedTarget(feed.Id)))]
+                : [];
         }
         var choices = new List<SourceOption>();
         if (scope == typeof(AgentAccountResource) && services.GetService<IInboxBriefings>() is { } inbox)

@@ -48,15 +48,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     internal DbSet<CopilotSessionEvent> CopilotSessionEvents => Set<CopilotSessionEvent>();
 
-    internal DbSet<NewsSubscription> NewsSubscriptions => Set<NewsSubscription>();
-
-    internal DbSet<NewsOpmlList> NewsOpmlLists => Set<NewsOpmlList>();
-
-    internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
-    internal DbSet<NewsCredential> NewsCredentials => Set<NewsCredential>();
-    internal DbSet<NewsPublisherRecord> NewsPublishers => Set<NewsPublisherRecord>();
-    internal DbSet<NewsPreferenceRecord> NewsPreferences => Set<NewsPreferenceRecord>();
-
     internal DbSet<WeatherPlaceRecord> WeatherPlaces => Set<WeatherPlaceRecord>();
     internal DbSet<WeatherPreferenceRecord> WeatherPreferences => Set<WeatherPreferenceRecord>();
 
@@ -101,13 +92,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new TodayPaperScheduleConfiguration());
         modelBuilder.ApplyConfiguration(new CopilotSessionConfiguration());
         modelBuilder.ApplyConfiguration(new CopilotSessionEventConfiguration());
-
-        modelBuilder.ApplyConfiguration(new NewsOpmlListConfiguration());
-        modelBuilder.ApplyConfiguration(new NewsSubscriptionConfiguration());
-        modelBuilder.ApplyConfiguration(new NewsEntryConfiguration());
-        modelBuilder.ApplyConfiguration(new NewsCredentialConfiguration());
-        modelBuilder.ApplyConfiguration(new NewsPublisherConfiguration());
-        modelBuilder.ApplyConfiguration(new NewsPreferenceConfiguration());
 
         modelBuilder.ApplyConfiguration(new WeatherPlaceConfiguration());
         modelBuilder.ApplyConfiguration(new WeatherPreferenceConfiguration());

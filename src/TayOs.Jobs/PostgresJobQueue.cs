@@ -178,20 +178,6 @@ internal sealed partial class PostgresJobQueue(
         {
             payload = modulePayload;
         }
-        else if (request.Kind == NewsJobKinds.RefreshNews)
-        {
-            var subscriptionIds = await db.Database.SqlQuery<Guid>($"""
-                SELECT "Id" AS "Value" FROM news_subscriptions
-                WHERE "OwnerId" = {ownerId} AND NOT "IsPaused" AND NOT "FeedSignInRequired"
-                ORDER BY "Id"
-                """).ToArrayAsync(ct);
-            var opmlListIds = await db.Database.SqlQuery<Guid>($"""
-                SELECT "Id" AS "Value" FROM news_opml_lists
-                WHERE "OwnerId" = {ownerId}
-                ORDER BY "Id"
-                """).ToArrayAsync(ct);
-            payload = JsonSerializer.Serialize(new NewsRefreshPayload(subscriptionIds, opmlListIds));
-        }
         else
         {
             payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description,

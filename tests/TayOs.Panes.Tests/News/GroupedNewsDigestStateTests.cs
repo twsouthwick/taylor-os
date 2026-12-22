@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.News;
 using TayOs.Models;
+using TayOs.Services.News;
 using Xunit;
 
 namespace TayOs.Panes.Tests.News;

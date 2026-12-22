@@ -8,7 +8,6 @@ using Microsoft.Extensions.Time.Testing;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
-using TayOs.Services.News;
 using TayOs.Testing.Plugin;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -157,36 +156,6 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task NewsDigestPersistsForItsOwnerAndAFailedRefreshDoesNotReplaceIt()
-    {
-        await using var test = await JobTest.CreateAsync(postgres);
-        var queue = test.Queue;
-        var systemJobs = test.SystemJobs;
-        var first = await queue.EnqueueAsync(Request("first"), replaySafe: true, default);
-        Assert.Equal(first.Id, (await queue.EnqueueAsync(Request("duplicate"), replaySafe: true, default)).Id);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(Request("mail") with { ConnectionAlias = "personal" }, replaySafe: true, default));
-
-        var end = new DateTimeOffset(2026, 12, 18, 16, 0, 0, TimeSpan.Zero);
-        var digest = new NewsGroupedDigest(end.AddDays(-1), end, "fixture", "v1",
-            [new([new("Synthetic report.", ["a1"])], [new("a1", "https://news.example/a", "news.example", false, "hash", end.AddHours(-1))],
-                false, 1, end.AddHours(-1))], false);
-        var claim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-        Assert.Equal(first.Id, claim.Id);
-        Assert.True(await systemJobs.FinishAsync(claim, WorkItemStatus.Completed, "Done.", null,
-            new JobResult([], [], 1, 0) { NewsDigest = digest }, TimeSpan.Zero, default));
-        await queue.EnqueueAsync(Request("second"), replaySafe: true, default);
-        var second = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-        Assert.True(await systemJobs.FinishAsync(second, WorkItemStatus.Failed, "Invalid citations.", "invalid_ai_output",
-            null, TimeSpan.Zero, default));
-
-        var saved = Assert.IsType<NewsGroupedDigest>(await test.NewsDigests(test.OwnerId).ReadLatestAsync(default));
-        Assert.Equal(JsonSerializer.Serialize(digest), JsonSerializer.Serialize(saved));
-        Assert.Null(await test.NewsDigests(test.OtherOwnerId).ReadLatestAsync(default));
-
-        static TabWorkRequest Request(string id) => new(id, "news", "Refresh News digest", Kind: NewsJobKinds.DigestNews);
-    }
-
-    [PostgresFact]
     public async Task LatestTerminalStatusesAreScopedToEachSourceEvenAfterUnrelatedJobs()
     {
         await using var test = await JobTest.CreateAsync(postgres);
@@ -236,49 +205,6 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
                 job.OwnerId = owner;
             db.Jobs.AddRange(jobs);
             await db.SaveChangesAsync();
-        }
-    }
-
-    [PostgresFact]
-    public async Task NewsDigestOnlyReadsEligibleOwnerArticlesInItsWindow()
-    {
-        await using var test = await JobTest.CreateAsync(postgres);
-        var end = new DateTimeOffset(2026, 12, 18, 16, 0, 0, TimeSpan.Zero);
-        var internalUrl = "https://internal.example/feed";
-        await using (var db = new OwnerContexts(test.Factory).CreateDbContext(test.OwnerId))
-        {
-            Add(db, test.OwnerId, "start", end.AddDays(-1));
-            Add(db, test.OwnerId, "end", end);
-            Add(db, test.OwnerId, "duplicate", end.AddSeconds(-1), articleUrl: "https://news.example/end");
-            Add(db, test.OwnerId, "bad-url", end.AddSeconds(-2), articleUrl: "https://user:password@news.example/end");
-            Add(db, test.OwnerId, "blank", end.AddSeconds(-3), excerpt: " \t ");
-            Add(db, test.OwnerId, "too-old", end.AddDays(-1).AddSeconds(-1));
-            Add(db, test.OwnerId, "future", end.AddSeconds(1));
-            Add(db, test.OwnerId, "private", end, isPrivate: true);
-            Add(db, test.OwnerId, "internal", end, feedUrl: internalUrl);
-            await db.SaveChangesAsync();
-        }
-        await using (var db = new OwnerContexts(test.Factory).CreateDbContext(test.OtherOwnerId))
-        {
-            Add(db, test.OtherOwnerId, "another-owner", end);
-            await db.SaveChangesAsync();
-        }
-
-        var articles = await test.NewsDigests(test.OwnerId).ReadInputsAsync(end.AddDays(-1), end, [internalUrl], 2, default);
-
-        Assert.Equal(["https://news.example/end", "https://news.example/start"], articles.Select(article => article.Url.AbsoluteUri));
-
-        void Add(TayOsDbContext db, Guid owner, string key, DateTimeOffset published, bool isPrivate = false,
-            string? feedUrl = null, string? articleUrl = null, string excerpt = "Synthetic text.")
-        {
-            var feed = new NewsSubscription { OwnerId = owner, FeedUrl = feedUrl ?? $"https://news.example/feed/{key}", Title = key };
-            db.NewsSubscriptions.Add(feed);
-            db.NewsEntries.Add(new NewsEntry
-            {
-                OwnerId = owner, SubscriptionId = feed.Id, Key = key, ContentHash = "hash", Title = key, FeedTitle = key,
-                Url = articleUrl ?? $"https://news.example/{key}", Excerpt = excerpt, FromPrivateFeed = isPrivate,
-                FirstSeenAtUtc = end, PublishedAtUtc = published
-            });
         }
     }
 
@@ -526,8 +452,6 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory([new JobsModel()]);
         public PostgresJobQueue Queue => QueueFor(OwnerId);
         public PostgresJobSystemStore SystemJobs => CreateSystemJobs(1);
-        public NewsGroupedDigestStore NewsDigests(Guid owner) =>
-            new(new OwnerContexts(Factory).For(owner), new PostgresJobStateStore(new OwnerContexts(Factory).For(owner), JobData));
 
         public PostgresJobQueue QueueFor(Guid ownerId, IEnumerable<JobRegistration>? registrations = null)
         {

@@ -39,6 +39,7 @@
     <ProjectReference Include="..\TayOs.Microsoft\TayOs.Microsoft.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
     <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <ProjectReference Include="..\TayOs.News\TayOs.News.csproj" />
     <ProjectReference Include="..\TayOs.News.Rss\TayOs.News.Rss.csproj" />
     <ProjectReference Include="..\TayOs.ServiceDefaults\TayOs.ServiceDefaults.csproj" />
     <Using Include="TayOs.Accounts" />

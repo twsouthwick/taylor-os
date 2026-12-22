@@ -5,7 +5,7 @@
   </Target>
 
   <Target Name="CheckProviderAndModuleReferences" BeforeTargets="PrepareForBuild"
-          Condition="'$(MSBuildProjectName)' == 'TayOs.Google' Or '$(MSBuildProjectName)' == 'TayOs.Microsoft' Or '$(MSBuildProjectName)' == 'TayOs.News.Rss' Or '$(MSBuildProjectName)' == 'TayOs.Calendar' Or '$(MSBuildProjectName)' == 'TayOs.Mail'">
+          Condition="'$(MSBuildProjectName)' == 'TayOs.Google' Or '$(MSBuildProjectName)' == 'TayOs.Microsoft' Or '$(MSBuildProjectName)' == 'TayOs.News.Rss' Or '$(MSBuildProjectName)' == 'TayOs.Calendar' Or '$(MSBuildProjectName)' == 'TayOs.Mail' Or '$(MSBuildProjectName)' == 'TayOs.News'">
     <ItemGroup>
       <_AllowedProviderProjects Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'src', 'TayOs.Core', 'TayOs.Core.csproj'))" />
       <_AllowedProviderProjects Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'src', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))" />
@@ -14,6 +14,7 @@
       <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design" Condition="'$(MSBuildProjectName)' == 'TayOs.News.Rss'" />
       <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core" Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'" />
       <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Pgvector.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient" Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'" />
+      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;AngleSharp" Condition="'$(MSBuildProjectName)' == 'TayOs.News'" />
       <_DisallowedProviderProjects Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_AllowedProviderProjects)" />
       <_DisallowedProviderPackages Include="@(PackageReference)" Exclude="@(_AllowedProviderPackages)" />
       <_DisallowedProviderFrameworks Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />
@@ -22,6 +23,14 @@
     <Error Condition="'@(_DisallowedProviderPackages)' != ''" Text="$(MSBuildProjectName) has a package outside its SDK and infrastructure allowlist: @(_DisallowedProviderPackages)." />
     <Error Condition="'@(Reference)' != '' Or '@(_DisallowedProviderFrameworks)' != ''" Text="$(MSBuildProjectName) must not reference assemblies directly or use framework references other than Microsoft.NETCore.App." />
     <Error Condition="'@(InternalsVisibleTo)' != ''" Text="$(MSBuildProjectName) must not declare friend assemblies, including tests." />
+  </Target>
+
+  <Target Name="CheckNewsModuleReferences" BeforeTargets="PrepareForBuild" Condition="'$(MSBuildProjectName)' != 'os-web'">
+    <ItemGroup>
+      <_NewsModuleReference Include="@(ProjectReference->'%(FullPath)')"
+                            Condition="'%(Filename)' == 'TayOs.News'" />
+    </ItemGroup>
+    <Error Condition="'@(_NewsModuleReference)' != ''" Text="Only the os-web host may reference TayOs.News; use the Core News contracts instead." />
   </Target>
 
   <Target Name="CheckWebProviderSdkPackages" BeforeTargets="PrepareForBuild" Condition="'$(MSBuildProjectName)' == 'os-web'">
