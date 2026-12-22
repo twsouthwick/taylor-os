@@ -1,4 +1,7 @@
 @using TayOs.Models
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
 
 <main class="paper-reader">
     <div class="paper-toolbar">
@@ -7,10 +10,57 @@
             <button type="button" aria-pressed="@(!_desk ? "true" : "false")" @onclick="() => _chosen = PaperLayout.FrontPage">Front Page</button>
             <button type="button" aria-pressed="@(_desk ? "true" : "false")" @onclick="() => _chosen = PaperLayout.DeskEdition">Desk Edition</button>
         </div>
+        <button type="button" class="paper-preview-toggle" aria-pressed="@(_preview ? "true" : "false")" @onclick="() => _preview = !_preview">Legal print preview</button>
         @Toolbar
     </div>
 
-    <article class="paper" aria-labelledby="paper-title">
+    @if (_preview)
+    {
+        <section class="paper-print-panel" aria-labelledby="paper-print-title">
+            <h1 id="paper-print-title" tabindex="-1">Print on US Legal</h1>
+            <p>In the print dialog, choose <strong>Legal</strong> (8.5 × 14 in) and <strong>Portrait</strong>, keep the scale at 100%,
+                and turn off <strong>Headers and footers</strong> if your browser shows them.</p>
+            <p role="status" class="paper-print-status">@PrintStatus</p>
+            @if (_fit is { } fit && (fit.Dropped.Count > 0 || fit.Summarized.Count > 0 || fit.Details.Count > 0))
+            {
+                <div class="paper-print-omissions">
+                    @if (fit.Summarized.Count > 0)
+                    {
+                        <h2>Not in full on the sheet</h2>
+                        <ul>
+                            @foreach (var id in fit.Summarized)
+                            {
+                                <li>@PaperPrint.Title(Edition, id) · <button type="button" class="paper-link" @onclick="() => Reveal(id)">Read the full message</button></li>
+                            }
+                        </ul>
+                    }
+                    @if (fit.Dropped.Count > 0)
+                    {
+                        <h2>Left out to fit one sheet</h2>
+                        <ul>
+                            @foreach (var id in fit.Dropped)
+                            {
+                                <li>@PaperPrint.Title(Edition, id) · <button type="button" class="paper-link" @onclick="() => Reveal(id)">Show in the web edition</button></li>
+                            }
+                        </ul>
+                    }
+                    @if (fit.Details.Count > 0)
+                    {
+                        <h2>Printed without calendar name and location</h2>
+                        <ul>
+                            @foreach (var id in fit.Details)
+                            {
+                                <li>@PaperPrint.Title(Edition, id)</li>
+                            }
+                        </ul>
+                    }
+                </div>
+            }
+            <button type="button" class="paper-print-action" disabled="@(_fit?.IsValid != true)" @onclick="PrintAsync">Print this edition</button>
+        </section>
+    }
+
+    <article class="paper" aria-labelledby="paper-title" hidden="@_preview">
         <header class="paper-masthead">
             <p class="paper-kicker">Taylor OS / Private daily briefing</p>
             <h1 id="paper-title" tabindex="-1">The Today Paper</h1>
@@ -37,7 +87,7 @@
                     @Agenda
                     @if (Edition.Lead is PaperMailStory deskLead)
                     {
-                        <section class="paper-section" aria-labelledby="paper-desk-lead">
+                        <section class="paper-section" aria-labelledby="paper-desk-lead" id="@PaperPrint.Anchor(Edition, deskLead)">
                             <p class="paper-kicker">From your Inbox / Needs you</p>
                             <h2 id="paper-desk-lead">@Subject(deskLead)</h2>
                             @MailStory(deskLead)
@@ -54,7 +104,7 @@
                 <div class="paper-column">
                     @if (Edition.Lead is { } lead)
                     {
-                        <section class="paper-section paper-lead" aria-label="The lead">
+                        <section class="paper-section paper-lead" aria-label="The lead" id="@PaperPrint.Anchor(Edition, lead)">
                             <p class="paper-kicker">The lead / @(lead is PaperMailStory ? "Needs you" : lead is PaperNewsStory ? "News" : "Calendar")</p>
                             @switch (lead)
                             {
@@ -84,6 +134,20 @@
         </div>
         <footer class="paper-footer">Private · From your saved sources</footer>
     </article>
+
+    <div class="paper-print @(_preview ? "paper-print--preview" : "")" @ref="_print">
+        <div class="paper-print-source" hidden>
+            <TodayPaperSheet Edition="Edition" Desk="_desk" />
+        </div>
+        <div class="paper-print-frame">
+            <div class="paper-print-sheet" role="img" aria-label="One-sheet US Legal print preview" aria-hidden="@(_preview ? "false" : "true")"></div>
+        </div>
+        <div class="paper-print-blocked">
+            <p>The Today Paper can't be printed on one US Legal sheet right now.</p>
+            <p data-fit-reason></p>
+            <p>Open the Legal print preview in Taylor OS to see what fits, or read the full edition on screen.</p>
+        </div>
+    </div>
 </main>
 
 @code {
@@ -96,6 +160,106 @@
     private PaperLayout? _chosen;
     private bool _desk => (_chosen ?? Edition.Curation?.Layout ?? PaperLayout.FrontPage) == PaperLayout.DeskEdition;
     private TodayTime Time => new(Edition.Zone);
+
+    private ElementReference _print;
+    private bool _preview;
+    private PaperPrintFit? _fit;
+    private (TodayPaperEdition Edition, bool Desk)? _fitted;
+    private int _fitting;
+    private string? _reveal;
+    private IJSObjectReference? _module;
+
+    private string PrintStatus => _fit switch
+    {
+        null => "Measuring the edition on a Legal sheet...",
+        { IsValid: true, Dropped.Count: 0, Summarized.Count: 0 } => "The whole edition fits on one Legal sheet.",
+        { IsValid: true } => "Fits on one Legal sheet. The sheet notes what isn't printed in full; it's listed below.",
+        { Reason: var reason } => $"This edition can't be printed on one Legal sheet. {reason}"
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (_reveal is { } anchor)
+            {
+                _reveal = null;
+                await (await ModuleAsync()).InvokeVoidAsync("reveal", anchor);
+            }
+
+            // Measure again only when the edition or layout changes; the snapshot itself is never rebuilt here.
+            var key = (Edition, _desk);
+            if (_fitted == key)
+                return;
+            _fitted = key;
+            _fit = null;
+            var call = ++_fitting;
+            var fit = await (await ModuleAsync()).InvokeAsync<PaperPrintFit?>("fit", _print);
+            if (call != _fitting || fit is null)
+                return;
+            _fit = fit;
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException)
+        {
+            _fit = new(PaperPrintFit.Overflow, [], [], "The browser couldn't measure the print layout. Reload the page and try again.");
+            StateHasChanged();
+        }
+    }
+
+    private async ValueTask<IJSObjectReference> ModuleAsync()
+    {
+        try
+        {
+            return _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/today-paper.js");
+        }
+        catch (JSException ex)
+        {
+            throw new InvalidOperationException("The print layout script couldn't be loaded.", ex);
+        }
+    }
+
+    private async Task PrintAsync()
+    {
+        if (_fit?.IsValid != true)
+            return;
+        try
+        {
+            await (await ModuleAsync()).InvokeVoidAsync("printSheet");
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void Reveal(string id)
+    {
+        if (PaperPrint.Find(Edition, id) is not { } story)
+            return;
+        _preview = false;
+        _reveal = story is PaperAppointment ? "paper-agenda" : PaperPrint.Anchor(Edition, story);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is not null)
+        {
+            try
+            {
+                await _module.InvokeVoidAsync("release");
+                await _module.DisposeAsync();
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or JSException)
+            {
+            }
+        }
+    }
     private PaperMailStory[] SupportingMail => Edition.Mail.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray();
 
     private RenderFragment Agenda => @<section class="paper-section" aria-labelledby="paper-agenda">
@@ -148,7 +312,7 @@
             <ul class="paper-rows">
                 @foreach (var story in stories)
                 {
-                    <li>
+                    <li id="@PaperPrint.Anchor(Edition, story)">
                         <h3>@Subject(story)</h3>
                         @MailStory(story)
                     </li>
@@ -213,7 +377,7 @@
             <ul class="paper-rows">
                 @foreach (var story in stories)
                 {
-                    <li>@NewsStory(story, skipFirst: false)</li>
+                    <li id="@PaperPrint.Anchor(Edition, story)">@NewsStory(story, skipFirst: false)</li>
                 }
             </ul>
         }
@@ -268,8 +432,7 @@
     </text>;
 
     private static bool IsDisabled<T>(PaperSection<T> section) => section.Notices.Any(notice => notice.State == PaperSourceState.Disabled);
-    private static string Subject(PaperMailStory story) => string.IsNullOrWhiteSpace(story.Facts.Subject) ? "(No subject)" : story.Facts.Subject;
+    private static string Subject(PaperMailStory story) => PaperPrint.Subject(story);
 
-    private static string? WebUrl(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
-        && uri.Scheme is "https" or "http" && uri.Host.Length > 0 && uri.UserInfo.Length == 0 ? uri.AbsoluteUri : null;
+    private static string? WebUrl(string? value) => PaperPrint.WebUrl(value);
 }

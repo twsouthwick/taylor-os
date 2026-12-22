@@ -129,6 +129,7 @@ jobs:
         if: steps.discover.outputs.found == 'true'
         env:
           TEST_PROJECTS: ${{ steps.discover.outputs.projects }}
+          TAYOS_PRINT_ARTIFACTS: ${{ runner.temp }}/TestResults/today-paper-print
         shell: bash
         run: |
           while IFS= read -r project; do
