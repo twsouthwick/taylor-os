@@ -119,6 +119,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         Guid ownerId, string connect, string reconnect)
     {
         await using var component = new BunitContext();
+        component.JSInterop.Mode = JSRuntimeMode.Loose;
         component.Services.AddSingleton(store);
         component.Services.AddSharedPaneInputs().AddAccountsPaneInputs();
         // As in Program.cs, the providers declare the scopes their features use.

@@ -1,34 +1,55 @@
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject ILogger<AccountCard> Logger
+
 <li class="account-card">
-    <div class="account-card__identity">
-        <div class="account-card__header">
-            <strong class="account-card__name">@Account.DisplayName</strong>
-            <span class="account-card__provider">@Account.ProviderLabel</span>
+    <div class="account-card__header">
+        <div class="account-card__identity">
+            <div class="account-card__title">
+                <h3 class="account-card__name" @ref="_name">@Account.DisplayName</h3>
+                <span class="account-card__provider">@Account.ProviderLabel</span>
+            </div>
+            <p class="account-card__summary">@AccountAccessText.Summary(Account.Access)</p>
+            @if (Account.NeedsReconnect)
+            {
+                <p class="account-card__warning" role="status">
+                    Reconnect required.@(Account.ChangeAccessAction is null ? null : " Use Change access to sign in again.")
+                </p>
+            }
         </div>
-        <p>@AccountAccessText.Summary(Account.Access)</p>
         <div class="account-card__actions">
             <AccountActionForm Action="@Account.RemoveAction" Label="Remove" Kind="AccountActionKind.Danger" />
         </div>
     </div>
-    @if (Account.ChangeAccessAction is { } action && Account.Provider is { } provider)
+    @if ((Account.ChangeAccessAction is not null && Account.Provider is not null) || Calendars is not null)
     {
-        <div class="account-card__access">
-            <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="provider" Action="@action"
-                                  Label="Change access" Initial="@(Account.Access | (Account.AddAccess ?? 0))"
-                                  Open="@(Account.AddAccess.HasValue)" />
-            @if (provider.PermissionsUrl is { } permissions)
+        <div class="account-card__sections">
+            @if (Account.ChangeAccessAction is { } changeAction && Account.Provider is { } accountProvider)
             {
-                <p class="account-card__notice">Changes here apply to Taylor OS. To revoke permissions at the provider too,
-                    <a href="@permissions" target="_blank" rel="noopener noreferrer">manage app access at @Account.ProviderLabel</a>@if (provider.PersonalPermissionsUrl is { } personal)
+                <AccountCardSection Alias="@Account.Alias" Section="access" Title="Change access"
+                                    Summary="@(Account.NeedsReconnect ? "Reconnect required" : AccountAccessText.Compact(Account.Access))"
+                                    Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)">
+                    <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="accountProvider" Action="@changeAction"
+                                          Label="Change access" Initial="@(Account.Access | (Account.AddAccess ?? 0))" Inline />
+                    @if (accountProvider.PermissionsUrl is { } permissions)
                     {
-                        <text> or <a href="@personal" target="_blank" rel="noopener noreferrer">manage personal account permissions</a></text>
-                    }.</p>
+                        <p class="account-card__notice">Changes here apply to Taylor OS. To revoke permissions at the provider too,
+                            <a href="@permissions" target="_blank" rel="noopener noreferrer">manage app access at @Account.ProviderLabel</a>@if (accountProvider.PersonalPermissionsUrl is { } personal)
+                            {
+                                <text> or <a href="@personal" target="_blank" rel="noopener noreferrer">manage personal account permissions</a></text>
+                            }.</p>
+                    }
+                </AccountCardSection>
             }
-        </div>
-    }
-    @if (Calendars is { } calendars)
-    {
-        <div class="account-card__calendars">
-            <AccountCalendars @key="CalendarError?.Id" Account="calendars" Busy="CalendarBusy" Error="@CalendarError?.Message" OnChange="OnCalendarChange" />
+            @if (Calendars is { } calendars)
+            {
+                <AccountCardSection Alias="@Account.Alias" Section="calendars" Title="Calendars"
+                                    Summary="@CalendarSummary(calendars)" Attention="@(CalendarError is not null)">
+                    <AccountCalendars @key="CalendarError?.Id" Account="calendars" Busy="CalendarBusy" Error="@CalendarError?.Message" OnChange="OnCalendarChange" />
+                </AccountCardSection>
+            }
         </div>
     }
 </li>
@@ -41,4 +62,50 @@
     [Parameter] public bool CalendarBusy { get; set; }
     [Parameter] public AccountCalendarError? CalendarError { get; set; }
     [Parameter] public EventCallback<AccountCalendarChange> OnCalendarChange { get; set; }
+
+    private ElementReference _name;
+    private IJSObjectReference? _module;
+    private string? _observedName;
+
+    private string CalendarSummary(CalendarAccount calendars) => CalendarError is not null
+        ? "Couldn't save the last change"
+        : calendars.Snapshot switch
+        {
+            null => "Not synced yet",
+            { Calendars.Length: 0 } => "No calendars found",
+            { Calendars: var all } => $"{all.Count(calendar => !calendars.Excluded.Contains(calendar.Id))} of {all.Length} calendars",
+        };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_observedName == Account.DisplayName)
+            return;
+        _observedName = Account.DisplayName;
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/accounts.js");
+            await _module.InvokeVoidAsync("observeOverflow", _name);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException ex)
+        {
+            Logger.LogWarning(ex, "Could not watch the account name for overflow.");
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is null)
+            return;
+        try
+        {
+            await _module.InvokeVoidAsync("unobserveOverflow", _name);
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
 }

@@ -76,7 +76,8 @@ public sealed class AccountsTabTests
                 Assert.Equal("Personal mail", card.QuerySelector(".account-card__name")?.TextContent);
                 Assert.Equal("Gmail", card.QuerySelector(".account-card__provider")?.TextContent);
                 Assert.Contains("Mail: read · Calendar: none", card.TextContent);
-                Assert.Contains("Change access", card.QuerySelector("summary")?.TextContent);
+                Assert.Equal("Change access", card.QuerySelector("[data-section=access] .account-section__title")?.TextContent);
+                Assert.True(card.QuerySelector("[data-section=access] .account-section__body")?.HasAttribute("hidden"));
                 Assert.NotNull(card.QuerySelector($"a[href='{Gmail.PermissionsUrl}']"));
                 Assert.Equal(2, card.QuerySelectorAll("form").Length);
             },
@@ -120,7 +121,7 @@ public sealed class AccountsTabTests
 
         var tab = Render(component, "change", changeAlias: "personal", addAccess: ConnectedAccountAccess.CalendarRead);
 
-        var chooser = Assert.Single(tab.FindAll(".account-access[open]"));
+        var chooser = Assert.Single(tab.FindAll("[data-section=access] .account-section__body:not([hidden])"));
         Assert.Equal("/fake/reconnect/personal", chooser.QuerySelector("form")?.GetAttribute("action"));
         Assert.Equal(["1", "2"], chooser.QuerySelectorAll("input[name=access][checked]").Select(input => input.GetAttribute("value")));
     }
@@ -176,6 +177,7 @@ public sealed class AccountsTabTests
             [new("work", "Work", "Outlook", null, "/remove", ConnectedAccountAccess.MailRead)]));
         var changes = new FakeOwnerChanges(OwnerId);
         await using var component = new BunitContext();
+        component.JSInterop.Mode = JSRuntimeMode.Loose;
         component.Services.AddSingleton<IAccountsPaneSource>(source);
         component.Services.AddSingleton<IPaneFailures, FakeFailures>();
         component.Services.AddSingleton<AntiforgeryStateProvider, FakeAntiforgeryState>();
@@ -191,6 +193,31 @@ public sealed class AccountsTabTests
         await tab.InvokeAsync(() => initial.SetResult([]));
 
         Assert.Single(tab.FindAll(".account-card"));
+    }
+
+    [Fact]
+    public async Task AReconnectJobOpensOnlyThatAccountsAccessSection()
+    {
+        var source = new FakeAccounts([],
+            [
+                new("personal", "Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal", ConnectedAccountAccess.MailRead, Gmail),
+                new("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work", ConnectedAccountAccess.MailRead, Outlook)
+            ]);
+        await using var component = CreateContext(source);
+        WorkItemProgress Job(string alias, WorkItemStatus status, int minute) => new($"{alias}-{minute}", "Mail", "Sync", status, 100, "",
+            new DateTimeOffset(2026, 1, 1, 9, minute, 0, TimeSpan.Zero), [], [], ConnectionAlias: alias);
+
+        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts")
+            .Add(t => t.Context, new PaneViewContext(
+                [Job("personal", WorkItemStatus.Reconnect, 2), Job("work", WorkItemStatus.Reconnect, 1), Job("work", WorkItemStatus.Completed, 3)],
+                null, default, default)));
+
+        var cards = tab.FindAll(".account-card");
+        Assert.Contains("Reconnect required.", cards[0].QuerySelector(".account-card__warning")?.TextContent);
+        Assert.Equal("Reconnect required", cards[0].QuerySelector("[data-section=access] .account-section__summary")?.TextContent);
+        Assert.False(cards[0].QuerySelector("[data-section=access] .account-section__body")?.HasAttribute("hidden"));
+        Assert.Null(cards[1].QuerySelector(".account-card__warning"));
+        Assert.True(cards[1].QuerySelector("[data-section=access] .account-section__body")?.HasAttribute("hidden"));
     }
 
     [Fact]
@@ -238,6 +265,8 @@ public sealed class AccountsTabTests
         await tab.InvokeAsync(() => tab.Find(".account-calendars input").Change(false));
 
         Assert.Equal("This calendar is no longer available.", tab.Find(".account-calendars [role=status]").TextContent);
+        Assert.False(tab.Find("[data-section=calendars] .account-section__body").HasAttribute("hidden"));
+        Assert.Equal("Couldn't save the last change", tab.Find("[data-section=calendars] .account-section__summary").TextContent);
         Assert.True(tab.Find(".account-calendars input").HasAttribute("checked"));
     }
 
@@ -289,6 +318,7 @@ public sealed class AccountsTabTests
     internal static BunitContext CreateContext(IAccountsPaneSource source)
     {
         var component = new BunitContext();
+        component.JSInterop.Mode = JSRuntimeMode.Loose;
         component.Services.AddSingleton<IAccountsPaneSource>(source);
         component.Services.AddSingleton<IPaneFailures, FakeFailures>();
         component.Services.AddSingleton<AntiforgeryStateProvider, FakeAntiforgeryState>();

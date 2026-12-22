@@ -53,10 +53,7 @@ public sealed class AccountsTab : ControlPane
             (_, true, _) => new PaneStateControl("unavailable", PaneRegion.Main, PaneStateKind.Notice, "Connected accounts are temporarily unavailable."),
             (_, _, 0) => new PaneStateControl("no-accounts", PaneRegion.Main, PaneStateKind.Empty, "No accounts connected."),
             _ => PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
-                new([.. _accounts.Select(account => account.Alias == Context.ChangeAccessAlias && Context.AddAccess is { } access
-                    && account.Provider?.Areas.Any(area => area.Access == access) == true
-                    ? account with { AddAccess = access }
-                    : account)], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync)))
+                new([.. _accounts.Select(WithAttention)], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync)))
         };
         if (_calendarsUnavailable)
         {
@@ -64,6 +61,17 @@ public sealed class AccountsTab : ControlPane
                 "Calendar settings are temporarily unavailable.", new("Try again", Handle(LoadCalendarsAsync)));
         }
         yield return PaneControl.For<AccountsAbout>("about-connections", PaneRegion.Main);
+    }
+
+    private PaneAccount WithAttention(PaneAccount account)
+    {
+        if (account.Alias == Context.ChangeAccessAlias && Context.AddAccess is { } access
+            && account.Provider?.Areas.Any(area => area.Access == access) == true)
+        {
+            account = account with { AddAccess = access };
+        }
+        var latest = Context.WorkItems.Where(item => item.ConnectionAlias == account.Alias).MaxBy(item => item.UpdatedAt);
+        return latest is { Status: WorkItemStatus.Reconnect } ? account with { NeedsReconnect = true } : account;
     }
 
     private async Task LoadCalendarsAsync()
