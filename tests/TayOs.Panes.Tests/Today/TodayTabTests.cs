@@ -256,6 +256,41 @@ public sealed class TodayTabTests
     }
 
     [Fact]
+    public async Task TopicRefreshDuringInitialCardLoadDoesNotRestoreStaleContent()
+    {
+        var changes = new FakeOwnerChanges(OwnerId);
+        var initialCard = new TaskCompletionSource<Card?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var initialLoadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        var contributor = new FakeTodayCardContributor("module-race", TodayCardPlacement.Side, 0, [ChangeTopic.News],
+            async cancellationToken =>
+            {
+                if (Interlocked.Increment(ref reads) == 1)
+                {
+                    initialLoadStarted.SetResult();
+                    return await initialCard.Task.WaitAsync(cancellationToken);
+                }
+                return Card.Create().Text("Fresh card").Build();
+            });
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.Services.AddSingleton<ITodayCardContributor>(contributor);
+        context.AddCurrentUser(OwnerId);
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+
+        await initialLoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
+        initialCard.SetResult(Card.Create().Text("Stale card").Build());
+
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Contains("Fresh card", tab.Find(".pane-controls__side .adaptive-card").TextContent);
+            Assert.DoesNotContain("Stale card", tab.Markup);
+        });
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
     public async Task ReloadsModuleCardsWhenTheCurrentOwnerChanges()
     {
         var currentUser = new MutableCurrentUser(OwnerId);

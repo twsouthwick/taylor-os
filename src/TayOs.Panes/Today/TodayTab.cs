@@ -26,6 +26,7 @@ public sealed class TodayTab : ControlPane
     private TodayPaneState State { get; set; } = default!;
     private readonly StoredCards _cards = new();
     private readonly Dictionary<string, TodayCardResult> _moduleCards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SemaphoreSlim> _moduleCardGates = new(StringComparer.Ordinal);
     private ITodayCardContributor[] _todayCardContributors = [];
     private Guid? _moduleCardsOwner;
     private Guid? _moduleCardsUser;
@@ -260,32 +261,54 @@ public sealed class TodayTab : ControlPane
         if (!IsCurrentOwner(owner))
             return;
 
-        Card? card;
-        string? fallbackText = null;
+        if (!_moduleCardGates.TryGetValue(contributor.Id, out var gate))
+            _moduleCardGates.Add(contributor.Id, gate = new SemaphoreSlim(1, 1));
+
         try
         {
-            card = await contributor.GetCardAsync(Lifetime);
+            await gate.WaitAsync(Lifetime);
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
         {
             return;
         }
-        catch (Exception exception)
+
+        try
         {
-            Logger.LogWarning(exception, "Today card {CardId} failed to load; showing its fallback text.", contributor.Id);
-            card = null;
-            fallbackText = string.IsNullOrWhiteSpace(contributor.FallbackText)
-                ? "This card couldn't be loaded."
-                : contributor.FallbackText;
+            if (!IsCurrentOwner(owner))
+                return;
+
+            Card? card;
+            string? fallbackText = null;
+            try
+            {
+                card = await contributor.GetCardAsync(Lifetime);
+            }
+            catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                Logger.LogWarning(exception, "Today card {CardId} failed to load; showing its fallback text.", contributor.Id);
+                card = null;
+                fallbackText = string.IsNullOrWhiteSpace(contributor.FallbackText)
+                    ? "This card couldn't be loaded."
+                    : contributor.FallbackText;
+            }
+
+            if (Lifetime.IsCancellationRequested || !IsCurrentOwner(owner))
+                return;
+
+            if (card is null && fallbackText is null)
+                _moduleCards.Remove(contributor.Id);
+            else
+                _moduleCards[contributor.Id] = new(card, fallbackText);
         }
-
-        if (Lifetime.IsCancellationRequested || !IsCurrentOwner(owner))
-            return;
-
-        if (card is null && fallbackText is null)
-            _moduleCards.Remove(contributor.Id);
-        else
-            _moduleCards[contributor.Id] = new(card, fallbackText);
+        finally
+        {
+            gate.Release();
+        }
     }
 
     private bool IsCurrentOwner(Guid owner)
