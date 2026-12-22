@@ -39,7 +39,10 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
 
         // One move is detected by sync. The other is only detected at the provider after the plan is approved.
         folders.Move("receipts", "archive", "moved");
+        folders.Add("archive", InboxDatabaseTest.Message("keep", "Old receipt"));
         await test.SyncAsync(test.OwnerId, alias);
+        var before = (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Single(m => m.MessageId == "keep");
+        Assert.Equal("Receipts", before.FolderName);
         folders.Remove("receipts", "stale");
         test.Provider.MoveFromFolder = (id, source, destination) =>
         {
@@ -57,6 +60,8 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var browsing = test.Alice.GetRequiredService<IMailFolderBrowsing>();
         Assert.Null(await browsing.ReadPreviewAsync(new(alias, "receipts"), "keep", default));
         Assert.NotNull(await browsing.ReadPreviewAsync(new(alias, "archive"), "moved", default));
+        var archived = (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Single(m => m.MessageId == "keep");
+        Assert.Equal(("Archive", before.ContentVersion + 1), (archived.FolderName, archived.ContentVersion));
     }
 
     [PostgresFact]

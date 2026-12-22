@@ -17,7 +17,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222015606_AddWatchedFolderTriage";
+    public override string LastMigrationId => "20261222020846_AddWatchedFolderTriage";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -362,6 +362,9 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<bool>("IsRead")
+                    .HasColumnType("boolean");
+
+                b.Property<bool>("PendingFolderHandoff")
                     .HasColumnType("boolean");
 
                 b.Property<string>("Preview")

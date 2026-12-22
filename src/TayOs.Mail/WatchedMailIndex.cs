@@ -27,7 +27,7 @@ internal static class WatchedMailIndex
     internal static Membership? Choose(IEnumerable<Membership> memberships, string? currentFolder) =>
         memberships.FirstOrDefault(m => m.Message.FolderId == currentFolder) ?? memberships.FirstOrDefault();
 
-    internal static InboxMessage ToInboxMessage(ProtectedCache cache, Membership membership)
+    private static InboxMessage ToInboxMessage(ProtectedCache cache, Membership membership)
     {
         var row = membership.Message;
         var preview = row.Preview is not null && ProtectedCache.TryUnprotect(
@@ -36,12 +36,37 @@ internal static class WatchedMailIndex
         return new(row.ProviderMessageId, row.Sender, row.Subject, row.ReceivedAtUtc, row.IsRead, preview, row.ConversationId);
     }
 
+    internal static void Merge(InboxMessageRecord row, ProtectedCache cache, Membership membership,
+        DateTimeOffset now, bool preserveDisposition)
+    {
+        InboxMessageMerge.Merge(row, ToInboxMessage(cache, membership),
+            cache.ForMailbox(row.OwnerId, row.MailboxAlias, "preview", row.ProviderMessageId), now, preserveDisposition,
+            membership.Message.FolderId, membership.Name);
+    }
+
+    internal static async Task RemoveExcludedAsync(TayOsDbContextBase db, ProtectedCache cache, string alias,
+        IReadOnlyCollection<string> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0) return;
+        await db.MailFolderMessages.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId)).ExecuteDeleteAsync(ct);
+        var rows = await db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId))
+            .ToArrayAsync(ct);
+        db.InboxMessages.RemoveRange(rows);
+        if (rows.Length > 0 && await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias, ct) is { } triage)
+        {
+            var threads = rows.Select(InboxTriageStore.ThreadKey).ToHashSet(StringComparer.Ordinal);
+            if (triage.ConsentId is not null && triage.SyncId is not null) triage.SyncId = Guid.NewGuid();
+            await InboxTriageStore.InvalidateAsync(db, cache, triage, threads, rows, ct);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
     internal static async Task RefreshAsync(TayOsDbContextBase db, ProtectedCache cache, string alias, DateTimeOffset now,
-        IReadOnlyCollection<string> ids, IReadOnlySet<string> noLongerInInbox, CancellationToken ct)
+        IReadOnlyCollection<string> ids, IReadOnlySet<string> noLongerInInbox, CancellationToken ct, bool deferUnmatched = false)
     {
         if (ids.Count == 0) return;
         var owner = db.RequiredOwnerId;
-        var rows = await db.InboxMessages.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId))
+        var rows = await db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId))
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var memberships = await ReadAsync(db, alias, ids, ct);
         var triage = await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias, ct);
@@ -50,22 +75,22 @@ internal static class WatchedMailIndex
         foreach (var id in ids)
         {
             var row = rows.GetValueOrDefault(id);
-            if (row is { FolderId: null } && !noLongerInInbox.Contains(id)) continue;
+            if (row is { FolderId: null, PendingFolderHandoff: false } && !noLongerInInbox.Contains(id)) continue;
             if (Choose(memberships[id], row?.FolderId) is not { } membership)
             {
                 if (row is not null)
                 {
-                    removed.Add(row);
-                    threads.Add(InboxTriageStore.ThreadKey(row));
+                    if (!row.PendingFolderHandoff) threads.Add(InboxTriageStore.ThreadKey(row));
+                    if (deferUnmatched) row.PendingFolderHandoff = true;
+                    else removed.Add(row);
                 }
                 continue;
             }
 
-            var message = ToInboxMessage(cache, membership);
-            var preview = cache.ForMailbox(owner, alias, "preview", id);
             if (row is null)
             {
-                row = InboxMessageMerge.Create(owner, alias, message, preview, now);
+                row = InboxMessageMerge.Create(owner, alias, ToInboxMessage(cache, membership),
+                    cache.ForMailbox(owner, alias, "preview", id), now);
                 row.FolderId = membership.Message.FolderId;
                 row.FolderName = membership.Name;
                 db.InboxMessages.Add(row);
@@ -74,8 +99,7 @@ internal static class WatchedMailIndex
             else
             {
                 var before = (row.ContentVersion, InboxTriageStore.ThreadKey(row));
-                InboxMessageMerge.Merge(row, message, preview, now, triage?.ReportId is not null && row.Triage is not null,
-                    membership.Message.FolderId, membership.Name);
+                Merge(row, cache, membership, now, preserveDisposition: triage?.ReportId is not null && row.Triage is not null);
                 var after = (row.ContentVersion, InboxTriageStore.ThreadKey(row));
                 if (before != after)
                 {

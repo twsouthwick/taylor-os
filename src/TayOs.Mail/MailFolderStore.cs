@@ -8,7 +8,10 @@ internal sealed record WatchedFolderCursor(string FolderId, Guid WatchId, string
 /// <summary>Changes read from one folder in one sync, applied atomically.</summary>
 internal sealed record MailFolderSyncBatch(
     IReadOnlyCollection<MailFolderMessage> Upserts, IReadOnlyCollection<string> Removed, bool IsFullSnapshot, string Cursor,
-    bool CursorReset);
+    bool CursorReset)
+{
+    public IReadOnlySet<string> RemovedFromAllFolders { get; init; } = new HashSet<string>();
+}
 
 /// <param name="Unwatched">The folder was unwatched before the changes were saved, so nothing was saved.</param>
 /// <param name="Moved">Rows removed from other watched folders because the message left them.</param>
@@ -80,7 +83,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
     {
         await using var locked = await OwnerLockedDb.OpenAsync(contexts, ct);
         var db = locked.Db;
-        var ids = await db.InboxMessages.Where(m => m.MailboxAlias == alias && m.FolderId == folderId)
+        var ids = await db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias && m.FolderId == folderId)
             .Select(m => m.ProviderMessageId).ToArrayAsync(ct);
         // The messages cascade with the folder row.
         var removed = await db.WatchedMailFolders.Where(f => f.MailboxAlias == alias && f.FolderId == folderId).ExecuteDeleteAsync(ct);
@@ -124,6 +127,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
         }
 
         var now = time.GetUtcNow();
+        await WatchedMailIndex.RemoveExcludedAsync(db, cache, alias, batch.RemovedFromAllFolders, ct);
         var existing = await db.MailFolderMessages.Where(m => m.MailboxAlias == alias && m.FolderId == folderId)
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         int added = 0, updated = 0, removed = 0, moved = 0;
@@ -195,11 +199,28 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
         affected.UnionWith(unindexed);
         var movedFromInbox = batch.Upserts.Where(m => !m.FolderIds.Contains("INBOX", StringComparer.Ordinal))
             .Select(m => m.Message.Id).ToHashSet(StringComparer.Ordinal);
-        await WatchedMailIndex.RefreshAsync(db, cache, alias, now, affected, movedFromInbox, ct);
+        await WatchedMailIndex.RefreshAsync(db, cache, alias, now, affected, movedFromInbox, ct, deferUnmatched: true);
         await transaction.CommitAsync(ct);
         ownerChanges.Publish(ownerId, MailChangeTopics.Folders(alias));
-        if (affected.Count > 0) ownerChanges.Publish(ownerId, MailChangeTopics.Inbox(alias));
+        if (affected.Count > 0 || batch.RemovedFromAllFolders.Count > 0)
+            ownerChanges.Publish(ownerId, MailChangeTopics.Inbox(alias));
         return new MailFolderApplyResult(InboxWriteResult.Saved, false, added, updated, removed, moved);
+    }
+
+    /// <summary>Discards hidden rows only after the mailbox's folders had a chance to claim their handoffs.</summary>
+    public async Task<InboxWriteResult> CompleteHandoffsAsync(string alias, InboxWriteFence fence, CancellationToken ct)
+    {
+        if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id)) return InboxWriteResult.LeaseLost;
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var pending = db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias && m.PendingFolderHandoff);
+        if (!await pending.AnyAsync(ct)) return InboxWriteResult.Saved;
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);
+        if (fenced != InboxWriteResult.Saved) return fenced;
+        var ids = await pending.Select(m => m.ProviderMessageId).ToArrayAsync(ct);
+        await WatchedMailIndex.RemoveExcludedAsync(db, cache, alias, ids, ct);
+        await transaction.CommitAsync(ct);
+        return InboxWriteResult.Saved;
     }
 
     /// <summary>

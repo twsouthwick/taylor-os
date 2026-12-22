@@ -906,7 +906,9 @@ cursor into `mail.folder_messages`, recording a folder's failure on its `mail.wa
 removes its saved memberships. The shared mail index gives each message one row for classification, triage, Needs you,
 briefings and cleanup. Inbox membership takes precedence; otherwise a message has one watched source even when Gmail
 shows it under several labels. When the source changes, its content version changes so old triage and approvals
-can't authorize a move from another folder. `IMailMoveFeature` moves one
+can't authorize a move from another folder. A removal reported before its destination is synced hides the row until
+the folder pass can resolve the move without losing the owner's state. Gmail Trash and Spam are outside all synced
+folders, even if the message still carries a watched label. `IMailMoveFeature` moves one
 confirmed message for cleanup. It's bound only when the account has move mail access and the
 provider's `IMailboxCleanupWriter` is registered under its
 provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`

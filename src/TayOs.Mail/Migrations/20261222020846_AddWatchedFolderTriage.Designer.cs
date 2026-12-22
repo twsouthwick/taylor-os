@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Mail.Migrations;
 
 [DbContext(typeof(PluginMigrationsDbContext<MailModel>))]
-[Migration("20261222015606_AddWatchedFolderTriage")]
-partial class _20261222015606_AddWatchedFolderTriage
+[Migration("20261222020846_AddWatchedFolderTriage")]
+partial class _20261222020846_AddWatchedFolderTriage
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -360,6 +360,9 @@ partial class _20261222015606_AddWatchedFolderTriage
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<bool>("IsRead")
+                    .HasColumnType("boolean");
+
+                b.Property<bool>("PendingFolderHandoff")
                     .HasColumnType("boolean");
 
                 b.Property<string>("Preview")

@@ -34,6 +34,8 @@ internal sealed class InboxSyncStateConfiguration : IEntityTypeConfiguration<Inb
 
 internal sealed class InboxMessageConfiguration : IEntityTypeConfiguration<InboxMessageRecord>
 {
+    internal const string VisibleMembership = "VisibleMailMembership";
+
     public void Configure(EntityTypeBuilder<InboxMessageRecord> entity)
     {
         entity.ToTable("inbox_messages");
@@ -42,6 +44,7 @@ internal sealed class InboxMessageConfiguration : IEntityTypeConfiguration<Inbox
         entity.Property(m => m.ProviderMessageId).HasMaxLength(512).UseCollation("C");
         entity.Property(m => m.FolderId).HasMaxLength(512).UseCollation("C");
         entity.Property(m => m.FolderName).HasMaxLength(256);
+        entity.HasQueryFilter(VisibleMembership, m => !m.PendingFolderHandoff);
         entity.Property(m => m.Sender).HasMaxLength(256);
         entity.Property(m => m.SenderKey).HasMaxLength(256).UseCollation("C");
         entity.Property(m => m.Subject).HasMaxLength(512);

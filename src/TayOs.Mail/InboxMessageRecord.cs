@@ -13,6 +13,8 @@ internal sealed class InboxMessageRecord : IOwnedEntity
     // The Inbox takes precedence over watched folders when a message has multiple labels.
     public string? FolderId { get; set; }
     public string? FolderName { get; set; }
+    // Hidden while sync looks for a destination, so a removal-first handoff doesn't discard the owner's state.
+    public bool PendingFolderHandoff { get; set; }
     public string Sender { get; set; } = "";
 
     /// <summary>The sender's lowercased address, which keep rules and cleanup groups match on.</summary>

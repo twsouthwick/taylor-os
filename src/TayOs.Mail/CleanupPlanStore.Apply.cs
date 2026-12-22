@@ -230,12 +230,25 @@ internal sealed partial class CleanupPlanStore
                 .SetProperty(i => i.OutcomeReason, reason == null ? null : InboxText.Clean(reason, 256)), ct);
         if (item is not null)
         {
-            var removed = await db.InboxMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId
-                && m.FolderId == item.SourceFolderId && m.ContentVersion == item.ContentVersion).ExecuteDeleteAsync(ct);
-            if (removed != 0 && (item.SourceFolderId is not null || item.DestinationId == GmailCleanupDestination.Trash))
+            var row = await db.InboxMessages.SingleOrDefaultAsync(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId
+                && m.FolderId == item.SourceFolderId && m.ContentVersion == item.ContentVersion, ct);
+            if (row is not null)
             {
-                await db.MailFolderMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId
-                    && (m.FolderId == item.SourceFolderId || item.DestinationId == GmailCleanupDestination.Trash)).ExecuteDeleteAsync(ct);
+                if (item.SourceFolderId is not null || item.DestinationId == GmailCleanupDestination.Trash)
+                {
+                    await db.MailFolderMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId
+                        && (m.FolderId == item.SourceFolderId || item.DestinationId == GmailCleanupDestination.Trash)).ExecuteDeleteAsync(ct);
+                }
+                if (item.DestinationId == GmailCleanupDestination.Archive
+                    && (await WatchedMailIndex.ReadAsync(db, plan.MailboxAlias, [messageId], ct))[messageId].FirstOrDefault() is { } remaining)
+                {
+                    InboxMessageMerge.ChangeFolder(row, remaining.Message.FolderId, remaining.Name);
+                }
+                else
+                {
+                    db.InboxMessages.Remove(row);
+                }
+                await db.SaveChangesAsync(ct);
             }
         }
         await transaction.CommitAsync(ct);

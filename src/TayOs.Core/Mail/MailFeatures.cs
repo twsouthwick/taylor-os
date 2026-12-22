@@ -11,7 +11,11 @@ public sealed record InboxMessage(string Id, string Sender, string Subject, Date
 /// while <see cref="HasMore"/> is true; only the cursor of the final page is a resumable cursor.
 /// </summary>
 public sealed record InboxChanges(
-    IReadOnlyList<InboxMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot);
+    IReadOnlyList<InboxMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot)
+{
+    /// <summary>Messages confirmed deleted or outside every synced folder, such as Gmail Trash and Spam.</summary>
+    public IReadOnlyList<string> RemovedFromAllFolders { get; init; } = [];
+}
 
 /// <summary>One message of a conversation read for Inbox triage. Untrusted provider text.</summary>
 public sealed record ConversationMessage(string Id, DateTimeOffset Sent, string From, string Subject, string Body);

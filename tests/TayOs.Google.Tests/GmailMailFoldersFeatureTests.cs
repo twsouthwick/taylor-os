@@ -150,6 +150,37 @@ public sealed class GmailMailFoldersFeatureTests
         Assert.False(QueryHelpers.ParseQuery(transport.Requests[^1].RequestUri!.Query).ContainsKey("labelId"));
     }
 
+    [Theory]
+    [InlineData("TRASH")]
+    [InlineData("SPAM")]
+    public async Task HistoryDoesNotRestoreExcludedMailThatRetainsWatchedLabels(string excludedLabel)
+    {
+        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/gmail/v1/users/me/history" => Json(new
+            {
+                historyId = "101",
+                history = new[] { new { labelsAdded = new[] { new { message = new { id = "moved" } } } } }
+            }),
+            "/gmail/v1/users/me/messages/moved" => Json(Metadata("moved", "INBOX", "Label_1", "Label_2", excludedLabel)),
+            _ => throw new InvalidOperationException($"Unexpected request: {request.RequestUri}")
+        });
+        using var client = new HttpClient(transport);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var folders = GoogleTestServices.Bind<IMailFoldersFeature>(host.Services, client);
+        var inbox = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, client);
+
+        var watched = await folders.ReadChangesAsync("Label_1", "100", default);
+        var inboxChanges = await inbox.ReadChangesAsync("100", entireInbox: false, default);
+
+        Assert.Empty(watched.Upserts);
+        Assert.Equal(["moved"], watched.Removed);
+        Assert.Equal(["moved"], watched.RemovedFromAllFolders);
+        Assert.Empty(inboxChanges.Upserts);
+        Assert.Equal(["moved"], inboxChanges.RemovedFromAllFolders);
+        Assert.All(transport.Requests, r => Assert.Equal(HttpMethod.Get, r.Method));
+    }
+
     private static object Metadata(string id, params string[] labels) => new
     {
         id, threadId = $"thread-{id}", labelIds = labels, snippet = "Hi", internalDate = "1764579600000",
