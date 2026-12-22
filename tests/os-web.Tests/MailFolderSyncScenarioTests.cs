@@ -172,11 +172,13 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         folders.Add("archive", Message("m2", "Labelled twice"));
         await test.SyncAsync(test.OwnerId, alias);
         Assert.Equal(["archive/m2", "projects/m1", "projects/m2"], await RowsAsync(test, test.OwnerId));
+        Assert.Equal(2, (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Count);
 
         // Archive syncs first, so its new copy replaces the Projects row before Projects reports the move.
         folders.Move("projects", "archive", "m1");
         await test.SyncAsync(test.OwnerId, alias);
         Assert.Equal(["archive/m1", "archive/m2", "projects/m2"], await RowsAsync(test, test.OwnerId));
+        Assert.Equal("Archive", (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Single(m => m.MessageId == "m1").FolderName);
 
         // Moving back: Archive reports the removal first, then Projects adds it.
         folders.Move("archive", "projects", "m1");
@@ -186,6 +188,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", false, default));
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", false, default));
         Assert.Equal(["archive/m2"], await RowsAsync(test, test.OwnerId));
+        Assert.Equal("m2", Assert.Single((await test.Inbox.GetOverviewAsync(new(), default)).Messages).MessageId);
         Assert.Equal(["archive"], (await selection.GetWatchedAsync(alias, default)).Select(f => f.Id));
 
         folders.Reads.Clear();
@@ -193,6 +196,31 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.EndsWith("; 1 folder synced", Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
         Assert.Equal(["archive"], folders.Reads.Select(r => r.Folder));
         Assert.Equal(["archive/m2"], await RowsAsync(test, test.OwnerId));
+    }
+
+    [PostgresFact]
+    public async Task InboxTakesPrecedenceOverOverlappingWatchedLabelsUntilItIsRemoved()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
+        var message = Message("m1", "Labelled receipt");
+        folders.Add("receipts", message);
+        folders.Add("INBOX", message);
+        test.Provider.Deliver(mailbox, message);
+        await test.SyncAsync(test.OwnerId, alias);
+        var inbox = Assert.Single((await test.Inbox.GetOverviewAsync(new(), default)).Messages);
+        Assert.Null(inbox.FolderName);
+
+        folders.Remove("INBOX", message.Id);
+        test.Provider.RemoveFromInbox(mailbox, message.Id);
+        await test.SyncAsync(test.OwnerId, alias);
+        var watched = Assert.Single((await test.Inbox.GetOverviewAsync(new(), default)).Messages);
+        Assert.Equal((inbox.MessageId, "Receipts"), (watched.MessageId, watched.FolderName));
+        Assert.True(watched.ContentVersion > inbox.ContentVersion);
     }
 
     [PostgresFact]
@@ -287,7 +315,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
     /// An in-memory folder tree with per-folder change logs. Snapshot cursors are <c>full:seq:offset</c> and delta cursors
     /// <c>seq:n</c>, so each folder's reads show which cursor they resumed from.
     /// </summary>
-    private sealed class FakeFolders : IMailFoldersFeature
+    internal sealed class FakeFolders : IMailFoldersFeature
     {
         private readonly Dictionary<string, Dictionary<string, InboxMessage>> _contents = new(StringComparer.Ordinal);
         private readonly List<(long Sequence, string Folder, string Id)> _log = [];

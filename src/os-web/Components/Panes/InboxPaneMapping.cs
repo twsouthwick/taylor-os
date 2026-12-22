@@ -15,5 +15,5 @@ internal static class InboxPaneMapping
         new(group, page.Total, page.Messages.Select(message => new PaneInboxMessage(message.MailboxAlias, message.MessageId,
             message.Sender, message.Subject, message.ReceivedAtUtc, message.IsRead, message.HandledAtUtc,
             message.Rationale, message.StatusLabel, message.ThreadCount, message.LeftAloneReason)
-            { ContentVersion = message.ContentVersion }).ToArray());
+            { ContentVersion = message.ContentVersion, FolderName = message.FolderName }).ToArray());
 }

@@ -51,6 +51,10 @@
                         <div class="today-message__text">
                             <div class="today-message__meta">
                                 <span>@(string.IsNullOrWhiteSpace(message.Sender) ? "(Unknown sender)" : message.Sender)</span>
+                                @if (message.FolderName is { } folder)
+                                {
+                                    <StatusChip>@folder</StatusChip>
+                                }
                                 <time datetime="@message.ReceivedAtUtc.ToString("O")">@TodayTime.Age(Now - message.ReceivedAtUtc)</time>
                             </div>
                             <strong>@(string.IsNullOrWhiteSpace(message.Subject) ? "(No subject)" : message.Subject)</strong>

@@ -7,7 +7,7 @@
     </span>
     <span class="row-line">
         <span class="row-subject">@MailFormat.Subject(Message.Subject)</span>
-        <span class="row-status">@Message.StatusLabel</span>
+        <span class="row-status">@(Message.FolderName is { } folder ? $"{folder} · {Message.StatusLabel}" : Message.StatusLabel)</span>
     </span>
 </button>
 

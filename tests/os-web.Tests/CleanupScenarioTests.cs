@@ -18,6 +18,48 @@ namespace TayOs.Tests;
 public sealed class CleanupScenarioTests(PostgresFixture postgres)
 {
     [PostgresFact]
+    public async Task CleanupUsesTheConfirmedFolderAndSkipsMessagesThatLeftIt()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = MailFolderSyncScenarioTests.FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
+        folders.Add("receipts", InboxDatabaseTest.Message("keep", "Old receipt"),
+            InboxDatabaseTest.Message("stale", "Stale receipt"), InboxDatabaseTest.Message("moved", "Moved receipt"));
+        await test.SyncAsync(test.OwnerId, alias);
+        await test.ClassifyAsync(test.OwnerId, alias, ("keep", MailCategory.None, MailSuggestion.Archive),
+            ("stale", MailCategory.None, MailSuggestion.Archive), ("moved", MailCategory.None, MailSuggestion.Archive));
+        var plan = await PreviewAsync(test, alias);
+        Assert.Equal(3, plan.Included);
+        Assert.All(plan.Groups, g => Assert.Equal("Receipts", g.SourceFolderName));
+        Assert.Empty(test.Provider.FolderMoveRequests);
+
+        // One move is detected by sync. The other is only detected at the provider after the plan is approved.
+        folders.Move("receipts", "archive", "moved");
+        await test.SyncAsync(test.OwnerId, alias);
+        folders.Remove("receipts", "stale");
+        test.Provider.MoveFromFolder = (id, source, destination) =>
+        {
+            Assert.Equal(("receipts", GmailCleanupDestination.Archive), (source, destination));
+            if (id == "stale") return CleanupWriteResult.NotInExpectedFolder;
+            Assert.Equal("keep", id);
+            folders.Remove(source, id);
+            return CleanupWriteResult.Moved;
+        };
+
+        var outcome = await RunApplyAsync(test, alias, plan, plan.Digest);
+        Assert.Contains("Moved 1, skipped 2, failed 0", outcome.Message);
+        Assert.Equal(["keep", "stale"], test.Provider.FolderMoveRequests.Select(w => w.MessageId).Order());
+        Assert.Empty(test.Provider.AttemptedWrites);
+        var browsing = test.Alice.GetRequiredService<IMailFolderBrowsing>();
+        Assert.Null(await browsing.ReadPreviewAsync(new(alias, "receipts"), "keep", default));
+        Assert.NotNull(await browsing.ReadPreviewAsync(new(alias, "archive"), "moved", default));
+    }
+
+    [PostgresFact]
     public async Task APreviewGroupsSuggestedCleanupAndNeverIncludesNeedsYouHandledOrKeptMail()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);

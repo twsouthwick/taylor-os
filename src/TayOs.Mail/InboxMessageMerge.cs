@@ -55,7 +55,7 @@ internal static class InboxMessageMerge
         var keep = batch.IsFullSnapshot ? batch.Upserts.Select(m => m.Id).ToHashSet(StringComparer.Ordinal) : null;
         foreach (var (id, record) in existing)
         {
-            if (batch.Removed.Contains(id) || (keep is not null && !keep.Contains(id)))
+            if (record.FolderId is null && (batch.Removed.Contains(id) || (keep is not null && !keep.Contains(id))))
             {
                 removed.Add(record);
                 changedThreads.Add(InboxTriageStore.ThreadKey(record));
@@ -71,14 +71,15 @@ internal static class InboxMessageMerge
     /// saved preview can't prove the content is unchanged, so it is replaced and reclassified.
     /// </summary>
     internal static bool Merge(InboxMessageRecord record, InboxMessage message, IDataProtector preview, DateTimeOffset now,
-        bool preserveDisposition = false)
+        bool preserveDisposition = false, string? folderId = null, string? folderName = null)
     {
         string? previousPreview = null;
         var previewChanged = record.Preview is null
             ? message.Preview is not null
             : !ProtectedCache.TryUnprotect(preview, record.Preview, out previousPreview) || previousPreview != message.Preview;
         var updated = true;
-        if (record.Sender != message.Sender || record.Subject != message.Subject || previewChanged)
+        if (record.Sender != message.Sender || record.Subject != message.Subject || previewChanged
+            || record.FolderId != folderId || record.FolderName != folderName)
         {
             record.ContentVersion++;
             if (!preserveDisposition || record.Attention is not (MailCategory.NeedsMe or MailCategory.NotForMe))
@@ -99,6 +100,8 @@ internal static class InboxMessageMerge
             record.Preview = message.Preview is null ? null : preview.Protect(message.Preview);
         }
         Copy(message, record, now);
+        record.FolderId = folderId;
+        record.FolderName = folderName;
         return updated;
     }
 

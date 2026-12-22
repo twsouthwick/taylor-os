@@ -17,7 +17,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222010443_AddMailFolders";
+    public override string LastMigrationId => "20261222015606_AddWatchedFolderTriage";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -234,6 +234,15 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.Property<double?>("Similarity")
                     .HasColumnType("double precision");
 
+                b.Property<string>("SourceFolderId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<string>("SourceFolderName")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
                 b.Property<string>("Subject")
                     .IsRequired()
                     .HasMaxLength(512)
@@ -339,6 +348,15 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset>("FirstSeenAtUtc")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("FolderId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<string>("FolderName")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
 
                 b.Property<DateTimeOffset?>("HandledAtUtc")
                     .HasColumnType("timestamp with time zone");

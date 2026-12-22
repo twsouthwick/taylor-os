@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace TayOs.Mail;
 
 internal sealed record BriefingInput(string Id, int ContentVersion, string Sender, string Subject, string Preview,
-    BriefingSection Section, bool CanCleanUp);
+    BriefingSection Section, bool CanCleanUp, string? FolderName = null);
 
 internal sealed record BriefingSnapshot(Guid GrantRevision, IReadOnlyList<BriefingInput> Messages,
     IReadOnlyDictionary<string, BriefingCorrection> Corrections);
@@ -66,7 +66,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
             .Select(row => new
             {
                 row.Message.ProviderMessageId, row.Message.ContentVersion, row.Message.Sender, row.Message.Subject,
-                row.Message.Preview, row.Category, row.Message.Suggestion,
+                row.Message.Preview, row.Message.FolderName, row.Category, row.Message.Suggestion,
                 Eligible = eligible.Any(e => e.ProviderMessageId == row.Message.ProviderMessageId)
             }).ToListAsync(ct);
         await transaction.CommitAsync(ct);
@@ -74,7 +74,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
             InboxStore.ReadPreview(cache, owner, alias, m.ProviderMessageId, m.Preview),
             InboxMessageView.NeedsAttention(m.Category) ? BriefingSection.NeedsYou
                 : m.Eligible && m.Suggestion == MailSuggestion.Delete ? BriefingSection.Junk : BriefingSection.Fyi,
-            m.Eligible && m.Suggestion is MailSuggestion.Archive or MailSuggestion.Delete)).ToArray(), corrections);
+            m.Eligible && m.Suggestion is MailSuggestion.Archive or MailSuggestion.Delete, m.FolderName)).ToArray(), corrections);
     }
 
     public Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct) => ReadAsync(alias, reconcileLegacy: true, ct);
@@ -297,7 +297,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
             actions.AddRange((correction?.DoneActions ?? []).Except(triage.Actions, StringComparer.Ordinal).Select(text => new BriefingAction(text, true)));
             var message = new BriefingMessage(m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject,
                 triage.Section, triage.Section, triage.Summary, triage.Why, actions, !stale && row.CanCleanUp, correction?.Keep == true)
-                { Stale = stale };
+                { Stale = stale, FolderName = m.FolderName };
             messages.Add(m.Attention is MailCategory.NotForMe or MailCategory.NeedsMe ? WithSavedAttention(message, m.Attention) : message);
         }
         return new(state.ReportId!.Value, state.Revision, state.GrantRevision, state.ReportedAtUtc!.Value, messages, [], 0)

@@ -40,7 +40,7 @@ public sealed class GraphMailboxCleanupWriterTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.NotFound, "NotFound")]
+    [InlineData(HttpStatusCode.NotFound, "NotInExpectedFolder")]
     [InlineData(HttpStatusCode.Unauthorized, "ReconnectRequired")]
     [InlineData(HttpStatusCode.Forbidden, "ReconnectRequired")]
     [InlineData(HttpStatusCode.TooManyRequests, "Throttled")]
@@ -86,6 +86,18 @@ public sealed class GraphMailboxCleanupWriterTests
             "synthetic-token", "id", OutlookCleanupDestination.Archive));
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.OK, CleanupWriteResult.Moved)]
+    [InlineData(HttpStatusCode.NotFound, CleanupWriteResult.NotInExpectedFolder)]
+    public async Task AWatchedFolderMoveUsesOnlyTheSpecifiedFolder(HttpStatusCode status, CleanupWriteResult result)
+    {
+        var transport = new Transport(_ => new HttpResponseMessage(status));
+
+        Assert.Equal(result, await MoveAsync(transport, "synthetic-token", "id/1", OutlookCleanupDestination.Archive, "folder/id"));
+        Assert.Equal("https://graph.microsoft.com/v1.0/me/mailFolders/folder%2Fid/messages/id%2F1/move",
+            Assert.Single(transport.Requests).Uri);
+    }
+
     private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Uri, string? Auth, string Body)> Requests { get; } = [];
@@ -115,11 +127,12 @@ public sealed class GraphMailboxCleanupWriterTests
             (method, uri, auth));
     }
 
-    private static async Task<CleanupWriteResult> MoveAsync(HttpMessageHandler transport, string accessToken, string id, string destination)
+    private static async Task<CleanupWriteResult?> MoveAsync(HttpMessageHandler transport, string accessToken, string id, string destination,
+        string? source = null)
     {
         using var client = new HttpClient(transport);
         using var host = MicrosoftTestServices.CreateBuilder().Build();
         var writer = host.Services.GetRequiredKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
-        return await writer.MoveAsync(client, accessToken, id, destination, default);
+        return await writer.MoveAsync(client, accessToken, id, source, destination, _ => Task.FromResult(true), default);
     }
 }

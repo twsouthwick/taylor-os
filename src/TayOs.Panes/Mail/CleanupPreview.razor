@@ -17,7 +17,7 @@
                         <div class="detail-card">
                             <strong>@MailFormat.Sender(group.Sender)</strong>
                             <span>@MailFormat.Subject(group.Subject)@(group.Count > 1 ? " and similar" : "")</span>
-                            <span>@group.Destination · @group.Count @(group.Count == 1 ? "message" : "messages")</span>
+                            <span>From @(group.SourceFolderName ?? "Inbox") · @group.Destination · @group.Count @(group.Count == 1 ? "message" : "messages")</span>
                             @if (group.MatchReason.Length > 0)
                             {
                                 <span class="match-reason">Why grouped: @group.MatchReason</span>
@@ -46,9 +46,9 @@
                 <div class="detail-card cleanup-confirm" role="alertdialog" aria-label="Confirm cleanup">
                     <strong>Move @Plan.Included messages in @Mailbox.DisplayName?</strong>
                     <ul>
-                        @foreach (var destination in Plan.IncludedGroups.GroupBy(g => g.Destination))
+                        @foreach (var move in Plan.IncludedGroups.GroupBy(g => (g.SourceFolderName, g.Destination)))
                         {
-                            <li>@destination.Key: @destination.Sum(g => g.Count)</li>
+                            <li>From @(move.Key.SourceFolderName ?? "Inbox") · @move.Key.Destination: @move.Sum(g => g.Count)</li>
                         }
                     </ul>
                     <span>This changes your mailbox. Each message is checked again first; anything that changed or now needs you is skipped. No email is sent or permanently deleted.</span>
@@ -84,7 +84,7 @@
                 @foreach (var group in Plan.IncludedGroups)
                 {
                     <li @key="group.Key">
-                        <span>@MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject) · @group.Destination</span>
+                        <span>@MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject) · From @(group.SourceFolderName ?? "Inbox") · @group.Destination</span>
                         <span>@group.Moved moved, @group.Skipped skipped, @group.Failed failed@(group.Unknown > 0 ? $", {group.Unknown} unknown" : "")</span>
                         @if (group.Unsubscribe is { Selected: true } unsubscribe)
                         {

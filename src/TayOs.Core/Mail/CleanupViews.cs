@@ -28,6 +28,7 @@ public sealed record CleanupPlanView(Guid Id, string MailboxAlias, CleanupPlanSt
 public sealed record CleanupGroupView(string Key, string Sender, string Subject, string DestinationId, int Count, bool Excluded,
     int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "")
 {
+    public string? SourceFolderName { get; init; }
     /// <summary>The group's one-click unsubscribe, or null when the group isn't a candidate (it isn't deleted mail).</summary>
     public CleanupUnsubscribeView? Unsubscribe { get; init; }
 }
@@ -85,6 +86,9 @@ public interface ICleanupInstructions
 
 public static class CleanupDestinations
 {
+    public static string Label(string destinationId, string? sourceFolderName) =>
+        destinationId == GmailCleanupDestination.Archive && sourceFolderName is not null ? "Remove label" : Label(destinationId);
+
     /// <summary>What moving a message to the destination does, for display.</summary>
     public static string Label(string destinationId) => destinationId switch
     {

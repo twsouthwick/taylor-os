@@ -3,7 +3,7 @@ namespace TayOs.Mail;
 
 /// <summary>One eligible message as read for a new cleanup preview.</summary>
 internal sealed record CleanupCandidate(string ProviderMessageId, int ContentVersion, string SenderKey, string Sender, string Subject,
-    DateTimeOffset ReceivedAtUtc, MailSuggestion? Suggestion = null);
+    DateTimeOffset ReceivedAtUtc, MailSuggestion? Suggestion = null, string? FolderId = null, string? FolderName = null);
 
 /// <summary>
 /// Builds the rows of a new cleanup preview from messages the store has already read as eligible. It has no database
@@ -32,7 +32,8 @@ internal static class CleanupPlanBuilder
                 continue;
             }
             plan.Items.Add(Item(plan, message, action, destination,
-                CleanupGrouping.GroupKey(message.SenderKey, CleanupGrouping.NormalizeSubject(message.Subject), destination), null));
+                CleanupGrouping.GroupKey(message.SenderKey, CleanupGrouping.NormalizeSubject(message.Subject), destination,
+                    message.FolderId), null));
         }
     }
 
@@ -62,7 +63,7 @@ internal static class CleanupPlanBuilder
                     continue;
                 }
                 var groupKey = CleanupGrouping.GroupKey($"agent:{plan.Id:N}",
-                    index.ToString(System.Globalization.CultureInfo.InvariantCulture), destination);
+                    index.ToString(System.Globalization.CultureInfo.InvariantCulture), destination, message.FolderId);
                 plan.Items.Add(Item(plan, message, group.Action, destination, groupKey, reason.Length == 0 ? null : reason));
             }
         }
@@ -74,6 +75,7 @@ internal static class CleanupPlanBuilder
     {
         OwnerId = plan.OwnerId, PlanId = plan.Id, ProviderMessageId = message.ProviderMessageId,
         ContentVersion = message.ContentVersion, Action = action, DestinationId = destination, GroupKey = groupKey,
+        SourceFolderId = message.FolderId, SourceFolderName = message.FolderName,
         SenderKey = message.SenderKey, Sender = message.Sender, Subject = message.Subject, ReceivedAtUtc = message.ReceivedAtUtc,
         Reason = reason
     };

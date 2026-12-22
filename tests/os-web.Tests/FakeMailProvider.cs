@@ -37,6 +37,8 @@ internal sealed class FakeMailProvider
 
     public int ExchangeAttempts { get; private set; }
     public List<(ProviderAccountKey Mailbox, string MessageId, string Destination)> AttemptedWrites { get; } = [];
+    public List<(string MessageId, string FolderId, string Destination)> FolderMoveRequests { get; } = [];
+    public Func<string, string, string, CleanupWriteResult>? MoveFromFolder { get; set; }
     public List<(ProviderAccountKey Mailbox, string? Cursor, string AccessToken)> InboxReads { get; } = [];
     public int InboxPageSize { get; set; } = 50;
 
@@ -314,12 +316,19 @@ internal sealed class FakeMailProvider
 
     private sealed class Writer(FakeMailProvider provider, ProviderAccountKey account) : IMailboxCleanupWriter
     {
-        public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId, string destinationId,
-            CancellationToken ct)
+        public async Task<CleanupWriteResult?> MoveAsync(HttpClient client, string accessToken, string messageId, string? sourceFolderId,
+            string destinationId, Func<CancellationToken, Task<bool>> reauthorize, CancellationToken ct)
         {
             if (provider.BeforeMove is { } beforeMove)
             {
                 await beforeMove(messageId, ct);
+            }
+            if (sourceFolderId is not null)
+            {
+                if (!await reauthorize(ct)) return null;
+                provider.FolderMoveRequests.Add((messageId, sourceFolderId, destinationId));
+                return (provider.MoveFromFolder ?? throw new InvalidOperationException("Configure the synthetic folder writer."))
+                    (messageId, sourceFolderId, destinationId);
             }
             if (provider.MoveResults.TryGetValue(messageId, out var result))
             {

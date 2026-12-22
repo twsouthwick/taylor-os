@@ -7,6 +7,10 @@
         {
             <span class="reading-meta">@MailFormat.Sender(Message.Sender) · @Message.ReceivedAtUtc.ToLocalTime().ToString("g")@(Message.IsRead ? "" : " · Unread")</span>
             <StatusChip>@MailInboxState.FolderTitle(Model.Group) · @Message.StatusLabel</StatusChip>
+            @if (Message.FolderName is { } folder)
+            {
+                <StatusChip>@folder</StatusChip>
+            }
         }
     </Meta>
     <Actions>

@@ -40,6 +40,8 @@ internal sealed class InboxMessageConfiguration : IEntityTypeConfiguration<Inbox
         entity.HasKey(m => new { m.OwnerId, m.MailboxAlias, m.ProviderMessageId });
         entity.Property(m => m.MailboxAlias).HasMaxLength(64);
         entity.Property(m => m.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+        entity.Property(m => m.FolderId).HasMaxLength(512).UseCollation("C");
+        entity.Property(m => m.FolderName).HasMaxLength(256);
         entity.Property(m => m.Sender).HasMaxLength(256);
         entity.Property(m => m.SenderKey).HasMaxLength(256).UseCollation("C");
         entity.Property(m => m.Subject).HasMaxLength(512);

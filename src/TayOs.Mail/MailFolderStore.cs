@@ -80,12 +80,16 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
     {
         await using var locked = await OwnerLockedDb.OpenAsync(contexts, ct);
         var db = locked.Db;
+        var ids = await db.InboxMessages.Where(m => m.MailboxAlias == alias && m.FolderId == folderId)
+            .Select(m => m.ProviderMessageId).ToArrayAsync(ct);
         // The messages cascade with the folder row.
         var removed = await db.WatchedMailFolders.Where(f => f.MailboxAlias == alias && f.FolderId == folderId).ExecuteDeleteAsync(ct);
+        if (removed > 0) await WatchedMailIndex.RefreshAsync(db, cache, alias, time.GetUtcNow(), ids, new HashSet<string>(), ct);
         await locked.CommitAsync(ct);
         if (removed > 0)
         {
             ownerChanges.Publish(db.RequiredOwnerId, MailChangeTopics.Folders(alias));
+            ownerChanges.Publish(db.RequiredOwnerId, MailChangeTopics.Inbox(alias));
         }
         return removed > 0;
     }
@@ -145,6 +149,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
         }
 
         var upsertIds = batch.Upserts.Select(u => u.Message.Id).Distinct(StringComparer.Ordinal).ToArray();
+        var affected = upsertIds.ToHashSet(StringComparer.Ordinal);
         if (upsertIds.Length > 0)
         {
             var folders = batch.Upserts.GroupBy(u => u.Message.Id, StringComparer.Ordinal)
@@ -166,6 +171,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
             if (db.Entry(row).State != EntityState.Added && (removedIds.Contains(id) || (keep is not null && !keep.Contains(id))))
             {
                 db.MailFolderMessages.Remove(row);
+                affected.Add(id);
                 removed++;
             }
         }
@@ -181,8 +187,18 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
         }
 
         await db.SaveChangesAsync(ct);
+        // Accounts that already watched folders can have saved memberships even when this delta is empty.
+        var index = db.InboxMessages;
+        var unindexed = await db.MailFolderMessages.Where(m => m.MailboxAlias == alias && m.FolderId == folderId
+                && !index.Any(i => i.MailboxAlias == alias && i.ProviderMessageId == m.ProviderMessageId))
+            .Select(m => m.ProviderMessageId).ToListAsync(ct);
+        affected.UnionWith(unindexed);
+        var movedFromInbox = batch.Upserts.Where(m => !m.FolderIds.Contains("INBOX", StringComparer.Ordinal))
+            .Select(m => m.Message.Id).ToHashSet(StringComparer.Ordinal);
+        await WatchedMailIndex.RefreshAsync(db, cache, alias, now, affected, movedFromInbox, ct);
         await transaction.CommitAsync(ct);
         ownerChanges.Publish(ownerId, MailChangeTopics.Folders(alias));
+        if (affected.Count > 0) ownerChanges.Publish(ownerId, MailChangeTopics.Inbox(alias));
         return new MailFolderApplyResult(InboxWriteResult.Saved, false, added, updated, removed, moved);
     }
 

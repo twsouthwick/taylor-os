@@ -2,7 +2,7 @@
 namespace TayOs.Mail;
 
 /// <summary>
-/// Local, owner-scoped copy of one Inbox message. Provider text is untrusted data. Classification
+/// One owner-scoped message across the Inbox and watched folders. Provider text is untrusted data. Classification
 /// and <see cref="HandledAtUtc"/> are Taylor OS state only and are never written to the provider.
 /// </summary>
 internal sealed class InboxMessageRecord : IOwnedEntity
@@ -10,6 +10,9 @@ internal sealed class InboxMessageRecord : IOwnedEntity
     public Guid OwnerId { get; set; }
     public string MailboxAlias { get; set; } = null!;
     public string ProviderMessageId { get; set; } = null!;
+    // The Inbox takes precedence over watched folders when a message has multiple labels.
+    public string? FolderId { get; set; }
+    public string? FolderName { get; set; }
     public string Sender { get; set; } = "";
 
     /// <summary>The sender's lowercased address, which keep rules and cleanup groups match on.</summary>

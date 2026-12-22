@@ -27,6 +27,41 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         """;
 
     [PostgresFact]
+    public async Task WatchedFolderTriageUsesTheFolderAndFeedsNeedsYouAndTheBriefing()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = MailFolderSyncScenarioTests.FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
+        var run = new Harness(test, alias);
+        Assert.True(await run.EnableAsync());
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
+        folders.Add("receipts", InboxDatabaseTest.Message("a", "Review report"));
+        await run.SyncAsync(true);
+        await run.QueueAsync();
+
+        var reader = new Reader(thread => [Message(Assert.Single(thread.Targets).Id, "Review report")]);
+        var agent = new FakeAIAgent(NeedsReply);
+        await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
+
+        var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
+        var json = prompt[prompt.IndexOf('\n')..];
+        using var data = JsonDocument.Parse(json);
+        Assert.Equal("Receipts", data.RootElement.GetProperty("folders").GetProperty("m1").GetString());
+        var today = await test.Inbox.GetTodayAsync(default);
+        var message = Assert.Single(today.NeedsYou.Messages);
+        Assert.Equal(("a", "Receipts"), (message.MessageId, message.FolderName));
+        var briefing = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
+        var entry = Assert.Single(briefing.Messages);
+        Assert.Equal(("a", "Receipts"), (entry.Id, entry.FolderName));
+
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", false, default));
+        Assert.Empty((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages);
+        Assert.Empty((await run.Briefs.ReadAsync(alias, default))!.Messages);
+    }
+
+    [PostgresFact]
     public async Task BackfillResumesAfterLeaseExpiryAndUnchangedThreadsDoNotUseInference()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);

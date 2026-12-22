@@ -103,7 +103,7 @@ internal sealed partial class InboxStore
                     && o.ConversationId == row.Message.ConversationId),
                 keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey && p.KeepAlways) ? SenderKeep.Always
                     : keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey) ? SenderKeep.Learned
-                    : SenderKeep.None) { ContentVersion = row.Message.ContentVersion })
+                    : SenderKeep.None) { ContentVersion = row.Message.ContentVersion, FolderName = row.Message.FolderName })
             .ToListAsync(ct);
         var page = storedPage.Select(m => m.Attention == MailCategory.NeedsMe
             ? m with { Rationale = "You marked this as needing you." }
@@ -129,11 +129,11 @@ internal sealed partial class InboxStore
             .Where(m => m.HandledAtUtc == null && (connectionAlias == null || m.MailboxAlias == connectionAlias))
             .OrderBy(m => m.ClassifiedAtUtc != null).ThenByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
             .Take(maxMessages)
-            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview, m.ReceivedAtUtc })
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview, m.ReceivedAtUtc, m.FolderName })
             .ToListAsync(cancellationToken);
         return messages.Select(m => new MailContent(ContentId(m.MailboxAlias, m.ContentVersion, m.ProviderMessageId),
             m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))
-            { ReceivedAt = m.ReceivedAtUtc, ProviderMessageId = m.ProviderMessageId }).ToList();
+            { ReceivedAt = m.ReceivedAtUtc, ProviderMessageId = m.ProviderMessageId, FolderName = m.FolderName }).ToList();
     }
 
     public async Task<MailContent?> ReadMessageAsync(string connectionAlias, string messageId,
@@ -143,10 +143,11 @@ internal sealed partial class InboxStore
         var ownerId = db.RequiredOwnerId;
         var message = await InboxQueries.ReadableMessages(db, platform)
             .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
-            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview, m.FolderName })
             .SingleOrDefaultAsync(cancellationToken);
         return message is null ? null : new MailContent(ContentId(message.MailboxAlias, message.ContentVersion, message.ProviderMessageId),
-            message.Sender, message.Subject, ReadPreview(cache, ownerId, message.MailboxAlias, message.ProviderMessageId, message.Preview));
+            message.Sender, message.Subject, ReadPreview(cache, ownerId, message.MailboxAlias, message.ProviderMessageId, message.Preview))
+            { FolderName = message.FolderName };
     }
 
     /// <summary>Binds a classification to the mailbox, message and content version that were read.</summary>
@@ -176,11 +177,12 @@ internal sealed partial class InboxStore
                 ? m.ProviderMessageId == messageId : m.ConversationId == conversationId))
             .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
             .Take(Math.Max(1, maxMessages))
-            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview, m.FolderName })
             .ToListAsync(cancellationToken);
         messages.Reverse();
         return messages.Select(m => new MailContent(ContentId(m.MailboxAlias, m.ContentVersion, m.ProviderMessageId),
-            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
+            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))
+            { FolderName = m.FolderName }).ToList();
     }
 
     public async Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(CancellationToken ct)

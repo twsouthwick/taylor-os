@@ -25,6 +25,7 @@ public sealed record MailContent(string Id, string From, string Subject, string 
 {
     public DateTimeOffset? ReceivedAt { get; init; }
     public string? ProviderMessageId { get; init; }
+    public string? FolderName { get; init; }
 }
 
 /// <summary>Saves validated classifications for the owner's own messages. Never writes to the provider.</summary>

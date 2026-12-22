@@ -17,14 +17,14 @@ internal sealed class FakeBriefing(Guid ownerId = default) : IInboxBriefingInput
     public InboxBriefing Briefing { get; set; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now,
         [
             new("needs", 1, "Finance", "Budget", BriefingSection.NeedsYou, BriefingSection.NeedsYou, "Sign budget.",
-                "You were asked to sign.", [new("Review budget")], false),
+                "You were asked to sign.", [new("Review budget")], false) { FolderName = "Projects" },
             new("fyi", 1, "Store", "Order", BriefingSection.Fyi, BriefingSection.Fyi, "Shipped.", "", [], true),
             new("junk", 1, "Deals", "Promo", BriefingSection.Junk, BriefingSection.Junk, "Sale.", "", [], true)
         ], [new("Shipping", "The order is on its way.", ["fyi"])], 0);
 
     public PaneCleanupPlan Plan { get; private set; } = new(Guid.NewGuid(), "outlook-1", PaneCleanupStatus.Prepared, Now.AddMinutes(10),
         "digest", 0, [
-            new("f", "Store", "Order", "Move to Archive", 1, false, 0, 0, 0, 0),
+            new("f", "Store", "Order", "Move to Archive", 1, false, 0, 0, 0, 0) { SourceFolderName = "Receipts" },
             new("j", "Deals", "Promo", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
             {
                 Unsubscribe = new(OneClickUnsubscribeStatus.Available, "deals.example.test", false, null)

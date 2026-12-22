@@ -11,12 +11,17 @@ namespace TayOs.Mail;
 /// </summary>
 public interface IMailboxCleanupWriter
 {
-    Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId, string destinationId, CancellationToken ct);
+    Task<CleanupWriteResult?> MoveAsync(HttpClient client, string accessToken, string messageId, string? sourceFolderId,
+        string destinationId, Func<CancellationToken, Task<bool>> reauthorize, CancellationToken ct);
 }
 
 public sealed class MailMoveFeature(AccountBinding binding, IMailboxCleanupWriter writer) : IMailMoveFeature
 {
-    public async Task<CleanupWriteResult?> MoveAsync(string messageId, string destinationId,
+    public Task<CleanupWriteResult?> MoveAsync(string messageId, string destinationId,
+        Func<bool, CancellationToken, Task<bool>> authorize, CancellationToken ct) =>
+        MoveAsync(messageId, null, destinationId, authorize, ct);
+
+    public async Task<CleanupWriteResult?> MoveAsync(string messageId, string? sourceFolderId, string destinationId,
         Func<bool, CancellationToken, Task<bool>> authorize, CancellationToken ct)
     {
         var token = await binding.Tokens.GetAsync(ct);
@@ -24,7 +29,7 @@ public sealed class MailMoveFeature(AccountBinding binding, IMailboxCleanupWrite
         {
             return null;
         }
-        var result = await writer.MoveAsync(binding.Http, token, messageId, destinationId, ct);
+        var result = await writer.MoveAsync(binding.Http, token, messageId, sourceFolderId, destinationId, ReauthorizeAsync, ct);
         if (result == CleanupWriteResult.ReconnectRequired && binding.Tokens.CanRetryRejected)
         {
             // A rejected token made no change, so one retry with a refreshed token is safe once the caller rechecks.
@@ -33,9 +38,12 @@ public sealed class MailMoveFeature(AccountBinding binding, IMailboxCleanupWrite
             {
                 return null;
             }
-            result = await writer.MoveAsync(binding.Http, token, messageId, destinationId, ct);
+            result = await writer.MoveAsync(binding.Http, token, messageId, sourceFolderId, destinationId, ReauthorizeAsync, ct);
         }
         return result;
+
+        // A provider preflight can take time. Recheck the already-started attempt immediately before a write.
+        Task<bool> ReauthorizeAsync(CancellationToken ct) => authorize(true, ct);
     }
 }
 
@@ -84,6 +92,14 @@ public static class MailMoveHttp
         if (string.IsNullOrEmpty(messageId) || messageId.Length > 512)
         {
             throw new ArgumentException("A provider message ID is required.", nameof(messageId));
+        }
+    }
+
+    public static void ValidateSourceFolderId(string? sourceFolderId)
+    {
+        if (sourceFolderId is { Length: 0 or > 512 })
+        {
+            throw new ArgumentException("The expected source folder ID is invalid.", nameof(sourceFolderId));
         }
     }
 

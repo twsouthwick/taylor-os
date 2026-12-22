@@ -84,7 +84,7 @@ internal sealed partial class CleanupPlanStore
                 .Where(m => m.MailboxAlias == plan.MailboxAlias && ids.Contains(m.ProviderMessageId)))
             .Select(row => new
             {
-                row.Message.ProviderMessageId, row.Message.ContentVersion, row.Message.HandledAtUtc, row.Category, row.Message.Suggestion,
+                row.Message.ProviderMessageId, row.Message.ContentVersion, row.Message.HandledAtUtc, row.Category, row.Message.Suggestion, row.Message.FolderId,
                 Stale = row.Automatic && row.Message.TriageStale,
                 Kept = keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey)
             })
@@ -99,10 +99,10 @@ internal sealed partial class CleanupPlanStore
             var reason = !briefingCurrent ? "The Inbox briefing changed after confirmation."
                 : message is null ? CleanupEligibility.IneligibleReason(plan, item, null)
                 : CleanupEligibility.IneligibleReason(plan, item, new(message.ContentVersion, message.HandledAtUtc, message.Category, message.Suggestion, message.Kept,
-                    nearKept.Contains(item.ProviderMessageId), message.Stale));
+                    nearKept.Contains(item.ProviderMessageId), message.Stale, message.FolderId));
             if (reason is null)
             {
-                eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey, item.UnsubscribeSelected));
+                eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey, item.UnsubscribeSelected, item.SourceFolderId));
             }
             else
             {
@@ -176,7 +176,7 @@ internal sealed partial class CleanupPlanStore
                 .Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId))
             .Select(row => new CleanupMessageState(row.Message.ContentVersion, row.Message.HandledAtUtc, row.Category, row.Message.Suggestion,
                 keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey), false,
-                row.Automatic && row.Message.TriageStale))
+                row.Automatic && row.Message.TriageStale, row.Message.FolderId))
             .SingleOrDefaultAsync(ct);
         if (current is not null && (await CleanupEligibility.NearKeptAsync(db, plan, [messageId], ct)).Count > 0)
         {
@@ -212,23 +212,31 @@ internal sealed partial class CleanupPlanStore
     }
 
     /// <summary>
-    /// Records a provider write's outcome. A moved message leaves the local Inbox copy right away; the next sync
-    /// would remove it too. Outcomes are recorded even after cancellation, because the provider already acted.
+    /// Records a provider write's outcome and removes its old local membership on success. Outcomes are recorded
+    /// even after cancellation, because the provider already acted.
     /// </summary>
     public async Task RecordOutcomeAsync(Guid planId, string messageId, CleanupItemOutcome outcome, string? reason,
         CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.AsNoTracking().Where(p => p.Id == planId).Select(p => new { p.MailboxAlias }).SingleAsync(ct);
-        await db.CleanupPlanItems.Where(i => i.PlanId == planId && i.ProviderMessageId == messageId
-                && (i.Outcome == null || i.Outcome == CleanupItemOutcome.Attempting))
+        var pending = db.CleanupPlanItems.Where(i => i.PlanId == planId && i.ProviderMessageId == messageId
+            && (i.Outcome == null || i.Outcome == CleanupItemOutcome.Attempting));
+        var item = outcome == CleanupItemOutcome.Moved ? await pending.AsNoTracking().SingleOrDefaultAsync(ct) : null;
+        await pending
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.Outcome, outcome)
                 .SetProperty(i => i.OutcomeReason, reason == null ? null : InboxText.Clean(reason, 256)), ct);
-        if (outcome == CleanupItemOutcome.Moved)
+        if (item is not null)
         {
-            await db.InboxMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId)
-                .ExecuteDeleteAsync(ct);
+            var removed = await db.InboxMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId
+                && m.FolderId == item.SourceFolderId && m.ContentVersion == item.ContentVersion).ExecuteDeleteAsync(ct);
+            if (removed != 0 && (item.SourceFolderId is not null || item.DestinationId == GmailCleanupDestination.Trash))
+            {
+                await db.MailFolderMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId
+                    && (m.FolderId == item.SourceFolderId || item.DestinationId == GmailCleanupDestination.Trash)).ExecuteDeleteAsync(ct);
+            }
         }
         await transaction.CommitAsync(ct);
     }

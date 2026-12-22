@@ -45,7 +45,8 @@ internal sealed class MailAgentRunner(IChatClient agents, IMailContentSource mai
         Return exactly one entry for every message id you were given and no others. category must be one of:
         "reply" (the user should reply), "take_action" (the user must do something), "verify" (confirm a
         security, sign-in or payment notice), "read" (worth reading, no action), "none" (no attention needed).
-        suggestion must be one of: "keep" (leave it in the Inbox), "archive" (no longer needed in the Inbox),
+        The folder field names the synced folder, for context only.
+        suggestion must be one of: "keep" (leave it in the folder), "archive" (no longer needed in the folder),
         "delete" (obvious junk). Prefer "keep" when unsure. Suggestions are shown to the user and never applied.
         """, Schema("""
         {"type":"object","additionalProperties":false,"required":["classifications"],"properties":{
@@ -242,13 +243,14 @@ internal sealed class MailAgentRunner(IChatClient agents, IMailContentSource mai
         }
     }
 
-    /// <summary>Sends only stable per-job ids, the sender's domain and truncated subject and body text.</summary>
+    /// <summary>Sends stable per-job ids, the sender's domain, the folder and truncated subject and body text.</summary>
     private static string BuildPrompt(string header, IReadOnlyDictionary<string, MailContent> input)
     {
         var data = input.Select(item => new
         {
             id = item.Key,
             fromDomain = Clean(SenderDomain(item.Value.From), MaxSenderLength),
+            folder = item.Value.FolderName ?? "Inbox",
             subject = Clean(item.Value.Subject, MaxSubjectLength),
             body = Clean(item.Value.Body, MaxBodyLength)
         });
