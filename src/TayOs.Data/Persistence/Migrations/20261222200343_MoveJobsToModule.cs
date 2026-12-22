@@ -12,6 +12,8 @@ public partial class _20261222200343_MoveJobsToModule : Migration
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("DELETE FROM copilot_sessions");
+
         migrationBuilder.DropForeignKey(
             name: "FK_copilot_sessions_jobs_OwnerId_JobId",
             table: "copilot_sessions");

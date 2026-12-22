@@ -361,7 +361,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         test.Provider.BeforeInboxRead = async (_, _) =>
         {
             await using var db = test.Factory.CreateDbContext();
-            await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() - interval '1 second' WHERE "Id" = {lost}""");
+            await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "LeaseUntil" = clock_timestamp() - interval '1 second' WHERE "Id" = {lost}""");
         };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => test.RunAsync(lost));
         Assert.Equal(InboxSyncStatus.Cancelled, (await MailboxAsync(test)).Status);

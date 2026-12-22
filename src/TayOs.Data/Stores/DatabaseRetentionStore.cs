@@ -6,8 +6,7 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> contexts, TimeProvider time,
-    IOptions<CopilotSessionOptions>? copilotSessions = null, IJobStateStore? jobStates = null,
-    IJobLifecycleStore? jobLifecycle = null)
+    IJobStateStore jobStates, IJobLifecycleStore jobLifecycle, IOptions<CopilotSessionOptions>? copilotSessions = null)
 {
     private static readonly TimeSpan JobHistoryLifetime = TimeSpan.FromDays(30);
 
@@ -18,8 +17,7 @@ internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> c
         await using var db = await contexts.CreateDbContextAsync(ct);
         // System-wide retention expires rows and reconciles ended attempts without materializing any owner's data.
         await PruneSessionsAsync(db, now, copilotSessions?.Value.Retention ?? new CopilotSessionOptions().Retention, jobStates, ct);
-        if (jobLifecycle is not null)
-            await jobLifecycle.PruneAsync(db, jobCutoff, ct);
+        await jobLifecycle.PruneAsync(db, jobCutoff, ct);
     }
 
     // End sessions whose job attempt stopped running, then delete expired sessions and their events.

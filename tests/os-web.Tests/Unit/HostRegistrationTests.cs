@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -135,6 +136,15 @@ public sealed class HostRegistrationTests
 
         Assert.Same(signals, Assert.Single(builder.Services, d => d.ServiceType == typeof(JobSignals)).ImplementationInstance);
         Assert.Contains(builder.Services, d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker));
+    }
+
+    [Fact]
+    public void PaneFailuresRecognizeUnwrappedDatabaseErrors()
+    {
+        using var services = new ServiceCollection().AddSharedPaneInputs().BuildServiceProvider();
+        var failures = services.GetRequiredService<IPaneFailures>();
+
+        Assert.True(failures.IsSavedDataUnavailable(new DbUpdateException("Synthetic database write failure.")));
     }
 
     [Fact]

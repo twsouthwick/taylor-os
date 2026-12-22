@@ -72,6 +72,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         var services = builder.Services;
         services.AddLogging();
+        services.AddOwnerChanges();
         services.AddHtmlToText();
         configure?.Invoke(services);
         services.TryAddSingleton<IAgentFactory>(new Agents(this));
@@ -91,6 +92,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddHybridCache();
         services.AddSingleton<ISharedCache, SharedCache>();
         services.AddTaylorOsExecutionScopes();
+        services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresJobSystemStore();
         services.AddScoped<ConnectedAccountStore>();

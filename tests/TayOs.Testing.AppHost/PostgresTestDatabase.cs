@@ -84,7 +84,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         registrations ??= new ServiceCollection();
         registrations.AddLogging().AddSingleton(factory).AddDatabaseMigrator();
         await using var services = registrations.BuildServiceProvider();
-        await services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
+        await ActivatorUtilities.CreateInstance<DatabaseMigrator>(services).StartingAsync(default);
     }
 
     public IDbContextFactory<TayOsDbContext> CreateContextFactory(params IInterceptor[] interceptors) =>

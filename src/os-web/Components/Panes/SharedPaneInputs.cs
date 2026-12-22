@@ -16,6 +16,7 @@ internal static class SharedPaneInputs
     private sealed class PaneFailures : IPaneFailures
     {
         public bool IsTransient(Exception exception) => TransientDatabaseFailure.IsTransient(exception);
-        public bool IsSavedDataUnavailable(Exception exception) => exception is PersistenceAccessException;
+        public bool IsSavedDataUnavailable(Exception exception) => exception is PersistenceAccessException
+            || PersistenceAccessException.IsDatabaseAccessFailure(exception);
     }
 }

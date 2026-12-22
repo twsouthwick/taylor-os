@@ -106,7 +106,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
 
         var jobStates = new PostgresJobStateStore(contexts.For(alice), new ProtectedJobData(new EphemeralDataProtectionProvider()));
         await new DatabaseRetentionStore(factory, new FakeTimeProvider(Now),
-            Options.Create(new CopilotSessionOptions { Retention = TimeSpan.FromDays(7) }), jobStates).PruneAsync(default);
+            jobStates, jobStates, Options.Create(new CopilotSessionOptions { Retention = TimeSpan.FromDays(7) })).PruneAsync(default);
 
         await using (var db = contexts.CreateDbContext(alice))
         {
@@ -150,7 +150,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var jobStates = new PostgresJobStateStore(contexts.For(alice), new ProtectedJobData(protection));
         ConnectedAccountStore accounts(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes,
-            jobStates: jobStates);
+            jobLifecycle: jobStates, jobStates: jobStates);
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
         await accounts(alice).SaveAsync("graph", null, new ProviderAccount("first", "first@example.test"), tokens, default);
         await accounts(alice).SaveAsync("graph", null, new ProviderAccount("second", "second@example.test"), tokens, default);

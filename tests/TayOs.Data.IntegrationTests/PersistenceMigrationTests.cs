@@ -280,8 +280,8 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             }
         }
 
-        var retention = new DatabaseRetentionStore(factory, new FakeTimeProvider(now),
-            jobLifecycle: new PostgresJobStateStore(contexts.For(owners[0]), new ProtectedJobData(new EphemeralDataProtectionProvider())));
+        var jobStore = new PostgresJobStateStore(contexts.For(owners[0]), new ProtectedJobData(new EphemeralDataProtectionProvider()));
+        var retention = new DatabaseRetentionStore(factory, new FakeTimeProvider(now), jobStore, jobStore);
         await retention.PruneAsync(default);
         await retention.PruneAsync(default);
         foreach (var owner in owners)

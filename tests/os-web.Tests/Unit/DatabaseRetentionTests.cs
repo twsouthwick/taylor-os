@@ -85,7 +85,8 @@ public sealed class DatabaseRetentionTests
         var services = new ServiceCollection().AddScoped(sp =>
         {
             sp.GetRequiredService<CurrentUserScope>().RequireSystem();
-            return new DatabaseRetentionStore(_contexts, _time);
+            return new DatabaseRetentionStore(_contexts, _time,
+                Substitute.For<IJobStateStore>(), Substitute.For<IJobLifecycleStore>());
         });
         configure?.Invoke(services);
         services.AddTaylorOsExecutionScopes();

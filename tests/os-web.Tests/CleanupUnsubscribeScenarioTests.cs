@@ -173,7 +173,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var queued = await test.Orchestrator.QueueAsync(Apply(alias, selected, selected.Digest));
         var job = await test.ClaimAsync(Guid.Parse(queued.Id));
         var reconnected = false;
-        test.Faults.ArmBefore(command => command.Contains("UPDATE jobs SET \"Checkpoint\"", StringComparison.Ordinal),
+        test.Faults.ArmBefore(command => command.Contains("UPDATE jobs.jobs SET \"Checkpoint\"", StringComparison.Ordinal),
             async () =>
             {
             Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountSettings.Google, alias, "alice"));

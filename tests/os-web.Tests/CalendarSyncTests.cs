@@ -30,7 +30,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
     {
         var builder = Host.CreateApplicationBuilder();
-        builder.TayOs.AddCalendar().AddConnectedAccountState().AddJobs();
+        builder.TayOs.AddCalendar().AddConnectedAccountState().AddSystemDbContextFactory().AddJobs();
         var services = builder.Services;
         await using var database = await postgres.CreateEmptyAsync();
         await using var model = services.BuildServiceProvider();
@@ -44,7 +44,11 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var cache = new ProtectedJobData(protection);
         var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
-        ConnectedAccountStore connections(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes);
+        ConnectedAccountStore connections(Guid owner)
+        {
+            var jobStore = new PostgresJobStateStore(contexts.For(owner), cache);
+            return new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes, jobStore, jobStore);
+        }
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
         var system = new CurrentUserScope();
         system.MarkSystem();
@@ -55,13 +59,15 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddSingleton(factory);
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddTaylorOsExecutionScopes();
+        services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(signals);
         services.AddSingleton(cache);
         services.AddScoped<PostgresJobQueue>();
         services.AddScoped<IJobQueue>(sp => sp.GetRequiredService<PostgresJobQueue>());
         services.AddScoped<PostgresAgentOrchestrator>();
         services.AddScoped<IConnectedAccountStore>(sp => new ConnectedAccountStore(sp.GetRequiredService<IUserDbContextFactory>(),
-            sp.GetRequiredService<ICurrentUser>(), protection, clock, changes));
+            sp.GetRequiredService<ICurrentUser>(), protection, clock, changes,
+            sp.GetRequiredService<IJobLifecycleStore>(), sp.GetRequiredService<IJobStateStore>()));
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(clock);
         services.AddHybridCache();

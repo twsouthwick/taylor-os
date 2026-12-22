@@ -341,12 +341,14 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             await PostgresTestDatabase.ApplyMigrationsAsync(Factory, services);
 
             services.AddSingleton(Factory);
+            services.AddOwnerChanges();
             services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             services.AddSingleton<ProtectedCache>();
             services.AddHybridCache();
             services.AddSingleton<ISharedCache, SharedCache>();
             services.AddTaylorOsExecutionScopes();
+            services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             services.AddPostgresJobSystemStore();
             services.AddScoped<IConnectedAccountStore, ConnectedAccountStore>();

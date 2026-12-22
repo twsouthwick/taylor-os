@@ -33,8 +33,8 @@ internal interface IConnectedAccountStore
 
 internal sealed class ConnectedAccountStore(
     IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes,
-    IEnumerable<JobRegistration>? jobs = null, IEnumerable<IAccountReconnectObserver>? reconnectObservers = null,
-    IJobLifecycleStore? jobLifecycle = null, IJobStateStore? jobStates = null) : IConnectedAccountStore
+    IJobLifecycleStore jobLifecycle, IJobStateStore jobStates, IEnumerable<JobRegistration>? jobs = null,
+    IEnumerable<IAccountReconnectObserver>? reconnectObservers = null) : IConnectedAccountStore
 {
     public async Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct)
     {
@@ -117,8 +117,7 @@ internal sealed class ConnectedAccountStore(
 
             // Confirmation and retry share this owner lock with the job queue. Work that must not outlive the old grant
             // is dropped; a running job stops before its next write because the grant revision changed.
-            if (jobLifecycle is not null)
-                await jobLifecycle.OnAccountReconnectedAsync(db, account.ConnectionId, jobs ?? [], ct);
+            await jobLifecycle.OnAccountReconnectedAsync(db, account.ConnectionId, jobs ?? [], ct);
 
             foreach (var observer in reconnectObservers ?? [])
             {
@@ -149,8 +148,7 @@ internal sealed class ConnectedAccountStore(
         // The generation outlives the connection, so entries cached for it stay unreachable.
         await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
         // The connection's own jobs and their Copilot sessions cascade; cross-connection sessions may hold its mail too.
-        if (jobStates is not null)
-            await CopilotSessionStore.DeleteCrossConnectionAsync(db, jobStates, ct);
+        await CopilotSessionStore.DeleteCrossConnectionAsync(db, jobStates, ct);
         db.AccountConnections.Remove(account.Mailbox);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

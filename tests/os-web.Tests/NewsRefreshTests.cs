@@ -298,7 +298,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             host.Services.Add(descriptor);
         }
 
-        host.TayOs.AddJobs();
+        host.TayOs.AddSystemDbContextFactory().AddJobs();
         services.Clear();
         foreach (var descriptor in host.Services)
         {
@@ -306,6 +306,9 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         }
 
         services.AddLogging();
+        services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+        services.AddHybridCache();
+        services.AddSingleton<ISharedCache, SharedCache>();
         services.AddSingleton(factory);
         services.AddSingleton<OwnerContexts>();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
