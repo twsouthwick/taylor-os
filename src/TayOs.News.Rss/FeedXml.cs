@@ -8,7 +8,7 @@ using System.Xml.Linq;
 using TayOs.Feeds;
 using TayOs.Services.News;
 
-namespace TayOs.Rss;
+namespace TayOs.News.Rss;
 
 internal static partial class FeedXml
 {

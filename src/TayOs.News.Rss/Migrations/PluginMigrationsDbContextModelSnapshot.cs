@@ -8,7 +8,7 @@ using TayOs.Data;
 
 #nullable disable
 
-namespace TayOs.Rss.Migrations;
+namespace TayOs.News.Rss.Migrations;
 
 [DbContext(typeof(PluginMigrationsDbContext<RssFeedStateModel>))]
 partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
@@ -60,7 +60,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
-        modelBuilder.Entity("TayOs.Rss.RssFeedState", b =>
+        modelBuilder.Entity("TayOs.News.Rss.RssFeedState", b =>
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
@@ -142,7 +142,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
-        modelBuilder.Entity("TayOs.Rss.RssFeedState", b =>
+        modelBuilder.Entity("TayOs.News.Rss.RssFeedState", b =>
             {
                 b.HasOne("news_opml_lists", null)
                     .WithMany()

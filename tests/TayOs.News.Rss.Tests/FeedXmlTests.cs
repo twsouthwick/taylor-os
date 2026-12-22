@@ -8,7 +8,7 @@ using TayOs.Plugins;
 using TayOs.Services.News;
 using Xunit;
 
-namespace TayOs.Rss.Tests;
+namespace TayOs.News.Rss.Tests;
 
 [Trait("Category", "Unit")]
 public sealed partial class FeedXmlTests

@@ -32,7 +32,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. |
 | `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
-| `src/TayOs.Rss` | RSS and OPML feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host. |
+| `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
@@ -53,6 +53,7 @@ The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread coun
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail and calendar adapter tests using fake HTTP responses. No real accounts or host. |
+| `tests/TayOs.News.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render Queue from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Tests/CopilotSessions` | bUnit tests for the session list order and filter, event rendering as plain text, live updates with `FakeTimeProvider`, paging, not-found, loading, empty and error states using fake pane inputs. No Aspire, database or credentials. |
@@ -793,14 +794,14 @@ reads a mail table.
 
 Resolve a followed feed or OPML list with `user.Feeds.GetAsync(id, ct)` or the scoped `IFeedSourceResolver`. A source has a change
 token and exposes `IFeedEntriesFeature` or `IFeedListFeature` when it can be read. The platform
-binds transport and the owner's current credential; `TayOs.Rss` parses the document and supplies
+binds transport and the owner's current credential; `TayOs.News.Rss` parses the document and supplies
 an opaque pending state update. Both news stores apply it on their user context in the transaction
 that saves the read. The RSS provider ignores cached state from earlier credential revisions and
 PostgreSQL removes the state when the source is unfollowed.
 
 The frozen RSS baseline is separate from the platform baseline. It owns `rss.rss_feed_state`
 and the history table `rss.__ef_migrations_rss`; `builder.TayOs.AddRss()` registers the provider
-and the model plugin. Add later RSS migrations in `src/TayOs.Rss`. They run after the platform
+and the model plugin. Add later RSS migrations in `src/TayOs.News.Rss`. They run after the platform
 migrations for the tables RSS references.
 
 ## Sign-in and ownership
