@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
@@ -36,13 +38,82 @@ internal sealed class TodayPaperDailyCuration(TodayPaperScheduleStore store, ITo
         var tick = TodayPaperDailySchedule.Tick(now, settings.LocalTime, zone, settings.LastEditionDate);
         if (tick.EditionDate is { } date)
         {
-            var completed = (await curations.ReadAsync(ct)).Completed;
-            if (completed is not null && TodayPaperDailySchedule.LocalDate(completed.PreparedAt, zone) == date)
-                logger.LogInformation("Today's edition was already curated, so the daily curation was skipped.");
-            else
+            try
+            {
                 await curations.QueueDailyAsync(zone, date, ct);
+            }
+            catch (TodayPaperAlreadyCuratedException)
+            {
+                logger.LogInformation("Today's edition was already curated, so the daily curation was skipped.");
+            }
         }
         await store.RecordTickAsync(settings, tick, ct);
+    }
+}
+
+/// <summary>A scheduled run was not queued because a curated edition for its date already completed.</summary>
+internal sealed class TodayPaperAlreadyCuratedException()
+    : InvalidOperationException("A curated edition for this day already exists.");
+
+/// <summary>
+/// Admits scheduled Today Paper runs under the queue's owner lock, so the checks are atomic with manual curation and
+/// with pausing. A run is queued only while the schedule is still enabled and due for that date in the same zone, and
+/// not when a curated edition for that date already completed. Active curation is locked, so it can't complete between
+/// this check and the queue's coalescing, which then acknowledges the scheduled request as that run. Manual curation
+/// is admitted as before.
+/// </summary>
+internal sealed class TodayPaperDailyAdmission(ProtectedCache cache, TimeProvider time, ILogger<TodayPaperDailyAdmission> logger)
+    : IJobAdmissionPolicy
+{
+    private static readonly TimeSpan CompletedLookback = TimeSpan.FromDays(3);
+
+    public JobKind Kind => TodayPaperJobKinds.CurateTodayPaper;
+
+    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase context, CancellationToken ct)
+    {
+        if (!TodayPaperDailySchedule.TryParseRequest(request.Id, out var date))
+            return new(null);
+
+        var db = (TayOsDbContext)context;
+        // A repeated request for a day already queued is acknowledged as that job by the queue.
+        var key = JobAdmission.RequestKey(request.Id);
+        if (await db.Jobs.AnyAsync(job => job.IdempotencyKey == key, ct))
+            return new(null);
+
+        var now = time.GetUtcNow();
+        var schedule = await db.TodayPaperSchedules.AsNoTracking().SingleOrDefaultAsync(ct);
+        if (schedule is not { Enabled: true, NextDueUtc: { } due } || due > now || schedule.TimeZoneId != request.Detail
+            || CalendarAgenda.FindZone(schedule.TimeZoneId) is not { } zone || TodayPaperDailySchedule.LocalDate(now, zone) != date)
+            throw new InvalidOperationException("The daily Today Paper schedule was paused or changed, so this run wasn't queued.");
+
+        var owner = db.RequiredOwnerId;
+        var kind = Kind.Name;
+        var active = await db.Jobs.FromSql($"""
+            SELECT * FROM jobs
+            WHERE "OwnerId" = {owner} AND "Kind" = {kind} AND "Status" IN ('Queued', 'Running')
+            FOR SHARE
+            """).IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
+        if (active.Count > 0)
+            return new(null);
+
+        var since = now - CompletedLookback;
+        var completed = await db.Jobs.AsNoTracking()
+            .Where(job => job.Kind == Kind && job.Status == WorkItemStatus.Completed && job.CompletedAt >= since)
+            .OrderByDescending(job => job.Sequence).ToListAsync(ct);
+        foreach (var job in completed)
+        {
+            try
+            {
+                if (cache.TryReadJobResult(job.ToSnapshot(), out var result)
+                    && result?.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)?.ToEdition().Date == date)
+                    throw new TodayPaperAlreadyCuratedException();
+            }
+            catch (JsonException ex)
+            {
+                logger.LogWarning("A curated Today Paper could not be read ({FailureType}).", ex.GetType().Name);
+            }
+        }
+        return new(null);
     }
 }
 

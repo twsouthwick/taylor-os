@@ -5,7 +5,7 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 /// <summary>The current owner's daily Today Paper schedule.</summary>
-internal sealed class TodayPaperScheduleStore(IUserDbContextFactory contexts, TimeProvider time)
+internal sealed class TodayPaperScheduleStore(IUserDbContextFactory contexts, IOwnerChangePublisher changes, TimeProvider time)
 {
     public Task<TodayPaperScheduleSettings?> ReadAsync(CancellationToken ct) => WithDatabaseAsync(ct, async db =>
         await db.TodayPaperSchedules.AsNoTracking().SingleOrDefaultAsync(ct) is { } schedule ? ToSettings(schedule) : null);
@@ -33,6 +33,7 @@ internal sealed class TodayPaperScheduleStore(IUserDbContextFactory contexts, Ti
             schedule.UpdatedAtUtc = now;
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
+            changes.Publish(db.RequiredOwnerId, ChangeTopic.TodayPaperSchedule);
             return ToSettings(schedule);
         });
     }
@@ -54,6 +55,7 @@ internal sealed class TodayPaperScheduleStore(IUserDbContextFactory contexts, Ti
                 schedule.LastEditionDate = date;
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
+            changes.Publish(db.RequiredOwnerId, ChangeTopic.TodayPaperSchedule);
             return true;
         });
 
@@ -68,23 +70,3 @@ internal sealed class TodayPaperScheduleStore(IUserDbContextFactory contexts, Ti
         });
 }
 
-/// <summary>
-/// Admits a scheduled Today Paper run only while the owner's schedule is still enabled, due and in the same time zone,
-/// checked under the queue's owner lock, so pausing or changing the schedule while a tick is in flight queues nothing.
-/// Manual curation is admitted as before.
-/// </summary>
-internal sealed class TodayPaperDailyAdmission(TimeProvider time) : IJobAdmissionPolicy
-{
-    public JobKind Kind => TodayPaperJobKinds.CurateTodayPaper;
-
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
-    {
-        if (TodayPaperDailySchedule.IsScheduledRequest(request.Id))
-        {
-            var schedule = await ((TayOsDbContext)db).TodayPaperSchedules.AsNoTracking().SingleOrDefaultAsync(ct);
-            if (schedule is not { Enabled: true, NextDueUtc: { } due } || due > time.GetUtcNow() || schedule.TimeZoneId != request.Detail)
-                throw new InvalidOperationException("The daily Today Paper schedule was paused or changed, so this run wasn't queued.");
-        }
-        return new(null);
-    }
-}

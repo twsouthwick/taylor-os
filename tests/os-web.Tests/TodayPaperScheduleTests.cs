@@ -28,6 +28,8 @@ public sealed class TodayPaperDailyScheduleTests
         // A skipped time runs at the first valid time after it; a repeated time runs at its first occurrence.
         Assert.Equal(new DateTimeOffset(2026, 3, 8, 10, 0, 0, TimeSpan.Zero),
             TodayPaperDailySchedule.RunTimeUtc(new(2026, 3, 8), new(2, 30), Pacific));
+        Assert.Equal(new DateTimeOffset(2026, 3, 8, 10, 0, 0, TimeSpan.Zero),
+            TodayPaperDailySchedule.RunTimeUtc(new(2026, 3, 8), new(2, 5), Pacific));
         Assert.Equal(new DateTimeOffset(2026, 11, 1, 8, 30, 0, TimeSpan.Zero),
             TodayPaperDailySchedule.RunTimeUtc(new(2026, 11, 1), new(1, 30), Pacific));
     }
@@ -121,6 +123,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         var manualJob = Guid.Parse(manual.Id);
         var execution = await db.Jobs.Where(job => job.Id == manualJob).Select(job => job.ExecutionId).SingleAsync();
         await db.Jobs.Where(job => job.Id == manualJob).ExecuteUpdateAsync(setters => setters
+            .SetProperty(job => job.CompletedAt, preparedAt)
             .SetProperty(job => job.Result, cache.SealJobResult(owner, execution, result)));
         clock.SetUtcNow(new DateTimeOffset(2026, 3, 9, 13, 5, 0, TimeSpan.Zero));
         await Scheduler().RunDueAsync(default);
@@ -146,5 +149,44 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         Assert.Equal(4, (await Jobs()).Count);
         await using var everyone = await factory.CreateDbContextAsync();
         Assert.Equal(4, await everyone.Jobs.IgnoreQueryFilters().CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task AManualEditionForAnotherLocalDateDoesNotSatisfyTheSchedule()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        var tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+        // 22:00 on Dec 22 in Los Angeles is 15:00 on Dec 23 in Tokyo; the Tokyo run is at 16:00.
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 23, 6, 0, 0, TimeSpan.Zero));
+        var registrations = new ServiceCollection();
+        AddQueueServices(registrations, factory);
+        registrations.AddSingleton<TimeProvider>(clock);
+        registrations.AddTodayPaper();
+        await using var services = registrations.BuildServiceProvider();
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        await using var ownerScope = await scopes.CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        await ownerScope.ServiceProvider.GetRequiredService<ITodayPaperSchedule>().SaveAsync(true, new(16, 0), tokyo.Id, default);
+
+        // A manual Dec 22 edition prepared in Los Angeles, just before the Tokyo run.
+        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        clock.Advance(TimeSpan.FromMinutes(30));
+        var manual = Guid.Parse((await orchestrator.QueueAsync(new("manual", "today", "Curate", Detail: Pacific.Id,
+            Kind: TodayPaperJobKinds.CurateTodayPaper))).Id);
+        var snapshot = new TodayPaperSnapshot(clock.GetUtcNow(), Pacific.Id, null, new([], []), new([], []), new([], []), null,
+            new(clock.GetUtcNow(), "Proofs are due.", PaperLayout.FrontPage));
+        var result = JsonSerializer.Serialize(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot));
+        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
+        var execution = await db.Jobs.Where(job => job.Id == manual).Select(job => job.ExecutionId).SingleAsync();
+        await db.Jobs.Where(job => job.Id == manual).ExecuteUpdateAsync(setters => setters
+            .SetProperty(job => job.Status, WorkItemStatus.Completed).SetProperty(job => job.CompletedAt, clock.GetUtcNow())
+            .SetProperty(job => job.Result, services.GetRequiredService<ProtectedCache>().SealJobResult(owner, execution, result)));
+
+        // Tokyo's Dec 23 run still happens; the Dec 22 edition doesn't satisfy it.
+        clock.SetUtcNow(new DateTimeOffset(2026, 12, 23, 7, 5, 0, TimeSpan.Zero));
+        await new TodayPaperScheduler(scopes, clock, NullLogger<TodayPaperScheduler>.Instance).RunDueAsync(default);
+        var scheduled = await db.Jobs.AsNoTracking().OrderBy(job => job.Sequence).Select(job => job.IdempotencyKey).ToListAsync();
+        Assert.Equal(["request:manual", "request:today-paper-daily:2026-12-23"], scheduled);
     }
 }

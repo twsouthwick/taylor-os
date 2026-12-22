@@ -64,6 +64,7 @@ else
     private string? _readError;
     private bool _queueing;
     private IDisposable? _watch;
+    private IDisposable? _scheduleWatch;
     private TodayPaperScheduleSettings? _schedule;
     private bool _scheduleLoaded;
     private bool _savingSchedule;
@@ -181,6 +182,9 @@ else
             static state => _ = ((TodayPaperPage)state!).InvokeAsync(((TodayPaperPage)state!).ReadCurationAsync), this);
         try
         {
+            // A page left open past local midnight moves to the new day, so that day's curated edition can be shown.
+            if (_edition is { } edition && TodayPaperDailySchedule.LocalDate(Clock.GetUtcNow(), edition.Zone) != edition.Date)
+                _edition = await Source.ReadAsync(edition.Zone, edition.ZoneNotice, ct);
             _state = await Curations.ReadAsync(ct);
             _readError = null;
         }
@@ -198,16 +202,32 @@ else
 
     private async Task ReadScheduleAsync()
     {
+        await RefreshScheduleAsync();
+        if (_schedule is { } saved)
+        {
+            _dailyEnabled = saved.Enabled;
+            _dailyTime = saved.LocalTime;
+            _dailyZone = saved.TimeZoneId;
+        }
+    }
+
+    // Rereads the saved schedule for its status only, so a background tick doesn't overwrite the reader's unsaved inputs.
+    private async Task RefreshScheduleAsync()
+    {
         var ct = _lifetime.Token;
+        if (ct.IsCancellationRequested)
+            return;
+        _scheduleWatch?.Dispose();
+        _scheduleWatch = Changes.Watch(ChangeTopic.TodayPaperSchedule).RegisterChangeCallback(
+            static state => _ = ((TodayPaperPage)state!).InvokeAsync(async () =>
+            {
+                var page = (TodayPaperPage)state!;
+                await page.RefreshScheduleAsync();
+                page.StateHasChanged();
+            }), this);
         try
         {
             _schedule = await Schedule.ReadAsync(ct);
-            if (_schedule is { } saved)
-            {
-                _dailyEnabled = saved.Enabled;
-                _dailyTime = saved.LocalTime;
-                _dailyZone = saved.TimeZoneId;
-            }
             _scheduleLoaded = true;
             _scheduleError = null;
         }
@@ -258,7 +278,7 @@ else
         var zone = CalendarAgenda.FindZone(schedule.TimeZoneId) ?? TimeZoneInfo.Utc;
         var next = schedule.NextDueUtc is { } due && due > Clock.GetUtcNow()
             ? $"Next: {TimeZoneInfo.ConvertTime(due, zone):ddd, MMM d} at {TimeZoneInfo.ConvertTime(due, zone):t}."
-            : "Next: due now.";
+            : "Next: queuing today's edition.";
         return $"Copilot curates a new edition every day at {schedule.LocalTime:t} ({zone.Id}). {next}";
     }
 
@@ -277,6 +297,7 @@ else
     public void Dispose()
     {
         _watch?.Dispose();
+        _scheduleWatch?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }

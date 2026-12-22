@@ -18,7 +18,13 @@ public static class TodayPaperDailySchedule
     /// <summary>The scheduled run's request ID for a local edition date; it is the run's per-owner idempotency key.</summary>
     public static string RequestId(DateOnly editionDate) => $"{RequestPrefix}{editionDate:yyyy-MM-dd}";
 
-    public static bool IsScheduledRequest(string requestId) => requestId.StartsWith(RequestPrefix, StringComparison.Ordinal);
+    /// <summary>Reads the local edition date from a scheduled run's request ID; false for any other request.</summary>
+    public static bool TryParseRequest(string requestId, out DateOnly editionDate)
+    {
+        editionDate = default;
+        return requestId.StartsWith(RequestPrefix, StringComparison.Ordinal)
+            && DateOnly.TryParseExact(requestId[RequestPrefix.Length..], "yyyy-MM-dd", out editionDate);
+    }
 
     public static DateOnly LocalDate(DateTimeOffset instant, TimeZoneInfo zone) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, zone).DateTime);
@@ -28,7 +34,7 @@ public static class TodayPaperDailySchedule
     {
         var local = date.ToDateTime(time, DateTimeKind.Unspecified);
         while (zone.IsInvalidTime(local))
-            local = local.AddMinutes(15);
+            local = local.AddMinutes(1);
         var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
         return new DateTimeOffset(local, offset).ToUniversalTime();
     }

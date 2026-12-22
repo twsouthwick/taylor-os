@@ -365,6 +365,56 @@ public sealed class TodayPaperTests
     }
 
     [Fact]
+    public async Task BackgroundUpdatesMoveAnOpenPageToTheNewDayAndRefreshScheduleStatusWithoutLosingEdits()
+    {
+        var yesterday = CurationEdition(out _, out _);
+        var today = yesterday with { PreparedAt = Now.AddDays(1) };
+        var snapshot = new TodayPaperSnapshot(today.PreparedAt, Pacific.Id, null, today.Agenda, today.Mail, new([], []),
+            new(PaperSectionKind.Mail, 0), new(today.PreparedAt, "Proofs are due today.", PaperLayout.FrontPage));
+        var source = Substitute.For<ITodayPaperSource>();
+        source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(yesterday, today);
+        var curations = Substitute.For<ITodayPaperCurations>();
+        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null),
+            new TodayPaperCurationState(snapshot, new(WorkItemStatus.Completed, "Done", today.PreparedAt)));
+        var due = Now.AddMinutes(-1);
+        var tomorrow = Now.AddDays(1);
+        var schedule = Substitute.For<ITodayPaperSchedule>();
+        schedule.ReadAsync(Arg.Any<CancellationToken>()).Returns(
+            new TodayPaperScheduleSettings(true, new(6, 0), Pacific.Id, due, null),
+            new TodayPaperScheduleSettings(true, new(6, 0), Pacific.Id, tomorrow, null));
+        using var jobsChanged = new CancellationTokenSource();
+        using var scheduleChanged = new CancellationTokenSource();
+        var changes = Substitute.For<IOwnerChanges>();
+        changes.Watch(ChangeTopic.Jobs).Returns(new Microsoft.Extensions.Primitives.CancellationChangeToken(jobsChanged.Token),
+            Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
+        changes.Watch(ChangeTopic.TodayPaperSchedule).Returns(
+            new Microsoft.Extensions.Primitives.CancellationChangeToken(scheduleChanged.Token),
+            Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
+        var clock = new FakeTimeProvider(Now);
+        await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(schedule).AddSingleton(changes)
+            .AddSingleton<TimeProvider>(clock);
+        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
+
+        var page = ui.Render<TodayPaperPage>();
+        page.WaitForAssertion(() => Assert.Contains("queuing today's edition", page.Find(".paper-schedule-status").TextContent));
+        await page.Find(".paper-schedule input[type=time]").ChangeAsync(new() { Value = "07:15" });
+
+        await page.InvokeAsync(scheduleChanged.Cancel);
+        page.WaitForAssertion(() => Assert.Contains($"Next: {TimeZoneInfo.ConvertTime(tomorrow, Pacific):ddd, MMM d}",
+            page.Find(".paper-schedule-status").TextContent));
+        Assert.Equal("07:15", page.Find(".paper-schedule input[type=time]").GetAttribute("value"));
+
+        clock.Advance(TimeSpan.FromDays(1));
+        await page.InvokeAsync(jobsChanged.Cancel);
+        page.WaitForAssertion(() => Assert.Equal("Proofs are due today.", page.Find(".paper-standfirst").TextContent));
+        Assert.Equal("Curated by Copilot.", page.Find(".paper-curation-status").TextContent);
+        await source.Received(2).ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task FailedCurationWithoutAnEarlierEditionKeepsTheBaselineAndLinksUnavailableMessagesToMail()
     {
         var baseline = CurationEdition(out var proofs, out _);
