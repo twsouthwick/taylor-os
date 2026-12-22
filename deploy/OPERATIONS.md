@@ -189,6 +189,16 @@ plus any frames not already cached. Places outside NOAA/NWS coverage (the United
 territories) show that radar isn't available. Radar failures don't affect current conditions or
 the forecast.
 
+Official alerts use a third independent provider, the [NWS API](https://www.weather.gov/documentation/services-web-api),
+so allow outbound HTTPS to `api.weather.gov` (override it with `Weather__AlertsUrl`). For a selected
+place, the host requests active alerts for the place's coordinates rounded to two decimal places. Requests
+carry a User-Agent that identifies the deployment, as NWS requires; set `Weather__AlertsUserAgent` to add
+your own contact, and never include a user's identity. The pane shows each alert's severity, effective and
+expiry times, area and a link to the issuing agency, and hides alerts once they expire. Places outside NWS
+coverage (the United States and its territories) say that alerts aren't available. A failed alerts request
+shows that alerts are temporarily unavailable and doesn't affect current conditions, the forecast or radar.
+There are no push notifications.
+
 ## Data retention
 
 Retention runs at startup and hourly. Summary of the

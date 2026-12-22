@@ -14,6 +14,7 @@ public interface IWeatherPaneInputs
     Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
     Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
     Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct);
+    Task<AlertReport> ReadAlertsAsync(WeatherLocation location, CancellationToken ct);
 }
 
 /// <summary>Current conditions and the forecast from one provider response, retrieved at <paramref name="RetrievedAt"/>.</summary>
@@ -62,3 +63,39 @@ public sealed record RadarReport(DateTimeOffset RetrievedAt, RadarCoverage Cover
 }
 
 public sealed class RadarUnavailableException() : Exception("NOAA/NWS radar is temporarily unavailable.");
+
+public enum AlertCoverage
+{
+    Covered,
+    NotCovered,
+}
+
+/// <summary>CAP severity, least to most severe.</summary>
+public enum AlertSeverity
+{
+    Unknown,
+    Minor,
+    Moderate,
+    Severe,
+    Extreme,
+}
+
+/// <summary>
+/// One official alert. <paramref name="Issuer"/> names the issuing office and <paramref name="IssuerLink"/> is the
+/// agency's HTTPS page. Text fields are provider content and must be rendered as plain text.
+/// </summary>
+public sealed record WeatherAlert(string Id, string Event, AlertSeverity Severity, string? Headline, string? Area,
+    DateTimeOffset? Effective, DateTimeOffset? Expires, DateTimeOffset? Ends, string Issuer, Uri IssuerLink,
+    string? Description, string? Instruction)
+{
+    /// <summary>Whether the alert is still in force at <paramref name="now"/>.</summary>
+    public bool IsActive(DateTimeOffset now) => (Expires is null || Expires > now) && (Ends is null || Ends > now);
+}
+
+/// <summary>Active alerts for a place, most severe first.</summary>
+public sealed record AlertReport(DateTimeOffset RetrievedAt, AlertCoverage Coverage, IReadOnlyList<WeatherAlert> Alerts)
+{
+    public static AlertReport NotCovered(DateTimeOffset retrievedAt) => new(retrievedAt, AlertCoverage.NotCovered, []);
+}
+
+public sealed class AlertsUnavailableException() : Exception("NWS alerts are temporarily unavailable.");
