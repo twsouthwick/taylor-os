@@ -187,6 +187,50 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task LatestTerminalStatusesAreScopedToEachSourceEvenAfterUnrelatedJobs()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        var queue = test.Queue;
+        var sync = CalendarJobKinds.SyncCalendar;
+        var digest = NewsJobKinds.DigestNews;
+        var time = new DateTimeOffset(2026, 12, 21, 0, 0, 0, TimeSpan.Zero);
+
+        await SaveAsync(test.OwnerId,
+            [Job(sync, "personal", WorkItemStatus.Failed), Job(sync, "workiq", WorkItemStatus.Completed),
+                Job(digest, null, WorkItemStatus.Failed)]);
+        await SaveAsync(test.OtherOwnerId,
+            [Job(sync, "personal", WorkItemStatus.Completed), Job(digest, null, WorkItemStatus.Completed)]);
+        time = time.AddHours(1);
+        await SaveAsync(test.OwnerId,
+            [.. Enumerable.Range(0, 51).Select(_ => Job(JobKind.AnalyzeDashboard, null, WorkItemStatus.Completed)),
+                Job(sync, "personal", WorkItemStatus.Queued), Job(digest, null, WorkItemStatus.Running)]);
+
+        Assert.DoesNotContain(await queue.ListAsync(default), job => job.Status == WorkItemStatus.Failed);
+        Assert.Equal([new("personal", WorkItemStatus.Failed), new("workiq", WorkItemStatus.Completed)],
+            (await queue.ReadLatestTerminalStatusesAsync(sync, default)).OrderBy(status => status.ConnectionAlias));
+        Assert.Equal(new(null, WorkItemStatus.Failed), Assert.Single(await queue.ReadLatestTerminalStatusesAsync(digest, default)));
+
+        await SaveAsync(test.OwnerId, [Job(digest, null, WorkItemStatus.Completed)]);
+        Assert.Equal(new(null, WorkItemStatus.Completed), Assert.Single(await queue.ReadLatestTerminalStatusesAsync(digest, default)));
+
+        Job Job(JobKind kind, string? alias, WorkItemStatus status) => new()
+        {
+            Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), IdempotencyKey = Guid.NewGuid().ToString("N"),
+            Kind = kind, ConnectionAlias = alias, Lane = alias ?? ":test", Status = status, Payload = "{}",
+            CreatedAt = time, UpdatedAt = time, AvailableAt = time,
+        };
+
+        async Task SaveAsync(Guid owner, Job[] jobs)
+        {
+            await using var db = new OwnerContexts(test.Factory).CreateDbContext(owner);
+            foreach (var job in jobs)
+                job.OwnerId = owner;
+            db.Jobs.AddRange(jobs);
+            await db.SaveChangesAsync();
+        }
+    }
+
+    [PostgresFact]
     public async Task NewsDigestOnlyReadsEligibleOwnerArticlesInItsWindow()
     {
         await using var test = await JobTest.CreateAsync(postgres);

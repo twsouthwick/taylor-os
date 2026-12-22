@@ -113,10 +113,7 @@ public sealed class TodayPaperTests
         var reader = Substitute.For<INewsGroupedDigestReader>();
         reader.ReadLatestAsync(default).Returns(Task.FromException<NewsGroupedDigest?>(new PersistenceAccessException(new IOException())));
         var queue = Substitute.For<IJobQueue>();
-        queue.ListAsync(default).Returns([new JobSnapshot
-        {
-            ConnectionAlias = "office", Kind = CalendarJobKinds.SyncCalendar, Status = WorkItemStatus.Failed, UpdatedAt = Now,
-        }]);
+        queue.ReadLatestTerminalStatusesAsync(CalendarJobKinds.SyncCalendar, default).Returns([new("office", WorkItemStatus.Failed)]);
         var features = new FeatureCollection();
         features.Set(Substitute.For<IUserAccounts>());
         var user = Substitute.For<ITayOsUser>();

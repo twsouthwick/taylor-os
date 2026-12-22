@@ -20,11 +20,10 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
     public async Task<TodayPaperEdition> ReadAsync(TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var activity = ReadJobStatusAsync(ct);
-        var agenda = ReadSectionAsync("Calendar", () => ReadAgendaAsync(now, zone, activity, ct));
+        var agenda = ReadSectionAsync("Calendar", () => ReadAgendaAsync(now, zone, ct));
         var mail = ReadSectionAsync("Inbox", () => ReadMailAsync(now, ct));
-        var digest = ReadSectionAsync("News", () => ReadNewsAsync(now, activity, ct));
-        await Task.WhenAll(agenda, mail, digest, activity);
+        var digest = ReadSectionAsync("News", () => ReadNewsAsync(now, ct));
+        await Task.WhenAll(agenda, mail, digest);
         var calendarSection = await agenda;
         var mailSection = await mail;
         var newsSection = await digest;
@@ -36,8 +35,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
         return new(now, zone, zoneNotice, calendarSection, mailSection, newsSection, lead);
     }
 
-    private async Task<PaperSection<PaperAppointment>> ReadAgendaAsync(DateTimeOffset now, TimeZoneInfo zone,
-        Task<IReadOnlyList<JobSnapshot>?> activity, CancellationToken ct)
+    private async Task<PaperSection<PaperAppointment>> ReadAgendaAsync(DateTimeOffset now, TimeZoneInfo zone, CancellationToken ct)
     {
         if (!features.Calendar)
             return Section<PaperAppointment>(Disabled, "Calendar is disabled.");
@@ -51,16 +49,14 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
 
         var included = new List<CalendarSnapshot>();
         var origins = new Dictionary<CalendarEvent, PaperCalendarSource>(ReferenceEqualityComparer.Instance);
-        var terminal = await activity;
-        if (terminal is null && accounts.Length > 0)
-            notes.Add(new(Failed, "Calendar sync status could not be loaded."));
+        var terminal = accounts.Length > 0 ? await ReadJobStatusesAsync(CalendarJobKinds.SyncCalendar, "Calendar sync", notes, ct) : [];
         foreach (var account in accounts)
         {
             var snapshot = account.Included;
             if (snapshot is { Calendars.Length: 0 })
                 continue;
 
-            if (terminal is not null && LatestUnsuccessful(terminal, CalendarJobKinds.SyncCalendar, account.Id))
+            if (LatestUnsuccessful(terminal, account.Id))
                 notes.Add(new(Failed, $"The latest calendar sync for {account.Name} did not complete."));
             if (snapshot is null)
             {
@@ -155,14 +151,12 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
         }).ToArray(), notes);
     }
 
-    private async Task<PaperSection<PaperNewsStory>> ReadNewsAsync(DateTimeOffset now, Task<IReadOnlyList<JobSnapshot>?> activity,
-        CancellationToken ct)
+    private async Task<PaperSection<PaperNewsStory>> ReadNewsAsync(DateTimeOffset now, CancellationToken ct)
     {
         var digest = await news.ReadLatestAsync(ct);
         var notes = new List<PaperSourceNotice>();
-        if (await activity is not { } terminal)
-            notes.Add(new(Failed, "News digest status could not be loaded."));
-        else if (LatestUnsuccessful(terminal, NewsJobKinds.DigestNews))
+        var terminal = await ReadJobStatusesAsync(NewsJobKinds.DigestNews, "News digest", notes, ct);
+        if (LatestUnsuccessful(terminal))
             notes.Add(new(Failed, "The latest News digest did not complete."));
         if (digest is null)
             return new([], [.. notes, new(Missing, "There is no saved News digest.")]);
@@ -177,16 +171,18 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
         return new(stories, notes);
     }
 
-    private async Task<IReadOnlyList<JobSnapshot>?> ReadJobStatusAsync(CancellationToken ct)
+    private async Task<IReadOnlyList<JobSourceStatus>> ReadJobStatusesAsync(JobKind kind, string source,
+        List<PaperSourceNotice> notes, CancellationToken ct)
     {
         try
         {
-            return await jobs.ListAsync(ct);
+            return await jobs.ReadLatestTerminalStatusesAsync(kind, ct);
         }
         catch (Exception ex) when (IsUnavailable(ex))
         {
-            LogUnavailable("source refresh status", ex);
-            return null;
+            LogUnavailable($"{source} status", ex);
+            notes.Add(new(Failed, $"{source} status could not be loaded."));
+            return [];
         }
     }
 
@@ -209,10 +205,9 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
     private void LogUnavailable(string source, Exception ex) =>
         logger.LogWarning("The Today Paper could not read {Source} ({FailureType}).", source, ex.GetType().Name);
 
-    private static bool LatestUnsuccessful(IEnumerable<JobSnapshot> jobs, JobKind kind, string? alias = null) =>
-        jobs.Where(job => job.Kind == kind && job.ConnectionAlias == alias
-                && job.Status is not (WorkItemStatus.Queued or WorkItemStatus.Running))
-            .MaxBy(job => job.UpdatedAt)?.Status is WorkItemStatus.Failed or WorkItemStatus.Reconnect or WorkItemStatus.Cancelled;
+    private static bool LatestUnsuccessful(IReadOnlyList<JobSourceStatus> jobs, string? alias = null) =>
+        jobs.Any(job => job.ConnectionAlias == alias
+            && job.Status is WorkItemStatus.Failed or WorkItemStatus.Reconnect or WorkItemStatus.Cancelled);
 
     private static PaperSection<T> Section<T>(PaperSourceState state, string text) => new([], [new(state, text)]);
 }

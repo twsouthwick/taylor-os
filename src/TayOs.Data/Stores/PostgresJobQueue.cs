@@ -20,12 +20,15 @@ internal interface IJobQueue
 {
     Task<JobSnapshot> EnqueueAsync(TabWorkRequest request, bool replaySafe, CancellationToken ct);
     Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct);
+    Task<IReadOnlyList<JobSourceStatus>> ReadLatestTerminalStatusesAsync(JobKind kind, CancellationToken ct);
     Task<JobSnapshot?> GetAsync(Guid id, CancellationToken ct);
     Task<JobSnapshot?> RetryAsync(Guid id, CancellationToken ct);
     Task<bool> CancelAsync(Guid id, CancellationToken ct);
     JobResult? ReadResult(JobSnapshot job);
     bool TryReadResult(JobSnapshot job, out JobResult? result);
 }
+
+internal sealed record JobSourceStatus(string? ConnectionAlias, WorkItemStatus Status);
 
 /// <summary>
 /// The durable, owner-scoped job queue. This file admits work: under the owner lock, enqueue and retry check the request
@@ -71,6 +74,16 @@ internal sealed partial class PostgresJobQueue(
             .OrderByDescending(j => j.UpdatedAt).Take(50).ToListAsync(ct);
         return active.Where(j => recent.All(terminal => terminal.Id != j.Id)).Concat(recent)
             .Select(j => j.ToSnapshot()).ToList();
+    }
+
+    public async Task<IReadOnlyList<JobSourceStatus>> ReadLatestTerminalStatusesAsync(JobKind kind, CancellationToken ct)
+    {
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
+        var terminal = db.Jobs.AsNoTracking().Where(job => job.Kind == kind
+            && job.Status != WorkItemStatus.Queued && job.Status != WorkItemStatus.Running);
+        var latest = terminal.GroupBy(job => job.ConnectionAlias).Select(source => source.Max(job => job.Sequence));
+        return await terminal.Where(job => latest.Contains(job.Sequence))
+            .Select(job => new JobSourceStatus(job.ConnectionAlias, job.Status)).ToArrayAsync(ct);
     }
 
     public async Task<JobSnapshot?> GetAsync(Guid id, CancellationToken ct)
