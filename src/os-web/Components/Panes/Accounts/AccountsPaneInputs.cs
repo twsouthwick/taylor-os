@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
+using TayOs.Mail;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes.Accounts;
@@ -11,6 +12,7 @@ internal static class AccountsPaneInputs
         services.AddOptions<ConnectedAccountScopeOptions>();
         services.TryAddSingleton<ConnectedAccountScopes>();
         services.TryAddScoped<IAccountsPaneSource, AccountsPaneSource>();
+        services.TryAddScoped<IAccountFolderTree, AccountFolderTree>();
         return services;
     }
 
@@ -36,6 +38,38 @@ internal static class AccountsPaneInputs
                 return new PaneAccount(account.Alias, account.DisplayName, settings.Label(account.Provider), changeAccess,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, provider);
             }).ToArray();
+        }
+    }
+
+    private sealed class AccountFolderTree(ITayOsUser user) : IAccountFolderTree
+    {
+        public async Task<IReadOnlyList<MailFolder>?> ListSnapshotAsync(string alias, CancellationToken ct) =>
+            (await user.Accounts.GetAsync(alias, ct))?.Folders is { } folders ? await folders.ListTreeAsync(ct) : null;
+
+        public async Task<IReadOnlySet<string>> FindAncestorsAsync(string alias, IReadOnlySet<string> watched, IReadOnlySet<string> roots,
+            CancellationToken ct)
+        {
+            HashSet<string> branches = new(StringComparer.Ordinal);
+            if (watched.IsSubsetOf(roots) || (await user.Accounts.GetAsync(alias, ct))?.Folders is not { } folders)
+                return branches;
+
+            var known = new Dictionary<string, MailFolder?>(StringComparer.Ordinal);
+            foreach (var id in watched)
+            {
+                var path = new HashSet<string>(StringComparer.Ordinal);
+                var current = id;
+                while (!roots.Contains(current) && !branches.Contains(current))
+                {
+                    if (!known.TryGetValue(current, out var folder))
+                        known[current] = folder = await folders.GetAsync(current, ct);
+                    if (folder?.ParentId is not { } parent || !path.Add(parent))
+                        break;
+                    current = parent;
+                }
+                if (roots.Contains(current) || branches.Contains(current))
+                    branches.UnionWith(path);
+            }
+            return branches;
         }
     }
 }

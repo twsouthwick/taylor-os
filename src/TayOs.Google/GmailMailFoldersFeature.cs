@@ -10,17 +10,22 @@ namespace TayOs.Google;
 /// </summary>
 internal sealed class GmailMailFoldersFeature(AccountBinding binding) : IMailFoldersFeature
 {
+    public async Task<IReadOnlyList<MailFolder>?> ListTreeAsync(CancellationToken ct) => await ListLabelsAsync(ct);
+
     public async Task<IReadOnlyList<MailFolder>> ListAsync(string? parentId, CancellationToken ct)
     {
-        var all = await binding.Tokens.ReadWithRetryAsync(token => GmailLabelReader.ListAsync(binding.Http, token, ct), ct);
+        var all = await ListLabelsAsync(ct);
         return [.. all.Where(f => f.ParentId == parentId)];
     }
 
     public async Task<MailFolder?> GetAsync(string folderId, CancellationToken ct)
     {
-        var all = await binding.Tokens.ReadWithRetryAsync(token => GmailLabelReader.ListAsync(binding.Http, token, ct), ct);
+        var all = await ListLabelsAsync(ct);
         return all.FirstOrDefault(f => f.Id == folderId);
     }
+
+    private Task<IReadOnlyList<MailFolder>> ListLabelsAsync(CancellationToken ct) =>
+        binding.Tokens.ReadWithRetryAsync(token => GmailLabelReader.ListAsync(binding.Http, token, ct), ct);
 
     public async Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
     {

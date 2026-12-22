@@ -35,6 +35,10 @@ public interface IMailFoldersFeature
     /// <exception cref="Accounts.AccountProviderException">The provider failed or the account needs to be reconnected.</exception>
     Task<IReadOnlyList<MailFolder>> ListAsync(string? parentId, CancellationToken ct);
 
+    /// <summary>All folders in one provider read, or null when the provider lists folders one level at a time.</summary>
+    Task<IReadOnlyList<MailFolder>?> ListTreeAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<MailFolder>?>(null);
+
     /// <summary>One folder by ID, or null when it doesn't exist.</summary>
     Task<MailFolder?> GetAsync(string folderId, CancellationToken ct);
 

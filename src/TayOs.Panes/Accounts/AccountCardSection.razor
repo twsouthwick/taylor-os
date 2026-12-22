@@ -7,7 +7,7 @@
 <section class="account-section" data-section="@Section">
     <h4 class="account-section__heading">
         <button type="button" id="@HeaderId" class="account-section__header" aria-expanded="@(_body.Expanded ? "true" : "false")"
-                aria-controls="@BodyId" disabled="@(!_body.Ready)" @onclick="() => _body.ToggleAsync(JS, Logger, BodyId)">
+                aria-controls="@BodyId" disabled="@(!_body.Ready)" @onclick="ToggleAsync">
             <span class="account-section__title">@Title</span>
             <span class="account-section__summary">@Summary</span>
             <span class="account-section__chevron" aria-hidden="true">
@@ -37,6 +37,7 @@
     [Parameter] public bool Attention { get; set; }
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback<bool> ExpandedChanged { get; set; }
 
     private readonly PaneDisclosurePreference _body = new(initiallyExpanded: false);
     private bool _attention;
@@ -60,7 +61,15 @@
             if (Attention)
                 _body.Open();
             StateHasChanged();
+            if (_body.Expanded)
+                await ExpandedChanged.InvokeAsync(true);
         }
+    }
+
+    private async Task ToggleAsync()
+    {
+        await _body.ToggleAsync(JS, Logger, BodyId);
+        await ExpandedChanged.InvokeAsync(_body.Expanded);
     }
 
     private static string IdPart(string value) =>

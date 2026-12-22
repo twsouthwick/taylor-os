@@ -23,7 +23,7 @@
             <AccountActionForm Action="@Account.RemoveAction" Label="Remove" Kind="AccountActionKind.Danger" />
         </div>
     </div>
-    @if ((Account.ChangeAccessAction is not null && Account.Provider is not null) || Calendars is not null)
+    @if ((Account.ChangeAccessAction is not null && Account.Provider is not null) || Calendars is not null || ShowFolders)
     {
         <div class="account-card__sections">
             @if (Account.ChangeAccessAction is { } changeAction && Account.Provider is { } accountProvider)
@@ -50,6 +50,10 @@
                     <AccountCalendars @key="CalendarError?.Id" Account="calendars" Busy="CalendarBusy" Error="@CalendarError?.Message" OnChange="OnCalendarChange" />
                 </AccountCardSection>
             }
+            @if (ShowFolders && FolderContext is { } folderContext)
+            {
+                <AccountFolders @key="(folderContext.OwnerId, Account.Alias)" Alias="@Account.Alias" Context="folderContext" />
+            }
         </div>
     }
 </li>
@@ -62,10 +66,12 @@
     [Parameter] public bool CalendarBusy { get; set; }
     [Parameter] public AccountCalendarError? CalendarError { get; set; }
     [Parameter] public EventCallback<AccountCalendarChange> OnCalendarChange { get; set; }
+    [Parameter] public PaneViewContext? FolderContext { get; set; }
 
     private ElementReference _name;
     private IJSObjectReference? _module;
     private string? _observedName;
+    private bool ShowFolders => FolderContext is not null && Account.Access.HasFlag(ConnectedAccountAccess.MailRead);
 
     private string CalendarSummary(CalendarAccount calendars) => CalendarError is not null
         ? "Couldn't save the last change"

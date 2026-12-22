@@ -1,0 +1,39 @@
+@using TayOs.Components.Panes.Layout
+@inherits PaneComponent
+
+<AccountCardSection Alias="@Alias" Section="folders" Title="Folders" Summary="@Summary" ExpandedChanged="OnExpandedAsync">
+    @if (_loadingTree)
+    {
+        <p role="status">Loading folders...</p>
+    }
+    @if (_summaryError is not null)
+    {
+        <p role="status">@_summaryError <button type="button" @onclick="ReloadWatchedAsync">Retry selection</button></p>
+    }
+    @if (_treeError is not null)
+    {
+        <p role="status">@_treeError <button type="button" @onclick="LoadTreeAsync">Retry folders</button></p>
+    }
+    @if (_nodes is { } nodes)
+    {
+        <p>Choose folders to sync in addition to Inbox.@(!_hasSnapshot ? " Expand a folder to include its children in the name filter." : null)</p>
+        <PaneTree Label="mail folders" Nodes="nodes" CheckedKeys="@_watched" LoadChildren="LoadChildrenAsync"
+                  OnCheckChanged="SetWatchedAsync" />
+    }
+    @if (_roots is not null && _unlisted.Count > 0)
+    {
+        <p>These watched folders aren't in the current folder tree. You can still stop syncing them.</p>
+        <ul>
+            @foreach (var folder in _unlisted)
+            {
+                <li @key="folder.Id">
+                    <button type="button" @onclick="() => SetWatchedAsync(new(folder.Id, false))">Stop watching @folder.DisplayName</button>
+                </li>
+            }
+        </ul>
+    }
+    @if (_saveError is not null)
+    {
+        <p role="status">@_saveError</p>
+    }
+</AccountCardSection>
