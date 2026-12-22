@@ -13,7 +13,7 @@ internal static class TodayPaneInputs
         services.TryAddSingleton(new TodayPaneFeatures(includeMail, includeCalendar));
         if (includeMail)
             services.TryAddScoped<ITodayPaneInbox, TodayPaneInbox>();
-        return services;
+        return services.AddTodayPaper();
     }
 
     private sealed class TodayPaneInbox(IMailInbox store, IInboxBriefings briefings, ILogger<TodayPaneInbox> logger,

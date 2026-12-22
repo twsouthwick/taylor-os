@@ -124,6 +124,13 @@ public interface IInboxBriefings
     Task<bool> UpdateAsync(string alias, Guid revision, Func<InboxBriefing, InboxBriefing?> update, CancellationToken ct);
 }
 
+/// <summary>Saved Inbox data for read-only views. Does not reconcile legacy dispositions or call the provider.</summary>
+public interface ISavedTodayInbox
+{
+    Task<InboxToday> ReadNeedsYouAsync(CancellationToken ct);
+    Task<InboxBriefing?> ReadBriefingAsync(string alias, CancellationToken ct);
+}
+
 /// <summary>The owner's consent to automatic Inbox triage, per mailbox and grant.</summary>
 public interface IInboxTriage
 {

@@ -42,6 +42,7 @@ public sealed class TodayTabTests
             context.Services.AddPaneView<MailPaneView>();
         var tab = Render(context);
 
+        Assert.Equal("Open The Today Paper", tab.Find("a[href='today/paper']").TextContent);
         Assert.Equal(calendar, tab.FindAll("#today-now-next-heading").Count > 0);
         Assert.Equal(calendar, tab.FindAll("#today-agenda-heading").Count > 0);
         Assert.Equal(calendar, tab.FindAll("#today-week-heading").Count > 0);

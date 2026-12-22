@@ -77,10 +77,17 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
             m.Eligible && m.Suggestion is MailSuggestion.Archive or MailSuggestion.Delete)).ToArray(), corrections);
     }
 
-    public async Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct)
+    public Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct) => ReadAsync(alias, reconcileLegacy: true, ct);
+
+    internal Task<InboxBriefing?> ReadSavedAsync(string alias, CancellationToken ct) => ReadAsync(alias, reconcileLegacy: false, ct);
+
+    private async Task<InboxBriefing?> ReadAsync(string alias, bool reconcileLegacy, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        await ReconcileLegacyCorrectionsAsync(db, cache, platform, clock, alias, ct);
+        if (reconcileLegacy)
+        {
+            await ReconcileLegacyCorrectionsAsync(db, cache, platform, clock, alias, ct);
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var briefing = await AutomaticStateAsync(db, platform, alias, ct) is { } automatic
             ? await ReadAutomaticAsync(db, cache, platform, automatic, ct) : await ReadManualAsync(db, alias, ct);
@@ -322,8 +329,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
     internal static async Task ReconcileLegacyCorrectionsAsync(TayOsDbContextBase db, ProtectedCache cache,
         MailPlatform platform, TimeProvider clock, string? alias, CancellationToken ct)
     {
-        var jobs = await LatestForConnectedMailboxes(db, platform, alias).ToArrayAsync(ct);
-        if (!jobs.Any(job => PendingCorrections(platform, job) is not null))
+        if (!await HasPendingLegacyCorrectionsAsync(db, platform, alias, ct))
         {
             return;
         }
@@ -333,6 +339,14 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
         await ReconcileLegacyCorrectionsLockedAsync(db, cache, platform, clock, alias, ct);
         await transaction.CommitAsync(ct);
     }
+
+    internal static Task<bool> HasPendingLegacyCorrectionsAsync(TayOsDbContextBase db, MailPlatform platform, CancellationToken ct) =>
+        HasPendingLegacyCorrectionsAsync(db, platform, null, ct);
+
+    private static async Task<bool> HasPendingLegacyCorrectionsAsync(TayOsDbContextBase db, MailPlatform platform,
+        string? alias, CancellationToken ct) =>
+        (await LatestForConnectedMailboxes(db, platform, alias).ToArrayAsync(ct))
+            .Any(job => PendingCorrections(platform, job) is not null);
 
     internal static async Task ReconcileLegacyCorrectionsLockedAsync(TayOsDbContextBase db, ProtectedCache cache,
         MailPlatform platform, TimeProvider clock, string? alias, CancellationToken ct)

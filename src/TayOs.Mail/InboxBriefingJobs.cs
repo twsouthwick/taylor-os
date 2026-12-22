@@ -167,8 +167,15 @@ internal static class InboxBriefingRegistration
             services.TryAddScoped<InboxBriefingStore>();
             services.TryAddScoped<IInboxBriefingSource>(provider => provider.GetRequiredService<InboxBriefingStore>());
             services.TryAddScoped<IInboxBriefings>(provider => provider.GetRequiredService<InboxBriefingStore>());
+            services.TryAddScoped<ISavedTodayInbox, SavedTodayInbox>();
             services.AddJob<DashboardJobPayload, PrepareBriefingCleanupJobHandler>(MailJobKinds.PrepareBriefingCleanup, replaySafe: true);
             return builder;
         }
+    }
+
+    private sealed class SavedTodayInbox(InboxStore inbox, InboxBriefingStore briefings) : ISavedTodayInbox
+    {
+        public Task<InboxToday> ReadNeedsYouAsync(CancellationToken ct) => inbox.ReadSavedTodayAsync(ct);
+        public Task<InboxBriefing?> ReadBriefingAsync(string alias, CancellationToken ct) => briefings.ReadSavedAsync(alias, ct);
     }
 }
