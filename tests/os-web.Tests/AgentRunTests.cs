@@ -475,6 +475,56 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task AnyRegisteredWorkflowKindRunsItsStepAndAppearsInHistory()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await new AppUserStore(factory, TimeProvider.System)
+            .ResolveAsync("https://login.example.test", "workflow-owner", null, default);
+        var steps = 0;
+        var workflow = new AgentWorkflow(new("test.workflow", "1", "Test workflow", "Runs a module step.", "Do the step.", []),
+            new JobKind("TestWorkflow"), "test", "Run test workflow", "test_entry_point", "Start from the test entry point.");
+        await using var services = BuildServices(factory, new FakeAgent(), new ToolAccess(owner), configure: builder =>
+        {
+            builder.Services.AddSingleton<AgentWorkflowStep>(async (_, _, authorize, ct) =>
+            {
+                await authorize(ct);
+                steps++;
+                return new JobOutcome(new JobResult([], [], 1, 0), "Workflow step finished.");
+            });
+            builder.Services.AddScoped<IJobAdmissionPolicy, TestWorkflowAdmission>();
+            builder.TayOs.AddAgentWorkflow(workflow).AddJob<JsonElement, TestWorkflowHandler>(workflow.Kind, replaySafe: true,
+                connection: JobConnection.None);
+        });
+        await using var scope = services.CreateUserScope(owner);
+        var definition = scope.ServiceProvider.GetRequiredService<BuiltInAgentCatalog>().Snapshot("test.workflow", "1", []);
+        var queued = await scope.ServiceProvider.GetRequiredService<AgentRunService>().QueueAsync("workflow-run", definition,
+            AgentRunTrigger.EntryPoint, allowHostedInference: true, default);
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+
+        Assert.True(await worker.ClaimAndRunAsync(default));
+
+        Assert.Equal(1, steps);
+        var detail = (await scope.ServiceProvider.GetRequiredService<IAgentRunsPaneSource>().ReadAsync(Guid.Parse(queued.Id), default))!;
+        Assert.Equal(("Test workflow", "1", WorkItemStatus.Completed), (detail.Run.Definition, detail.Run.Revision, detail.Run.Status));
+    }
+
+    private sealed class TestWorkflowAdmission(AgentWorkflow workflow, IAgentWorkflowRuns runs) : IJobAdmissionPolicy
+    {
+        public JobKind Kind => workflow.Kind;
+
+        public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
+            runs.AdmitAsync(workflow, request, db, ct);
+    }
+
+    private sealed class TestWorkflowHandler(AgentWorkflow workflow, IAgentWorkflowRuns runs, AgentWorkflowStep step)
+        : IJobHandler<JsonElement>
+    {
+        public Task<JobOutcome> RunAsync(JsonElement payload, JobContext context, CancellationToken ct) =>
+            runs.RunAsync(workflow, payload.GetGuid(), context, step, ct);
+    }
+
+    [PostgresFact]
     public async Task HistoryIsOwnerScopedAndKeepsTheLastSuccessThroughFailureAndCancellation()
     {
         await using var database = await postgres.CreateAppMigratedAsync();

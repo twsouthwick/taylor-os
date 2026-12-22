@@ -4,13 +4,14 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.AgentRuns;
 
 namespace TayOs.Components.Panes.AgentRuns;
 
 internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, IJobStateStore jobStates,
-    IAgentOrchestratorService jobs, ILogger<AgentRunsPaneSource> logger) : IAgentRunsPaneSource
+    IAgentOrchestratorService jobs, AgentWorkflows workflows, ILogger<AgentRunsPaneSource> logger) : IAgentRunsPaneSource
 {
     private const int PageSize = 50;
     private SuccessLookup? _successLookup;
@@ -44,16 +45,17 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, IJobSt
             return new(summary, Result(current, summary.Revision ?? "Unavailable"), null);
         }
 
-        var previous = current.Kind == NewsJobKinds.DigestNews
-            ? await FindLastSuccessfulDigestAsync(runs, ct)
+        var previous = current.Kind != AgentRunService.Kind
+            ? await FindLastSuccessfulWorkflowAsync(runs, current.Kind, ct)
             : input is null ? null : await FindLastSuccessfulAsync(runs, input.Definition.Id, ct);
         return new(summary, null, previous);
     }
 
-    private async Task<AgentRunResult?> FindLastSuccessfulDigestAsync(IQueryable<JobState> runs, CancellationToken ct) =>
-        await runs.Where(job => job.Kind == NewsJobKinds.DigestNews && job.Status == WorkItemStatus.Completed)
-            .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct) is { } digest
-                ? Result(digest, DigestRevision(digest, AgentRunStore.ReadInput(digest, jobStates))) : null;
+    private async Task<AgentRunResult?> FindLastSuccessfulWorkflowAsync(IQueryable<JobState> runs, JobKind kind,
+        CancellationToken ct) =>
+        await runs.Where(job => job.Kind == kind && job.Status == WorkItemStatus.Completed)
+            .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct) is { } run
+                ? Result(run, WorkflowRevision(run, AgentRunStore.ReadInput(run, jobStates))) : null;
 
     private async Task<AgentRunResult?> FindLastSuccessfulAsync(IQueryable<JobState> runs, string definitionId, CancellationToken ct)
     {
@@ -96,21 +98,31 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, IJobSt
         return await Runs(db).AnyAsync(job => job.Id == id, ct) && await jobs.CancelAsync(id.ToString(), ct);
     }
 
-    private IQueryable<JobState> Runs(TayOsDbContext db) =>
-        jobStates.Query(db).Where(job => job.Kind == AgentRunService.Kind || job.Kind == NewsJobKinds.DigestNews);
+    private IQueryable<JobState> Runs(TayOsDbContext db)
+    {
+        var kinds = workflows.RunKinds;
+        return jobStates.Query(db).Where(job => kinds.Contains(job.Kind));
+    }
 
-    private static string DigestRevision(JobState job, AgentRunInput? input) =>
+    private static string WorkflowRevision(JobState job, AgentRunInput? input) =>
         input?.Definition.Revision ?? (job.ProtectedInput is null ? "Legacy" : "Unavailable");
 
-    private static AgentRunSummary Summarize(JobState job, AgentRunInput? input) => new(job.Id,
+    private AgentRunSummary Summarize(JobState job, AgentRunInput? input)
+    {
+        // Workflow jobs queued before their workflow was an agent have no saved definition.
+        var workflow = job.Kind == AgentRunService.Kind ? null : workflows.ForKind(job.Kind);
+        return Summarize(job, input, workflow);
+    }
+
+    private static AgentRunSummary Summarize(JobState job, AgentRunInput? input, AgentWorkflow? workflow) => new(job.Id,
         input?.Definition.PrivateTitle ?? input?.Definition.BuiltInTitle ?? input?.Definition.Id
-            ?? (job.Kind == NewsJobKinds.DigestNews ? "News digest" : null),
-        job.Kind == NewsJobKinds.DigestNews ? DigestRevision(job, input) : input?.Definition.Revision, input?.Trigger switch
+            ?? workflow?.Definition.Title,
+        workflow is not null ? WorkflowRevision(job, input) : input?.Definition.Revision, input?.Trigger switch
         {
             AgentRunTrigger.Manual => "Manual",
             AgentRunTrigger.Cron => "Scheduled",
             AgentRunTrigger.EntryPoint => "Dashboard",
-            _ => job.Kind == NewsJobKinds.DigestNews && job.ProtectedInput is null ? "Dashboard" : null
+            _ => workflow is not null && job.ProtectedInput is null ? "Dashboard" : null
         },
         job.Status, job.CreatedAt, job.StartedAt, job.UpdatedAt, job.CompletedAt, job.CancelRequested,
         job.Error == "handler_failed" ? "The run failed unexpectedly. Try again or ask the operator to check the job."
@@ -184,6 +196,7 @@ internal static class AgentRunsPaneInputs
     {
         internal IServiceCollection AddAgentRunsPaneInputs()
         {
+            services.TryAddSingleton<AgentWorkflows>();
             services.TryAddScoped<IAgentRunsPaneSource, AgentRunsPaneSource>();
             return services.AddBuiltInAgentsPaneInputs();
         }

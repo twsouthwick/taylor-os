@@ -65,15 +65,16 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Theory]
-    [InlineData(true, true, true)]
-    [InlineData(true, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(false, false, true)]
-    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar, bool weather)
+    [InlineData(true, true, true, true)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, true)]
+    [InlineData(false, false, true, false)]
+    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar, bool weather, bool news)
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        var services = context.Services.AddPaneViews(includeMail: mail, includeCalendar: calendar, includeWeather: weather);
+        var services = context.Services.AddPaneViews(includeMail: mail, includeCalendar: calendar, includeWeather: weather,
+            includeNews: news);
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var tabs = manager.Compose(new([], null, default, default));
 
@@ -81,7 +82,7 @@ public sealed class PaneViewRegistrationTests
         if (weather) expectedTabs.Add(("weather", "Weather"));
         if (calendar) expectedTabs.Add(("calendar", "Calendar"));
         if (mail) expectedTabs.Add(("mail", "Mail"));
-        expectedTabs.Add(("news", "News"));
+        if (news) expectedTabs.Add(("news", "News"));
         if (mail) expectedTabs.Add(("messages", "Messages"));
         Assert.Equal(expectedTabs, tabs.Where(tab => tab.Group == PaneGroup.Main).Select(tab => (tab.Id, tab.Title)));
         Assert.Equal(
@@ -101,12 +102,14 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(mail, services.Any(descriptor => descriptor.ServiceType == typeof(ITodayPaneInbox)));
         Assert.Equal(calendar, services.Any(descriptor => descriptor.ServiceType == typeof(ICalendarPaneSource)));
         Assert.Equal(weather, services.Any(descriptor => descriptor.ServiceType == typeof(IWeatherPaneInputs)));
+        Assert.Equal(news, services.Any(descriptor => descriptor.ServiceType == typeof(INewsDigestRuns)));
+        Assert.Equal(news, context.Services.GetRequiredService<TodayPaneFeatures>().News);
 
         List<Type> expectedControllers = [typeof(TodayTab)];
         if (weather) expectedControllers.Add(typeof(WeatherTab));
         if (calendar) expectedControllers.Add(typeof(CalendarTab));
         if (mail) expectedControllers.Add(typeof(MailTab));
-        expectedControllers.Add(typeof(NewsTab));
+        if (news) expectedControllers.Add(typeof(NewsTab));
         if (mail) expectedControllers.Add(typeof(MessagesTab));
         expectedControllers.AddRange([typeof(AgentRunsTab), typeof(CopilotSessionsTab), typeof(TasksTab), typeof(AccountsTab)]);
         Assert.Equal(expectedControllers, tabs.Select(tab => tab.ControlPage.ControllerType));

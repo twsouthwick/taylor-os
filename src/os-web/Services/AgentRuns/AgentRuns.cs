@@ -218,13 +218,15 @@ internal interface IAgentRunStore
     Task<(JobState Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct);
 }
 
-internal sealed class AgentRunStore(IUserDbContextFactory contexts, IJobStateStore jobs) : IAgentRunStore
+internal sealed class AgentRunStore(IUserDbContextFactory contexts, IJobStateStore jobs, AgentWorkflows workflows) : IAgentRunStore
 {
     public async Task<(JobState Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct)
     {
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
-        var job = await jobs.Query(db).SingleOrDefaultAsync(job => job.Id == id
-            && (job.Kind == AgentRunService.Kind || (job.Kind == NewsJobKinds.DigestNews && job.ProtectedInput != null)), ct);
+        var kinds = workflows.RunKinds;
+        // A workflow job runs as an agent only with its protected snapshot; earlier jobs of its kind carry none.
+        var job = await jobs.Query(db).SingleOrDefaultAsync(job => job.Id == id && kinds.Contains(job.Kind)
+            && (job.Kind == AgentRunService.Kind || job.ProtectedInput != null), ct);
         if (job is null)
         {
             return null;

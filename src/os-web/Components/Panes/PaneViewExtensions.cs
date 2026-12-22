@@ -15,17 +15,18 @@ namespace TayOs.Components.Panes;
 internal static class PaneViewExtensions
 {
     public static IServiceCollection AddPaneViews(this IServiceCollection services, bool includeMail = true, bool includeCalendar = true,
-        bool includeWeather = false)
+        bool includeWeather = false, bool includeNews = true)
     {
         services.AddSharedPaneInputs();
-        services.AddTodayPaneInputs(includeMail, includeCalendar).AddPaneView<TodayPaneView>();
+        services.AddTodayPaneInputs(includeMail, includeCalendar, includeNews).AddPaneView<TodayPaneView>();
         if (includeWeather)
             services.AddWeatherPaneInputs().AddPaneView<WeatherPaneView>();
         if (includeCalendar)
             services.AddCalendarPaneInputs().AddPaneView<CalendarPaneView>();
         if (includeMail)
             services.AddMailPaneInputs().AddPaneView<MailPaneView>();
-        services.AddNewsPaneInputs().AddPaneView<NewsPaneView>();
+        if (includeNews)
+            services.AddNewsPaneInputs().AddPaneView<NewsPaneView>();
         if (includeMail)
             services.AddMessagesPaneInputs().AddPaneView<MessagesPaneView>();
         return services
