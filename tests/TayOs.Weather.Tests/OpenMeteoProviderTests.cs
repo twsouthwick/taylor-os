@@ -1,13 +1,11 @@
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Components.Panes.Weather;
-using TayOs.Services.Weather;
+using TayOs.Weather.OpenMeteo;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Weather.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class OpenMeteoProviderTests
@@ -27,7 +25,7 @@ public sealed class OpenMeteoProviderTests
 
         var matches = await Provider(clients).SearchAsync(input, default);
 
-        Assert.Equal(OpenMeteoProvider.GeocodingClient, clients.Name);
+        Assert.Equal("weather-geocoding", clients.Name);
         Assert.Equal("/v1/search", clients.Uri!.AbsolutePath);
         var query = QueryHelpers.ParseQuery(clients.Uri.Query);
         Assert.Equal(["name", "count"], query.Keys);
@@ -47,7 +45,7 @@ public sealed class OpenMeteoProviderTests
 
         var weather = await Provider(clients).ReadWeatherAsync(45.52, -122.68, default);
 
-        Assert.Equal(OpenMeteoProvider.ForecastClient, clients.Name);
+        Assert.Equal("weather-forecast", clients.Name);
         Assert.Equal("/v1/forecast", clients.Uri!.AbsolutePath);
         var query = QueryHelpers.ParseQuery(clients.Uri.Query);
         Assert.Equal(["latitude", "longitude", "current", "hourly", "daily", "forecast_hours", "forecast_days", "timezone",
@@ -147,11 +145,8 @@ public sealed class OpenMeteoProviderTests
 
     private static readonly DateTimeOffset Retrieved = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
 
-    private static OpenMeteoProvider Provider(FakeClients clients, FakeTimeProvider? clock = null)
-    {
-        clock ??= new(Retrieved);
-        return new(clients, new(clock), clock, NullLogger<OpenMeteoProvider>.Instance);
-    }
+    private static IWeatherProvider Provider(FakeClients clients, FakeTimeProvider? clock = null) =>
+        WeatherTestServices.Resolve<IWeatherProvider>(tayOs => tayOs.AddOpenMeteo(), clients, clock ?? new(Retrieved));
 
     private sealed class FakeClients(string content) : IHttpClientFactory
     {

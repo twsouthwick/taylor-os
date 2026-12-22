@@ -19,6 +19,9 @@
     <Project Path="src/TayOs.Panes/TayOs.Panes.csproj" />
     <Project Path="src/TayOs.Plugins/TayOs.Plugins.csproj" />
     <Project Path="src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj" />
+    <Project Path="src/TayOs.Weather/TayOs.Weather.csproj" />
+    <Project Path="src/TayOs.Weather.Noaa/TayOs.Weather.Noaa.csproj" />
+    <Project Path="src/TayOs.Weather.OpenMeteo/TayOs.Weather.OpenMeteo.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/os-web.Tests/os-web.Tests.csproj" />
@@ -31,5 +34,6 @@
     <Project Path="tests/TayOs.News.Rss.Tests/TayOs.News.Rss.Tests.csproj" />
     <Project Path="tests/TayOs.Testing.AppHost/TayOs.Testing.AppHost.csproj" />
     <Project Path="tests/TayOs.Testing.Plugin/TayOs.Testing.Plugin.csproj" />
+    <Project Path="tests/TayOs.Weather.Tests/TayOs.Weather.Tests.csproj" />
   </Folder>
 </Solution>

@@ -11,6 +11,7 @@
     <Compile Include="..\TayOs.Testing.AppHost\OwnerContexts.cs" Link="Infrastructure\OwnerContexts.cs" />
     <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Jobs\TayOs.Jobs.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Weather\TayOs.Weather.csproj" />
     <ProjectReference Include="..\TayOs.Testing.AppHost\TayOs.Testing.AppHost.csproj" />
     <ProjectReference Include="..\TayOs.Testing.Plugin\TayOs.Testing.Plugin.csproj" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />

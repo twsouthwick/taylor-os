@@ -2,13 +2,11 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Components.Panes.Weather;
-using TayOs.Services.Weather;
+using TayOs.Weather.Noaa;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Weather.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class NwsAlertProviderTests
@@ -41,7 +39,7 @@ public sealed class NwsAlertProviderTests
         Assert.Equal(new Uri("https://www.weather.gov/"), extreme.IssuerLink);
         Assert.Equal(AlertSeverity.Unknown, report.Alerts[2].Severity);
         Assert.Null(report.Alerts[2].Expires);
-        Assert.Equal(NwsAlertProvider.DefaultIssuerLink, report.Alerts[2].IssuerLink);
+        Assert.Equal(new Uri("https://www.weather.gov/"), report.Alerts[2].IssuerLink);
 
         var request = Assert.Single(clients.Requests);
         Assert.Equal("/alerts/active", request.AbsolutePath);
@@ -102,11 +100,16 @@ public sealed class NwsAlertProviderTests
     [InlineData("ftp://www.weather.gov/", "https://www.weather.gov/")]
     [InlineData("https://user@example.com/", "https://www.weather.gov/")]
     [InlineData(null, "https://www.weather.gov/")]
-    public void IssuerLinksAreHttpsAgencyPages(string? web, string expected) =>
-        Assert.Equal(new Uri(expected), NwsAlertProvider.IssuerLink(web));
+    public async Task IssuerLinksAreHttpsAgencyPages(string? web, string expected)
+    {
+        var report = await Provider(new(HttpStatusCode.OK, Features(Alert("a", "Minor", Now.AddHours(1), web: web))))
+            .ReadAlertsAsync(40, -100, default);
 
-    private static NwsAlertProvider Provider(FakeClients clients) =>
-        new(clients, new FakeTimeProvider(Now), NullLogger<NwsAlertProvider>.Instance);
+        Assert.Equal(new Uri(expected), Assert.Single(report.Alerts).IssuerLink);
+    }
+
+    private static IAlertProvider Provider(FakeClients clients) =>
+        WeatherTestServices.Resolve<IAlertProvider>(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
 
     private static string Features(params object[] properties) =>
         JsonSerializer.Serialize(new { type = "FeatureCollection", features = properties.Select(p => new { properties = p }) });
@@ -139,7 +142,7 @@ public sealed class NwsAlertProviderTests
 
         public HttpClient CreateClient(string name)
         {
-            Assert.Equal(NwsAlertProvider.AlertsClient, name);
+            Assert.Equal("weather-alerts", name);
             return new(new FakeHandler(this)) { BaseAddress = new("https://alerts.example.test/") };
         }
 

@@ -28,6 +28,9 @@ For self-hosting, see [README.md](README.md).
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
 | `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox tools and the `mail` schema. Only references Core, `TayOs.Plugins` and the packages it needs (such as Pgvector); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
+| `src/TayOs.Weather` | Saved weather places, the °C/°F preference and the default place behind the Today weather summary, in the `weather` schema, plus the forecast, radar and alert provider contracts and the shared weather HTTP client policy. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWeather()`. |
+| `src/TayOs.Weather.OpenMeteo` | Open-Meteo place search and forecasts, with the shared request budget. Only references Core, `TayOs.Plugins`, `TayOs.Weather`'s contracts and its own packages; registers through `builder.TayOs.AddOpenMeteo()`. |
+| `src/TayOs.Weather.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Only references Core, `TayOs.Plugins`, `TayOs.Weather`'s contracts and its own packages; registers through `builder.TayOs.AddNoaa()`. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces. Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, platform EF migrations, owner-scoped stores and platform persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
@@ -54,6 +57,7 @@ The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread coun
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail and calendar adapter tests using fake HTTP responses. No real accounts or host. |
+| `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, plus the weather HTTP client policy. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
 | `tests/TayOs.News.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render Queue from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
@@ -802,6 +806,11 @@ module names its tables with the `mail.` schema. The platform reaches mail only 
 hooks: job registrations (lanes, coalescing and admission policies), `IAccountReconnectObserver`
 for a replaced grant, `IJobCompletionObserver` and `IAccountFeaturePolicy`; no platform query
 reads a mail table.
+
+`TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
+`weather.__ef_migrations_weather` history. The platform migration `MoveWeatherToModule` drops the old
+platform weather tables without copying their data, so owners choose their places and units again.
+The host adapts the module's contracts to the Weather pane's own types in `WeatherPaneInputs`.
 
 ### Feed sources and RSS state
 
