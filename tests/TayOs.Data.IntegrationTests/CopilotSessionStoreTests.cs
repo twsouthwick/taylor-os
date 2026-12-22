@@ -24,7 +24,9 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var contexts = new OwnerContexts(factory);
         var time = new FakeTimeProvider(Now);
         var protection = new EphemeralDataProtectionProvider();
-        CopilotSessionStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), new ProtectedCache(protection), time);
+        var jobData = new ProtectedJobData(protection);
+        CopilotSessionStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner),
+            new ProtectedCache(protection), time, new PostgresJobStateStore(contexts.For(owner), jobData));
         var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
         var aliceJob = await AddJobAsync(contexts, alice, WorkItemStatus.Running, attempts: 1);
         var bobJob = await AddJobAsync(contexts, bob, WorkItemStatus.Running, attempts: 1);
@@ -102,8 +104,9 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var recent = await AddSessionAsync(contexts, alice, finished, 1, CopilotSessionStatus.Failed, Now - TimeSpan.FromDays(6));
         var bobSession = await AddSessionAsync(contexts, bob, bobJob, 1, CopilotSessionStatus.Completed, Now - TimeSpan.FromDays(1));
 
+        var jobStates = new PostgresJobStateStore(contexts.For(alice), new ProtectedJobData(new EphemeralDataProtectionProvider()));
         await new DatabaseRetentionStore(factory, new FakeTimeProvider(Now),
-            Options.Create(new CopilotSessionOptions { Retention = TimeSpan.FromDays(7) })).PruneAsync(default);
+            Options.Create(new CopilotSessionOptions { Retention = TimeSpan.FromDays(7) }), jobStates).PruneAsync(default);
 
         await using (var db = contexts.CreateDbContext(alice))
         {
@@ -145,7 +148,9 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var protection = new EphemeralDataProtectionProvider();
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        ConnectedAccountStore accounts(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes);
+        var jobStates = new PostgresJobStateStore(contexts.For(alice), new ProtectedJobData(protection));
+        ConnectedAccountStore accounts(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes,
+            jobStates: jobStates);
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
         await accounts(alice).SaveAsync("graph", null, new ProviderAccount("first", "first@example.test"), tokens, default);
         await accounts(alice).SaveAsync("graph", null, new ProviderAccount("second", "second@example.test"), tokens, default);

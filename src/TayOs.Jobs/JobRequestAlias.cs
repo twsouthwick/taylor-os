@@ -1,4 +1,4 @@
-namespace TayOs.Data;
+namespace TayOs.Jobs;
 
 /// <summary>
 /// Another idempotency key acknowledged with an existing job, such as a refresh request that coalesced

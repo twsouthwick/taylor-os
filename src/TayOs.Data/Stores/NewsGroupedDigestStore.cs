@@ -27,7 +27,7 @@ internal interface INewsGroupedDigestStore
     Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct);
 }
 
-internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, ProtectedCache cache) : INewsGroupedDigestStore
+internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, IJobStateStore jobs) : INewsGroupedDigestStore
 {
     public Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(DateTimeOffset start, DateTimeOffset end,
         string[] excludedFeeds, int limit, CancellationToken ct) =>
@@ -64,7 +64,7 @@ internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, Pro
         PersistenceAccessException.TranslateAsync(async () =>
         {
             await using var db = await contexts.CreatePlatformDbContextAsync(ct);
-            var latest = await db.Jobs.AsNoTracking()
+            var latest = await jobs.Query(db)
                 .Where(job => job.Kind == NewsJobKinds.DigestNews && job.Status == WorkItemStatus.Completed)
                 .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct);
             if (latest is null)
@@ -72,7 +72,7 @@ internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, Pro
                 return null;
             }
 
-            return cache.TryReadJobResult(latest.ToSnapshot(), out var result) && result?.NewsDigest is { } digest
+            return jobs.TryReadResult(latest, out var result) && result?.NewsDigest is { } digest
                 ? digest
                 : throw new PersistenceAccessException(new InvalidDataException("Missing or unreadable News digest result."));
         });

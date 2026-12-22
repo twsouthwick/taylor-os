@@ -12,7 +12,7 @@ internal sealed class NewsRefreshOptions
 }
 
 internal sealed class NewsRefreshScheduler(
-    IServiceScopeFactory scopes,
+    IOwnerScopeFactory scopes,
     IOptions<NewsRefreshOptions> options,
     TimeProvider time,
     ILogger<NewsRefreshScheduler> logger) : BackgroundService
@@ -54,13 +54,14 @@ internal sealed class NewsRefreshScheduler(
         var due = await schedules.ListDueOwnersAsync(dueBefore, ct);
 
         var slot = now.UtcTicks / options.Value.Interval.Ticks;
-        foreach (var user in due)
+        foreach (var ownerId in due)
         {
             try
             {
-                await using var userScope = await scopes.CreateUserScopeAsync(user);
+                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId);
                 await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
-                    .QueueAsync(JobAdmission.ScheduledNewsRefresh(slot, dueBefore), ct);
+                    .QueueAsync(new TabWorkRequest($"scheduled-news:{slot}", NewsRefreshRequest.Source, NewsRefreshRequest.Title,
+                        Kind: NewsJobKinds.RefreshNews) { ScheduledNewsDueBeforeUtc = dueBefore }, ct);
             }
             catch (OwnerMissingException)
             {

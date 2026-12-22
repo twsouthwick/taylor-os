@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes.News;
@@ -240,11 +241,12 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
         await using var claimScope = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var firstAttempt = Assert.IsType<JobSnapshot>(await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
-        await using (var scope = await services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(firstAttempt.ExecutionUser!))
+        await using (var scope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(TestUsers.Identity(firstAttempt.OwnerId)))
         {
             var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
             await handler.RunAsync(JsonSerializer.Deserialize<NewsRefreshPayload>(firstAttempt.Payload)!,
-                new WorkerJobExecution(firstAttempt, claimScope.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
+                TestUsers.Execution(firstAttempt, claimScope.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
         }
 
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
@@ -290,22 +292,30 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
     internal static void AddQueueServices(IServiceCollection services, IDbContextFactory<TayOsDbContext> factory)
     {
+        var host = Host.CreateEmptyApplicationBuilder(null);
+        foreach (var descriptor in services.ToArray())
+        {
+            host.Services.Add(descriptor);
+        }
+
+        host.TayOs.AddJobs();
+        services.Clear();
+        foreach (var descriptor in host.Services)
+        {
+            services.Add(descriptor);
+        }
+
         services.AddLogging();
         services.AddSingleton(factory);
         services.AddSingleton<OwnerContexts>();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
-        services.AddSingleton<JobSignals>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddOwnerChanges();
         TestFeedSources.Register(services);
         services.AddTaylorOsExecutionScopes();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
-        services.AddScoped<PostgresJobQueue>();
-        services.AddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
-        services.AddPostgresJobSystemStore();
-        services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
         services.AddSingleton(JobRegistration.For<NewsRefreshPayload>(NewsJobKinds.RefreshNews, replaySafe: true)
             with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue, Connection = JobConnection.None });
         services.AddOptions<JobRunnerOptions>();

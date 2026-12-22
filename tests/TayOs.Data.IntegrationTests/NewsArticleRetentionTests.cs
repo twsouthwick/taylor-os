@@ -52,14 +52,17 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         var options = Options.Create(new JobRunnerOptions());
         var currentUser = new TestCurrentUser(reader);
         var jobSignals = new JobSignals();
-        var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
+        var jobCache = new ProtectedJobData(new EphemeralDataProtectionProvider());
         var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes, registrations: TestJobRegistrations.Platform);
-        var systemJobs = new PostgresJobSystemStore(factory, options, changes, jobSignals, jobCache);
+        var systemScope = new CurrentUserScope();
+        systemScope.MarkSystem();
+        var systemJobs = new PostgresJobSystemStore(new SystemDbContextFactory(systemScope, factory), options, changes, jobSignals, jobCache);
         var enqueued = await queue.EnqueueAsync(
             new("refresh", "news", "Refresh news feeds", Kind: NewsJobKinds.RefreshNews), replaySafe: true, default);
         var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(enqueued.Id, job.Id);
-        NewsRefreshStore store(Guid owner) => new(contexts.For(owner), time, changes);
+        var jobStates = new PostgresJobStateStore(contexts.For(reader), jobCache);
+        NewsRefreshStore store(Guid owner) => new(contexts.For(owner), time, changes, jobStates);
         var article = new SourceArticle(ArticleAvailability.FullArticle, "Fixture article",
             new("Publisher title", "New article text", null, null));
         await store(reader).SaveAsync(new(reader, job.Id, job.LeaseToken), job.ExecutionId, readerFeed,

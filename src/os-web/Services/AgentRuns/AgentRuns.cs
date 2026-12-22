@@ -1,7 +1,5 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
@@ -126,18 +124,18 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
 }
 
 internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgentCatalog definitions,
-    PrivateAgentStore privateAgents, ProtectedCache protection) : IJobAdmissionPolicy, IJobRetryPolicy
+    PrivateAgentStore privateAgents, IJobStateStore jobs) : IJobAdmissionPolicy, IJobRetryPolicy
 {
     public JobKind Kind => AgentRunService.Kind;
 
     public async Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct)
     {
         var platform = (TayOsDbContext)db;
-        var original = await platform.Jobs.AsNoTracking().SingleAsync(job => job.Id == originalJobId, ct);
-        return AgentRunStore.ReadInput(original, protection) is { Definition: var definition } input
+        var original = await jobs.Query(db).SingleAsync(job => job.Id == originalJobId, ct);
+        return AgentRunStore.ReadInput(original, jobs) is { Definition: var definition } input
             && (!definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal)
                 || await PrivateAgentStore.IsActiveAsync(platform, definition.Id, ct))
-            && (input.Schedule is not { } slot || await AgentScheduleStore.AdmitRetryAsync(platform, slot, original.ExecutionId, ct));
+            && (input.Schedule is not { } slot             || await AgentScheduleStore.AdmitRetryAsync(platform, slot, original.ExecutionId, jobs, ct));
     }
 
     public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
@@ -176,7 +174,7 @@ internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgent
         if (input.Trigger == AgentRunTrigger.Cron)
         {
             // A cron run needs a persisted, enabled schedule at the same revision and an unhandled due instant.
-            await AgentScheduleStore.AdmitAsync((TayOsDbContext)db, input.Schedule, ct);
+            await AgentScheduleStore.AdmitAsync((TayOsDbContext)db, input.Schedule, jobs, ct);
         }
         return new(null)
         {
@@ -216,40 +214,39 @@ internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgent
 
 internal interface IAgentRunStore
 {
-    Task<(Job Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct);
+    Task<(JobState Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct);
 }
 
-internal sealed class AgentRunStore(IUserDbContextFactory contexts, ProtectedCache protection) : IAgentRunStore
+internal sealed class AgentRunStore(IUserDbContextFactory contexts, IJobStateStore jobs) : IAgentRunStore
 {
-    public async Task<(Job Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct)
+    public async Task<(JobState Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct)
     {
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
-        var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(job => job.Id == id
+        var job = await jobs.Query(db).SingleOrDefaultAsync(job => job.Id == id
             && (job.Kind == AgentRunService.Kind || (job.Kind == NewsJobKinds.DigestNews && job.ProtectedInput != null)), ct);
         if (job is null)
         {
             return null;
         }
 
-        return (job, ReadInput(job, protection) ?? throw UnreadableConfiguration());
+        return (job, ReadInput(job, jobs) ?? throw UnreadableConfiguration());
     }
 
-    internal static AgentRunInput? ReadInput(Job job, ProtectedCache protection) =>
-        ReadInput(job.OwnerId, job.ExecutionId, job.ProtectedInput, protection);
+    internal static AgentRunInput? ReadInput(JobState job, IJobStateStore jobs) =>
+        jobs.TryReadInput(job, out var json) ? ReadInput(json) : null;
 
-    internal static AgentRunInput? ReadInput(Guid ownerId, Guid executionId, string? protectedInput, ProtectedCache protection)
+    internal static AgentRunInput? ReadInput(string? json)
     {
-        if (protectedInput is { } ciphertext)
+        if (json is not null)
         {
             try
             {
-                var json = protection.ForJobInput(ownerId, executionId).Unprotect(ciphertext);
                 if (JsonSerializer.Deserialize<AgentRunInput>(json) is { IsValid: true } input)
                 {
                     return input;
                 }
             }
-            catch (Exception exception) when (exception is CryptographicException or JsonException)
+            catch (JsonException)
             {
                 return null;
             }

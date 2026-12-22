@@ -132,7 +132,8 @@ public sealed record TabWorkRequest(
     bool Thread = false,
     string? ConfirmationDigest = null)
 {
-    internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
+    /// <summary>The scheduled due time used by owner-wide refresh jobs to coalesce a recent completion.</summary>
+    public DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
 
     public CalendarChangeRequest? CalendarChange { get; init; }
     public CleanupChatTurn? CleanupChat { get; init; }

@@ -52,7 +52,7 @@ internal static class DatabaseRetentionExtensions
         /// <summary>Registers the hourly retention sweep of expired owner data.</summary>
         public IServiceCollection AddDatabaseRetention()
         {
-            services.TryAddSingleton<DatabaseRetentionStore>();
+            services.TryAddScoped<DatabaseRetentionStore>();
             services.AddHostedService<DatabaseRetention>();
             return services;
         }

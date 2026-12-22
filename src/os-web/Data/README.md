@@ -1,10 +1,11 @@
 # Web database migrations
 
-[`TayOs.Data`](../../TayOs.Data) owns the EF model, migrations, owner-scoped stores, durable queue and
-protected persistence. `os-web` composes those services, runs startup migrations before serving
-requests, and activates the job worker and schedulers. The host owns shared Redis/HybridCache
-wiring and composes the separate provider assemblies; `TayOs.AppHost` supplies resources and
-connection references. Neither `TayOs.Panes` nor Core should reference Data.
+[`TayOs.Data`](../../TayOs.Data) owns the platform EF model, migrations, owner-scoped stores and
+protected persistence. [`TayOs.Jobs`](../../TayOs.Jobs) owns the durable queue, job worker and
+`jobs` schema. `os-web` composes those services, runs startup migrations before serving requests,
+and activates the job worker and schedulers. The host owns shared Redis/HybridCache wiring and
+composes the separate provider assemblies; `TayOs.AppHost` supplies resources and connection
+references. Neither `TayOs.Panes` nor Core should reference Data.
 
 Open user data through the scoped `IUserDbContextFactory`. It reads the owner from `ICurrentUser`
 each time it opens a context; dispose that context at the end of the operation, not the Blazor
@@ -15,7 +16,7 @@ owner's row lock. It throws `OwnerMissingException` if that row is gone.
 
 The raw EF factory is reserved for startup migrations, sign-in before a local owner is known, the
 shared data protection key ring, system job operations, and system retention.
-`IJobQueue` uses the current-user scope for admission, listing, cancellation, and retry.
+`TayOs.Jobs` implements `IJobQueue`, which uses the current-user scope for admission, listing, cancellation, and retry.
 Claim, scheduling, lease renewal, checkpointing, and finalization use an explicit system scope.
 The worker opens a separate user scope bound to `JobExecution.User` for the handler.
 User stores take `IUserDbContextFactory` (and `ICurrentUser` when they need the owner ID) rather

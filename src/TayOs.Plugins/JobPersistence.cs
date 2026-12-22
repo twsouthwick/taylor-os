@@ -56,18 +56,25 @@ public sealed class JobState
     public Guid OwnerId { get; init; }
     public Guid ExecutionId { get; init; }
     public long Sequence { get; init; }
+    public int Attempts { get; init; }
     public JobKind Kind { get; init; }
     public string? ConnectionAlias { get; init; }
     public WorkItemStatus Status { get; init; }
     public string Payload { get; init; } = "";
+    /// <summary>The protected JSON input, if this job kind saved one.</summary>
+    public string? ProtectedInput { get; init; }
     public string Message { get; init; } = "";
-
+    public string? Error { get; init; }
+    public bool CancelRequested { get; init; }
     /// <summary>The protected result. Read it with <see cref="IJobStateStore.TryReadResult"/>.</summary>
     public string? Result { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset UpdatedAt { get; init; }
     public DateTimeOffset? CompletedAt { get; init; }
 }
+
+public sealed record JobSourceStatus(string? ConnectionAlias, WorkItemStatus Status);
 
 /// <summary>Whether a running attempt still holds its lease, and whether its owner asked to cancel it.</summary>
 public enum JobLeaseState { Lost, Held, CancelRequested }
@@ -97,11 +104,45 @@ public interface IJobStateStore
     /// </summary>
     IQueryable<JobState> Query(TayOsDbContextBase db);
 
+    Task<JobState?> ReadLatestAsync(JobKind kind, WorkItemStatus? status, CancellationToken ct);
+
+    Task<IReadOnlyList<JobSourceStatus>> ReadLatestTerminalStatusesAsync(JobKind kind, CancellationToken ct);
+
     /// <summary>Reads a job's protected result. Returns false when it can't be read, for example after a key change.</summary>
     bool TryReadResult(JobState job, out JobResult? result);
 
+    /// <summary>Reads the protected JSON input saved for this owner-scoped job.</summary>
+    bool TryReadInput(JobState job, out string? input);
+
     /// <summary>Replaces the owner's job's result in the caller's transaction. Returns false when there's no such job.</summary>
     Task<bool> SetResultAsync(TayOsDbContextBase db, Guid jobId, JobResult result, CancellationToken ct);
+}
+
+/// <summary>Owns lifecycle operations for the job tables, called by platform persistence within its active transaction.</summary>
+public interface IJobLifecycleStore
+{
+    Task OnAccountReconnectedAsync(TayOsDbContextBase db, string alias, IEnumerable<JobRegistration> registrations,
+        CancellationToken ct);
+
+    Task PruneAsync(TayOsDbContextBase db, DateTimeOffset jobCutoff, CancellationToken ct);
+}
+
+/// <summary>Finds owners due for the scheduled owner-wide News refresh.</summary>
+public interface INewsRefreshScheduleStore
+{
+    Task<IReadOnlyList<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
+}
+
+/// <summary>Finds owners whose enabled daily Today Paper schedule is due.</summary>
+public interface ITodayPaperScheduleOwners
+{
+    Task<IReadOnlyList<Guid>> ListDueTodayPaperOwnersAsync(DateTimeOffset now, CancellationToken ct);
+}
+
+/// <summary>Recognizes temporary failures from the active database provider.</summary>
+public interface ITransientFailureDetector
+{
+    bool IsTransient(Exception? exception);
 }
 
 /// <summary>

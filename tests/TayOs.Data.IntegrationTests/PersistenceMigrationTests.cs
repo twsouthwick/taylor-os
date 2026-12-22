@@ -90,7 +90,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     public async Task ProtectedPayloadsAndOwnerStateSurviveRestartWithThePersistedKeyRing()
     {
         await using var testDatabase = await postgres.CreateAppMigratedAsync();
-        var dbFactory = testDatabase.CreateContextFactory();
+        var dbFactory = testDatabase.CreateContextFactory([new JobsModel()]);
 
         const string issuer = "https://identity.example.test";
         const string alias = "personal";
@@ -119,7 +119,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             var jobId = Guid.NewGuid();
             using (var first = CreateDataProtectionProvider(dbFactory, configuration))
             {
-                var firstCache = first.GetRequiredService<ProtectedCache>();
+                var firstCache = new ProtectedJobData(first.GetRequiredService<IDataProtectionProvider>());
                 await using var before = contexts.CreateDbContext(alice);
                 before.AccountConnections.Add(new AccountConnection { OwnerId = alice, Alias = alias, CreatedAtUtc = time });
                 before.Jobs.Add(new Job
@@ -127,7 +127,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
                     Id = jobId, ExecutionId = jobId, OwnerId = alice, Lane = alias, ConnectionAlias = alias,
                     Kind = MailJobKinds.SummarizeMessages, IdempotencyKey = "synthetic:summary", Status = WorkItemStatus.Completed,
                     Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Summarize", null)),
-                    Result = firstCache.SealJobResult(alice, jobId,
+                    Result = firstCache.SealResult(alice, jobId,
                         JsonSerializer.Serialize(new JobResult([new("synthetic", "Summary", summary, null, "mail")], [], 1, 0))),
                     CreatedAt = time, UpdatedAt = time, AvailableAt = time, CompletedAt = time
                 });
@@ -141,11 +141,11 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             await using var db = contexts.CreateDbContext(alice);
             Assert.DoesNotContain(summary, (await db.Jobs.SingleAsync()).Result);
 
-            var restartedFactory = testDatabase.CreateContextFactory();
+            var restartedFactory = testDatabase.CreateContextFactory([new JobsModel()]);
             var restartedContexts = new OwnerContexts(restartedFactory);
             using var second = CreateDataProtectionProvider(restartedFactory, configuration);
             await PostgresTestDatabase.ApplyMigrationsAsync(restartedFactory);
-            var cache = second.GetRequiredService<ProtectedCache>();
+            var cache = new ProtectedJobData(second.GetRequiredService<IDataProtectionProvider>());
 
             var signedInAgain = await new AppUserStore(restartedFactory, TimeProvider.System).ResolveAsync(issuer, "alice", "new@example.test", default);
             Assert.Equal(alice, signedInAgain);
@@ -248,7 +248,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     public async Task RetentionRemovesOldTerminalJobsWithoutDeletingActiveWork()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        var factory = database.CreateContextFactory([new JobsModel()]);
         var contexts = new OwnerContexts(factory);
         var now = new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero);
         var old = now - TimeSpan.FromDays(30);
@@ -280,7 +280,8 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             }
         }
 
-        var retention = new DatabaseRetentionStore(factory, new FakeTimeProvider(now));
+        var retention = new DatabaseRetentionStore(factory, new FakeTimeProvider(now),
+            jobLifecycle: new PostgresJobStateStore(contexts.For(owners[0]), new ProtectedJobData(new EphemeralDataProtectionProvider())));
         await retention.PruneAsync(default);
         await retention.PruneAsync(default);
         foreach (var owner in owners)

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
+using TayOs.Jobs;
 using TayOs.Services.AgentRuns;
 
 namespace TayOs.Services;
@@ -30,11 +31,12 @@ internal static class PlatformRegistration
             services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
             services.AddDatabaseHealthCheck();
             builder.AddSharedCache();
+            services.AddOwnerChanges();
             services.AddHtmlToText();
             services.AddConnectedAccountResolver();
             services.AddCopilotAgents();
             services.AddTayOsEmbeddings(builder.Configuration);
-            tayOs.AddSystemDbContextFactory().AddConnectedAccountState().AddJobStateStore().AddJobs().AddAgentRuns()
+            tayOs.AddSystemDbContextFactory().AddConnectedAccountState().AddJobs().AddAgentRuns()
                 .AddAgentReadTools().AddDailyBriefing();
             services.AddDatabaseRetention();
             return tayOs.AddUserFeatures();

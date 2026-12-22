@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TayOs</RootNamespace>
+    <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
+    <PluginsProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))</PluginsProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <InternalsVisibleTo Include="TayOs.Data.Tests" />
+    <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
+    <InternalsVisibleTo Include="TayOs.Testing.AppHost" />
+    <InternalsVisibleTo Include="os-web.Tests" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+    <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Data" />
+    <Using Include="TayOs.Mail" />
+    <Using Include="TayOs.Models" />
+    <Using Include="TayOs.Plugins" />
+    <Using Include="TayOs.Services" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+  <Target Name="CheckJobsReferences" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_DisallowedJobsPackages Include="@(PackageReference)" Exclude="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Relational;Microsoft.EntityFrameworkCore.Design" />
+      <_DisallowedJobsFrameworks Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App;Microsoft.AspNetCore.App" />
+    </ItemGroup>
+    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)' and '%(ProjectReference.FullPath)' != '$(PluginsProject)'"
+           Text="TayOs.Jobs may only reference the TayOs.Core and TayOs.Plugins projects: %(ProjectReference.Identity)" />
+    <Error Condition="'@(_DisallowedJobsPackages)' != '' Or '@(Reference)' != '' Or '@(_DisallowedJobsFrameworks)' != ''"
+           Text="TayOs.Jobs may only use its EF Core and PostgreSQL packages and the .NET and ASP.NET Core shared frameworks, not other packages or assemblies." />
+  </Target>
+</Project>

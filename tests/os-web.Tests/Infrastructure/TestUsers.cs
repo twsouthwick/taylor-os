@@ -3,9 +3,11 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
 using TayOs.Data;
+using TayOs.Jobs;
 using TayOs.Models;
 using TayOs.Services;
 
@@ -20,6 +22,9 @@ internal static class TestUsers
         TayOsUser.FromAuthenticatedPrincipal(
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(TayOsUser.OwnerClaimType, owner.ToString())], "test")))
         ?? throw new ArgumentException("A Taylor OS owner ID is required.", nameof(owner));
+
+    public static WorkerJobExecution Execution(JobSnapshot job, IJobLeaseStore leases, ILogger? logger = null) =>
+        new(job, Identity(job.OwnerId), leases, logger);
 
     public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IUserAccounts? accounts = null)
     {

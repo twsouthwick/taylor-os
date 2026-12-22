@@ -28,7 +28,7 @@ public sealed class CopilotSessionRecordingTests
     {
         await using var test = new Harness();
         var job = test.Job();
-        using (test.Journal.Begin(job))
+        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
         {
             var tool = AIFunctionFactory.Create((string sender) => $"3 messages from {sender}", "count_messages");
             var agent = await test.Agents.CreateAsync(job.OwnerId,
@@ -62,7 +62,7 @@ public sealed class CopilotSessionRecordingTests
         await outside.RunAsync("Synthetic prompt.");
 
         var job = test.Job();
-        using (test.Journal.Begin(job))
+        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
         {
             await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await test.Agents.CreateAsync(Guid.NewGuid(), new AgentRequest("synthetic-agent", "Be brief."), default));
@@ -79,7 +79,7 @@ public sealed class CopilotSessionRecordingTests
         await using var test = new Harness(new CopilotServiceException(CopilotFailure.RateLimited,
             new InvalidOperationException($"Synthetic failure with {Secret}")));
         var job = test.Job();
-        using (test.Journal.Begin(job))
+        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
         {
             var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
             await Assert.ThrowsAsync<CopilotServiceException>(() => agent.RunAsync("Synthetic prompt."));
@@ -96,7 +96,7 @@ public sealed class CopilotSessionRecordingTests
         await using var test = new Harness(logger: logger);
         test.Store.FailAppends = true;
         var job = test.Job();
-        using (test.Journal.Begin(job))
+        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
         {
             var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
             var failure = await Assert.ThrowsAsync<JobFailedException>(() => agent.RunAsync($"Prompt with {Secret}"));
@@ -114,7 +114,7 @@ public sealed class CopilotSessionRecordingTests
         await using var test = new Harness();
         test.Store.RefuseAppends = true;
         var job = test.Job();
-        using (test.Journal.Begin(job))
+        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
         {
             var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
             var failure = await Assert.ThrowsAsync<JobFailedException>(() => agent.RunAsync("Synthetic prompt."));
@@ -129,7 +129,6 @@ public sealed class CopilotSessionRecordingTests
     {
         await using var test = new Harness();
         var job = test.Job();
-        job = job with { ExecutionUser = TestUsers.Identity(job.OwnerId) };
         var queue = Substitute.For<IJobLeaseStore>();
         var claims = Substitute.For<IJobClaimStore>();
         claims.ClaimAsync(default).Returns(job);
@@ -145,9 +144,10 @@ public sealed class CopilotSessionRecordingTests
         var registrations = new ServiceCollection().AddScoped(_ => handler).AddSingleton(queue).AddSingleton(claims);
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
-        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
+        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
             [JobRegistration.For<DashboardJobPayload>(job.Kind)], Options.Create(new JobRunnerOptions()),
-            new FakeTimeProvider(), NullLogger<JobWorker>.Instance, copilotSessions: test.Journal);
+            new FakeTimeProvider(), NullLogger<JobWorker>.Instance, Substitute.For<ITransientFailureDetector>(),
+            copilotSessions: test.Journal);
 
         Assert.True(await worker.ClaimAndRunAsync(default));
 
@@ -184,7 +184,7 @@ public sealed class CopilotSessionRecordingTests
             var owner = Guid.NewGuid();
             return new()
             {
-                Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TestUsers.Identity(owner), Kind = MailJobKinds.ClassifyMessages, Attempts = 2, ReplaySafe = true,
+                Id = Guid.NewGuid(), OwnerId = owner, Kind = MailJobKinds.ClassifyMessages, Attempts = 2, ReplaySafe = true,
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
         }

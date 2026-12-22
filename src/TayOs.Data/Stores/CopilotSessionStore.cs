@@ -52,7 +52,7 @@ internal interface ICopilotSessionStore
 }
 
 internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurrentUser currentUser, ProtectedCache protection,
-    TimeProvider time)
+    TimeProvider time, IJobStateStore jobs)
     : ICopilotSessionStore
 {
     internal const int MaxNameLength = 128;
@@ -61,7 +61,7 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
     public async Task<Guid> StartAsync(Guid jobId, int attempt, string agent, string? model, CancellationToken ct)
     {
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
-        if (!await db.Jobs.AnyAsync(j => j.Id == jobId, ct))
+        if (!await jobs.Query(db).AnyAsync(j => j.Id == jobId, ct))
         {
             throw new InvalidOperationException("The job isn't the owner's.");
         }
@@ -160,6 +160,6 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
     /// Deletes the owner's sessions of jobs that aren't tied to one connection, such as digests that read every mailbox.
     /// Called when a connection is removed, because their prompts may hold that mailbox's mail.
     /// </summary>
-    internal static Task<int> DeleteCrossConnectionAsync(TayOsDbContext db, CancellationToken ct) =>
-        db.CopilotSessions.Where(s => db.Jobs.Any(j => j.Id == s.JobId && j.ConnectionAlias == null)).ExecuteDeleteAsync(ct);
+    internal static Task<int> DeleteCrossConnectionAsync(TayOsDbContext db, IJobStateStore jobs, CancellationToken ct) =>
+        db.CopilotSessions.Where(s => jobs.Query(db).Any(j => j.Id == s.JobId && j.ConnectionAlias == null)).ExecuteDeleteAsync(ct);
 }

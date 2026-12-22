@@ -2,9 +2,13 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TayOs.Data;
+using TayOs.Jobs;
+using TayOs.Plugins;
+using TayOs.Services;
 
 namespace TayOs.Tests.Infrastructure;
 
@@ -59,7 +63,13 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         var database = await CreateEmptyAsync(connectionString);
         try
         {
-            await ApplyMigrationsAsync(database.CreateContextFactory());
+            var builder = Host.CreateApplicationBuilder();
+            builder.Services.AddLogging().AddSingleton(database.CreateContextFactory());
+            builder.TayOs.AddJobs();
+            builder.Services.RemoveAll<IHostedService>();
+            builder.Services.AddDatabaseMigrator();
+            await using var services = builder.Services.BuildServiceProvider();
+            await services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
             return database;
         }
         catch
@@ -82,9 +92,10 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
 
     public IDbContextFactory<TayOsDbContext> CreateContextFactory(IEnumerable<IDbModelBuilderPlugin> plugins, params IInterceptor[] interceptors)
     {
+        var modelPlugins = plugins.Prepend(new JobsModel()).DistinctBy(plugin => plugin.Name);
         var builder = new DbContextOptionsBuilder<TayOsDbContext>()
             .UseNpgsql(ConnectionString, npgsql => npgsql.UseVector())
-            .UseModelPlugins(plugins);
+            .UseModelPlugins(modelPlugins);
         if (interceptors.Length > 0)
         {
             builder.AddInterceptors(interceptors);

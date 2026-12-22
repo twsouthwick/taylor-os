@@ -3,7 +3,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services.News;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 internal sealed class PostgresAgentOrchestrator(
     IJobQueue queue,
@@ -51,7 +51,7 @@ internal sealed class PostgresAgentOrchestrator(
         var (source, title) = job.Kind switch
         {
             var kind when kind == NewsJobKinds.RefreshNews => (NewsRefreshRequest.Source, NewsRefreshRequest.Title),
-            var kind when kind == NewsJobKinds.DigestNews => (NewsRefreshRequest.Source, NewsDigestAgent.ActionTitle),
+            var kind when kind == NewsJobKinds.DigestNews => (NewsRefreshRequest.Source, "Refresh News digest"),
             _ => Labels()
         };
         // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.

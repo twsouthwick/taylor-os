@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 
 namespace TayOs.Tests.Fakes;
 
@@ -37,9 +38,9 @@ internal static class MailJobHost
         .AddSingleton(Microsoft.Extensions.Options.Options.Create(new CopilotOptions())));
 
     public static JobExecution Execution(Guid owner, JobKind kind, string alias = "personal") =>
-        new WorkerJobExecution(new JobSnapshot
+        TestUsers.Execution(new JobSnapshot
         {
-            Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TayOs.Tests.Infrastructure.TestUsers.Identity(owner), Kind = kind,
+            Id = Guid.NewGuid(), OwnerId = owner, Kind = kind,
             ConnectionAlias = alias
         }, leases: null!);
 

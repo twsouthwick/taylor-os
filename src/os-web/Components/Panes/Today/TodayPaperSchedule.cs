@@ -62,7 +62,7 @@ internal sealed class TodayPaperAlreadyCuratedException()
 /// this check and the queue's coalescing, which then acknowledges the scheduled request as that run. Manual curation
 /// is admitted as before.
 /// </summary>
-internal sealed class TodayPaperDailyAdmission(ProtectedCache cache, TimeProvider time, ILogger<TodayPaperDailyAdmission> logger)
+internal sealed class TodayPaperDailyAdmission(IJobStateStore jobs, TimeProvider time, ILogger<TodayPaperDailyAdmission> logger)
     : IJobAdmissionPolicy
 {
     private static readonly TimeSpan CompletedLookback = TimeSpan.FromDays(3);
@@ -76,8 +76,14 @@ internal sealed class TodayPaperDailyAdmission(ProtectedCache cache, TimeProvide
 
         var db = (TayOsDbContext)context;
         // A repeated request for a day already queued is acknowledged as that job by the queue.
-        var key = JobAdmission.RequestKey(request.Id);
-        if (await db.Jobs.AnyAsync(job => job.IdempotencyKey == key, ct))
+        var key = $"request:{request.Id}";
+        var owner = db.RequiredOwnerId;
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT 1 FROM jobs.jobs
+                WHERE "OwnerId" = {owner} AND "IdempotencyKey" = {key}
+            ) AS "Value"
+            """).SingleAsync(ct))
             return new(null);
 
         var now = time.GetUtcNow();
@@ -86,25 +92,26 @@ internal sealed class TodayPaperDailyAdmission(ProtectedCache cache, TimeProvide
             || CalendarAgenda.FindZone(schedule.TimeZoneId) is not { } zone || TodayPaperDailySchedule.LocalDate(now, zone) != date)
             throw new InvalidOperationException("The daily Today Paper schedule was paused or changed, so this run wasn't queued.");
 
-        var owner = db.RequiredOwnerId;
         var kind = Kind.Name;
-        var active = await db.Jobs.FromSql($"""
-            SELECT * FROM jobs
-            WHERE "OwnerId" = {owner} AND "Kind" = {kind} AND "Status" IN ('Queued', 'Running')
-            FOR SHARE
-            """).IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
-        if (active.Count > 0)
+        var active = await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT 1 FROM jobs.jobs
+                WHERE "OwnerId" = {owner} AND "Kind" = {kind} AND "Status" IN ('Queued', 'Running')
+                FOR SHARE
+            ) AS "Value"
+            """).SingleAsync(ct);
+        if (active)
             return new(null);
 
         var since = now - CompletedLookback;
-        var completed = await db.Jobs.AsNoTracking()
+        var completed = await jobs.Query(db)
             .Where(job => job.Kind == Kind && job.Status == WorkItemStatus.Completed && job.CompletedAt >= since)
             .OrderByDescending(job => job.Sequence).ToListAsync(ct);
         foreach (var job in completed)
         {
             try
             {
-                if (cache.TryReadJobResult(job.ToSnapshot(), out var result)
+                if (jobs.TryReadResult(job, out var result)
                     && result?.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)?.ToEdition().Date == date)
                     throw new TodayPaperAlreadyCuratedException();
             }
@@ -118,7 +125,7 @@ internal sealed class TodayPaperDailyAdmission(ProtectedCache cache, TimeProvide
 }
 
 /// <summary>Checks every minute for owners whose daily Today Paper curation is due, and runs each in its owner's scope.</summary>
-internal sealed class TodayPaperScheduler(IServiceScopeFactory scopes, TimeProvider time, ILogger<TodayPaperScheduler> logger)
+internal sealed class TodayPaperScheduler(IOwnerScopeFactory scopes, TimeProvider time, ILogger<TodayPaperScheduler> logger)
     : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -146,18 +153,18 @@ internal sealed class TodayPaperScheduler(IServiceScopeFactory scopes, TimeProvi
 
     internal async Task RunDueAsync(CancellationToken ct)
     {
-        IReadOnlyList<TayOsUser> due;
+        IReadOnlyList<Guid> due;
         await using (var scope = await scopes.CreateSystemScopeAsync())
         {
             due = await scope.ServiceProvider.GetRequiredService<ITodayPaperScheduleOwners>()
                 .ListDueTodayPaperOwnersAsync(time.GetUtcNow(), ct);
         }
 
-        foreach (var user in due)
+        foreach (var ownerId in due)
         {
             try
             {
-                await using var userScope = await scopes.CreateUserScopeAsync(user);
+                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId);
                 await userScope.ServiceProvider.GetRequiredService<TodayPaperDailyCuration>().RunDueAsync(ct);
             }
             catch (OwnerMissingException)

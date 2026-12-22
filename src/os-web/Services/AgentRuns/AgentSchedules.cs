@@ -169,7 +169,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
     }
 
     /// <summary>Checks a cron slot in the queue's owner transaction, before the run is admitted.</summary>
-    internal static async Task AdmitAsync(TayOsDbContext db, AgentScheduleSlot? slot, CancellationToken ct)
+    internal static async Task AdmitAsync(TayOsDbContext db, AgentScheduleSlot? slot, IJobStateStore jobs, CancellationToken ct)
     {
         if (slot is null)
         {
@@ -189,7 +189,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
         {
             throw new JobFailedException(InvalidCode, "The schedule's cron expression or time zone is no longer valid. Edit the schedule.");
         }
-        if (await IsLatestRunActiveAsync(db, schedule, ct))
+        if (await IsLatestRunActiveAsync(db, schedule, jobs, ct))
         {
             throw new JobFailedException(OverlapCode, "Skipped a scheduled time because the previous scheduled run was still active.");
         }
@@ -199,14 +199,15 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
     /// Checks an explicit retry of a scheduled run in the queue's owner transaction. A retry keeps its original execution,
     /// so it becomes the schedule's latest run, which later ticks won't overlap; it is refused while that run is active.
     /// </summary>
-    internal static async Task<bool> AdmitRetryAsync(TayOsDbContext db, AgentScheduleSlot slot, Guid executionId, CancellationToken ct)
+    internal static async Task<bool> AdmitRetryAsync(TayOsDbContext db, AgentScheduleSlot slot, Guid executionId,
+        IJobStateStore jobs, CancellationToken ct)
     {
         var schedule = await db.AgentSchedules.SingleOrDefaultAsync(row => row.Id == slot.ScheduleId, ct);
         if (schedule is null)
         {
             return true;
         }
-        if (await IsLatestRunActiveAsync(db, schedule, ct))
+        if (await IsLatestRunActiveAsync(db, schedule, jobs, ct))
         {
             return false;
         }
@@ -215,9 +216,9 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
     }
 
     // LastJobId is the execution of the schedule's latest run; explicit retries of it share that execution.
-    private static Task<bool> IsLatestRunActiveAsync(TayOsDbContext db, AgentSchedule schedule, CancellationToken ct) =>
+    private static Task<bool> IsLatestRunActiveAsync(TayOsDbContext db, AgentSchedule schedule, IJobStateStore jobs, CancellationToken ct) =>
         schedule.LastJobId is { } last
-            ? db.Jobs.AnyAsync(job => job.ExecutionId == last
+            ? jobs.Query(db).AnyAsync(job => job.ExecutionId == last
                 && (job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running), ct)
             : Task.FromResult(false);
 

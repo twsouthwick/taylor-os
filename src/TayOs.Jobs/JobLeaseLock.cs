@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 
-namespace TayOs.Services;
+namespace TayOs.Jobs;
 
 internal static class JobLeaseLock
 {
@@ -17,7 +17,7 @@ internal static class JobLeaseLock
         }
 
         var rows = await db.Database.SqlQuery<bool>($"""
-            SELECT "CancelRequested" AS "Value" FROM jobs
+            SELECT "CancelRequested" AS "Value" FROM jobs.jobs
             WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {lease.JobId} AND "Status" = 'Running'
               AND "LeaseToken" = {lease.Token} AND "LeaseUntil" > clock_timestamp()
             FOR UPDATE

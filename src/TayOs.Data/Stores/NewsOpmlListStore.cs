@@ -32,7 +32,7 @@ internal interface INewsOpmlSyncStore
 }
 
 internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProvider time,
-    IOwnerChangePublisher? changes = null) : INewsOpmlSyncStore
+    IOwnerChangePublisher? changes = null, IJobStateStore? jobs = null) : INewsOpmlSyncStore
 {
     public Task<List<NewsOpmlListView>> ListAsync(CancellationToken ct = default) =>
         WithDatabaseAsync(ct, db => db.NewsOpmlLists.AsNoTracking().OrderBy(list => list.Title).ThenBy(list => list.Id)
@@ -92,7 +92,8 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
     private Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult? result, string? error, CancellationToken ct) =>
         WithJobDatabaseAsync(ct, async db =>
     {
-        LeaseOwner.Require(db, lease);
+        if (db.CurrentOwnerId != lease.OwnerId)
+            throw new UnauthorizedAccessException("A job lease can only be used by its own user.");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var rows = await db.NewsOpmlLists.FromSql($"""
@@ -102,7 +103,7 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
         {
             return [];
         }
-        if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
+        if (jobs is null || await jobs.LockLeaseAsync(db, lease, ct) != JobLeaseState.Held)
         {
             throw new OperationCanceledException("The news refresh was cancelled or lost its lease.", ct);
         }

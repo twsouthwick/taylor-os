@@ -8,7 +8,6 @@ using TayOs.Models;
 namespace TayOs.Services.News;
 
 /// <param name="OpmlListIds">Followed OPML lists to read first; null in jobs queued before lists existed.</param>
-internal sealed record NewsRefreshPayload(Guid[] SubscriptionIds, Guid[]? OpmlListIds = null);
 internal sealed record NewsRefreshOutcome(int Changed, string? Error, bool ErrorIsTransient);
 internal sealed record ArticleCandidate(string Key, string? Url, string? Excerpt);
 internal sealed record NewsRefreshState(Guid? LastRefreshExecutionId, Guid? LastRefreshJobId, int LastRefreshChangedEntries,
@@ -27,7 +26,8 @@ internal interface INewsRefreshStore
         IReadOnlyCollection<FeedItem>? items, Func<string?, bool> usesPublisherExcerpt, CancellationToken ct);
 }
 
-internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvider time, IOwnerChangePublisher changes) : INewsRefreshStore
+internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvider time, IOwnerChangePublisher changes,
+    IJobStateStore? jobs = null) : INewsRefreshStore
 {
     internal const int RetainedArticlesPerOwner = 100;
     internal const string PublisherExcerptReason = "Taylor OS doesn't sign in to this publisher, so News shows the feed excerpt.";
@@ -52,7 +52,7 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
         string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null)
     {
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
-        LeaseOwner.Require(db, lease);
+        RequireLeaseOwner(db, lease);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         // Lock the feed before the job lease so a subscription edit cannot race the paused check.
@@ -65,7 +65,7 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
             return null;
         }
 
-        if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
+        if (jobs is null || await jobs.LockLeaseAsync(db, lease, ct) != JobLeaseState.Held)
         {
             throw new OperationCanceledException("The news refresh was cancelled or lost its lease.", ct);
         }
@@ -112,6 +112,12 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
             changes.Publish(lease.OwnerId, ChangeTopic.FeedSources);
         }
         return new NewsRefreshOutcome(changed, feed.RefreshError, feed.RefreshErrorIsTransient);
+    }
+
+    private static void RequireLeaseOwner(TayOsDbContext db, JobLease lease)
+    {
+        if (db.CurrentOwnerId != lease.OwnerId)
+            throw new UnauthorizedAccessException("A job lease can only be used by its own user.");
     }
 
     public async Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,

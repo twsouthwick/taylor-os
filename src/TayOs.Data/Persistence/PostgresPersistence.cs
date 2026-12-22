@@ -15,8 +15,8 @@ internal static class PostgresPersistence
             .UseModelPlugins(services.GetServices<IDbModelBuilderPlugin>()));
         services.RemoveAll<TayOsDbContext>(); // AddDbContextFactory also registers the context itself as scoped.
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
+        services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddPostgresDataProtection(configuration, isDevelopment);
-        services.AddPostgresJobSystemStore();
         services.AddDatabaseMigrator();
     }
 }
