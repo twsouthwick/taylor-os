@@ -39,7 +39,7 @@
   </Target>
 
   <Target Name="CheckWebProviderSdkPackages" BeforeTargets="PrepareForBuild" Condition="'$(MSBuildProjectName)' == 'os-web'">
-    <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(PackageReference.Identity)', '(?i)^(Google\.Apis|Microsoft\.(Graph|Kiota))(\.|$)'))"
-           Text="os-web must use the provider project instead of referencing %(PackageReference.Identity) directly." />
+    <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(PackageReference.Identity)', '(?i)^(Google\.Apis|Microsoft\.(Graph|Kiota|Copilot|Agents))(\.|$)'))"
+           Text="os-web must use the provider or TayOs.AI project instead of referencing %(PackageReference.Identity) directly." />
   </Target>
 </Project>

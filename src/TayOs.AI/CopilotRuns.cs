@@ -1,9 +1,6 @@
-using System.Text.Json;
 using Microsoft.Agents.AI;
-using Microsoft.Extensions.AI;
-using TayOs.Ai;
 
-namespace TayOs.Services;
+namespace TayOs.Ai;
 
 /// <summary>
 /// Runs one short-lived, tool-free Copilot turn for a job. One deadline covers authorization, agent start-up, the input
@@ -79,32 +76,5 @@ internal static class CopilotRuns
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             throw;
         }
-    }
-}
-
-/// <summary>Adapts structured reply handling to the Copilot SDK and durable job failures.</summary>
-internal static class CopilotReplies
-{
-    public static T Parse<T>(AgentResponse? response) where T : class
-    {
-        try
-        {
-            return StructuredAiReply.Parse<T>(response?.Text);
-        }
-        catch (JsonException)
-        {
-            throw InvalidOutput();
-        }
-    }
-
-    public static string Clean(string value, int maxLength) => StructuredAiReply.Clean(value, maxLength);
-
-    public static JobFailedException InvalidOutput() => new("invalid_ai_output",
-        "Copilot returned a result that didn't pass validation, so nothing was saved. Try again later.");
-
-    public static JsonElement Schema(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.Clone();
     }
 }

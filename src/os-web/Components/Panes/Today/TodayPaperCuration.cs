@@ -69,7 +69,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         mail the saved summary or subject is enough. Today's calendar is always shown in the schedule.
         """;
 
-    private static readonly JsonElement Schema = CopilotReplies.Schema("""
+    private static readonly JsonElement Schema = AiJobReplies.Schema("""
         {"type":"object","additionalProperties":false,
           "required":["lead","layout","standfirst","standfirstIds","stories"],"properties":{
           "lead":{"type":"string"},
@@ -106,7 +106,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
             }
         };
         await RecheckSourcesAsync(candidates.Values, ct);
-        var reply = await CopilotJobFailures.RunAsync(() => chat.GetResponseAsync(
+        var reply = await AiJobReplies.RunAsync(() => chat.GetResponseAsync(
             [new ChatMessage(ChatRole.User, BuildPrompt(edition, candidates))], options, ct), ct);
         var selection = Validate(reply.Text, candidates);
 
@@ -209,19 +209,19 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
                 {
                     id = pair.Key,
                     kind = "calendar",
-                    title = CopilotReplies.Clean(appointment.Event.Title, 200),
+                    title = AiJobReplies.Clean(appointment.Event.Title, 200),
                     when = time.EventTime(appointment.Event, edition.Date),
-                    calendar = CopilotReplies.Clean(appointment.Source.CalendarName, 80),
-                    location = appointment.Event.Location is { } location ? CopilotReplies.Clean(location, 120) : null
+                    calendar = AiJobReplies.Clean(appointment.Source.CalendarName, 80),
+                    location = appointment.Event.Location is { } location ? AiJobReplies.Clean(location, 120) : null
                 },
                 PaperMailStory mail => new
                 {
                     id = pair.Key,
                     kind = "mail",
-                    sender = CopilotReplies.Clean(mail.Facts.Sender, 120),
-                    subject = CopilotReplies.Clean(mail.Facts.Subject, 200),
+                    sender = AiJobReplies.Clean(mail.Facts.Sender, 120),
+                    subject = AiJobReplies.Clean(mail.Facts.Subject, 200),
                     received = TimeZoneInfo.ConvertTime(mail.Facts.ReceivedAt, edition.Zone).ToString("yyyy-MM-dd HH:mm", culture),
-                    savedSummary = mail.SavedSummary is { } summary ? CopilotReplies.Clean(summary, 600) : null
+                    savedSummary = mail.SavedSummary is { } summary ? AiJobReplies.Clean(summary, 600) : null
                 },
                 PaperNewsStory news => new
                 {
@@ -250,14 +250,14 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         }
         catch (JsonException)
         {
-            throw CopilotReplies.InvalidOutput();
+            throw AiJobReplies.InvalidOutput();
         }
 
         if (reply.Stories is not { Length: > 0 } stories || stories.Length > candidates.Count
             || reply.Lead is not { } lead || reply.StandfirstIds is not { Length: > 0 } cited
             || reply.Standfirst is not { } standfirst
             || reply.Layout switch { "frontPage" or "deskEdition" => false, _ => true })
-            throw CopilotReplies.InvalidOutput();
+            throw AiJobReplies.InvalidOutput();
 
         var picks = new List<Pick>();
         foreach (var story in stories)
@@ -265,19 +265,19 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
             if (story is not { Id: { } id, Priority: int priority and >= 1 and <= 3, FullText: bool fullText }
                 || !candidates.TryGetValue(id, out var candidate) || picks.Any(pick => pick.Id == id)
                 || (fullText && candidate is not PaperMailStory))
-                throw CopilotReplies.InvalidOutput();
+                throw AiJobReplies.InvalidOutput();
             picks.Add(new(id, priority, fullText));
         }
 
         var selected = picks.Select(pick => pick.Id).ToHashSet(StringComparer.Ordinal);
         if (!selected.Contains(lead) || picks.Count(pick => pick.FullText) > MaxFullText
             || cited.Any(id => id is null || !selected.Contains(id)) || cited.Distinct(StringComparer.Ordinal).Count() != cited.Length)
-            throw CopilotReplies.InvalidOutput();
+            throw AiJobReplies.InvalidOutput();
 
-        var clean = CopilotReplies.Clean(standfirst, MaxStandfirstChars + 1);
+        var clean = AiJobReplies.Clean(standfirst, MaxStandfirstChars + 1);
         if (clean.Length is 0 or > MaxStandfirstChars || clean.Contains("://", StringComparison.Ordinal)
             || clean.Contains("www.", StringComparison.OrdinalIgnoreCase) || clean.IndexOfAny(['<', '>', '@']) >= 0)
-            throw CopilotReplies.InvalidOutput();
+            throw AiJobReplies.InvalidOutput();
 
         return new(lead, reply.Layout == "deskEdition" ? PaperLayout.DeskEdition : PaperLayout.FrontPage, clean,
             picks.OrderBy(pick => pick.Priority).ToArray());

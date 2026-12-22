@@ -47,7 +47,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         ConnectedAccountStore connections(Guid owner)
         {
             var jobStore = new PostgresJobStateStore(contexts.For(owner), cache);
-            return new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes, jobStore, jobStore);
+            return new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes, jobStore);
         }
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
         var system = new CurrentUserScope();
@@ -67,7 +67,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddScoped<PostgresAgentOrchestrator>();
         services.AddScoped<IConnectedAccountStore>(sp => new ConnectedAccountStore(sp.GetRequiredService<IUserDbContextFactory>(),
             sp.GetRequiredService<ICurrentUser>(), protection, clock, changes,
-            sp.GetRequiredService<IJobLifecycleStore>(), sp.GetRequiredService<IJobStateStore>()));
+            sp.GetRequiredService<IJobLifecycleStore>()));
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(clock);
         services.AddHybridCache();

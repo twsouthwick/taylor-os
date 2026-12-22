@@ -1,4 +1,4 @@
-namespace TayOs.Services;
+namespace TayOs.Ai;
 
 /// <summary>Maps agent failures to durable Jobs states with actionable, credential- and prompt-free messages.</summary>
 internal static class CopilotJobFailures

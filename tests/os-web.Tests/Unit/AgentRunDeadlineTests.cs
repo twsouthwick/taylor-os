@@ -103,11 +103,12 @@ public sealed class AgentRunDeadlineTests
                 Kind = AgentRunService.Kind, Status = WorkItemStatus.Running, Payload = System.Text.Json.JsonSerializer.Serialize(Payload)
             };
             _store.FindAsync(Claim.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = Claim.Id, OwnerId = Claim.OwnerId }, input));
-            _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true });
+            _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true, RunTimeout = Deadline });
         }
 
-        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool), Agents,
-            Options.Create(new CopilotOptions { RunTimeout = Deadline }), _options, Time, new(_services), new AgentWorkflows([]));
+        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool),
+            new CopilotChatClient(Agents, Options.Create(new CopilotOptions { RunTimeout = Deadline }), Time, user), _options, Time,
+            new(_services), new AgentWorkflows([]));
 
         public void Dispose() => _services.Dispose();
     }

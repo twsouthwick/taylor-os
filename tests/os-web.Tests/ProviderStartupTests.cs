@@ -187,7 +187,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         // verifies the startup migrator brings the platform up first, without any other migration runner.
         await using var system = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var migrations = system.ServiceProvider.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
-        Assert.Equal(new[] { (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar") }
+        Assert.Equal(new[] { (Enabled: true, Name: "ai"), (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar") }
             .Where(module => module.Enabled).Select(module => module.Name).Order(), migrations.Keys.Order());
         foreach (var migration in migrations.Values)
         {

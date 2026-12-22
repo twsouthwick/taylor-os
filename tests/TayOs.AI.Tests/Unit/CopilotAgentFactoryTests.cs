@@ -4,6 +4,7 @@ using Microsoft.Copilot;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
+using TayOs.Ai;
 using Xunit;
 
 namespace TayOs.Tests;

@@ -200,12 +200,13 @@ Tests must not contact real providers or use real accounts.
   [Copilot runbook](../../src/os-web/Data/COPILOT-RUNBOOK.md). `MailAgentRunnerTests` cover summarizing a selected message and refusing another owner's
   message before anything is sent.
 - **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
-  `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
-- `AddTayOsAiProviders()` registers the fail-closed Copilot agent factory; embeddings have
-  no registration until all three endpoint/model/key settings are provided. `AddTayOsCopilotJobs()` registers the Copilot-backed
-  `CopilotAgentFactory`, which throws `AiProviderNotConfiguredException` before any runtime starts
-  when `COPILOT_GITHUB_TOKEN` isn't set. Register fakes before calling
-  either; earlier registrations take precedence.
+  `DeterministicEmbeddingGenerator` (`tests/TayOs.AI.Tests/Fakes/AgentFakes.cs`), which derives unit vectors from a SHA-256 hash.
+- `builder.TayOs.AddAI()` registers the Copilot-backed `CopilotAgentFactory`, which throws
+  `AiProviderNotConfiguredException` before any runtime starts when `COPILOT_GITHUB_TOKEN` isn't set, and
+  the `IChatClient` over it; embeddings have no registration until all three endpoint/model/key settings
+  are provided. Register fakes before calling it; earlier registrations take precedence. The SDK adapter,
+  embedding and session journal tests live in `tests/TayOs.AI.Tests`; os-web.Tests links its
+  `FakeAIAgent`, `FakeAgentFactory` and `DeterministicEmbeddingGenerator`.
 - **Graph and Google:** `ConnectedAccountTestHost` registers `FakeAccountProvider`, keyed like the
   hosted `IAccountProvider`s, over `FakeMailProvider`, and points the host's OAuth backchannel at the fake's
   token and user info endpoints (`FakeMailProvider.OAuthEndpoints`). The fake seeds synthetic mailboxes and

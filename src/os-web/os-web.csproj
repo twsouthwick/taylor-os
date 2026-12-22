@@ -14,10 +14,6 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
     <!-- Pin OIDC's transitive cryptography dependency to the patched .NET 10 release (GHSA-jhxf-6qff-p2jg). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
-    <!-- Microsoft Agent Framework: AIAgent and IEmbeddingGenerator seams. Job handlers depend only on these (#79). -->
-    <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
-    <!-- Copilot SDK v2, pinned exactly to a stable release (#56). Taylor OS adapts it to AIAgent itself. -->
-    <PackageReference Include="Microsoft.Copilot.SDK" Version="[2.0.15]" />
     <!-- Shared owner-scoped cache (#99): HybridCache with Aspire's Redis distributed cache as L2. -->
     <PackageReference Include="Aspire.StackExchange.Redis.DistributedCaching" Version="17.0.2" />
     <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="11.1.0" />
@@ -30,6 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\TayOs.AI\TayOs.AI.csproj" />
     <ProjectReference Include="..\TayOs.Calendar\TayOs.Calendar.csproj" />
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
@@ -46,6 +43,7 @@
     <ProjectReference Include="..\TayOs.Weather.Noaa\TayOs.Weather.Noaa.csproj" />
     <ProjectReference Include="..\TayOs.Weather.OpenMeteo\TayOs.Weather.OpenMeteo.csproj" />
     <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Ai" />
     <Using Include="TayOs.Calendar" />
     <Using Include="TayOs.Feeds" />
     <Using Include="TayOs.Mail" />

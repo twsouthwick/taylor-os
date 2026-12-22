@@ -5,6 +5,7 @@ FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY global.json nuget.config Directory.Build.props Directory.Build.targets ./
 COPY src/os-web/os-web.csproj src/os-web/
+COPY src/TayOs.AI/TayOs.AI.csproj src/TayOs.AI/
 COPY src/TayOs.Calendar/TayOs.Calendar.csproj src/TayOs.Calendar/
 COPY src/TayOs.Core/TayOs.Core.csproj src/TayOs.Core/
 COPY src/TayOs.Data/TayOs.Data.csproj src/TayOs.Data/
@@ -22,6 +23,7 @@ COPY src/TayOs.Weather.Noaa/TayOs.Weather.Noaa.csproj src/TayOs.Weather.Noaa/
 COPY src/TayOs.Weather.OpenMeteo/TayOs.Weather.OpenMeteo.csproj src/TayOs.Weather.OpenMeteo/
 RUN dotnet restore src/os-web/os-web.csproj
 COPY src/os-web/ src/os-web/
+COPY src/TayOs.AI/ src/TayOs.AI/
 COPY src/TayOs.Calendar/ src/TayOs.Calendar/
 COPY src/TayOs.Core/ src/TayOs.Core/
 COPY src/TayOs.Data/ src/TayOs.Data/

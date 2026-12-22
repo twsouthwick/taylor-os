@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222233547_MoveNewsToModule";
+    public override string LastMigrationId => "20261222234823_MoveCopilotSessionsToAi";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -218,88 +218,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("connection_cache_generations");
             });
 
-        modelBuilder.Entity("TayOs.Data.CopilotSession", b =>
-            {
-                b.Property<Guid>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("uuid");
-
-                b.Property<string>("Agent")
-                    .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
-
-                b.Property<int>("Attempt")
-                    .HasColumnType("integer");
-
-                b.Property<DateTimeOffset?>("EndedAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<Guid>("JobId")
-                    .HasColumnType("uuid");
-
-                b.Property<string>("Model")
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
-
-                b.Property<Guid>("OwnerId")
-                    .IsConcurrencyToken()
-                    .HasColumnType("uuid");
-
-                b.Property<DateTimeOffset>("StartedAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("Status")
-                    .IsRequired()
-                    .HasMaxLength(16)
-                    .HasColumnType("character varying(16)");
-
-                b.HasKey("Id");
-
-                b.HasIndex("EndedAtUtc")
-                    .HasFilter(" \"EndedAtUtc\" IS NOT NULL ");
-
-                b.HasIndex("JobId", "Attempt");
-
-                b.HasIndex("OwnerId", "StartedAtUtc");
-
-                b.ToTable("copilot_sessions");
-            });
-
-        modelBuilder.Entity("TayOs.Data.CopilotSessionEvent", b =>
-            {
-                b.Property<Guid>("SessionId")
-                    .HasColumnType("uuid");
-
-                b.Property<long>("Sequence")
-                    .HasColumnType("bigint");
-
-                b.Property<Guid>("OwnerId")
-                    .IsConcurrencyToken()
-                    .HasColumnType("uuid");
-
-                b.Property<string>("Payload")
-                    .IsRequired()
-                    .HasColumnType("text");
-
-                b.Property<DateTimeOffset>("TimestampUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("Type")
-                    .IsRequired()
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)");
-
-                b.HasKey("SessionId", "Sequence");
-
-                b.HasIndex("OwnerId", "SessionId");
-
-                b.ToTable("copilot_session_events", t =>
-                    {
-                        t.HasCheckConstraint("CK_copilot_session_events_Sequence", " \"Sequence\" > 0 ");
-                    });
-            });
-
         modelBuilder.Entity("TayOs.Data.DataProtectionKeyRecord", b =>
             {
                 b.Property<string>("FriendlyName")
@@ -449,25 +367,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("TayOs.Data.CopilotSession", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("TayOs.Data.CopilotSessionEvent", b =>
-            {
-                b.HasOne("TayOs.Data.CopilotSession", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId", "SessionId")
-                    .HasPrincipalKey("OwnerId", "Id")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

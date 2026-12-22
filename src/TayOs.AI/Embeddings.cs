@@ -3,11 +3,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using TayOs.Models;
 
-namespace TayOs.Services;
+namespace TayOs.Ai;
 
 internal sealed record EmbeddingSettings(string Endpoint, string Model, string Key, int? Dimensions,
     double SimilarityThreshold = EmbeddingSettings.DefaultSimilarityThreshold)
@@ -76,7 +73,7 @@ internal static class EmbeddingRegistration
     /// Registers the configured embeddings endpoint as the <see cref="IEmbeddingGenerator{TInput, TEmbedding}"/>. Without a
     /// valid configuration nothing is registered, and any configuration problem is logged at startup.
     /// </summary>
-    public static string? AddTayOsEmbeddings(this IServiceCollection services, IConfiguration configuration)
+    internal static string? AddTayOsEmbeddings(this IServiceCollection services, IConfiguration configuration)
     {
         if (EmbeddingSettings.Read(configuration, out var diagnostic) is not { } settings)
         {

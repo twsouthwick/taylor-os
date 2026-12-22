@@ -1,4 +1,5 @@
 using TayOs.Services;
+using TayOs.Ai;
 using Xunit;
 
 namespace TayOs.Tests;

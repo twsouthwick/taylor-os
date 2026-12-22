@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TayOs.Services;
 
 namespace TayOs.Ai;
 
@@ -55,6 +56,48 @@ public static class StructuredAiReply
         }
 
         return builder.ToString();
+    }
+}
+
+/// <summary>
+/// Maps a job's AI reply and failures to durable job failures. Job failures raised by the host's chat client or the caller
+/// are kept; anything else fails closed with a credential- and prompt-free message.
+/// </summary>
+public static class AiJobReplies
+{
+    /// <summary>Runs <paramref name="run"/>, keeping cancellation and job failures and mapping anything else.</summary>
+    public static async Task<T> RunAsync<T>(Func<Task<T>> run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await run();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (JobFailureException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw Failed();
+        }
+    }
+
+    public static string Clean(string value, int maxLength) => StructuredAiReply.Clean(value, maxLength);
+
+    public static JobFailedException Failed() =>
+        new("ai_failed", "Copilot couldn't complete this job. Nothing was saved.");
+
+    public static JobFailedException InvalidOutput() => new("invalid_ai_output",
+        "Copilot returned a result that didn't pass validation, so nothing was saved. Try again later.");
+
+    public static JsonElement Schema(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
     }
 }
 

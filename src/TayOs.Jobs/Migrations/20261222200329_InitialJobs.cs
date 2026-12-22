@@ -145,31 +145,11 @@ public partial class _20261222200329_InitialJobs : Migration
             table: "jobs",
             column: "Sequence",
             filter: " \"Status\" IN ('Queued', 'Running') ");
-
-        migrationBuilder.CreateIndex(
-            name: "IX_copilot_sessions_OwnerId_JobId",
-            table: "copilot_sessions",
-            columns: new[] { "OwnerId", "JobId" });
-
-        migrationBuilder.Sql("""
-            ALTER TABLE copilot_sessions
-            ADD CONSTRAINT "FK_copilot_sessions_jobs_OwnerId_JobId"
-            FOREIGN KEY ("OwnerId", "JobId") REFERENCES jobs.jobs ("OwnerId", "Id") ON DELETE CASCADE
-            """);
     }
 
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql("""
-            ALTER TABLE copilot_sessions
-            DROP CONSTRAINT "FK_copilot_sessions_jobs_OwnerId_JobId"
-            """);
-
-        migrationBuilder.DropIndex(
-            name: "IX_copilot_sessions_OwnerId_JobId",
-            table: "copilot_sessions");
-
         migrationBuilder.DropTable(
             name: "job_request_aliases",
             schema: "jobs");

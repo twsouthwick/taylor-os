@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Remove="AppHostCollection.cs" />
     <Compile Remove="OwnerContexts.cs" />
+    <ProjectReference Include="..\..\src\TayOs.AI\TayOs.AI.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Jobs\TayOs.Jobs.csproj" />
     <ProjectReference Include="..\..\src\TayOs.AppHost\TayOs.AppHost.csproj" />
@@ -17,6 +18,7 @@
     <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
     <InternalsVisibleTo Include="os-web.Tests" />
     <InternalsVisibleTo Include="TayOs.News.Tests" />
+    <InternalsVisibleTo Include="TayOs.AI.Tests" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Calendar" />
     <Using Include="TayOs.Mail" />

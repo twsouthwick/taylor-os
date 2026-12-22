@@ -126,7 +126,7 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, IJobSt
         },
         job.Status, job.CreatedAt, job.StartedAt, job.UpdatedAt, job.CompletedAt, job.CancelRequested,
         job.Error == "handler_failed" ? "The run failed unexpectedly. Try again or ask the operator to check the job."
-            : CopilotReplies.Clean(job.Message, 400));
+            : AiJobReplies.Clean(job.Message, 400));
 
     private AgentRunResult Result(JobState job, string revision)
     {
@@ -142,13 +142,13 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, IJobSt
                             development.Statements.Select(statement => statement.Text))));
                     var links = digest.Developments.SelectMany(development => development.Sources)
                         .Select(source => new AgentRunSource(source.Publisher, source.Url)).Distinct().ToArray();
-                    return new(revision, job.CompletedAt, CopilotReplies.Clean(text, AgentRunJobHandler.MaxOutputLength), links);
+                    return new(revision, job.CompletedAt, AiJobReplies.Clean(text, AgentRunJobHandler.MaxOutputLength), links);
                 }
                 if (result?.Summaries is [ { Value: { } textSummary } ])
                 {
                     var sources = result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection) ?? [];
                     var card = ReadCard(job, result);
-                    return new(revision, job.CompletedAt, CopilotReplies.Clean(textSummary, AgentRunJobHandler.MaxOutputLength), sources)
+                    return new(revision, job.CompletedAt, AiJobReplies.Clean(textSummary, AgentRunJobHandler.MaxOutputLength), sources)
                     {
                         SourceStatuses = result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection) ?? [],
                         Card = card.Card,

@@ -39,7 +39,7 @@ internal interface IAccountSyncScheduleStore
 /// </summary>
 internal sealed partial class PostgresJobSystemStore(ISystemDbContextFactory contexts, IOptions<JobRunnerOptions> options,
     IOwnerChangePublisher changes, JobSignals signals, ProtectedJobData cache, IEnumerable<IJobWriteReceiptPolicy>? receiptPolicies = null,
-    IEnumerable<IJobCompletionObserver>? completionObservers = null)
+    IEnumerable<IJobCompletionObserver>? completionObservers = null, IEnumerable<IJobAttemptObserver>? attemptObservers = null)
     : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, ITodayPaperScheduleOwners
 {
     private readonly JobRunnerOptions _options = options.Value;

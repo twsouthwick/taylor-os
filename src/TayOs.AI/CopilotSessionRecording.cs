@@ -1,22 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Agents.AI;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using TayOs.Data;
-using TayOs.Jobs;
 
-namespace TayOs.Services;
+namespace TayOs.Ai;
 
 /// <summary>
-/// Records the Copilot sessions a job attempt runs (#263). <see cref="JobWorker"/> begins an attempt around each handler
-/// run; agents created by <see cref="IAgentFactory"/> during it are journaled under the job's owner, through a store
-/// resolved in a scope bound to that owner. Agents created outside a job attempt aren't recorded.
+/// Records the Copilot sessions a job attempt runs (#263). The job worker begins an attempt around each handler run;
+/// agents created by <see cref="IAgentFactory"/> during it are journaled under the job's owner, through a store resolved
+/// in a scope bound to that owner. Agents created outside a job attempt aren't recorded.
 /// </summary>
-internal sealed class CopilotSessionJournal(IServiceScopeFactory scopes, IOptions<CopilotOptions> copilot,
-    ILogger<CopilotSessionJournal> logger) : IJobExecutionJournal
+internal sealed class CopilotSessionJournal(IOwnerScopeFactory scopes, IOptions<CopilotOptions> copilot,
+    ITransientFailureDetector failures, ILogger<CopilotSessionJournal> logger) : IJobExecutionJournal
 {
     private static readonly AsyncLocal<CopilotSessionAttempt?> Current = new();
 
@@ -24,24 +19,18 @@ internal sealed class CopilotSessionJournal(IServiceScopeFactory scopes, IOption
 
     internal ILogger Logger => logger;
 
+    internal IOwnerScopeFactory Scopes => scopes;
+
+    internal ITransientFailureDetector Failures => failures;
+
     internal string? Model => copilot.Value.Model;
 
     /// <summary>Makes <paramref name="job"/>'s attempt the ambient one for the calling flow until it's disposed.</summary>
     public IDisposable Begin(Guid ownerId, Guid jobId, int attemptNumber)
     {
-        var scope = scopes.CreateScope();
-        try
-        {
-            scope.ServiceProvider.GetRequiredService<CurrentUserScope>().BindDatabaseOwner(ownerId);
-            var attempt = new CopilotSessionAttempt(this, scope, ownerId, jobId, attemptNumber);
-            Current.Value = attempt;
-            return attempt;
-        }
-        catch
-        {
-            scope.Dispose();
-            throw;
-        }
+        var attempt = new CopilotSessionAttempt(this, ownerId, jobId, attemptNumber);
+        Current.Value = attempt;
+        return attempt;
     }
 
     internal static void End(CopilotSessionAttempt attempt)
@@ -53,21 +42,49 @@ internal sealed class CopilotSessionJournal(IServiceScopeFactory scopes, IOption
     }
 }
 
-internal sealed class CopilotSessionAttempt(CopilotSessionJournal journal, IServiceScope scope, Guid ownerId, Guid jobId,
-    int attempt) : IDisposable
+internal sealed class CopilotSessionAttempt(CopilotSessionJournal journal, Guid ownerId, Guid jobId, int attempt)
+    : IDisposable
 {
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private AsyncServiceScope? _scope;
+    private ICopilotSessionStore? _store;
+
     public Guid OwnerId => ownerId;
     public Guid JobId => jobId;
     public int Attempt => attempt;
     internal CopilotSessionJournal Journal => journal;
 
-    /// <summary>The job owner's session store.</summary>
-    internal ICopilotSessionStore Store { get; } = scope.ServiceProvider.GetRequiredService<ICopilotSessionStore>();
+    /// <summary>The job owner's session store, resolved in a scope bound to that owner when the first event is recorded.</summary>
+    internal async ValueTask<ICopilotSessionStore> GetStoreAsync(CancellationToken ct)
+    {
+        if (_store is { } store)
+        {
+            return store;
+        }
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (_store is null)
+            {
+                var scope = await journal.Scopes.CreateOwnerScopeAsync(ownerId);
+                _scope = scope;
+                _store = scope.ServiceProvider.GetRequiredService<ICopilotSessionStore>();
+            }
+
+            return _store;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
     public void Dispose()
     {
         CopilotSessionJournal.End(this);
-        scope.Dispose();
+        _scope?.Dispose();
+        _gate.Dispose();
     }
 }
 
@@ -253,9 +270,9 @@ internal sealed class CopilotSessionRecorder(CopilotSessionAttempt attempt, stri
         try
         {
             ThrowIfFailed();
-            var store = attempt.Store;
             try
             {
+                var store = await attempt.GetStoreAsync(ct);
                 _sessionId ??= await store.StartAsync(attempt.JobId, attempt.Attempt, agent, attempt.Journal.Model, ct);
                 // A refused append (the session ended or was deleted) is a failed write: the run must not go on unrecorded.
                 if (!await store.AppendAsync(_sessionId.Value, _sequence + 1, type, payload, ct))
@@ -270,7 +287,7 @@ internal sealed class CopilotSessionRecorder(CopilotSessionAttempt attempt, stri
                 // Only the exception type is logged: payloads never reach logs or telemetry.
                 attempt.Journal.Logger.LogWarning("Could not save a Copilot session event for job {JobId} ({ExceptionType}).",
                     attempt.JobId, exception.GetType().Name);
-                _failure = TransientDatabaseFailure.IsTransient(exception)
+                _failure = attempt.Journal.Failures.IsTransient(exception)
                     ? new TransientJobException("Taylor OS couldn't save the Copilot session.", "copilot_session_unsaved")
                     : new JobFailedException("copilot_session_unsaved",
                         "Taylor OS couldn't save the Copilot session, so the job stopped.");
@@ -304,22 +321,13 @@ internal sealed class CopilotSessionRecorder(CopilotSessionAttempt attempt, stri
     }
 }
 
-public static class CopilotSessionServiceCollectionExtensions
+internal static class CopilotSessionServiceCollectionExtensions
 {
-    extension(IServiceCollection services)
-    {
-        /// <summary>
-        /// Registers the Copilot agent factory, falling back to the fail-closed factory, and records each job attempt's
-        /// session. Agent factories registered earlier, such as test fakes, take precedence.
-        /// </summary>
-        public IServiceCollection AddCopilotAgents() => services.AddTayOsCopilot().AddTayOsAiProviders().AddTayOsCopilotSessions();
-    }
-
     /// <summary>
     /// Registers the Copilot session store and retention options, and decorates the registered <see cref="IAgentFactory"/>
     /// so job attempts journal their sessions. Call after the agent factory is registered.
     /// </summary>
-    public static IServiceCollection AddTayOsCopilotSessions(this IServiceCollection services)
+    internal static IServiceCollection AddTayOsCopilotSessions(this IServiceCollection services)
     {
         if (services.Any(d => d.ServiceType == typeof(CopilotSessionJournal)))
         {
@@ -332,6 +340,7 @@ public static class CopilotSessionServiceCollectionExtensions
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<ICopilotSessionStore, CopilotSessionStore>();
+        services.TryAddScoped<ICopilotSessionReader>(provider => provider.GetRequiredService<ICopilotSessionStore>());
         services.TryAddSingleton<CopilotSessionJournal>();
         services.TryAddSingleton<IJobExecutionJournal>(provider => provider.GetRequiredService<CopilotSessionJournal>());
 

@@ -287,7 +287,7 @@ public sealed class CopilotJobHandlerTests
     [Theory]
     [InlineData("In-process FFI runtime library not found at 'synthetic'.", CopilotFailure.RuntimeMissing)]
     [InlineData("The in-process runtime connection failed to receive a frame.", CopilotFailure.Unavailable)]
-    public async Task FailedRuntimeStartDisposesTheClientAndClassifiesTheFailure(string message, CopilotFailure expected)
+    public async Task FailedRuntimeStartDisposesTheClientAndClassifiesTheFailure(string message, object expected)
     {
         var resource = new TrackedResource();
 
@@ -295,7 +295,7 @@ public sealed class CopilotJobHandlerTests
             CopilotAgentFactory.StartOrDisposeAsync(resource,
                 (_, _) => Task.FromException(new InvalidOperationException(message)), default));
 
-        Assert.Equal(expected, thrown.Failure);
+        Assert.Equal((CopilotFailure)expected, thrown.Failure);
         Assert.True(resource.Disposed);
     }
 
@@ -337,9 +337,9 @@ public sealed class CopilotJobHandlerTests
     [InlineData(CopilotFailure.ContextLimit, typeof(JobFailedException), "copilot_context_limit")]
     [InlineData(CopilotFailure.RuntimeMissing, typeof(JobFailedException), "copilot_runtime_missing")]
     [InlineData(CopilotFailure.Unavailable, typeof(TransientJobException), "copilot_unavailable")]
-    public async Task CopilotFailuresMapToDurableJobStates(CopilotFailure failure, Type expected, string errorCode)
+    public async Task CopilotFailuresMapToDurableJobStates(object failure, Type expected, string errorCode)
     {
-        var test = new Harness(new FakeAIAgent(new CopilotServiceException(failure)),
+        var test = new Harness(new FakeAIAgent(new CopilotServiceException((CopilotFailure)failure)),
             new FakeMailContentSource(Owner).Add(Owner, Invoice));
 
         var exception = await Assert.ThrowsAnyAsync<JobFailureException>(() =>

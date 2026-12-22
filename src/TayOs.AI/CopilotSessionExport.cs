@@ -1,17 +1,19 @@
 using System.Text.Json;
-using TayOs.Data;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
-namespace TayOs.Services;
+namespace TayOs.Ai;
 
 /// <summary>
 /// Downloads one of the signed-in owner's Copilot sessions as JSONL (#265): a session metadata line, then one line per
 /// event in sequence order. Payloads are the redacted ones the journal stored. Another owner's session is not found.
 /// </summary>
-internal static class CopilotSessionExport
+public static class CopilotSessionExport
 {
     internal const string RoutePrefix = "/copilot-sessions";
     internal const string ContentType = "application/x-ndjson";
-    internal const int PageSize = CopilotSessionStore.MaxPage;
+    internal const int PageSize = ICopilotSessionReader.MaxPage;
     private static readonly byte[] NewLine = "\n"u8.ToArray();
 
     public static string Url(Guid sessionId) => $"{RoutePrefix}/{sessionId:D}/export";
@@ -20,10 +22,11 @@ internal static class CopilotSessionExport
     public static string FileName(Guid sessionId, DateTimeOffset startedAtUtc) =>
         $"copilot-session-{sessionId:D}-{startedAtUtc.UtcDateTime:yyyyMMdd'T'HHmmss'Z'}.jsonl";
 
-    public static IEndpointConventionBuilder MapCopilotSessionExport(this IEndpointRouteBuilder app) =>
-        app.MapGet($"{RoutePrefix}/{{sessionId:guid}}/export", ExportAsync).RequireAuthorization(OwnerIdentity.Policy);
+    /// <summary>Maps the export endpoint for signed-in owners, under the host's <paramref name="authorizationPolicy"/>.</summary>
+    public static IEndpointConventionBuilder MapCopilotSessionExport(this IEndpointRouteBuilder app, string authorizationPolicy) =>
+        app.MapGet($"{RoutePrefix}/{{sessionId:guid}}/export", ExportAsync).RequireAuthorization(authorizationPolicy);
 
-    private static async Task<IResult> ExportAsync(Guid sessionId, HttpContext context, ICopilotSessionStore store)
+    private static async Task<IResult> ExportAsync(Guid sessionId, HttpContext context, ICopilotSessionReader store)
     {
         if (await store.GetAsync(sessionId, context.RequestAborted) is not { } session)
         {
@@ -37,7 +40,7 @@ internal static class CopilotSessionExport
 
     // Events are read a page at a time, so a long session is never held in memory. An active session exports the events
     // recorded by the time each page is read.
-    internal static async Task WriteAsync(Stream stream, CopilotSessionView session, ICopilotSessionStore store,
+    internal static async Task WriteAsync(Stream stream, CopilotSessionView session, ICopilotSessionReader store,
         CancellationToken ct)
     {
         await using var writer = new Utf8JsonWriter(stream);

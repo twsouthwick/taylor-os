@@ -1,14 +1,16 @@
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Ai;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
-namespace TayOs.Data.IntegrationTests;
+namespace TayOs.Tests.Data;
 
 [Collection(AppHostCollection.Name)]
 public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
@@ -26,7 +28,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var jobData = new ProtectedJobData(protection);
         CopilotSessionStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner),
-            new ProtectedCache(protection), time, new PostgresJobStateStore(contexts.For(owner), jobData));
+            protection, time, new PostgresJobStateStore(contexts.For(owner), jobData));
         var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
         var aliceJob = await AddJobAsync(contexts, alice, WorkItemStatus.Running, attempts: 1);
         var bobJob = await AddJobAsync(contexts, bob, WorkItemStatus.Running, attempts: 1);
@@ -105,8 +107,8 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var bobSession = await AddSessionAsync(contexts, bob, bobJob, 1, CopilotSessionStatus.Completed, Now - TimeSpan.FromDays(1));
 
         var jobStates = new PostgresJobStateStore(contexts.For(alice), new ProtectedJobData(new EphemeralDataProtectionProvider()));
-        await new DatabaseRetentionStore(factory, new FakeTimeProvider(Now),
-            jobStates, jobStates, Options.Create(new CopilotSessionOptions { Retention = TimeSpan.FromDays(7) })).PruneAsync(default);
+        await new CopilotSessionRetention(new UnboundContexts(factory), jobStates,
+            Options.Create(new CopilotSessionOptions { Retention = TimeSpan.FromDays(7) })).PruneAsync(Now, default);
 
         await using (var db = contexts.CreateDbContext(alice))
         {
@@ -150,7 +152,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var jobStates = new PostgresJobStateStore(contexts.For(alice), new ProtectedJobData(protection));
         ConnectedAccountStore accounts(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes,
-            jobLifecycle: jobStates, jobStates: jobStates);
+            jobLifecycle: jobStates, removalObservers: [new CopilotSessionLifecycle(jobStates)]);
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
         await accounts(alice).SaveAsync("graph", null, new ProviderAccount("first", "first@example.test"), tokens, default);
         await accounts(alice).SaveAsync("graph", null, new ProviderAccount("second", "second@example.test"), tokens, default);
@@ -171,6 +173,70 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         Assert.Equal(new[] { kept, bobDigest }.Order(), remaining.Order());
         Assert.DoesNotContain(removed, remaining);
         Assert.DoesNotContain(digest, remaining);
+    }
+
+    [PostgresTheory]
+    [InlineData(WorkItemStatus.Completed, false, false, "Completed")]
+    [InlineData(WorkItemStatus.Failed, false, false, "Failed")]
+    [InlineData(WorkItemStatus.Queued, false, false, "Failed")]
+    [InlineData(WorkItemStatus.Reconnect, false, false, "Failed")]
+    [InlineData(WorkItemStatus.Completed, true, false, "Cancelled")]
+    [InlineData(WorkItemStatus.Completed, false, true, "Running")]
+    public async Task FinishingAJobEndsItsAttemptsCopilotSessionsWithItsFinalStatus(WorkItemStatus status, bool cancel,
+        bool requireCancellation, string expected)
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var contexts = new OwnerContexts(factory);
+        var protection = new EphemeralDataProtectionProvider();
+        var jobData = new ProtectedJobData(protection);
+        var changes = new OwnerChanges(new FakeTimeProvider(Now), NullLogger<OwnerChanges>.Instance);
+        var signals = new JobSignals();
+        var (owner, other) = (Guid.NewGuid(), Guid.NewGuid());
+        PostgresJobStateStore jobs(Guid id) => new(contexts.For(id), jobData);
+        CopilotSessionStore sessions(Guid id) =>
+            new(contexts.For(id), new TestCurrentUser(id), protection, TimeProvider.System, jobs(id));
+        PostgresJobQueue queue(Guid id) => new(new UserDbContextFactory(new TestCurrentUser(id), factory), new TestCurrentUser(id),
+            signals, jobData, changes, registrations: TestJobRegistrations.Platform);
+        var system = new CurrentUserScope();
+        system.MarkSystem();
+        var systemJobs = new PostgresJobSystemStore(new SystemDbContextFactory(system, factory),
+            Options.Create(new JobRunnerOptions { MaxConcurrency = 1 }), changes, signals, jobData,
+            attemptObservers: [new CopilotSessionLifecycle(jobs(owner))]);
+        foreach (var id in new[] { owner, other })
+        {
+            await using var db = contexts.CreateDbContext(id);
+            db.Owners.Add(new OwnerRecord { Id = id, CreatedAtUtc = Now });
+            db.AccountConnections.Add(new AccountConnection { OwnerId = id, Alias = "personal", Provider = "synthetic", CreatedAtUtc = Now });
+            await db.SaveChangesAsync();
+        }
+
+        TabWorkRequest Request() => new(Guid.NewGuid().ToString("N"), "mail", "Classify",
+            Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: "personal");
+        await queue(owner).EnqueueAsync(Request(), replaySafe: true, default);
+        var claim = (await systemJobs.ClaimAsync(default))!;
+        var session = await sessions(owner).StartAsync(claim.Id, claim.Attempts, "synthetic-agent", null, default);
+        var otherJob = await queue(other).EnqueueAsync(Request(), replaySafe: true, default);
+        var otherSession = await sessions(other).StartAsync(otherJob.Id, 1, "synthetic-agent", null, default);
+        if (cancel)
+        {
+            Assert.True(await queue(owner).CancelAsync(claim.Id, default));
+        }
+
+        Assert.Equal(expected != "Running", await systemJobs.FinishAsync(claim, status, "Done.", null, null, TimeSpan.Zero, default,
+            requireCancellation));
+
+        var view = (await sessions(owner).GetAsync(session, default))!;
+        Assert.Equal(expected, view.Status.ToString());
+        Assert.Equal(expected != "Running", view.EndedAtUtc is not null);
+        Assert.Equal(expected == "Running", await sessions(owner).AppendAsync(session, 1,
+            CopilotSessionEventType.AssistantMessage, new JsonObject { ["text"] = "Late." }, default));
+        Assert.Equal(CopilotSessionStatus.Running, (await sessions(other).GetAsync(otherSession, default))!.Status);
+    }
+
+    private sealed class UnboundContexts(IDbContextFactory<TayOsDbContext> factory) : ISystemDbContextFactory
+    {
+        public async Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken ct) => await factory.CreateDbContextAsync(ct);
     }
 
     private static async Task<Guid> AddJobAsync(OwnerContexts contexts, Guid owner, WorkItemStatus status, int attempts,

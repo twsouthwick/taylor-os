@@ -11,7 +11,7 @@ namespace TayOs.Jobs;
 /// <item>Renewal, checkpoint and finish are single conditional <c>UPDATE</c>s fenced on the lease token, an unexpired
 /// lease and the cancel flag, all checked against <c>clock_timestamp()</c>. Database time keeps fences correct when web
 /// and worker clocks drift, and one statement means a lost lease can never write.</item>
-/// <item>Finish ends the attempt's running Copilot sessions in the same statement, from the job's final status.</item>
+/// <item>Finish tells each <see cref="IJobAttemptObserver"/> the attempt's final status in the same transaction.</item>
 /// </list>
 /// Admission and coalescing are in PostgresJobQueue.cs and <see cref="JobAdmission"/>.
 /// </summary>
@@ -80,32 +80,33 @@ internal sealed partial class PostgresJobSystemStore
         JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        // The attempt's running Copilot sessions end in the same statement, from the job's final status.
-        var updated = (await db.Database.SqlQuery<int>($"""
-            WITH finished AS (
-                UPDATE jobs.jobs
-                SET "Status" = CASE WHEN "CancelRequested" THEN 'Cancelled' ELSE {status.ToString()} END,
-                    "Message" = CASE WHEN "CancelRequested" THEN 'Cancelled.' ELSE {message} END,
-                    "Error" = CASE WHEN "CancelRequested" THEN NULL ELSE {error} END,
-                    "Result" = CASE WHEN "CancelRequested" THEN "Result"
-                               ELSE COALESCE(CAST({(result is null ? null : cache.SealResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result)))} AS jsonb), "Result") END,
-                    "Progress" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Completed} THEN 100 ELSE "Progress" END,
-                    "UpdatedAt" = clock_timestamp(), "AvailableAt" = clock_timestamp() + {delay},
-                    "CompletedAt" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Queued} THEN NULL ELSE clock_timestamp() END,
-                    "LeaseToken" = NULL, "LeaseUntil" = NULL
-                WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
-                  AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
-                  AND (NOT {requireCancellation} OR "CancelRequested")
-                RETURNING "OwnerId", "Id", "Attempts", "Status"),
-            ended AS (
-                UPDATE copilot_sessions AS s
-                SET "Status" = CASE f."Status" WHEN 'Completed' THEN 'Completed' WHEN 'Cancelled' THEN 'Cancelled' ELSE 'Failed' END,
-                    "EndedAtUtc" = clock_timestamp()
-                FROM finished AS f
-                WHERE s."OwnerId" = f."OwnerId" AND s."JobId" = f."Id" AND s."Attempt" = f."Attempts" AND s."Status" = 'Running'
-                RETURNING 1)
-            SELECT count(*)::int AS "Value" FROM finished
-            """).ToListAsync(ct)).Single();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var finished = await db.Database.SqlQuery<FinishedAttempt>($"""
+            UPDATE jobs.jobs
+            SET "Status" = CASE WHEN "CancelRequested" THEN 'Cancelled' ELSE {status.ToString()} END,
+                "Message" = CASE WHEN "CancelRequested" THEN 'Cancelled.' ELSE {message} END,
+                "Error" = CASE WHEN "CancelRequested" THEN NULL ELSE {error} END,
+                "Result" = CASE WHEN "CancelRequested" THEN "Result"
+                           ELSE COALESCE(CAST({(result is null ? null : cache.SealResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result)))} AS jsonb), "Result") END,
+                "Progress" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Completed} THEN 100 ELSE "Progress" END,
+                "UpdatedAt" = clock_timestamp(), "AvailableAt" = clock_timestamp() + {delay},
+                "CompletedAt" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Queued} THEN NULL ELSE clock_timestamp() END,
+                "LeaseToken" = NULL, "LeaseUntil" = NULL
+            WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
+              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
+              AND (NOT {requireCancellation} OR "CancelRequested")
+            RETURNING "Attempts", "Status"
+            """).ToListAsync(ct);
+        foreach (var attempt in finished)
+        {
+            var final = Enum.Parse<WorkItemStatus>(attempt.Status);
+            foreach (var observer in attemptObservers ?? [])
+            {
+                await observer.OnAttemptFinishedAsync(db, job.OwnerId, job.Id, attempt.Attempts, final, ct);
+            }
+        }
+        await transaction.CommitAsync(ct);
+        var updated = finished.Count;
         if (updated != 0)
         {
             signals.Worker.Pulse();
@@ -128,4 +129,10 @@ internal sealed partial class PostgresJobSystemStore
 
     internal static async Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContextBase db, CancellationToken ct) =>
         (await db.Database.SqlQuery<DateTimeOffset>($"""SELECT clock_timestamp() AS "Value" """).ToListAsync(ct)).Single();
+
+    private sealed class FinishedAttempt
+    {
+        public int Attempts { get; set; }
+        public string Status { get; set; } = null!;
+    }
 }

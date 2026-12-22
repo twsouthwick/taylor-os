@@ -20,7 +20,7 @@ public sealed class CopilotSessionsPaneSourceTests
     public void SourceResolvesWithTheScopedOrchestrator()
     {
         using var provider = new ServiceCollection()
-            .AddSingleton(Substitute.For<ICopilotSessionStore>())
+            .AddSingleton(Substitute.For<ICopilotSessionReader>())
             .AddScoped(_ => Substitute.For<IAgentOrchestratorService>())
             .AddCopilotSessionsPaneInputs()
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });

@@ -33,8 +33,9 @@ internal interface IConnectedAccountStore
 
 internal sealed class ConnectedAccountStore(
     IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes,
-    IJobLifecycleStore jobLifecycle, IJobStateStore jobStates, IEnumerable<JobRegistration>? jobs = null,
-    IEnumerable<IAccountReconnectObserver>? reconnectObservers = null) : IConnectedAccountStore
+    IJobLifecycleStore jobLifecycle, IEnumerable<JobRegistration>? jobs = null,
+    IEnumerable<IAccountReconnectObserver>? reconnectObservers = null,
+    IEnumerable<IAccountRemovalObserver>? removalObservers = null) : IConnectedAccountStore
 {
     public async Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct)
     {
@@ -147,8 +148,11 @@ internal sealed class ConnectedAccountStore(
 
         // The generation outlives the connection, so entries cached for it stay unreachable.
         await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
-        // The connection's own jobs and their Copilot sessions cascade; cross-connection sessions may hold its mail too.
-        await CopilotSessionStore.DeleteCrossConnectionAsync(db, jobStates, ct);
+        // The connection's own rows cascade; observers drop state that may hold its data without a foreign key to it.
+        foreach (var observer in removalObservers ?? [])
+        {
+            await observer.OnRemovingAsync(db, account.ConnectionId, ct);
+        }
         db.AccountConnections.Remove(account.Mailbox);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

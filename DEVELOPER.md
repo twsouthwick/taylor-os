@@ -25,7 +25,8 @@ For self-hosting, see [README.md](README.md).
 
 | Path | What it is |
 |---|---|
-| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
+| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache. |
+| `src/TayOs.AI` | Copilot and AI services: the Copilot SDK adapter, the `IChatClient` and `IEmbeddingGenerator` registrations, and Copilot session journaling with its `ai` schema and migrations. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddAI()`. Only the host references it; modules depend on `Microsoft.Extensions.AI` abstractions instead. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
 | `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox tools and the `mail` schema. Only references Core, `TayOs.Plugins` and the packages it needs (such as Pgvector); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
 | `src/TayOs.News` | News: owner-scoped feed subscriptions and followed OPML lists, refresh and its schedule, public fetching with the SSRF policy and robots handling, article reading, publisher sign-in, the News digest agent and the `news` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNews()` and exposes only Core interfaces. Only the host references it. |
@@ -41,7 +42,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in `TayOs.Jobs`. |
-| `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.Data`'s owner-scoped session store. |
+| `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.AI`'s owner-scoped `ICopilotSessionReader`. |
 | `src/TayOs.Panes/AgentRuns` | The Agent runs pane opens to owner-scoped run history and results. Its navigation separates built-in agents, private definitions and cron schedules, preserving open drafts when switching between views. |
 | `src/TayOs.Panes/Accounts` | The Accounts pane (components, descriptor and scoped styles) in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. When calendar is enabled, each account with saved calendars lists them with checkboxes that change the owner-scoped calendar selection through `ICalendarPaneSource`; this is the only place to choose calendars. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. |
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
@@ -90,7 +91,7 @@ The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread coun
 
 ### Application workflows
 
-`os-web` composes `TayOs.Data`, `TayOs.Panes` and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`).
+`os-web` composes `TayOs.Data`, `TayOs.AI`, `TayOs.Panes` and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`).
 Each of them points inward to `TayOs.Core` and `TayOs.Plugins`, not to the host or to each other.
 The Aspire AppHost owns runtime resources and supplies their configuration to `os-web`.
 
@@ -98,8 +99,15 @@ Under `os-web/Services`, keep worker activation, owner/session and OAuth checks,
 failure mapping in the host. Keep provider API code behind the account features. Keep the
 platform's stores, queue leases and encrypted persistence in Data, and each module's use cases,
 prompts, stores and jobs in the module. For example, the Messages digest job in `TayOs.Mail` reads
-the current user's threads, asks the host's tool-free `IChatClient`, validates the reply and saves
+the current user's threads, asks the tool-free `IChatClient` registered by `TayOs.AI`, validates the reply and saves
 the digest under the job's lease. Only shared contracts cross layers.
+
+Modules and host features use AI only through `Microsoft.Extensions.AI`'s `IChatClient` and
+`IEmbeddingGenerator<string, Embedding<float>>`, and wrap a structured call in `AiJobReplies.RunAsync`
+from `TayOs.Plugins` so failures map to job states as before. `TayOs.AI` keeps `IAgentFactory`
+internal: it's the Copilot SDK seam that `CopilotChatClient` and the session journal decorate, not a
+consumer contract. Agent runs pass their per-run tools, instructions, response schema and the pre-dispatch
+recheck through `ChatOptions`.
 
 ### Service registration
 
@@ -658,7 +666,7 @@ hardcoding URLs or connection strings in the app.
   Register the exact callback origin shown by the `os-web` endpoint and connect an account in
   **Accounts**. A randomized port changes that callback, so use a stable local endpoint for
   repeated OAuth testing. Use fake providers for automated tests.
-- **Copilot SDK:** The host's `CopilotAgentFactory` adapts the SDK to `AIAgent` for job handlers.
+- **Copilot SDK:** `TayOs.AI`'s `CopilotAgentFactory` adapts the SDK for job handlers, which call it through `IChatClient`.
   The AppHost prefers the `Parameters:copilot-github-token` secret, then `COPILOT_GITHUB_TOKEN`,
   then, in local run mode only, the optional `gh auth token` fallback. Hosted containers use
   `COPILOT_GITHUB_TOKEN`. It's one server credential with Copilot access, not the dashboard
@@ -794,6 +802,14 @@ dotnet ef migrations add <MigrationName> --project <PluginProject> --startup-pro
 
 `tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory.CreateOptions()` lists
 the model plugins the platform migration is generated with.
+
+`TayOs.AI` owns `ai.copilot_sessions` and `ai.copilot_session_events`, with its own
+`ai.__ef_migrations_ai` history. Its model depends on `jobs`, so its `InitialCreate` adds the foreign key
+from each session to its job (cascading on delete). The platform migration `MoveCopilotSessionsToAi` drops
+the old tables without copying their data. The platform and Jobs reach sessions only through generic hooks:
+`IJobAttemptObserver` ends an attempt's running sessions in the transaction that finishes the job,
+`IAccountRemovalObserver` deletes sessions that may hold a removed connection's mail, and an `IRetentionPolicy`
+prunes ended sessions.
 
 `TayOs.Calendar` owns `calendar.settings` and the encrypted `calendar.change_plans`, with its
 own `calendar.__ef_migrations_calendar` history. The platform migration removing the old
