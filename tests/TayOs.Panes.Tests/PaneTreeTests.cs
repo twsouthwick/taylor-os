@@ -33,7 +33,9 @@ public sealed class PaneTreeTests
                     checkedKeys.Remove(change.Key);
             }));
 
-        Assert.Equal("Folders", tree.Find("[role=tree]").GetAttribute("aria-label"));
+        var root = tree.Find("[role=tree]");
+        Assert.Equal("Folders", root.GetAttribute("aria-label"));
+        Assert.Equal("true", root.GetAttribute("aria-multiselectable"));
         Assert.Equal("false", Item(tree, "Archive").GetAttribute("aria-expanded"));
         Assert.Single(tree.FindAll("[role=treeitem]"));
 
@@ -128,6 +130,7 @@ public sealed class PaneTreeTests
             }));
 
         Assert.Empty(calls);
+        Assert.Null(tree.Find("[role=tree]").GetAttribute("aria-multiselectable"));
         Assert.Null(Item(tree, "Lazy").GetAttribute("aria-checked"));
         await Key(tree, "Lazy", "ArrowRight");
         tree.WaitForAssertion(() => Assert.Equal("true", Item(tree, "Lazy").GetAttribute("aria-busy")));
@@ -135,6 +138,7 @@ public sealed class PaneTreeTests
 
         pending.SetResult([new("loaded", "Loaded") { Checkable = true }]);
         tree.WaitForAssertion(() => Assert.Equal("true", Item(tree, "Loaded").GetAttribute("aria-checked")));
+        Assert.Equal("true", tree.Find("[role=tree]").GetAttribute("aria-multiselectable"));
         Assert.Null(Item(tree, "Lazy").GetAttribute("aria-busy"));
         await Key(tree, "Lazy", "ArrowLeft");
         await Key(tree, "Lazy", "ArrowRight");

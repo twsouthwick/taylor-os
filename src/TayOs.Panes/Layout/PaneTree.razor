@@ -6,7 +6,7 @@
         Filter @Label by name
         <input type="search" value="@_filter" @oninput="FilterChanged" />
     </label>
-    <ul role="tree" aria-label="@Label" @ref="_tree">
+    <ul role="tree" aria-label="@Label" aria-multiselectable="@(_hasChecks ? "true" : null)" @ref="_tree">
         @foreach (var row in _rows)
         {
             var node = row.Node;

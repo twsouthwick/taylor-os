@@ -23,6 +23,7 @@ public partial class PaneTree : IAsyncDisposable
     private ElementReference _tree;
     private string _filter = "";
     private string? _active;
+    private bool _hasChecks;
     private bool _focusPending;
     private IJSObjectReference? _module;
     private bool _disposed;
@@ -76,6 +77,7 @@ public partial class PaneTree : IAsyncDisposable
     private void Rebuild()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        _hasChecks = false;
         var roots = Project(Nodes, seen);
         foreach (var removed in _states.Keys.Where(key => !seen.Contains(key)).ToArray())
             _states.Remove(removed);
@@ -93,6 +95,7 @@ public partial class PaneTree : IAsyncDisposable
             if (!seen.Add(node.Key))
                 throw new InvalidOperationException($"PaneTree node keys must be unique: '{node.Key}'.");
 
+            _hasChecks |= HasCheck(node);
             var state = State(node);
             var children = Project(Children(node), seen);
             var checkedBelow = children.Exists(child => child.CheckedBelow || IsChecked(child.Node));
