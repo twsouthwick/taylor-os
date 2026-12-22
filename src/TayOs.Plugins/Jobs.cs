@@ -353,9 +353,20 @@ public sealed record JobRegistration
     /// <summary>The lane of one job of this kind.</summary>
     public string LaneFor(string? alias) => Lane ?? alias ?? "";
 
-    /// <summary>Deserializes the payload and runs the handler resolved from <paramref name="services"/>.</summary>
-    public Task<JobOutcome> RunAsync(IServiceProvider services, string payload, JobContext context, CancellationToken ct) =>
-        _run(services, payload, context, ct);
+    /// <summary>
+    /// Deserializes the payload and runs the handler resolved from <paramref name="services"/>, which must be the user
+    /// scope of the context's owner.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The scope's user isn't the job's owner.</exception>
+    public Task<JobOutcome> RunAsync(IServiceProvider services, string payload, JobContext context, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (services.GetRequiredService<ITayOsUser>().Id != context.User.Id)
+        {
+            throw new UnauthorizedAccessException("A job's handler runs only in its owner's scope.");
+        }
+        return _run(services, payload, context, ct);
+    }
 
     /// <summary>A registration whose handler is resolved as <typeparamref name="THandler"/>.</summary>
     public static JobRegistration For<TPayload, THandler>(JobKind kind, bool replaySafe = false)

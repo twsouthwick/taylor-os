@@ -138,7 +138,9 @@ alias and lease. `context.Connection` resolves the job's connected account from 
 user's scope with `GetAsync` or `ResolveAsync`. It is null for kinds registered with
 `JobConnection.None`, and its account is null when the connection is missing or its provider is
 unavailable; the handler maps that to its reconnect or failure outcome. Don't inject
-`ICurrentUser` or `ITayOsUser` into a handler, or check the owner yourself. Job tables and migrations belong to the `jobs` schema in `TayOs.Jobs`; the worker keeps
+`ICurrentUser` or `ITayOsUser` into a handler, or check the owner yourself:
+`JobRegistration.RunAsync` rejects a context whose user isn't the scope's, and a host that calls
+`AddJobs()` without registering the user features fails at startup. Job tables and migrations belong to the `jobs` schema in `TayOs.Jobs`; the worker keeps
 lease maintenance separate, and progress checkpoints and results are fenced by the lease so an
 expired attempt cannot overwrite a newer one.
 

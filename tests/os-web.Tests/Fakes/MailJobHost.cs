@@ -25,6 +25,7 @@ internal static class MailJobHost
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddScoped<IChatClient, CopilotChatClient>();
         builder.TayOs.AddMail();
+        builder.Services.AddJobTestUser();
         return builder.Services.BuildServiceProvider();
     }
 

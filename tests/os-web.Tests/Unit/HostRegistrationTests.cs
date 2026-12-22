@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Google;
 using TayOs.News.Rss;
@@ -136,6 +137,21 @@ public sealed class HostRegistrationTests
 
         Assert.Same(signals, Assert.Single(builder.Services, d => d.ServiceType == typeof(JobSignals)).ImplementationInstance);
         Assert.Contains(builder.Services, d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker));
+    }
+
+    [Fact]
+    public void JobsRequireTheUserTheirHandlersRunAs()
+    {
+        var builder = NewBuilder();
+        builder.TayOs.AddJobs();
+        using (var withoutUser = builder.Services.BuildServiceProvider())
+        {
+            Assert.Throws<OptionsValidationException>(withoutUser.GetRequiredService<IStartupValidator>().Validate);
+        }
+
+        builder.Services.AddScoped(_ => TestUsers.Features(Guid.NewGuid()));
+        using var services = builder.Services.BuildServiceProvider();
+        services.GetRequiredService<IStartupValidator>().Validate();
     }
 
     [Fact]

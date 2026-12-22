@@ -26,6 +26,7 @@ public sealed class JobRegistrationTests
         using var provider = new ServiceCollection()
             .AddSingleton(genericHandler)
             .AddSingleton(new ExplicitHandler(_handler))
+            .AddSingleton(_execution.User)
             .BuildServiceProvider();
         var registration = explicitHandler
             ? JobRegistration.For<DashboardJobPayload, ExplicitHandler>(CalendarJobKinds.SyncCalendar)
@@ -46,7 +47,7 @@ public sealed class JobRegistrationTests
     [InlineData("[]")]
     public async Task InvalidPayloadDoesNotReachTheHandler(string json)
     {
-        using var provider = new ServiceCollection().AddSingleton(_handler).BuildServiceProvider();
+        using var provider = new ServiceCollection().AddSingleton(_handler).AddSingleton(_execution.User).BuildServiceProvider();
         var registration = JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
 
         await Assert.ThrowsAsync<JsonException>(() => registration.RunAsync(provider, json, _execution, default));
@@ -57,7 +58,7 @@ public sealed class JobRegistrationTests
     [Fact]
     public async Task AModuleBuildsItsOwnPayloadFromTheRequestAndItsHandlerRunsWithIt()
     {
-        using var provider = new ServiceCollection().AddTestModuleJob().BuildServiceProvider();
+        using var provider = new ServiceCollection().AddTestModuleJob().AddSingleton(_execution.User).BuildServiceProvider();
         var registration = Assert.Single(provider.GetServices<JobRegistration>());
         var request = new TabWorkRequest("request", "module", "Module digest", "synthetic", Kind: TestModuleJobHandler.Kind);
 
@@ -70,6 +71,19 @@ public sealed class JobRegistrationTests
         Assert.Equal((":test-module", JobConnection.None), (registration.Lane, registration.Connection));
         Assert.Null(JobRegistration.For<DashboardJobPayload>(MailJobKinds.SyncInbox).CreatePayload(request));
         Assert.Throws<ArgumentException>(() => registration.WithPayload(_ => Payload));
+    }
+
+    [Fact]
+    public async Task AHandlerRunsOnlyInItsOwnersScope()
+    {
+        using var provider = new ServiceCollection().AddSingleton(_handler)
+            .AddSingleton(TestUsers.Features(Guid.NewGuid())).BuildServiceProvider();
+        var registration = JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            registration.RunAsync(provider, JsonSerializer.Serialize(Payload), _execution, default));
+
+        await _handler.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
     }
 
     [Fact]

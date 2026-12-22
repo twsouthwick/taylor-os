@@ -117,6 +117,26 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         Assert.Equal("Primary", Assert.Single(unchanged.Snapshot!.Calendars).Name);
     }
 
+    [PostgresFact]
+    public async Task SyncWithAnUnavailableProviderAsksToReconnectAndDropsTheCachedAgenda()
+    {
+        await using var host = await CalendarHost.CreateAsync(postgres);
+        await using var aliceScope = await host.AddOwnerAsync("alice");
+        var alice = aliceScope.ServiceProvider;
+        var alias = await host.ConnectAsync(alice, "calendar");
+        var agenda = alice.GetRequiredService<ICalendarAgenda>();
+        var jobs = alice.GetRequiredService<IAgentOrchestratorService>();
+        await host.RunAsync(Guid.Parse((await jobs.QueueAsync(SyncRequest(alias))).Id));
+        Assert.NotNull(Assert.Single(await agenda.ReadAsync(default)).Snapshot);
+
+        host.ProviderUnavailable = true;
+        var failed = await jobs.QueueAsync(SyncRequest(alias));
+        var error = Assert.IsType<JobReconnectException>(await Record.ExceptionAsync(() => host.RunAsync(Guid.Parse(failed.Id))));
+
+        Assert.Equal("calendar_reconnect", error.ErrorCode);
+        Assert.Null(Assert.Single(await agenda.ReadAsync(default)).Snapshot);
+    }
+
     [PostgresTheory]
     [InlineData("transport")]
     [InlineData("unconfirmed")]
@@ -307,6 +327,9 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
     private sealed class CalendarHost(PostgresTestDatabase database, TimeSpan clockOffset) : IAsyncDisposable
     {
         internal FakeCalendarProvider Provider { get; } = new();
+
+        /// <summary>Whether the account provider is unregistered, as when a provider is removed from configuration.</summary>
+        internal bool ProviderUnavailable { get; set; }
         internal FakeTimeProvider Clock { get; } = new(TimeProvider.System.GetUtcNow() + clockOffset);
         internal ServiceProvider Services { get; private set; } = null!;
         internal IDbContextFactory<TayOsDbContext> Factory { get; private set; } = null!;
@@ -355,7 +378,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             services.AddConnectedAccountResolver();
             services.AddSingleton<ConnectedAccountScopes>();
             services.AddSingleton(new ConnectedAccountSettings([], _ => null));
-            services.AddKeyedSingleton<IAccountProvider>(Provider.Kind.Id, Provider);
+            services.AddKeyedScoped<IAccountProvider>(Provider.Kind.Id, (_, _) => ProviderUnavailable ? null! : Provider);
             services.AddHttpClient();
             Services = services.BuildServiceProvider(validateScopes: true);
             _system = await Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
