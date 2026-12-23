@@ -12,8 +12,8 @@ namespace TayOs.Panes.Tests.Messages;
 public sealed class MessagesComponentTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
-    private static readonly PaneMessageConnection Work = new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now);
-    private static readonly PaneMessageThread Budget = new("mail.work.budget", "work", MessageSourceKind.Outlook, "Budget review", 2, 3,
+    private static readonly PaneMessageConnection Work = new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now);
+    private static readonly PaneMessageThread Budget = new("mail.work.budget", "work", new MessageSourceKind("Outlook"), "Budget review", 2, 3,
         Now.AddHours(-1), true);
     private static readonly PaneActionItem Approve = new("a", Budget.Key, Budget.Subject, "Approve", PaneActionAssignee.Me,
         new DateOnly(2026, 12, 18), Now);

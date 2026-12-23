@@ -3,9 +3,6 @@ namespace TayOs.Services;
 /// <summary>The source's display label. Sources can supply new kinds without changing their consumers.</summary>
 public sealed record MessageSourceKind(string Label)
 {
-    public static readonly MessageSourceKind Outlook = new("Outlook");
-    public static readonly MessageSourceKind Gmail = new("Gmail");
-
     public override string ToString() => Label;
 }
 

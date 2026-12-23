@@ -1,16 +1,31 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Plugins;
 
 namespace TayOs.Google;
 
 /// <summary>Gmail and Google Calendar accounts.</summary>
 internal sealed class GoogleAccountProvider : AccountProviderBase
 {
-    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Google, "Gmail")
+    private static readonly MailThreadSource ThreadSource = new(new("Gmail"));
+    private static readonly MailCleanupFeature Cleanup = new(
+        new(GmailCleanupDestination.Archive, "Archive (remove Inbox label)",
+            MailCleanupCacheEffect.RemoveSourceAndKeepOtherMemberships, "Remove label"),
+        new(GmailCleanupDestination.Trash, "Move to Trash", MailCleanupCacheEffect.RemoveAll),
+        ExcludedFolderId: "SENT");
+
+    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Google, ThreadSource.Kind.Label)
     {
         Service = "Google",
         CalendarLabel = "Google"
     };
+
+    internal static AccountProviderMetadata Metadata { get; } = new(new FeatureCollection
+    {
+        [typeof(MailThreadSource)] = ThreadSource,
+        [typeof(MailCleanupFeature)] = Cleanup,
+    });
+
     internal const string MailReadScope = "https://www.googleapis.com/auth/gmail.readonly";
     internal const string MailCleanupScope = "https://www.googleapis.com/auth/gmail.modify";
     internal const string CalendarReadScope = "https://www.googleapis.com/auth/calendar.readonly";

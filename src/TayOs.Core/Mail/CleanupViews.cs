@@ -29,6 +29,8 @@ public sealed record CleanupGroupView(string Key, string Sender, string Subject,
     int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "")
 {
     public string? SourceFolderName { get; init; }
+    public string DestinationLabel { get; init; } = "Unknown destination";
+    public string? FolderDestinationLabel { get; init; }
     /// <summary>The group's one-click unsubscribe, or null when the group isn't a candidate (it isn't deleted mail).</summary>
     public CleanupUnsubscribeView? Unsubscribe { get; init; }
 }
@@ -82,20 +84,4 @@ public interface ICleanupInstructions
     Task<(CleanupInstructionSaveResult Result, CleanupInstructionView? Instruction)> SaveAsync(string? alias, string name,
         string text, CancellationToken ct);
     Task<bool> DeleteAsync(Guid id, CancellationToken ct);
-}
-
-public static class CleanupDestinations
-{
-    public static string Label(string destinationId, string? sourceFolderName) =>
-        destinationId == GmailCleanupDestination.Archive && sourceFolderName is not null ? "Remove label" : Label(destinationId);
-
-    /// <summary>What moving a message to the destination does, for display.</summary>
-    public static string Label(string destinationId) => destinationId switch
-    {
-        OutlookCleanupDestination.Archive => "Move to Archive",
-        OutlookCleanupDestination.DeletedItems => "Move to Deleted Items",
-        GmailCleanupDestination.Archive => "Archive (remove Inbox label)",
-        GmailCleanupDestination.Trash => "Move to Trash",
-        _ => "Unknown destination"
-    };
 }

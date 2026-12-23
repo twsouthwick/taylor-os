@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -368,6 +369,28 @@ internal sealed class FakeMailProvider
 internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountProvider
 {
     public AccountProviderKind Kind { get; } = new("fake", "Fake");
+
+    internal static AccountProviderMetadata MetadataFor(string providerId) => new(new FeatureCollection
+    {
+        [typeof(MailThreadSource)] = new MailThreadSource(providerId switch
+        {
+            ConnectedAccountProviders.Google => new MessageSourceKind("Gmail"),
+            ConnectedAccountProviders.Graph => new MessageSourceKind("Outlook"),
+            _ => new("Synthetic mail"),
+        }),
+        [typeof(MailCleanupFeature)] = providerId switch
+        {
+            ConnectedAccountProviders.Google => new MailCleanupFeature(
+                new(GmailCleanupDestination.Archive, "Archive (remove Inbox label)", MailCleanupCacheEffect.RemoveSourceAndKeepOtherMemberships, "Remove label"),
+                new(GmailCleanupDestination.Trash, "Move to Trash", MailCleanupCacheEffect.RemoveAll), ExcludedFolderId: "SENT"),
+            ConnectedAccountProviders.Graph => new MailCleanupFeature(
+                new(OutlookCleanupDestination.Archive, "Move to Archive", MailCleanupCacheEffect.RemoveSource),
+                new(OutlookCleanupDestination.DeletedItems, "Move to Deleted Items", MailCleanupCacheEffect.RemoveSource)),
+            _ => new MailCleanupFeature(
+                new("file-away", "File away", MailCleanupCacheEffect.RemoveSource),
+                new("recoverable-bin", "Move to recoverable bin", MailCleanupCacheEffect.RemoveAll)),
+        },
+    });
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features) => provider.BindMailFeatures(binding, features);
 }

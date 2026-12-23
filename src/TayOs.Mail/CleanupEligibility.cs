@@ -16,8 +16,15 @@ internal static class CleanupEligibility
     // Only classified mail Copilot suggested archiving or deleting. Needs you, handled and kept senders are protected,
     // and with semantic options so is mail close to a kept sender's learned vectors.
     internal static IQueryable<InboxMessageRecord> Candidates(TayOsDbContextBase db, MailPlatform platform, string alias,
-        SemanticCleanupOptions? semantic) =>
-        Eligible(db, platform, alias, semantic).Where(m => m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete);
+        SemanticCleanupOptions? semantic, MailCleanupFeature feature) =>
+        Eligible(db, platform, alias, semantic, feature).Where(m => m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete);
+
+    internal static async Task<IQueryable<InboxMessageRecord>> EligibleAsync(TayOsDbContextBase db, MailPlatform platform,
+        string alias, SemanticCleanupOptions? semantic, CancellationToken ct)
+    {
+        var provider = await platform.Mailboxes(db).Where(m => m.Alias == alias).Select(m => m.Provider).SingleOrDefaultAsync(ct);
+        return Eligible(db, platform, alias, semantic, provider is null ? null : platform.AccountMetadata<MailCleanupFeature>(provider));
+    }
 
     /// <summary>
     /// Mail any cleanup plan may include: classified as needing nothing from the owner, not handled, not from a kept
@@ -25,13 +32,13 @@ internal static class CleanupEligibility
     /// only this mail, whatever the classifier suggested.
     /// </summary>
     internal static IQueryable<InboxMessageRecord> Eligible(TayOsDbContextBase db, MailPlatform platform, string alias,
-        SemanticCleanupOptions? semantic)
+        SemanticCleanupOptions? semantic, MailCleanupFeature? feature)
     {
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var gmail = platform.Mailboxes(db).Where(a => a.Alias == alias && a.Provider == ConnectedAccountProviders.Google);
+        var excludedFolder = feature?.ExcludedFolderId;
         var candidates = InboxQueries.WithEffectiveAttention(db, platform, db.InboxMessages.Where(m =>
                 m.MailboxAlias == alias && m.ClassifiedAtUtc != null && m.HandledAtUtc == null
-                && (m.FolderId != "SENT" || !gmail.Any())))
+                && (excludedFolder == null || m.FolderId != excludedFolder)))
             .Where(row => row.Category == MailCategory.None && (!row.Automatic || !row.Message.TriageStale)
                 && !keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey))
             .Select(row => row.Message);
@@ -73,7 +80,7 @@ internal static class CleanupEligibility
         return ids.Except(notNear, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
     }
 
-    internal static string? IneligibleReason(CleanupPlan plan, CleanupPlanItem item, CleanupMessageState? message) =>
+    internal static string? IneligibleReason(CleanupPlan plan, CleanupPlanItem item, CleanupMessageState? message, MailCleanupFeature? feature) =>
         message is null || message.FolderId != item.SourceFolderId ? "No longer in the expected folder."
         : message.ContentVersion != item.ContentVersion ? "Changed since the preview."
         : message.HandledAtUtc is not null ? "Marked handled after the preview."
@@ -82,8 +89,8 @@ internal static class CleanupEligibility
         : message.Stale ? "The conversation needs to be checked again."
         // Agent and briefing plans may choose an action other than the suggestion, but never another destination.
         : plan.Source is CleanupPlanSource.Agent or CleanupPlanSource.Briefing
-            ? CleanupGrouping.Destination(plan.Provider, item.Action) != item.DestinationId ? "The destination isn't allowed." : KeptReason(message)
-        : message.Suggestion is not { } suggestion || CleanupGrouping.Destination(plan.Provider, suggestion) != item.DestinationId
+            ? CleanupGrouping.Destination(feature, item.Action) != item.DestinationId ? "The destination isn't allowed." : KeptReason(message)
+        : message.Suggestion is not { } suggestion || CleanupGrouping.Destination(feature, suggestion) != item.DestinationId
             ? "The suggestion changed since the preview."
         : KeptReason(message);
 

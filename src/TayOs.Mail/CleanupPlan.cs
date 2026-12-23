@@ -51,7 +51,7 @@ internal sealed class CleanupPlanItem : IOwnedEntity
     public string? SourceFolderName { get; set; }
     public MailSuggestion Action { get; set; }
 
-    /// <summary>The provider destination: an Outlook well-known folder or a Gmail label change.</summary>
+    /// <summary>The stable destination ID the provider advertised when the plan was prepared.</summary>
     public string DestinationId { get; set; } = null!;
     public string GroupKey { get; set; } = null!;
     public string SenderKey { get; set; } = "";

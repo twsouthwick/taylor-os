@@ -131,7 +131,7 @@ internal static class MailPaneInputs
                 CleanupPlanStatus.Applied => PaneCleanupStatus.Applied,
                 _ => PaneCleanupStatus.Expired
             }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
-                group.Subject, CleanupDestinations.Label(group.DestinationId, group.SourceFolderName), group.Count, group.Excluded, group.Moved,
+                group.Subject, group.FolderDestinationLabel ?? group.DestinationLabel, group.Count, group.Excluded, group.Moved,
                 group.Skipped, group.Failed, group.Unknown, group.MatchReason)
             {
                 SourceFolderName = group.SourceFolderName,

@@ -35,7 +35,7 @@ internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, Clean
 
         plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, context.Job.Lease, ct);
         var groups = plan.Groups.GroupBy(g => g.DestinationId)
-            .Select(g => $"{g.Sum(x => x.Count)} × {CleanupGrouping.DestinationLabel(g.Key).ToLowerInvariant()}");
+            .Select(g => $"{g.Sum(x => x.Count)} × {g.First().DestinationLabel.ToLowerInvariant()}");
         var detail = plan.Included == 0
             ? "Nothing to clean up. Needs you, handled and kept mail is never included."
             : $"{plan.Included} messages in {plan.Groups.Count} groups: {string.Join(", ", groups)}."
@@ -117,11 +117,11 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 }
                 if (outcome is not (CleanupItemOutcome.Attempting or CleanupItemOutcome.Skipped) || reason is not null)
                 {
-                    await plans.RecordOutcomeAsync(start.PlanId, item.MessageId, outcome.Value, reason, CancellationToken.None);
+                    await plans.RecordOutcomeAsync(start.PlanId, item, outcome.Value, reason, CancellationToken.None);
                     if (outcome == CleanupItemOutcome.Moved)
                     {
                         changes.Publish(ownerId, MailChangeTopics.Inbox(alias));
-                        if (item.SourceFolderId is not null || item.DestinationId == GmailCleanupDestination.Trash)
+                        if (item.ChangesFolderMembership)
                             changes.Publish(ownerId, MailChangeTopics.Folders(alias));
                     }
                 }
@@ -185,7 +185,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     private static List<TabSummary> Summaries(JobContext context, DashboardJobPayload payload, CleanupPlanView? plan) =>
         plan?.Groups.Where(g => !g.Excluded).Select(g => new TabSummary($"{context.Job.Id}-{g.Key}", g.Sender,
             $"{(string.IsNullOrEmpty(g.Sender) ? "(unknown sender)" : g.Sender)} · {(string.IsNullOrEmpty(g.Subject) ? "(no subject)" : g.Subject)}"
-            + $" → {CleanupGrouping.DestinationLabel(g.DestinationId)}: {g.Moved} moved, {g.Skipped} skipped, {g.Failed} failed"
+            + $" → {g.DestinationLabel}: {g.Moved} moved, {g.Skipped} skipped, {g.Failed} failed"
             + (g.Unknown > 0 ? $", {g.Unknown} unknown" : "")
             + (g.Unsubscribe is { Selected: true } action ? $". One-click unsubscribe ({action.Domain}): {UnsubscribeLabel(action.Outcome)}" : ""),
             null, payload.Source)).ToList() ?? [];

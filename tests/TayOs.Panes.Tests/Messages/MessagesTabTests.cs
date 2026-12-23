@@ -36,8 +36,8 @@ public sealed class MessagesTabTests
     public async Task ConnectedOwnerWithNoRecentThreadsSeesTheWindowAndFreshness()
     {
         await using var context = CreateContext(new FakeSource(new([
-            new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddMinutes(-5)),
-            new("home", "Personal mail", MessageSourceKind.Gmail, MessageConnectionState.Connected, null)
+            new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddMinutes(-5)),
+            new("home", "Personal mail", new MessageSourceKind("Gmail"), MessageConnectionState.Connected, null)
         ], [])));
 
         var tab = Render(context);
@@ -110,10 +110,10 @@ public sealed class MessagesTabTests
     {
         await using var context = CreateContext(new FakeSource(new(
             [
-                new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddMinutes(-1)),
-                new("home", "Personal mail", MessageSourceKind.Gmail, state, Now.AddDays(-3))
+                new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddMinutes(-1)),
+                new("home", "Personal mail", new MessageSourceKind("Gmail"), state, Now.AddDays(-3))
             ],
-            [new("mail.home.a", "home", MessageSourceKind.Gmail, "Dinner", 2, 2, Now.AddDays(-4), false)])));
+            [new("mail.home.a", "home", new MessageSourceKind("Gmail"), "Dinner", 2, 2, Now.AddDays(-4), false)])));
 
         var tab = Render(context);
 
@@ -137,7 +137,7 @@ public sealed class MessagesTabTests
         Assert.Empty(tab.FindAll("[data-state=empty]"));
 
         source.Failure = null;
-        source.Result = new([new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now)], []);
+        source.Result = new([new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now)], []);
         await Button(tab, "Try again").ClickAsync(new());
 
         Assert.Empty(tab.FindAll("[data-state=load-failed]"));
@@ -148,7 +148,7 @@ public sealed class MessagesTabTests
     [Fact]
     public async Task ReloadsWhenAnInboxSyncOrClassificationJobChangesState()
     {
-        var connection = new PaneMessageConnection("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddHours(-2));
+        var connection = new PaneMessageConnection("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddHours(-2));
         var source = new FakeSource(new([connection], []));
         await using var context = CreateContext(source);
         var sync = Job("sync", MailJobKinds.SyncInbox, WorkItemStatus.Running);
@@ -159,7 +159,7 @@ public sealed class MessagesTabTests
         Assert.Single(source.RequestedOwners);
 
         source.Result = new([connection with { LastSyncedAtUtc = Now }],
-            [new("mail.work.new", "work", MessageSourceKind.Outlook, "Fresh", 1, 1, Now, false)]);
+            [new("mail.work.new", "work", new MessageSourceKind("Outlook"), "Fresh", 1, 1, Now, false)]);
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([sync with { Status = WorkItemStatus.Completed }], null, default, default)));
 
         Assert.Equal(2, source.RequestedOwners.Count);
@@ -171,16 +171,16 @@ public sealed class MessagesTabTests
     }
 
     private static readonly PaneMessages Three = new(
-        [new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddHours(-1))],
+        [new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddHours(-1))],
         [
-            new("mail.work.older", "work", MessageSourceKind.Outlook, "Older", 2, 3, Now.AddDays(-2), false),
-            new("mail.work.newest", "work", MessageSourceKind.Outlook, "", 1, 1, Now.AddSeconds(-10), false),
-            new("mail.work.needs", "work", MessageSourceKind.Outlook, "Budget review", 4, 12, Now.AddHours(-3), true)
+            new("mail.work.older", "work", new MessageSourceKind("Outlook"), "Older", 2, 3, Now.AddDays(-2), false),
+            new("mail.work.newest", "work", new MessageSourceKind("Outlook"), "", 1, 1, Now.AddSeconds(-10), false),
+            new("mail.work.needs", "work", new MessageSourceKind("Outlook"), "Budget review", 4, 12, Now.AddHours(-3), true)
         ]);
 
     private static readonly PaneMessages OneThread = new(
-        [new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddMinutes(-5))],
-        [new("mail.work.budget", "work", MessageSourceKind.Outlook, "Budget review", 2, 3, Now.AddHours(-1), true)]);
+        [new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddMinutes(-5))],
+        [new("mail.work.budget", "work", new MessageSourceKind("Outlook"), "Budget review", 2, 3, Now.AddHours(-1), true)]);
 
     private static readonly PaneMessageDigest SavedDigest = new(Now.AddHours(-2),
     [
@@ -375,7 +375,7 @@ public sealed class MessagesTabTests
     public async Task ActionItemsAreOrderedByDueDateThenRecencyLabeledAsGeneratedAndOpenTheirThreads()
     {
         var source = new FakeSource(OneThread);
-        source.Older.Add(new("mail.work.old", "work", MessageSourceKind.Outlook, "Old thread", 2, 2, Now.AddDays(-9), false));
+        source.Older.Add(new("mail.work.old", "work", new MessageSourceKind("Outlook"), "Old thread", 2, 2, Now.AddDays(-9), false));
         await using var context = CreateContext(source, new FakeDigest(DigestWithActions));
         var tab = Render(context);
         Assert.Equal("4", tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Action items")).QuerySelector(".pane-rail-item__count")?.TextContent);
@@ -420,9 +420,9 @@ public sealed class MessagesTabTests
     public async Task DigestThreadsBeyondTheRecentListAreListedSoTheyCanBeOpened()
     {
         // The recent list shows at most 50 conversations; the digest covers up to 100.
-        var recent = Enumerable.Range(1, 50).Select(i => new PaneMessageThread($"mail.work.r{i}", "work", MessageSourceKind.Outlook,
+        var recent = Enumerable.Range(1, 50).Select(i => new PaneMessageThread($"mail.work.r{i}", "work", new MessageSourceKind("Outlook"),
             $"Recent {i}", 1, 1, Now.AddMinutes(-i), false)).ToArray();
-        var beyond = new PaneMessageThread("mail.work.r51", "work", MessageSourceKind.Outlook, "Recent 51", 3, 4, Now.AddHours(-2), false);
+        var beyond = new PaneMessageThread("mail.work.r51", "work", new MessageSourceKind("Outlook"), "Recent 51", 3, 4, Now.AddHours(-2), false);
         var source = new FakeSource(new(OneThread.Connections, recent));
         source.Older.Add(beyond);
         await using var context = CreateContext(source, new FakeDigest(new(Now, [new("Work", [
