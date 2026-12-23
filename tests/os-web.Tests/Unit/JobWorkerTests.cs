@@ -215,7 +215,7 @@ public sealed class JobWorkerTests
     {
         var journal = new CopilotSessionJournal(Substitute.For<IOwnerScopeFactory>(), Options.Create(new CopilotOptions()),
             Substitute.For<ITransientFailureDetector>(), NullLogger<CopilotSessionJournal>.Instance);
-        await using var test = new Harness(run: (_, _, _) =>
+        await using var test = new Harness(job => job with { Kind = MailJobKinds.TriageInbox }, run: (_, _, _) =>
         {
             Assert.Null(CopilotSessionJournal.Active);
             return Task.FromResult(new JobOutcome(Partial, "Done."));

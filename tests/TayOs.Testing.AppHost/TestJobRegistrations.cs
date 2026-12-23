@@ -14,7 +14,7 @@ internal static class TestJobRegistrations
     [
         Rule(MailJobKinds.SyncInbox) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(JobKind.AnalyzeDashboard) with { Connection = JobConnection.Optional },
-        Rule(MailJobKinds.TriageInbox) with { Coalescing = JobCoalescing.SameKindAndConnection },
+        Rule(MailJobKinds.TriageInbox) with { Coalescing = JobCoalescing.SameKindAndConnection, RecordCopilotSessions = false },
         Rule(CalendarJobKinds.SyncCalendar) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(MailJobKinds.DigestMessages) with { Lane = ":messages", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
         Rule(NewsJobKinds.DigestNews) with

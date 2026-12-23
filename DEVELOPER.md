@@ -294,7 +294,8 @@ To add a job:
    `connectionNotUsedMessage`; or `Optional`). Mark it replay-safe only if it's safe to resume or
    retry, and keep approval and grant rechecks at the point of an external write.
 3. Declare the rest of the kind's policy on the same call. The Copilot sessions an attempt runs are
-   recorded for the owner unless the kind passes `recordCopilotSessions: false`. Pass `progress` to
+   recorded for the owner unless the kind passes `recordCopilotSessions: false`, as automatic Inbox
+   triage does because its consent promises that prompts aren't saved. Pass `progress` to
    add the kind's own `WorkItemProgress` fields from its payload and result, as Calendar's preview
    and apply jobs do. `TayOs.Jobs` doesn't name module kinds.
 4. The queue checks that a named connection belongs to the owner. Kinds with extra request rules
