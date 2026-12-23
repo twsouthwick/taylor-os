@@ -19,7 +19,7 @@ internal static class NewsSettingsExtensions
 {
     extension(IServiceCollection services)
     {
-        /// <summary>Registers the owner-scoped News reads and settings that panes and agents use through Core.</summary>
+        /// <summary>Registers the owner-scoped News reads and settings that panes use through Core.</summary>
         internal IServiceCollection AddNewsSettings()
         {
             if (services.Any(d => d.ServiceType == typeof(NewsSettingsMarker)))
@@ -36,7 +36,6 @@ internal static class NewsSettingsExtensions
             services.TryAddScoped<NewsPublisherStore>();
             services.TryAddScoped<INewsPublisherEntries>(sp => sp.GetRequiredService<NewsPublisherStore>());
             services.TryAddScoped<NewsPublisherCatalog>();
-            services.TryAddScoped<INewsAgentFeeds>(sp => sp.GetRequiredService<NewsSubscriptionStore>());
             services.TryAddScoped<NewsPreferenceStore>();
             services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
             services.TryAddScoped<INewsGroupedDigestReader, NewsGroupedDigestReader>();

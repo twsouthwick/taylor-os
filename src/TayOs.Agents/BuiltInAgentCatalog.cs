@@ -16,7 +16,7 @@ internal sealed class BuiltInAgentCatalog
         {
             foreach (var tool in definition.Tools)
             {
-                if (!tools.Contains(tool.Id))
+                if (tool.Required && !tools.Contains(tool.Id))
                 {
                     throw new InvalidOperationException($"Built-in agent '{definition.Id}' version '{definition.Version}' references unknown tool '{tool.Id}'.");
                 }
