@@ -4,7 +4,7 @@ using TayOs.Components.Panes.Layout;
 namespace TayOs.Components.Panes.AgentRuns;
 
 /// <summary>The owner's agent schedules, the open editor draft and the pending enable or removal confirmation.</summary>
-internal sealed class AgentSchedulesState(IAgentSchedulesPaneSource schedules, IPaneFailures failures, ILogger logger,
+internal sealed class AgentSchedulesState(IAgentSchedules schedules, IPaneFailures failures, ILogger logger,
     CancellationToken lifetime)
 {
     private int _loadVersion;
@@ -45,7 +45,7 @@ internal sealed class AgentSchedulesState(IAgentSchedulesPaneSource schedules, I
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
         }
-        catch (AgentSchedulePaneException error)
+        catch (AgentScheduleException error)
         {
             if (version == _loadVersion) LoadError = error.Message;
         }
@@ -160,7 +160,7 @@ internal sealed class AgentSchedulesState(IAgentSchedulesPaneSource schedules, I
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
         }
-        catch (AgentSchedulePaneException error)
+        catch (AgentScheduleException error)
         {
             NoticeKind = PaneStateKind.Error;
             Notice = error.Message;

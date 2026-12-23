@@ -21,6 +21,7 @@
     <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
     <InternalsVisibleTo Include="TayOs.Testing.AppHost" />
     <InternalsVisibleTo Include="os-web.Tests" />
+    <InternalsVisibleTo Include="TayOs.Agents.Tests" />
     <InternalsVisibleTo Include="TayOs.News.Tests" />
     <InternalsVisibleTo Include="TayOs.Today.Tests" />
     <InternalsVisibleTo Include="TayOs.AI.Tests" />

@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Services.Agents;
 using TayOs.Models;
-using TayOs.Services;
-using TayOs.Services.AgentRuns;
 
 namespace TayOs.Components.Panes.News;
 
@@ -14,24 +13,12 @@ internal static class NewsPaneInputs
     }
 }
 
-internal sealed class NewsDigestRuns(AgentRunService runs, BuiltInAgentCatalog catalog, AgentWorkflows workflows)
-    : INewsDigestRuns
+internal sealed class NewsDigestRuns(IServiceProvider services) : INewsDigestRuns
 {
     public async Task<NewsDigestStart> StartAsync(CancellationToken ct)
     {
-        if (workflows.ForKind(NewsJobKinds.DigestNews) is not { } workflow)
-        {
-            return new(null, "The News digest isn't available on this Taylor OS server.");
-        }
-        try
-        {
-            var definition = catalog.Snapshot(workflow.Definition.Id, workflow.Definition.Version, []);
-            return new(await runs.QueueAsync(Guid.NewGuid().ToString("N"), definition, AgentRunTrigger.EntryPoint,
-                allowHostedInference: true, ct), null);
-        }
-        catch (JobFailedException error)
-        {
-            return new(null, error.UserMessage);
-        }
+        var start = services.GetService<IAgentWorkflowEntryPoints>() is { } workflows
+            ? await workflows.StartAsync(NewsJobKinds.DigestNews, ct) : null;
+        return start is null ? new(null, "The News digest isn't available on this Taylor OS server.") : new(start.Job, start.Error);
     }
 }

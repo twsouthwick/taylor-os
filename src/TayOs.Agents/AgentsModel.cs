@@ -1,0 +1,88 @@
+namespace TayOs.Agents;
+
+/// <summary>
+/// Agent runs' tables, in the <c>agents</c> schema: private agent definitions with their revisions, and agent schedules.
+/// Every row belongs to an owner and is removed with them.
+/// </summary>
+internal sealed class AgentsModel : IDbModelBuilderPlugin
+{
+    internal const string SchemaName = "agents";
+
+    public string Name => "agents";
+    public string Schema => SchemaName;
+
+    public void Configure(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyConfiguration(new PrivateAgentDefinitionConfiguration());
+        modelBuilder.ApplyConfiguration(new PrivateAgentRevisionConfiguration());
+        modelBuilder.ApplyConfiguration(new AgentScheduleConfiguration());
+
+        var owners = PlatformTables.ReferenceEntityName(modelBuilder, PlatformTables.Owners);
+        modelBuilder.Entity<PrivateAgentDefinition>().HasOne(owners, null).WithMany()
+            .HasForeignKey(nameof(PrivateAgentDefinition.OwnerId)).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<AgentSchedule>().HasOne(owners, null).WithMany()
+            .HasForeignKey(nameof(AgentSchedule.OwnerId)).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class AgentsModelDesignFactory : PluginMigrationsDesignFactory<AgentsModel>
+{
+    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
+        options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
+}
+
+internal static class AgentsModelRegistration
+{
+    extension(TayOsDbContextBase db)
+    {
+        internal DbSet<PrivateAgentDefinition> PrivateAgentDefinitions => db.Set<PrivateAgentDefinition>();
+        internal DbSet<PrivateAgentRevision> PrivateAgentRevisions => db.Set<PrivateAgentRevision>();
+        internal DbSet<AgentSchedule> AgentSchedules => db.Set<AgentSchedule>();
+
+        internal Guid RequiredOwnerId => db.CurrentOwnerId
+            ?? throw new UnauthorizedAccessException("A Taylor OS user context is required.");
+    }
+
+    extension(IUserDbContextFactory contexts)
+    {
+        /// <summary>Opens the current owner's context in a transaction that holds the owner lock.</summary>
+        internal async Task<OwnerLockedDb> CreateOwnerLockedAsync(CancellationToken ct)
+        {
+            var db = await contexts.CreateDbContextAsync(ct);
+            try
+            {
+                var transaction = await db.Database.BeginTransactionAsync(ct);
+                try
+                {
+                    await db.LockOwnerAsync(ct);
+                    return new(db, transaction);
+                }
+                catch
+                {
+                    await transaction.DisposeAsync();
+                    throw;
+                }
+            }
+            catch
+            {
+                await db.DisposeAsync();
+                throw;
+            }
+        }
+    }
+}
+
+/// <summary>An owner context in a transaction holding the owner lock. Dispose it; commit to keep its writes.</summary>
+internal sealed class OwnerLockedDb(TayOsDbContextBase db, Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction)
+    : IAsyncDisposable
+{
+    public TayOsDbContextBase Db => db;
+
+    public Task CommitAsync(CancellationToken ct) => transaction.CommitAsync(ct);
+
+    public async ValueTask DisposeAsync()
+    {
+        await transaction.DisposeAsync();
+        await db.DisposeAsync();
+    }
+}

@@ -102,6 +102,7 @@ jobs:
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Mail --startup-project src/TayOs.Mail --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Weather --startup-project src/TayOs.Weather --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Today --startup-project src/TayOs.Today --configuration Release --no-build
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.Agents --startup-project src/TayOs.Agents --configuration Release --no-build
 
       - name: Discover test projects
         id: discover

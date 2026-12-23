@@ -36,11 +36,8 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
 
-    internal DbSet<PrivateAgentDefinition> PrivateAgentDefinitions => Set<PrivateAgentDefinition>();
 
-    internal DbSet<PrivateAgentRevision> PrivateAgentRevisions => Set<PrivateAgentRevision>();
 
-    internal DbSet<AgentSchedule> AgentSchedules => Set<AgentSchedule>();
 
 
 
@@ -81,10 +78,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new ConnectedAccountConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());
 
-        modelBuilder.ApplyConfiguration(new PrivateAgentDefinitionConfiguration());
-        modelBuilder.ApplyConfiguration(new PrivateAgentRevisionConfiguration());
-        modelBuilder.ApplyConfiguration(new AgentScheduleConfiguration());
-
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
     }
 
@@ -111,5 +104,3 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         base.ValidateUnownedChange(entry, ownerId);
     }
 }
-
-public sealed class OwnerMissingException() : InvalidOperationException("The owner no longer exists.");

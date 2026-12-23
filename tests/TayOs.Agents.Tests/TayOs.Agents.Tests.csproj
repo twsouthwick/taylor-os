@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    TayOs.Agents declares no friend assemblies, so these tests compile its source directly to reach its internal types.
+    Don't reference the TayOs.Agents assembly or os-web here: either would add a second copy of the module's types.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\TayOs.Agents\**\*.cs" Exclude="..\..\src\TayOs.Agents\obj\**;..\..\src\TayOs.Agents\bin\**"
+             LinkBase="Module" />
+    <Compile Include="..\TayOs.Testing.AppHost\AppHostCollection.cs" Link="Infrastructure\AppHostCollection.cs" />
+    <Compile Include="..\TayOs.Testing.AppHost\OwnerContexts.cs" Link="Infrastructure\OwnerContexts.cs" />
+    <Compile Include="..\os-web.Tests\Infrastructure\TestUsers.cs" Link="Infrastructure\TestUsers.cs" />
+    <Compile Include="..\os-web.Tests\Infrastructure\TestNewsFeeds.cs" Link="Infrastructure\TestNewsFeeds.cs" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="bunit" Version="2.15.2" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="NSubstitute" Version="6.2.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TayOs.AI\TayOs.AI.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Jobs\TayOs.Jobs.csproj" />
+    <ProjectReference Include="..\TayOs.Testing.AppHost\TayOs.Testing.AppHost.csproj" />
+    <ProjectReference Include="..\TayOs.Testing.Plugin\TayOs.Testing.Plugin.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Microsoft.EntityFrameworkCore" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.DependencyInjection.Extensions" />
+    <Using Include="Microsoft.Extensions.AI" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Agents" />
+    <Using Include="TayOs.Ai" />
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Data" />
+    <Using Include="TayOs.Jobs" />
+    <Using Include="TayOs.Mail" />
+    <Using Include="TayOs.Models" />
+    <Using Include="TayOs.Plugins" />
+    <Using Include="TayOs.Services" />
+    <Using Include="TayOs.Services.Agents" />
+  </ItemGroup>
+</Project>

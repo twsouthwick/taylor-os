@@ -20,6 +20,7 @@
     <!-- Well-known job kinds and change topics sit with the mail and calendar contracts. -->
     <Using Include="TayOs.Calendar" />
     <Using Include="TayOs.Mail" />
+    <Using Include="TayOs.Services.Agents" />
   </ItemGroup>
 
 </Project>

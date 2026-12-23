@@ -13,6 +13,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, and durable job wiring. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads, Data Protection registration, and the key repository against an offline Npgsql context. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
+| `TayOs.Agents.Tests` | The Agents module: run admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. It compiles `src/TayOs.Agents` into the test assembly instead of referencing it; it must not reference `os-web` or `TayOs.Agents`. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.News.Rss.Tests` | RSS, Atom and OPML parsing. | Nothing. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the projects that run integration tests. |
@@ -106,8 +107,8 @@ uses `AddCalendar()` and a synthetic provider to cover scheduling, changed agend
 approval, write receipts and retention without accessing a live calendar.
 News feed validation, OPML confirmation, pane behavior, refresh orchestration, subscription owner
 isolation and stale edits, and per-owner article retention live in `TayOs.News.Tests`.
-`os-web.Tests` covers how the host composes News: agent runs, Today Paper and startup without a feed
-provider. All three projects use the same `PostgresFixture` from `TayOs.Testing.AppHost`.
+`os-web.Tests` covers how the host composes News: the News digest as an agent workflow (`NewsDigestAgentTests`), Today Paper and startup without a feed
+provider. `ProviderStartupTests` also starts the host with each combination of Mail, Calendar and News and runs Daily Briefing over the sources that remain. All three projects use the same `PostgresFixture` from `TayOs.Testing.AppHost`.
 
 ```powershell
 dotnet test tests/TayOs.News.Tests/TayOs.News.Tests.csproj --filter 'Category!=Integration'

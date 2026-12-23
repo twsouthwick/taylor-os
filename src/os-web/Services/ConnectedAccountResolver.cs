@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Primitives;
+using TayOs.Data;
 using TayOs.Models;
 
 namespace TayOs.Services;
@@ -112,6 +113,7 @@ internal static class ConnectedAccountResolverExtensions
             services.TryAddScoped<ConnectedAccountResolver>();
             services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
             services.TryAddScoped<IUserAccounts>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
+            services.TryAddScoped<IConnectedAccountRevisions, ConnectedAccountRevisions>();
             services.AddHttpClient(ConnectedAccountResolver.HttpClientName, client =>
                 {
                     client.Timeout = TimeSpan.FromSeconds(30);
@@ -121,6 +123,15 @@ internal static class ConnectedAccountResolverExtensions
             return services;
         }
     }
+}
+
+internal sealed class ConnectedAccountRevisions(IConnectedAccountStore accounts, IConnectedAccountBinder binder)
+    : IConnectedAccountRevisions
+{
+    public async Task<Guid?> ReadAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class =>
+        await accounts.GetGrantAsync(alias, ct) is { Revision: var revision } grant && grant.ConnectionId == alias
+        && revision != Guid.Empty && await binder.BindAsync(grant, ct) is { } account && account.Alias == alias
+        && account.Features.Get<TFeature>() is not null ? revision : null;
 }
 
 /// <summary>

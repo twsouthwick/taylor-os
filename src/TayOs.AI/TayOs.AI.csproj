@@ -25,6 +25,7 @@
     <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
     <InternalsVisibleTo Include="TayOs.Testing.AppHost" />
     <InternalsVisibleTo Include="os-web.Tests" />
+    <InternalsVisibleTo Include="TayOs.Agents.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
   <ItemGroup>

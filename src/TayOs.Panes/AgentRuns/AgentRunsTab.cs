@@ -8,7 +8,7 @@ namespace TayOs.Components.Panes.AgentRuns;
 
 public sealed class AgentRunsTab : ControlPane
 {
-    [Inject] private IAgentRunsPaneSource Runs { get; set; } = default!;
+    [Inject] private IAgentRunHistory Runs { get; set; } = default!;
     [Inject] private IServiceProvider Services { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<AgentRunsTab> Logger { get; set; } = default!;
@@ -230,15 +230,15 @@ public sealed class AgentRunsTab : ControlPane
         switch (view)
         {
             case AgentRunsView.BuiltIn when _builtIn is null:
-                _builtIn = new(Services.GetRequiredService<IBuiltInAgentsPaneSource>(), Failures, Logger, Lifetime);
+                _builtIn = new(Services.GetRequiredService<IBuiltInAgents>(), Failures, Logger, Lifetime);
                 return _builtIn.LoadAsync();
             case AgentRunsView.Private when _private is null:
-                _private = new(Services.GetRequiredService<IPrivateAgentsPaneSource>(), Failures, Logger,
+                _private = new(Services.GetRequiredService<IPrivateAgents>(), Failures, Logger,
                     run => FollowRunAsync(run, queued: true), Lifetime);
                 Watch(ChangeTopic.AgentDefinitions, _private.LoadAsync);
                 return _private.LoadAsync();
             case AgentRunsView.Schedules when _schedules is null:
-                _schedules = new(Services.GetRequiredService<IAgentSchedulesPaneSource>(), Failures, Logger, Lifetime);
+                _schedules = new(Services.GetRequiredService<IAgentSchedules>(), Failures, Logger, Lifetime);
                 Watch([ChangeTopic.AgentSchedules, ChangeTopic.AgentDefinitions, ChangeTopic.Jobs], _schedules.LoadAsync);
                 return _schedules.LoadAsync();
             default:

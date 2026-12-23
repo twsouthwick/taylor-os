@@ -24,3 +24,13 @@ public interface IConnectedAccountState
     /// <summary>Makes earlier cache entries unreachable. The caller must hold the owner lock.</summary>
     Task InvalidateCacheAsync(TayOsDbContextBase db, string alias, CancellationToken ct);
 }
+
+/// <summary>Reads the current owner's delegated grant revisions, so a module can fence its reads on them.</summary>
+public interface IConnectedAccountRevisions
+{
+    /// <summary>
+    /// The revision of the grant for <paramref name="alias"/>, or null when the account is missing, doesn't bind as that
+    /// alias or doesn't bind <typeparamref name="TFeature"/>.
+    /// </summary>
+    Task<Guid?> ReadAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class;
+}

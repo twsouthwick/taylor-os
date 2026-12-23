@@ -15,8 +15,11 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using Npgsql;
+using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
@@ -27,6 +30,7 @@ using TayOs.News.Rss;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
+using TayOs.Services.Agents;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using TayOs.Today;
@@ -79,7 +83,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             case ConnectedAccountProviders.Graph: tayOs.AddMicrosoft(); break;
             case "rss": tayOs.AddRss(); break;
         }
-        tayOs.AddNews().AddCalendar().AddMail().AddToday();
+        tayOs.AddNews().AddCalendar().AddMail().AddToday().AddAgents();
         await using var app = builder.Build();
         app.UseDashboard();
         app.MapDashboard();
@@ -133,8 +137,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var ct = timeout.Token;
         var builder = NewBuilder(database.ConnectionString, provider
-            ? new() { ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test" }
-            : null);
+            ? new() { ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test", ["AgentRuns:AllowHostedInference"] = "true" }
+            : new() { ["AgentRuns:AllowHostedInference"] = "true" });
         // Keep the change tokens' five-second fallback poll from counting as a sync notification.
         var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
         builder.Services.AddSingleton<TimeProvider>(clock);
@@ -160,6 +164,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             tayOs.AddMail();
         if (calendar)
             tayOs.AddCalendar();
+        tayOs.AddAgents();
+        var chat = Substitute.For<IChatClient>();
+        chat.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Synthetic briefing.")));
+        builder.Services.AddScoped(_ => chat);
 
         await using var app = builder.Build();
         app.UseDashboard();
@@ -185,12 +194,13 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(calendar, !paper.Agenda.Notices.Contains(new(PaperSourceState.Disabled, "Calendar is disabled.")));
         Assert.Equal("today", panes[0]);
         Assert.Contains("workstreams", panes);
+        Assert.Contains("agent-runs", panes);
 
         // The module migrations have foreign keys to platform tables. Applying them on this empty database
         // verifies the startup migrator brings the platform up first, without any other migration runner.
         await using var system = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var migrations = system.ServiceProvider.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
-        Assert.Equal(new[] { (Enabled: true, Name: "ai"), (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar"), (Enabled: true, Name: "today") }
+        Assert.Equal(new[] { (Enabled: true, Name: "agents"), (Enabled: true, Name: "ai"), (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar"), (Enabled: true, Name: "today") }
             .Where(module => module.Enabled).Select(module => module.Name).Order(), migrations.Keys.Order());
         foreach (var migration in migrations.Values)
         {
@@ -253,6 +263,39 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             }
             else
                 Assert.Null(services.GetService<ICalendarAgenda>());
+        }
+
+        // Agent runs read mail, calendar and news only through the Core interfaces the installed modules register.
+        var builtIns = await services.GetRequiredService<IBuiltInAgents>().LoadAsync(ct);
+        var briefing = Assert.Single(builtIns.Agents, agent => agent.Title == "Daily Briefing");
+        var selections = briefing.Sources.Where(source => source.Options.Any(option => !option.Disabled))
+            .ToDictionary(source => source.Id, source => source.Options.First(option => !option.Disabled).Value);
+        Assert.Equal(mail && provider, selections.ContainsKey("tayos.mail"));
+        Assert.False(selections.ContainsKey("tayos.news"));
+        if (!(calendar && provider))
+            Assert.False(selections.ContainsKey("tayos.calendar"));
+        var start = await services.GetRequiredService<IBuiltInAgents>()
+            .StartAsync(briefing.Id, briefing.Version, selections, approved: true, ct);
+        if (selections.Count == 0)
+        {
+            Assert.Equal("Choose at least one source for Daily Briefing.", start.Error);
+        }
+        else
+        {
+            var runId = Assert.IsType<Guid>(start.RunId);
+            AgentRunDetail? detail;
+            do
+            {
+                detail = await services.GetRequiredService<IAgentRunHistory>().ReadAsync(runId, ct);
+                if (detail?.Run.Status is not (WorkItemStatus.Queued or WorkItemStatus.Running))
+                    break;
+                await Task.Delay(TimeSpan.FromMilliseconds(50), TimeProvider.System, ct);
+            } while (true);
+            Assert.Equal(WorkItemStatus.Completed, detail!.Run.Status);
+            // The synthetic calendar has no upcoming events, so only a mail source gives the model records to summarize.
+            Assert.Equal(selections.ContainsKey("tayos.mail") ? "Synthetic briefing." : "No records were available to summarize.",
+                detail.Result!.Text);
+            Assert.Contains("News: Unavailable to this run (no source selected).", detail.Result.SourceStatuses);
         }
         await app.StopAsync(ct);
     }

@@ -1,5 +1,4 @@
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.AgentRuns;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 
@@ -14,7 +13,8 @@ internal static class DashboardRegistration
         /// Registers the interactive dashboard, owner sign-in, circuits and the registered panes. Exclude a module's panes
         /// when the host doesn't add that module.
         /// </summary>
-        public WebApplicationBuilder AddDashboard(bool includeMail = true, bool includeCalendar = true, bool includeNews = true)
+        public WebApplicationBuilder AddDashboard(bool includeMail = true, bool includeCalendar = true, bool includeNews = true,
+            bool includeAgents = true)
         {
             if (builder.Services.Any(d => d.ServiceType == typeof(DashboardMarker)))
             {
@@ -25,7 +25,6 @@ internal static class DashboardRegistration
             builder.Services.AddRazorComponents()
                 .AddInteractiveServerComponents();
             builder.AddSignIn();
-            builder.TayOs.AddAgentSourceChoices().AddPrivateAgentsPaneInputs().AddAgentSchedulesPaneInputs();
             builder.Services
                 .AddCircuitCurrentUser()
                 .AddOwnerCircuitFilter()
@@ -34,7 +33,7 @@ internal static class DashboardRegistration
                 .AddCardImages()
                 .AddPaneViews(includeMail, includeCalendar,
                     includeWeather: builder.Configuration.GetValue<bool>("Weather:AllowNonCommercialOpenMeteo"),
-                    includeNews: includeNews);
+                    includeNews: includeNews, includeAgents: includeAgents);
             return builder;
         }
     }

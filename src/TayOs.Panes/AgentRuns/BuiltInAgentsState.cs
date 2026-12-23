@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace TayOs.Components.Panes.AgentRuns;
 
 /// <summary>The built-in agent catalog, the chosen agent, its source selections and the run approval.</summary>
-internal sealed class BuiltInAgentsState(IBuiltInAgentsPaneSource catalog, IPaneFailures failures, ILogger logger, CancellationToken lifetime)
+internal sealed class BuiltInAgentsState(IBuiltInAgents catalog, IPaneFailures failures, ILogger logger, CancellationToken lifetime)
 {
     private readonly Dictionary<string, string> _selections = new(StringComparer.Ordinal);
 

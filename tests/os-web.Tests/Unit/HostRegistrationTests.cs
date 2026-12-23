@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
+using TayOs.Agents;
 using TayOs.Google;
 using TayOs.News.Rss;
 using TayOs.Plugins;
@@ -16,7 +17,6 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Services;
-using TayOs.Services.AgentRuns;
 using TayOs.News;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -37,11 +37,11 @@ public sealed class HostRegistrationTests
         var builder = NewBuilder();
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        builder.TayOs.AddPlatform().AddNews().AddCalendar().AddWeather().AddToday().AddOpenMeteo().AddNoaa();
+        builder.TayOs.AddPlatform().AddNews().AddCalendar().AddWeather().AddToday().AddOpenMeteo().AddNoaa().AddAgents();
         var registered = Describe(builder.Services);
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        builder.TayOs.AddNoaa().AddOpenMeteo().AddToday().AddWeather().AddCalendar().AddNews().AddPlatform();
+        builder.TayOs.AddAgents().AddNoaa().AddOpenMeteo().AddToday().AddWeather().AddCalendar().AddNews().AddPlatform();
 
         Assert.Equal(registered, Describe(builder.Services));
     }
@@ -199,7 +199,7 @@ public sealed class HostRegistrationTests
         var calendarApply = Assert.Single(registrations, r => r.Kind == CalendarJobKinds.ApplyCalendarChanges);
         Assert.False(calendarApply.ReplaySafe);
         Assert.NotNull(calendarApply.IdempotencyKey);
-        var agentRun = Assert.Single(registrations, r => r.PayloadType == typeof(AgentRunPayload));
+        var agentRun = Assert.Single(registrations, r => r.Kind == new JobKind("RunAgent"));
         Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None),
             (agentRun.ReplaySafe, agentRun.Lane, agentRun.Connection, agentRun.Coalescing));
         Assert.All(registrations.Where(r => r != calendarApply && r != agentRun && !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),

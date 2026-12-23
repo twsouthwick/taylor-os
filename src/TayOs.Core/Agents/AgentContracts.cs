@@ -1,0 +1,131 @@
+using TayOs.Cards;
+using TayOs.Models;
+
+namespace TayOs.Services.Agents;
+
+/// <summary>The current owner's agent runs, including module workflows, newest first.</summary>
+public interface IAgentRunHistory
+{
+    Task<AgentRunPage> ListAsync(long? beforeSequence, CancellationToken ct);
+    Task<AgentRunDetail?> ReadAsync(Guid id, CancellationToken ct);
+    Task<bool> CancelAsync(Guid id, CancellationToken ct);
+}
+
+public sealed record AgentRunPage(IReadOnlyList<AgentRunSummary> Runs, long? NextCursor);
+
+public sealed record AgentRunSummary(Guid Id, string? Definition, string? Revision, string? Trigger,
+    WorkItemStatus Status, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt,
+    DateTimeOffset? CompletedAt, bool CancelRequested, string Message)
+{
+    public bool CanCancel => !CancelRequested && Status is WorkItemStatus.Queued or WorkItemStatus.Running;
+}
+
+public sealed record AgentRunDetail(AgentRunSummary Run, AgentRunResult? Result, AgentRunResult? LastSuccessful);
+
+public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt, string? Text, IReadOnlyList<AgentRunSource> Sources)
+{
+    public IReadOnlyList<string> SourceStatuses { get; init; } = [];
+
+    /// <summary>The validated card for a definition that opted in to card output.</summary>
+    public Card? Card { get; init; }
+
+    /// <summary>The definition opted in to card output, but the card failed validation, so only the text is shown.</summary>
+    public bool CardUnavailable { get; init; }
+}
+
+/// <summary>The built-in agents the current owner can start, with their selectable sources.</summary>
+public interface IBuiltInAgents
+{
+    Task<BuiltInAgentsPage> LoadAsync(CancellationToken ct);
+    Task<BuiltInAgentStart> StartAsync(string id, string version, IReadOnlyDictionary<string, string> selections,
+        bool approved, CancellationToken ct);
+}
+
+public sealed record BuiltInAgentsPage(IReadOnlyList<BuiltInAgentCard> Agents, string? RunBlocked);
+
+public sealed record BuiltInAgentCard(string Id, string Version, string Title, string Description,
+    IReadOnlyList<BuiltInSourceChoice> Sources, int MinimumSources)
+{
+    public bool StartsOutsideCatalog { get; init; }
+}
+
+public sealed record BuiltInSourceChoice(string Id, string Label, string Description, bool Required,
+    IReadOnlyList<BuiltInSourceOption> Options, string? EmptyHint = null, bool IsNamed = false);
+
+public sealed record BuiltInSourceOption(string Value, string Label)
+{
+    public bool Disabled { get; init; }
+}
+
+public sealed record BuiltInAgentStart(Guid? RunId, string? Error);
+
+/// <summary>Starts a module's agent workflow from that module's own entry point, such as the News digest.</summary>
+public interface IAgentWorkflowEntryPoints
+{
+    /// <summary>
+    /// Queues the workflow registered for <paramref name="kind"/>, or returns why it can't start. Returns null when no
+    /// workflow is registered for that kind.
+    /// </summary>
+    Task<AgentWorkflowStart?> StartAsync(JobKind kind, CancellationToken ct);
+}
+
+public sealed record AgentWorkflowStart(WorkItemProgress? Job, string? Error);
+
+/// <summary>The current owner's private agents.</summary>
+public interface IPrivateAgents
+{
+    Task<PrivateAgentsPage> LoadAsync(CancellationToken ct);
+    Task<PrivateAgentDraft> PrepareCopyAsync(BuiltInAgentCopy copy, CancellationToken ct);
+    Task SaveAsync(PrivateAgentDraft draft, CancellationToken ct);
+    Task ArchiveAsync(Guid id, int revision, CancellationToken ct);
+    Task<Guid> StartAsync(Guid id, int revision, bool approved, CancellationToken ct);
+}
+
+public sealed record BuiltInAgentCopy(string Id, string Version, IReadOnlyDictionary<string, string> Sources);
+
+public sealed record PrivateAgentsPage(IReadOnlyList<PrivateAgentCard> Agents, IReadOnlyList<PrivateAgentToolChoice> Tools,
+    string? RunBlocked);
+
+public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IReadOnlyList<string> UnavailableTools);
+
+public sealed record PrivateAgentDraft(Guid? Id, int? Revision, string Title, string Instructions, IReadOnlyList<PrivateAgentToolDraft> Tools)
+{
+    /// <summary>Whether runs ask for an Adaptive Card result instead of plain text.</summary>
+    public bool CardOutput { get; init; }
+}
+
+public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source);
+
+public sealed record PrivateAgentToolChoice(string Id, string Label, string Description, string Scope,
+    IReadOnlyList<BuiltInSourceOption> Options, bool IsNamed, string? EmptyHint);
+
+public sealed class PrivateAgentException(string message) : Exception(message);
+
+/// <summary>The current owner's agent schedules.</summary>
+public interface IAgentSchedules
+{
+    Task<AgentSchedulesPage> LoadAsync(CancellationToken ct);
+    Task<AgentSchedulePreview> PreviewAsync(string cron, string timeZone, CancellationToken ct);
+    Task SaveAsync(AgentScheduleDraft draft, CancellationToken ct);
+    Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct);
+    Task PauseAsync(Guid id, int revision, CancellationToken ct);
+    Task RemoveAsync(Guid id, int revision, CancellationToken ct);
+}
+
+public sealed record AgentSchedulesPage(IReadOnlyList<AgentScheduleCard> Schedules, IReadOnlyList<ScheduleAgentChoice> Agents,
+    IReadOnlyList<string> TimeZones, string? RunBlocked);
+
+/// <summary>An agent that can be scheduled. Built-in agents list their sources; private agents use their saved sources.</summary>
+public sealed record ScheduleAgentChoice(string Key, string Title, IReadOnlyList<BuiltInSourceChoice> Sources);
+
+public sealed record AgentScheduleDraft(Guid? Id, int? Revision, string AgentKey, string Cron, string TimeZone,
+    IReadOnlyDictionary<string, string> Sources);
+
+/// <param name="Upcoming">The next local times, with offsets, the schedule runs or would run once enabled.</param>
+public sealed record AgentScheduleCard(AgentScheduleDraft Draft, string AgentTitle, bool Enabled, IReadOnlyList<string> Upcoming,
+    string? LastDispatch, Guid? LastRunId, string? Error);
+
+public sealed record AgentSchedulePreview(IReadOnlyList<string> Upcoming, string? Error);
+
+public sealed class AgentScheduleException(string message) : Exception(message);
+
