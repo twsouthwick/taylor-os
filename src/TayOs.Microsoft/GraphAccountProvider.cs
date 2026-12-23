@@ -1,15 +1,28 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Plugins;
 
 namespace TayOs.Providers.Microsoft;
 
 /// <summary>Outlook accounts, through Microsoft Graph.</summary>
 internal sealed class GraphAccountProvider : AccountProviderBase
 {
-    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Graph, "Outlook")
+    private static readonly MailThreadSource ThreadSource = new(new("Outlook"));
+    private static readonly MailCleanupFeature Cleanup = new(
+        new(OutlookCleanupDestination.Archive, "Move to Archive", MailCleanupCacheEffect.RemoveSource),
+        new(OutlookCleanupDestination.DeletedItems, "Move to Deleted Items", MailCleanupCacheEffect.RemoveSource));
+
+    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Graph, ThreadSource.Kind.Label)
     {
         Service = "Microsoft"
     };
+
+    internal static AccountProviderMetadata Metadata { get; } = new(new FeatureCollection
+    {
+        [typeof(MailThreadSource)] = ThreadSource,
+        [typeof(MailCleanupFeature)] = Cleanup,
+    });
+
     internal const string MailReadScope = "Mail.Read";
     internal const string MailCleanupScope = "Mail.ReadWrite";
     internal const string CalendarReadScope = "Calendars.Read";

@@ -12,6 +12,27 @@ namespace TayOs.Panes.Tests.Accounts;
 [Trait("Category", "Unit")]
 public sealed class AccountsComponentTests
 {
+    [Fact]
+    public async Task AccessChooserShowsAndPreservesSelectedAdditionalAreas()
+    {
+        const ConnectedAccountAccess extra = (ConnectedAccountAccess)16;
+        await using var context = CreateContext();
+        var provider = AccountsTabTests.Outlook with
+        {
+            Areas = [.. AccountsTabTests.Outlook.Areas, new(extra, ["contacts.read"]) { Label = "Read contacts" }]
+        };
+        var chooser = context.Render<AccountAccessChooser>(parameters => parameters
+            .Add(form => form.Provider, provider)
+            .Add(form => form.Action, "/fake/connect")
+            .Add(form => form.Label, "Connect")
+            .Add(form => form.Initial, extra | ConnectedAccountAccess.MailWrite));
+        Assert.Contains("Read contacts", chooser.Markup);
+        await chooser.Find("input[value='4']").ChangeAsync(false);
+        await chooser.Find("input[value='1']").ChangeAsync(false);
+        Assert.True(chooser.Find("input[value='16']").HasAttribute("checked"));
+        Assert.False(chooser.Find("button").HasAttribute("disabled"));
+    }
+
     [Theory]
     [InlineData(AccountActionKind.Primary, "button-primary")]
     [InlineData(AccountActionKind.Danger, "account-action__danger")]

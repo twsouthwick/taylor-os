@@ -175,8 +175,7 @@ internal static class ConnectedAccountOAuth
         foreach (var value in form[AccessKey])
         {
             if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var area)
-                || (ConnectedAccountAccess)area is not (ConnectedAccountAccess.MailRead or ConnectedAccountAccess.MailWrite
-                    or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite))
+                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
             {
                 return Results.BadRequest();
             }

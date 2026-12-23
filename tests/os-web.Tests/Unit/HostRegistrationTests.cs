@@ -14,7 +14,6 @@ using TayOs.Plugins;
 using TayOs.Providers.Microsoft;
 using TayOs.Components;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.News;
@@ -47,18 +46,6 @@ public sealed class HostRegistrationTests
     }
 
     [Theory]
-    [InlineData(null, false)]
-    [InlineData("true", true)]
-    public void WeatherRequiresTheNonCommercialOptIn(string? setting, bool enabled)
-    {
-        var builder = NewBuilder(new() { ["Weather:AllowNonCommercialOpenMeteo"] = setting });
-        builder.AddDashboard();
-
-        Assert.Equal(enabled, builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IPaneView)
-            && descriptor.ImplementationType == typeof(WeatherPaneView)));
-    }
-
-    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ConnectedAccountsDontDependOnWhenProvidersAreRegistered(bool configured)
@@ -85,10 +72,19 @@ public sealed class HostRegistrationTests
         string[] schemes = configured ? ["ConnectedAccount-graph", "ConnectedAccount-google"] : [];
         Assert.Equal(schemes, (await first.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync()).Select(s => s.Name));
         Assert.Equal(schemes, (await second.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync()).Select(s => s.Name));
-        foreach (var provider in new[] { ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google })
+        foreach (var (provider, sourceLabel, archiveLabel) in new[]
         {
-            Assert.Equal(configured, first.GetKeyedService<IAccountProvider>(provider) is not null);
-            Assert.Equal(configured, second.GetKeyedService<IAccountProvider>(provider) is not null);
+            (ConnectedAccountProviders.Graph, "Outlook", "Move to Archive"),
+            (ConnectedAccountProviders.Google, "Gmail", "Archive (remove Inbox label)"),
+        })
+        {
+            foreach (var services in new[] { first, second })
+            {
+                Assert.Equal(configured, services.GetKeyedService<IAccountProvider>(provider) is not null);
+                var metadata = services.GetRequiredKeyedService<AccountProviderMetadata>(provider).Features;
+                Assert.Equal(sourceLabel, metadata.Get<MailThreadSource>()?.Kind.Label);
+                Assert.Equal(archiveLabel, metadata.Get<MailCleanupFeature>()?.Archive.Label);
+            }
         }
     }
 

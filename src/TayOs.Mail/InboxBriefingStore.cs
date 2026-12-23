@@ -57,7 +57,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
             }
         }
 
-        var eligible = CleanupEligibility.Eligible(db, platform, alias, null);
+        var eligible = await CleanupEligibility.EligibleAsync(db, platform, alias, null, ct);
         var rows = await InboxQueries.WithEffectiveAttention(db, platform, db.InboxMessages.AsNoTracking()
                 .Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null))
             .OrderByDescending(row => row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe)
@@ -262,7 +262,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
         CancellationToken ct, int offset = 0, int? count = null)
     {
         var alias = state.MailboxAlias;
-        var eligible = CleanupEligibility.Eligible(db, platform, alias, null);
+        var eligible = await CleanupEligibility.EligibleAsync(db, platform, alias, null, ct);
         IQueryable<InboxMessageRecord> messagesToRead = AutomaticMessages(db).Where(m => m.MailboxAlias == alias)
             .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId);
         if (count is { } limit) messagesToRead = messagesToRead.Skip(offset).Take(limit);

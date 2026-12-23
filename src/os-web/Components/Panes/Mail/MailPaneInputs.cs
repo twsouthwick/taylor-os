@@ -10,12 +10,14 @@ internal static class MailPaneInputs
 {
     internal static IServiceCollection AddMailPaneInputs(this IServiceCollection services)
     {
+        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IMailInbox)))
+            return services;
         services.TryAddScoped<IMailPaneInbox, MailPaneInbox>();
         services.TryAddScoped<IMailPaneCleanup, MailPaneCleanup>();
         services.TryAddScoped<IMailboxSelection, MailboxSelectionInput>();
         services.TryAddScoped<MailboxToolsFactory>();
         services.TryAddScoped<IInboxBriefingInputs, InboxBriefingPaneInputs>();
-        return services;
+        return services.AddPaneView<MailPaneView>();
     }
 
     private sealed class MailboxSelectionInput(IMailboxSelectionStore selections, MailboxToolsFactory factory) : IMailboxSelection
@@ -129,7 +131,7 @@ internal static class MailPaneInputs
                 CleanupPlanStatus.Applied => PaneCleanupStatus.Applied,
                 _ => PaneCleanupStatus.Expired
             }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
-                group.Subject, CleanupDestinations.Label(group.DestinationId, group.SourceFolderName), group.Count, group.Excluded, group.Moved,
+                group.Subject, group.FolderDestinationLabel ?? group.DestinationLabel, group.Count, group.Excluded, group.Moved,
                 group.Skipped, group.Failed, group.Unknown, group.MatchReason)
             {
                 SourceFolderName = group.SourceFolderName,

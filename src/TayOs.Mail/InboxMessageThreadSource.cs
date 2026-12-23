@@ -6,13 +6,14 @@ using System.Text;
 namespace TayOs.Mail;
 
 /// <summary>
-/// Exposes the owner's synced Outlook and Gmail Inbox threads through <see cref="IMessageThreadSource"/>. It reads only
+/// Exposes the owner's synced Inbox threads through <see cref="IMessageThreadSource"/>. It reads only
 /// what Inbox sync already saved (subjects, senders and bounded previews) through the owner- and connection-scoped
 /// Inbox store, and never contacts or writes to a provider. Threads keep the Copilot thread summary's shape
 /// (<see cref="IMailContentSource.ReadThreadAsync"/>): the latest <see cref="MessageThreadLimits.MaxMessages"/> synced
 /// messages that share a provider thread id, oldest first.
 /// </summary>
-internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrentUser currentUser, TimeProvider time) : IMessageThreadSource
+internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrentUser currentUser, TimeProvider time,
+    MailPlatform platform) : IMessageThreadSource
 {
     private const string KeyPrefix = "mail";
     private const int MaxKeyLength = 256;
@@ -66,9 +67,9 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrent
         var connections = new Dictionary<string, MessageConnection>(StringComparer.Ordinal);
         foreach (var connection in await index.ListThreadConnectionsAsync(cancellationToken))
         {
-            if (SourceKind(connection.Provider) is { } source)
+            if (platform.AccountMetadata<MailThreadSource>(connection.Provider) is { } source)
             {
-                connections[connection.Alias] = new MessageConnection(connection.Alias, source,
+                connections[connection.Alias] = new MessageConnection(connection.Alias, source.Kind,
                     !connection.IsConnected ? MessageConnectionState.Disconnected
                     : connection.NeedsReconnect ? MessageConnectionState.NeedsReconnect
                     : MessageConnectionState.Connected, connection.DisplayName ?? "Connected account", connection.LastSyncedAtUtc);
@@ -76,14 +77,6 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrent
         }
         return connections;
     }
-
-    // Only Inbox-synced providers have threads; other local mailboxes never sync and are skipped.
-    private static MessageSourceKind? SourceKind(string provider) => provider switch
-    {
-        "graph" => MessageSourceKind.Outlook,
-        "google" => MessageSourceKind.Gmail,
-        _ => null
-    };
 
     /// <summary>Reads every selected thread's previews in one query, keeping the threads' order.</summary>
     private async Task<List<MessageThread>> ReadAsync(IReadOnlyList<ThreadHead> heads,

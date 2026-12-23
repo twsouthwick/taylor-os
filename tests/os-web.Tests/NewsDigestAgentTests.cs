@@ -54,8 +54,8 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         await using var services = BuildServices(factory, agent, configure: builder =>
         {
             builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
-            builder.Services.AddNewsPaneInputs();
             builder.TayOs.AddNews().AddAgents();
+            builder.Services.AddNewsPaneInputs();
         });
         await using var ownerScope = services.CreateUserScope(owner);
         var pane = ownerScope.ServiceProvider.GetRequiredService<INewsDigestRuns>();

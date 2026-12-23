@@ -72,8 +72,8 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
     public async Task NarrowingAccessHidesTheThreadAndNeutralizesItsSharedTopicTitle()
     {
         await using var host = await DigestHost.CreateAsync(postgres);
-        var (alias, _) = await host.Test.ConnectAsync(host.Test.OwnerId, ConnectedAccountSettings.Google, "scoped");
-        var thread = PaneThread("scoped", new(alias, MessageSourceKind.Gmail, MessageConnectionState.Connected, "Scoped"),
+        var (alias, _) = await host.Test.ConnectAsync(host.Test.OwnerId, ConnectedAccountProviders.Google, "scoped");
+        var thread = PaneThread("scoped", new(alias, new MessageSourceKind("Gmail"), MessageConnectionState.Connected, "Scoped"),
             "Restricted", "Hidden after narrowing.", needsYou: true);
         host.Threads.Add(host.Test.OwnerId, thread, Dinner);
         await host.RunAsync(new FakeAIAgent(TwoSummaries + """
@@ -85,8 +85,8 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         Assert.Equal(thread.Key, action.ThreadKey);
 
         var store = host.Test.Alice.GetRequiredService<ConnectedAccountStore>();
-        var reconnect = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default));
-        Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountSettings.Google, reconnect, new("scoped", "Scoped"),
+        var reconnect = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default));
+        Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountProviders.Google, reconnect, new("scoped", "Scoped"),
             new("synthetic-access", "synthetic-refresh", Now.AddHours(1), InboxDatabaseTest.GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
 
@@ -383,7 +383,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         var chatConnection = new MessageConnection("planning", new MessageSourceKind("Test chat"), MessageConnectionState.Connected,
             "Release room", Now.AddMinutes(-3));
         var chat = PaneThread("synthetic:release", chatConnection, "Release checklist", "Please post the checklist by Friday.", needsYou: true);
-        var mail = PaneThread("mail.work.release", new("work", MessageSourceKind.Outlook, MessageConnectionState.Connected, "Work"),
+        var mail = PaneThread("mail.work.release", new("work", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, "Work"),
             "Release schedule", "The release is on track.");
         host.Threads.Add(host.Test.OwnerId, chat, mail);
         var agent = new FakeAIAgent("""
@@ -440,7 +440,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         params (string Sender, string Text)[] messages)
     {
         var alias = key.Split('.')[1];
-        return new MessageThread(key, new MessageConnection(alias, MessageSourceKind.Outlook, MessageConnectionState.Connected, alias),
+        return new MessageThread(key, new MessageConnection(alias, new MessageSourceKind("Outlook"), MessageConnectionState.Connected, alias),
             subject, Now.AddHours(-hoursAgo), needsYou, [.. messages.Select(message => message.Sender).Distinct()],
             [.. messages.Select((message, index) => new ThreadMessage(message.Sender,
                 Now.AddHours(-hoursAgo).AddMinutes(index - messages.Length), message.Text))]);

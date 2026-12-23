@@ -99,9 +99,10 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddConnectedAccountResolver();
         services.AddSingleton<ConnectedAccountScopes>();
         services.TryAddSingleton(TestAccountProviders.Settings(name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
-        foreach (var provider in new[] { ConnectedAccountSettings.Google, ConnectedAccountSettings.Graph, "fake" })
+        foreach (var provider in new[] { ConnectedAccountProviders.Google, ConnectedAccountProviders.Graph, "fake" })
         {
             services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider));
+            services.AddKeyedSingleton(provider, FakeAccountProvider.MetadataFor(provider));
         }
         services.AddHttpClient();
         var migrations = new ServiceCollection();
@@ -128,7 +129,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         var owner = For(ownerId);
         var store = owner.GetRequiredService<ConnectedAccountStore>();
         var access = ConnectedAccountAccess.MailRead;
-        if (provider == ConnectedAccountSettings.Graph)
+        if (provider == ConnectedAccountProviders.Graph)
         {
             access |= ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.CalendarWrite;
         }

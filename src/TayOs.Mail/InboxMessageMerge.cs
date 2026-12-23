@@ -99,7 +99,7 @@ internal static class InboxMessageMerge
         return updated;
     }
 
-    // An approved Gmail archive removed only one label. Keep the latest cached content and the owner's state.
+    // An approved cleanup removed only one membership. Keep the latest cached content and the owner's state.
     internal static void ChangeFolder(InboxMessageRecord row, string folderId, string folderName)
     {
         AdvanceContentVersion(row, preserveDisposition: true);

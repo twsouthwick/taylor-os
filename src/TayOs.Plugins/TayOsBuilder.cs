@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -16,6 +17,12 @@ public interface ITayOsBuilder
 
 public sealed record AccountProviderDefinition(
     AccountProviderKind Kind, Func<Func<string, string?>, AccountProviderConfiguration> ReadConfiguration);
+
+/// <summary>Token-free account features for saved data, keyed by provider ID independently of OAuth configuration.</summary>
+public sealed class AccountProviderMetadata(IFeatureCollection features)
+{
+    public IFeatureCollection Features { get; } = new ReadOnlyFeatureCollection(features);
+}
 
 /// <summary>A named client to which the host applies its outbound provider HTTP policy.</summary>
 public sealed record ProviderHttpClient(string Name);
@@ -44,7 +51,8 @@ public static class TayOsBuilderExtensions
     extension(ITayOsBuilder tayOs)
     {
         public ITayOsBuilder AddAccountProvider<TProvider>(AccountProviderKind kind,
-            Func<Func<string, string?>, AccountProviderConfiguration> readConfiguration)
+            Func<Func<string, string?>, AccountProviderConfiguration> readConfiguration,
+            AccountProviderMetadata? metadata = null)
             where TProvider : class, IAccountProvider
         {
             var services = tayOs.Builder.Services;
@@ -52,6 +60,10 @@ public static class TayOsBuilderExtensions
             {
                 services.AddSingleton(new AccountProviderDefinition(kind, readConfiguration));
                 services.TryAddKeyedSingleton<IAccountProvider, TProvider>(kind.Id);
+                if (metadata is not null)
+                {
+                    services.TryAddKeyedSingleton(kind.Id, metadata);
+                }
                 var definition = tayOs.AccountProviders.Last(provider => provider.Kind.Id == kind.Id);
                 foreach (var handler in Handlers<AccountProviderDefinition>(tayOs, AccountProviderHandlersKey).ToArray())
                 {
@@ -83,7 +95,19 @@ public static class TayOsBuilderExtensions
         public ITayOsBuilder AddAccountScopes(string provider, ConnectedAccountAccess access,
             IReadOnlyList<string> scopes, params Type[] features)
         {
-            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.Add(provider, access, scopes, features));
+            tayOs.Builder.Services.PostConfigure<ConnectedAccountScopeOptions>(options => options.Add(provider, access, scopes, features));
+            return tayOs;
+        }
+
+        public ITayOsBuilder AddAccountAccessArea(ConnectedAccountAccess access, string label)
+        {
+            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.RegisterAccessArea(access, label));
+            return tayOs;
+        }
+
+        public ITayOsBuilder AddAccountScopeNormalizer(string provider, Func<string, string> normalize)
+        {
+            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.SetNormalizer(provider, normalize));
             return tayOs;
         }
 

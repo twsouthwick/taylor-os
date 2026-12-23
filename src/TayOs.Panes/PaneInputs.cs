@@ -8,7 +8,10 @@ public interface IPaneFailures
     bool IsSavedDataUnavailable(Exception exception);
 }
 
-public sealed record AccountAccessArea(ConnectedAccountAccess Access, IReadOnlyList<string> Scopes);
+public sealed record AccountAccessArea(ConnectedAccountAccess Access, IReadOnlyList<string> Scopes)
+{
+    public string? Label { get; init; }
+}
 public sealed record AccountProvider(string Label, string ConnectAction, IReadOnlyList<AccountAccessArea> Areas,
     IReadOnlyList<string> SignInScopes, string? PermissionsUrl = null)
 {
@@ -34,19 +37,24 @@ public static class AccountAccessText
         _ => throw new ArgumentOutOfRangeException(nameof(access))
     };
 
-    public static string Summary(ConnectedAccountAccess access) =>
+    public static string Summary(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas = null) =>
         $"Mail: {access.Describe(ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "read and move")} · "
-        + $"Calendar: {access.Describe(ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "read and change")}";
+        + $"Calendar: {access.Describe(ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "read and change")}"
+        + string.Concat(AdditionalLabels(access, areas).Select(label => $" · {label}"));
 
     /// <summary>A short summary such as "Mail read + move · Calendar read".</summary>
-    public static string Compact(ConnectedAccountAccess access)
+    public static string Compact(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas = null)
     {
         string? Part(string name, ConnectedAccountAccess read, ConnectedAccountAccess write, string writeLabel) =>
             access.HasFlag(write) ? $"{name} read + {writeLabel}" : access.HasFlag(read) ? $"{name} read" : null;
         string[] parts = [.. new[] { Part("Mail", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "move"),
-            Part("Calendar", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "change") }.OfType<string>()];
+            Part("Calendar", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "change") }.OfType<string>(),
+            .. AdditionalLabels(access, areas)];
         return parts.Length == 0 ? "No access" : string.Join(" · ", parts);
     }
+
+    private static IEnumerable<string> AdditionalLabels(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas) =>
+        (areas ?? []).Where(area => access.HasFlag(area.Access)).Select(area => area.Label).OfType<string>();
 
     private static string Describe(this ConnectedAccountAccess access, ConnectedAccountAccess read, ConnectedAccountAccess write, string writeLabel) =>
         access.HasFlag(write) ? writeLabel : access.HasFlag(read) ? "read" : "none";
