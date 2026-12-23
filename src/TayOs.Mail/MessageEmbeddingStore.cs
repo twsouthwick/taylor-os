@@ -1,6 +1,3 @@
-using Pgvector;
-using Pgvector.EntityFrameworkCore;
-
 namespace TayOs.Mail;
 
 internal sealed record EmbeddingMessage(string ProviderMessageId, int ContentVersion, string Sender, string Subject,
@@ -25,7 +22,8 @@ internal sealed class MessageSimilarity(IMessageEmbeddingStore store, MailEmbedd
         CancellationToken ct) => Enabled ? await store.FindSimilarMessagesAsync(alias, messageId, limit, ct) : [];
 }
 
-internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, ProtectedCache cache, MailPlatform platform) : IMessageEmbeddingStore
+internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, ProtectedCache cache, MailPlatform platform,
+    IDatabaseVectorQueries vectors) : IMessageEmbeddingStore
 {
     public async Task<EmbeddingPage?> ReadPageAsync(string alias, string? after, string model, int? dimensions, CancellationToken ct)
     {
@@ -115,7 +113,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
             record.Model = model;
             record.Dimensions = values.Length;
             record.ContentVersion = message.ContentVersion;
-            record.Vector = new Vector(values);
+            record.Vector = values;
             count++;
         }
         await db.SaveChangesAsync(ct);
@@ -149,8 +147,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
                 (e, m) => new { m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc, e.Vector })
             .ToListAsync(ct);
         var order = ids.Select((id, index) => (id, index)).ToDictionary(x => x.id, x => x.index, StringComparer.Ordinal);
-        var sourceVector = source.Vector.ToArray();
-        return rows.Select(r => CleanupGrouping.CosineSimilarity(sourceVector, r.Vector.ToArray()) is { } similarity
+        return rows.Select(r => CleanupGrouping.CosineSimilarity(source.Vector, r.Vector) is { } similarity
                 ? new SimilarMessage(r.ProviderMessageId, r.Sender, r.Subject, r.ReceivedAtUtc, similarity) : null)
             .OfType<SimilarMessage>().OrderBy(m => order[m.MessageId]).ToList();
     }
@@ -180,21 +177,15 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
         {
             return [];
         }
-        if (source.Dimensions == 1536)
-        {
-            return await db.MessageEmbeddings.FromSql($"""
-                SELECT e.* FROM mail.message_embeddings e
-                WHERE e."OwnerId" = {ownerId} AND e."MailboxAlias" = {alias}
-                  AND e."Model" = {source.Model} AND e."Dimensions" = 1536 AND e."ProviderMessageId" <> {messageId}
-                  AND EXISTS (SELECT 1 FROM mail.inbox_messages m WHERE m."OwnerId" = e."OwnerId" AND m."MailboxAlias" = e."MailboxAlias"
-                      AND m."ProviderMessageId" = e."ProviderMessageId" AND m."ContentVersion" = e."ContentVersion")
-                ORDER BY (e."Vector"::vector(1536)) <=> {source.Vector}
-                LIMIT {limit}
-                """).Select(e => e.ProviderMessageId).ToListAsync(ct);
-        }
-        return await Current(db, alias)
-            .Where(e => e.ProviderMessageId != messageId && e.Model == source.Model && e.Dimensions == source.Dimensions)
-            .OrderBy(e => e.Vector.CosineDistance(source.Vector)).Take(limit)
+        // Preserve the indexed path's candidate set, including pending handoffs; returned messages still require read access.
+        var messagesWithHandoffs = db.InboxMessagesWithHandoffs;
+        var candidates = source.Dimensions == 1536
+            ? db.MessageEmbeddings.AsNoTracking().Where(e => e.OwnerId == ownerId && e.MailboxAlias == alias && e.Dimensions == 1536
+                && messagesWithHandoffs.Any(m => m.OwnerId == e.OwnerId && m.MailboxAlias == e.MailboxAlias
+                    && m.ProviderMessageId == e.ProviderMessageId && m.ContentVersion == e.ContentVersion))
+            : Current(db, alias).Where(e => e.Dimensions == source.Dimensions);
+        candidates = candidates.Where(e => e.ProviderMessageId != messageId && e.Model == source.Model);
+        return await vectors.OrderByCosineDistance(candidates, e => e.Vector, source.Vector, source.Dimensions).Take(limit)
             .Select(e => e.ProviderMessageId).ToListAsync(ct);
     }
 }

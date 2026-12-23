@@ -1,5 +1,3 @@
-using Pgvector;
-
 namespace TayOs.Mail;
 
 internal sealed class MessageEmbedding : IOwnedEntity
@@ -10,5 +8,5 @@ internal sealed class MessageEmbedding : IOwnedEntity
     public string Model { get; set; } = null!;
     public int Dimensions { get; set; }
     public int ContentVersion { get; set; }
-    public Vector Vector { get; set; } = null!;
+    public float[] Vector { get; set; } = null!;
 }

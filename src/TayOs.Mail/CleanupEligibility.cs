@@ -1,5 +1,4 @@
 using System.Linq.Expressions;
-using Pgvector.EntityFrameworkCore;
 
 namespace TayOs.Mail;
 
@@ -55,7 +54,7 @@ internal static class CleanupEligibility
         return m => !embeddings.Any(e => e.MailboxAlias == m.MailboxAlias && e.ProviderMessageId == m.ProviderMessageId
             && e.ContentVersion == m.ContentVersion && e.Model == model
             && kept.Any(k => k.MailboxAlias == e.MailboxAlias
-                && (k.Dimensions == e.Dimensions ? k.Vector.CosineDistance(e.Vector) : 2.0) <= maxDistance));
+                && (k.Dimensions == e.Dimensions ? IDatabaseVectorQueries.CosineDistance(k.Vector, e.Vector) : 2.0) <= maxDistance));
     }
 
     internal static SemanticCleanupOptions? Semantic(CleanupPlan plan) =>

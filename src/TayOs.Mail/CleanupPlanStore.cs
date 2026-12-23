@@ -72,7 +72,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
                     .Where(e => e.MailboxAlias == alias && e.Model == semantic.Model && ids.Contains(e.ProviderMessageId))
                     .Select(e => new { e.ProviderMessageId, e.ContentVersion, e.Vector }).ToListAsync(ct))
                 .Where(e => versions[e.ProviderMessageId] == e.ContentVersion)
-                .ToDictionary(e => e.ProviderMessageId, e => e.Vector.ToArray(), StringComparer.Ordinal);
+                .ToDictionary(e => e.ProviderMessageId, e => e.Vector, StringComparer.Ordinal);
             CleanupGrouping.JoinSimilarGroups(plan.Items, vectors, semantic.Threshold);
         }
         return (CleanupBuildResult.Saved, await SavePlanAsync(db, transaction, plan, now, ct));

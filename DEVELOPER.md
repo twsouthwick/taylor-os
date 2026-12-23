@@ -758,9 +758,11 @@ configured, Mail also offers **More like this**. A partial or invalid setup
 logs the missing setting names or invalid setting, never the key. Sync jobs enqueue
 owner-scoped embedding jobs only when configured. Provider timeouts, transport failures,
 and temporary HTTP errors use the durable job retry policy; cancelling a job does not retry it.
-The PostgreSQL image must include pgvector;
-the `TayOs.Mail` migration creates its extension and an HNSW index for 1536-dimensional embeddings.
-Other dimensions are supported with exact nearest-neighbor search.
+Mail stores embeddings as `float[]` and uses the `TayOs.Plugins` vector query contract.
+`TayOs.Data` maps those values to pgvector and translates cosine distance in PostgreSQL.
+The PostgreSQL image must include pgvector; the existing `TayOs.Mail` migration creates
+the extension and an HNSW index for 1536-dimensional embeddings. Other dimensions use
+exact nearest-neighbor search.
 
 ### Health, telemetry, and HTTP policy
 
