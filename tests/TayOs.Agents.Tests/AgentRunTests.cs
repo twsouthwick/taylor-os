@@ -378,8 +378,11 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal(2, agent.Requests.Count);
     }
 
-    [PostgresFact]
-    public async Task AnyRegisteredWorkflowKindRunsItsStepAndAppearsInHistory()
+    [PostgresTheory]
+    [InlineData("projected")]
+    [InlineData("unreadable")]
+    [InlineData("fallback")]
+    public async Task AnyRegisteredWorkflowKindRunsItsStepAndAppearsInHistory(string projection)
     {
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
@@ -387,14 +390,24 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             .ResolveAsync("https://login.example.test", "workflow-owner", null, default);
         var steps = 0;
         var workflow = new AgentWorkflow(new("test.workflow", "1", "Test workflow", "Runs a module step.", "Do the step.", []),
-            new JobKind("TestWorkflow"), "test", "Run test workflow", "test_entry_point", "Start from the test entry point.");
+            new JobKind("TestWorkflow"), "test", "Run test workflow", "test_entry_point", "Start from the test entry point.")
+        {
+            ResultProjector = projection switch
+            {
+                "projected" => (result, message) => new($"{message} {result.SuccessfulSteps}",
+                    [new AgentRunSource("Example", "https://example.test/projected")]) { SourceStatuses = ["Example: Available."] },
+                "unreadable" => (_, _) => null,
+                _ => null
+            }
+        };
         await using var services = BuildServices(factory, new FakeAgent(), new ToolAccess(owner), configure: builder =>
         {
             builder.Services.AddSingleton<AgentWorkflowStep>(async (_, _, authorize, ct) =>
             {
                 await authorize(ct);
                 steps++;
-                return new JobOutcome(new JobResult([], [], 1, 0), "Workflow step finished.");
+                return new JobOutcome(new JobResult([new TabSummary("workflow", "Workflow", "Standard summary.")], [], 1, 0),
+                    "Workflow step finished.");
             });
             builder.Services.AddScoped<IJobAdmissionPolicy, TestWorkflowAdmission>();
             builder.TayOs.AddAgentWorkflow(workflow).AddJob<JsonElement, TestWorkflowHandler>(workflow.Kind, replaySafe: true,
@@ -411,6 +424,23 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal(1, steps);
         var detail = (await scope.ServiceProvider.GetRequiredService<IAgentRunHistory>().ReadAsync(Guid.Parse(queued.Id), default))!;
         Assert.Equal(("Test workflow", "1", WorkItemStatus.Completed), (detail.Run.Definition, detail.Run.Revision, detail.Run.Status));
+        var result = Assert.IsType<AgentRunResult>(detail.Result);
+        switch (projection)
+        {
+            case "projected":
+                Assert.Equal("Workflow step finished. 1", result.Text);
+                Assert.Equal("https://example.test/projected", Assert.Single(result.Sources).Url);
+                Assert.Equal(["Example: Available."], result.SourceStatuses);
+                break;
+            case "unreadable":
+                Assert.Null(result.Text);
+                Assert.Empty(result.Sources);
+                break;
+            default:
+                Assert.Equal("Standard summary.", result.Text);
+                Assert.Empty(result.Sources);
+                break;
+        }
     }
 
     private sealed class TestWorkflowAdmission(AgentWorkflow workflow, IAgentWorkflowRuns runs) : IJobAdmissionPolicy
