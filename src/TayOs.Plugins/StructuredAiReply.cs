@@ -65,12 +65,15 @@ public static class StructuredAiReply
 /// </summary>
 public static class AiJobReplies
 {
-    /// <summary>Runs <paramref name="run"/>, keeping cancellation and job failures and mapping anything else.</summary>
+    /// <summary>
+    /// Runs <paramref name="run"/>, keeping cancellation and job failures and mapping anything else. Cancellation ends the
+    /// wait even if the chat client ignores it, so a job deadline holds for any <c>IChatClient</c>.
+    /// </summary>
     public static async Task<T> RunAsync<T>(Func<Task<T>> run, CancellationToken cancellationToken)
     {
         try
         {
-            return await run();
+            return await run().WaitAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
