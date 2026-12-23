@@ -9,8 +9,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -74,14 +72,17 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         if (seedBaseline)
         {
+            using var script = typeof(ProviderStartupTests).Assembly.GetManifestResourceStream("TayOs.Tests.PreMoveBaseline.sql")
+                ?? throw new InvalidOperationException("The frozen pre-move PostgreSQL baseline was not embedded.");
+            using var reader = new StreamReader(script);
             await using var connection = new NpgsqlConnection(database.ConnectionString);
             await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(await reader.ReadToEndAsync(), connection);
+            await command.ExecuteNonQueryAsync();
+
             foreach (var (name, id) in baselines)
             {
                 await using var context = await CreateContextAsync(name);
-                var sql = context.GetService<IMigrator>().GenerateScript(toMigration: id);
-                await using var command = new NpgsqlCommand(sql, connection);
-                await command.ExecuteNonQueryAsync();
                 Assert.Contains(id, await context.Database.GetAppliedMigrationsAsync());
             }
         }
