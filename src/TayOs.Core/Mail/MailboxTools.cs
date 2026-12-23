@@ -6,7 +6,7 @@ namespace TayOs.Mail;
 /// Stores prepared mailbox operations bound to a mailbox + expiry, mirroring the JS extension's
 /// prepare/confirm/cancel safety model: confirmations are rejected once a preview expires or
 /// if they target a different mailbox. The hosted app only acknowledges reviews and dry runs;
-/// it does not execute live writes. Postgres keeps the safety window across app restarts.
+/// it does not execute live writes. Durable storage keeps the safety window across app restarts.
 /// </summary>
 public interface IMailboxOperationStore
 {
@@ -23,7 +23,7 @@ public interface IMailboxOperationStore
 }
 
 /// <summary>
-/// Persists the (non-secret) mailbox selection to Postgres via EF Core so the user's explicit
+/// Persists the (non-secret) mailbox selection so the user's explicit
 /// choice of mailbox survives an app restart. No credentials live here - only the alias/provider
 /// the user picked - since that selection itself must remain an explicit, user-driven choice
 /// rather than something Graph auth implicitly restores.

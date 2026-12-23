@@ -13,6 +13,7 @@
 @inject TimeProvider Clock
 @inject IJSRuntime JS
 @inject ILogger<TodayPaperPage> Logger
+@inject ITransientFailureDetector TransientFailures
 
 <PageTitle>The Today Paper | Taylor OS</PageTitle>
 
@@ -292,8 +293,8 @@ else
         return zones;
     }
 
-    private static bool IsUnavailable(Exception ex) =>
-        ex is InvalidOperationException or PersistenceAccessException || TransientDatabaseFailure.IsTransient(ex);
+    private bool IsUnavailable(Exception ex) =>
+        ex is InvalidOperationException or PersistenceAccessException || TransientFailures.IsTransient(ex);
 
     public void Dispose()
     {

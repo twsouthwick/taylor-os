@@ -31,13 +31,13 @@ internal sealed class CleanupPlanItemConfiguration : IEntityTypeConfiguration<Cl
     {
         entity.ToTable("cleanup_plan_items");
         entity.HasKey(i => new { i.OwnerId, i.PlanId, i.ProviderMessageId });
-        entity.Property(i => i.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+        entity.Property(i => i.ProviderMessageId).HasMaxLength(512).AsOrdinal();
         entity.Property(i => i.Action).HasConversion<string>().HasMaxLength(32);
         entity.Property(i => i.DestinationId).HasMaxLength(64);
-        entity.Property(i => i.SourceFolderId).HasMaxLength(512).UseCollation("C");
+        entity.Property(i => i.SourceFolderId).HasMaxLength(512).AsOrdinal();
         entity.Property(i => i.SourceFolderName).HasMaxLength(256);
         entity.Property(i => i.GroupKey).HasMaxLength(32);
-        entity.Property(i => i.SenderKey).HasMaxLength(256).UseCollation("C");
+        entity.Property(i => i.SenderKey).HasMaxLength(256).AsOrdinal();
         entity.Property(i => i.Sender).HasMaxLength(256);
         entity.Property(i => i.Subject).HasMaxLength(512);
         entity.Property(i => i.Outcome).HasConversion<string>().HasMaxLength(32);

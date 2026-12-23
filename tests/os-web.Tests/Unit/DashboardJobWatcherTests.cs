@@ -4,6 +4,7 @@ using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
 using TayOs.Components.Pages;
+using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -14,6 +15,7 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class DashboardJobWatcherTests
 {
+    private static readonly ITransientFailureDetector TransientFailures = new TransientDatabaseFailureDetector();
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [Theory]
@@ -33,7 +35,7 @@ public sealed class DashboardJobWatcherTests
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())),
             Task.FromResult(recovered),
             Task.FromException<IReadOnlyList<WorkItemProgress>>(unexpected));
-        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance, TransientFailures);
         watcher.SetOwner(owner);
         await watcher.RefreshAsync();
 
@@ -67,7 +69,7 @@ public sealed class DashboardJobWatcherTests
         var snapshot = Snapshot("initial");
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(initial.Task,
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())));
-        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance, TransientFailures);
         watcher.SetOwner(owner);
         var load = watcher.LoadInitialAsync();
         watcher.StartWatching(() =>
@@ -106,7 +108,7 @@ public sealed class DashboardJobWatcherTests
             _ => Task.FromResult(currentSnapshot),
             _ => Task.FromResult(updatedSnapshot));
         var user = new SwitchableUser(previous);
-        await using var watcher = new DashboardJobWatcher(orchestrator, new CurrentUserChanges(changes, user), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, new CurrentUserChanges(changes, user), NullLogger.Instance, TransientFailures);
         watcher.SetOwner(previous);
         var oldUpdates = 0;
         watcher.StartWatching(() =>
@@ -157,7 +159,7 @@ public sealed class DashboardJobWatcherTests
             token = call.Arg<CancellationToken>();
             return pending.Task.WaitAsync(token);
         });
-        var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance);
+        var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance, TransientFailures);
         watcher.SetOwner(owner);
         watcher.StartWatching(() => throw new InvalidOperationException("A canceled watch must not publish."), UnexpectedError);
 
@@ -186,7 +188,7 @@ public sealed class DashboardJobWatcherTests
             }
             return Task.FromResult(snapshots[Math.Min(read, snapshots.Length) - 1]);
         });
-        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(changes, owner), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(changes, owner), NullLogger.Instance, TransientFailures);
         watcher.SetOwner(owner);
         var renders = Channel.CreateUnbounded<IReadOnlyList<WorkItemProgress>>();
         watcher.StartWatching(() => renders.Writer.WriteAsync(watcher.WorkItems).AsTask(), UnexpectedError);

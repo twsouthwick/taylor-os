@@ -1,7 +1,8 @@
 # Web database migrations
 
-[`TayOs.Data`](../../TayOs.Data) owns the platform EF model, all PostgreSQL migrations, owner-scoped stores and
-protected persistence. [`TayOs.Jobs`](../../TayOs.Jobs) owns the durable queue, job worker and
+[`TayOs.Data`](../../TayOs.Data) owns the provider-neutral EF model, owner-scoped stores and protected persistence.
+[`TayOs.Data.Postgres`](../../TayOs.Data.Postgres) owns PostgreSQL operations and migrations.
+[`TayOs.Jobs`](../../TayOs.Jobs) owns the durable queue, job worker and
 `jobs` schema model. `os-web` selects PostgreSQL with `AddPostgres()`, runs startup migrations before serving requests,
 and activates the job worker and schedulers. The host owns shared Redis/HybridCache wiring and
 composes the separate provider assemblies; `TayOs.AppHost` supplies resources and connection
@@ -25,13 +26,13 @@ through their own context.
 
 Mail data (the synced Inbox, triage, briefings, cleanup plans, prepared mailbox operations,
 digests and embeddings) lives in the `TayOs.Mail` module's `mail` schema, with its own
-migrations in `TayOs.Data`. Platform tables never reference it; the module removes its rows through the
+migrations in `TayOs.Data.Postgres`. Platform tables never reference it; the module removes its rows through the
 platform's account and job hooks. Raw SQL in the module names its tables with the `mail.` prefix.
 
 `DatabaseMigrator`, an `IHostedLifecycleService` registered ahead of every other hosted service,
 brings the schema up to date in `StartingAsync`, so the job worker, schedulers, retention and
 Kestrel don't start until it finishes. It applies the platform migrations from
-`src/TayOs.Data/Persistence/Migrations`, then each registered `IDatabaseMigration` contribution in
+`src/TayOs.Data.Postgres/Persistence/Migrations`, then each registered `IDatabaseMigration` contribution in
 dependency order, all under one PostgreSQL advisory lock so instances that start together take
 turns. It logs each migration it applies. If anything fails, the host stops and nothing runs
 against the old schema. Runtime database configuration comes from Aspire's `taylordb` reference;

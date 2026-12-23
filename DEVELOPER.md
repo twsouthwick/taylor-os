@@ -37,7 +37,8 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Weather.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Implements Core's `IRadarProvider` and `IAlertProvider`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNoaa()`. Each weather provider applies the same outbound HTTP policy to its named clients, covered by `WeatherHttpPolicyTests`. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces, and the contracts a module's providers implement live with them (such as the weather provider contracts in `TayOs.Weather`). Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
-| `src/TayOs.Data` | The PostgreSQL implementation: EF migrations and factories for the platform and all plugins, owner-scoped stores, readiness, retention and persistence protection. Only references Core, `TayOs.Plugins` and its own packages. It exports no public types: the host opts in with `builder.TayOs.AddPostgres()` as its friend assembly. |
+| `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention and startup migration orchestration. Exports no public types. |
+| `src/TayOs.Data.Postgres` | PostgreSQL operations, model mappings, all production migrations and their design-time tooling, readiness and the Data Protection key repository. The host selects it with `builder.TayOs.AddPostgres()`. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. Named for its vendor because it serves several modules. |
 | `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its module because it serves only News. |
@@ -105,8 +106,8 @@ Every project under `src/` has one layer, listed in [`Directory.Build.targets`](
 
 | Layer | Projects | May reference |
 |---|---|---|
-| Host | `os-web` | Anything below. It's the only project that references platform services, modules and providers. |
-| Platform services | `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET and ASP.NET Core shared frameworks. |
+| Host | `os-web` | Anything below. It's the only production consumer of modules and providers, and the only direct project reference to `TayOs.Data.Postgres`. |
+| Platform services | `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`, `TayOs.Data.Postgres` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET and ASP.NET Core shared frameworks. The PostgreSQL provider also references `TayOs.Data`. |
 | Modules | `TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Agents`, `TayOs.Weather`, `TayOs.Today` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET shared framework. |
 | Providers | `TayOs.Google`, `TayOs.Microsoft`, `TayOs.News.Rss`, `TayOs.Weather.OpenMeteo`, `TayOs.Weather.Noaa` | The same as modules. |
 | Shared | `TayOs.Core`, `TayOs.Plugins`, `TayOs.Panes`, `TayOs.ServiceDefaults`, `TayOs.AppHost` | What their own project checks allow. None references the layers above. |
@@ -134,8 +135,9 @@ belongs in the module or platform service whose read API the adapter calls.
 The build enforces the references: an unlisted project, a reference to a platform service, module or
 provider from anything but the host, a reference outside Core and `TayOs.Plugins`, a package outside
 the project's allowlist, a direct assembly or framework reference, or friend access from a module or
-provider fails the build. `Npgsql*` and `Pgvector*` package references are forbidden in production
-projects other than `TayOs.Data`, even if someone adds them to a layer allowlist.
+provider fails the build. `TayOs.Data.Postgres` may reference `TayOs.Data`; no other production
+implementation may reference another implementation. `Npgsql*` and `Pgvector*` package references
+are forbidden in production projects other than `TayOs.Data.Postgres`, even if someone adds them to a layer allowlist.
 `ProviderBoundaryTests` in `tests/os-web.Tests` checks the rest: each
 assembly's exported types against its reviewed list, the host's types and folders, and the files in
 `os-web/Services`. Change those lists only after review.
@@ -190,8 +192,8 @@ Good examples:
   `AgentToolRegistration`. See [agent tools](#agent-tools).
 
 `ProviderBoundaryTests.SharedCodeDoesNotNameModulesOrVendors` enforces the rule as a ratchet. It reads
-signatures and resolved IL in `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data` (except migrations, snapshots and the
-per-module migration contexts), `TayOs.Plugins`, the host's `TayOs.Services` types, `TayOs.Agents` and
+signatures and resolved IL in `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`, `TayOs.Plugins`,
+the host's `TayOs.Services` types, `TayOs.Agents` and
 `TayOs.Today`. It reports each use of another module's Core namespaces and types, each inlined copy of a
 module's Core constant, and the literals `"graph"` and `"google"`, with the source type and member and the
 target. The module areas are listed in `ModuleAreas`.
@@ -205,8 +207,8 @@ and only after review.
 
 ### Application workflows
 
-`os-web` composes the platform services (`TayOs.Data`, `TayOs.Jobs`, `TayOs.AI`), `TayOs.Panes`, the providers and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Weather`, `TayOs.Today`, `TayOs.Agents`).
-Each of them points inward to `TayOs.Core` and `TayOs.Plugins`, not to the host or to each other.
+`os-web` composes the platform services (`TayOs.Data`, `TayOs.Data.Postgres`, `TayOs.Jobs`, `TayOs.AI`), `TayOs.Panes`, the providers and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Weather`, `TayOs.Today`, `TayOs.Agents`).
+Implementations point inward to `TayOs.Core` and `TayOs.Plugins`, with the PostgreSQL provider also pointing to `TayOs.Data`.
 The Aspire AppHost owns runtime resources and supplies their configuration to `os-web`.
 
 Under `os-web/Services`, keep sign-in, owner/session and OAuth checks and the other host concerns
@@ -269,10 +271,10 @@ unavailable; the handler maps that to its reconnect or failure outcome. Don't in
 `ICurrentUser` or `ITayOsUser` into a handler, or check the owner yourself:
 `JobRegistration.RunAsync` rejects a context whose user isn't the scope's, and a host that calls
 `AddJobs()` without registering the user features fails at startup. `TayOs.Jobs` models the `jobs`
-schema using EF Core; `TayOs.Data` owns its PostgreSQL migrations. The worker keeps
+schema using EF Core; `TayOs.Data.Postgres` owns its PostgreSQL migrations. The worker keeps
 lease maintenance separate, and progress checkpoints and results are fenced by the lease so an
 expired attempt cannot overwrite a newer one. The SDK context's `IJobDatabaseOperations` uses the
-caller's connection and transaction. `TayOs.Data` implements it with PostgreSQL's database clock,
+caller's connection and transaction. `TayOs.Data.Postgres` implements it with PostgreSQL's database clock,
 capacity lock, `SKIP LOCKED` and conditional lease updates. For owner-scoped read-modify-write,
 `IOwnedRowLockStore` locks and returns a tracked row in the caller's transaction, including any
 mapped concurrency token such as PostgreSQL's `xmin`.
@@ -864,8 +866,8 @@ logs the missing setting names or invalid setting, never the key. Sync jobs enqu
 owner-scoped embedding jobs only when configured. Provider timeouts, transport failures,
 and temporary HTTP errors use the durable job retry policy; cancelling a job does not retry it.
 Mail stores embeddings as `float[]` and uses the `TayOs.Plugins` vector query contract.
-`TayOs.Data` maps those values to pgvector and translates cosine distance in PostgreSQL.
-The PostgreSQL image must include pgvector; the Mail baseline in `TayOs.Data` creates
+`TayOs.Data.Postgres` maps those values to pgvector and translates cosine distance in PostgreSQL.
+The PostgreSQL image must include pgvector; the Mail baseline in `TayOs.Data.Postgres` creates
 the extension and an HNSW index for 1536-dimensional embeddings. Other dimensions use
 exact nearest-neighbor search.
 
@@ -928,8 +930,9 @@ to select the non-integration tests, or run the standalone Core and Data unit pr
 [the web test README](tests/os-web.Tests/README.md).
 
 Modules and providers model their own tables with EF Core and `TayOs.Plugins` only. The host selects
-PostgreSQL with `AddPostgres()`. The platform and all plugin migrations live under
-`src/TayOs.Data/Persistence/Migrations`. See the
+PostgreSQL with `AddPostgres()`. The provider configures the migrations assembly for the platform and
+plugin contexts. All production migrations, snapshots and provider factories live under
+`src/TayOs.Data.Postgres/Persistence`. Migration IDs and history tables stay independent of the assembly name. See the
 [database guide](src/os-web/Data/README.md) for schema, startup migration and protection rules.
 
 ### Adding migrations
@@ -951,7 +954,7 @@ migrations unchanged. Add a named migration for each platform schema change. Fro
 
 ```powershell
 dotnet tool restore
-dotnet ef migrations add <MigrationName> --project src/TayOs.Data --startup-project src/TayOs.Data --context TayOsDbContext --output-dir Persistence/Migrations
+dotnet ef migrations add <MigrationName> --project src/TayOs.Data.Postgres --startup-project src/TayOs.Data.Postgres --context TayOsDbContext --output-dir Persistence/Migrations
 ```
 
 The design-time factory (`TayOsDbContextDesignFactory`) doesn't connect when scaffolding or
@@ -977,8 +980,8 @@ A provider or module that needs its own tables uses the `TayOs.Plugins` SDK:
    model and registers an `IDatabaseMigration` that supplies its context to `DatabaseMigrator`.
    The runner applies it after the platform migrations and the plugins it depends on.
 4. Add a named `PluginMigrationsDbContext` subclass and register its factory by plugin name in
-   [`PostgresPluginMigrations`](src/TayOs.Data/Persistence/PostgresPluginMigrations.cs). The factory
-   uses the module model registered by the startup host, so `TayOs.Data` doesn't reference the module.
+   [`PostgresPluginMigrations`](src/TayOs.Data.Postgres/Persistence/PostgresPluginMigrations.cs). The factory
+   uses the module model registered by the startup host, so the database provider doesn't reference the module.
    Generate and freeze migrations in that context's subdirectory of `Persistence/Migrations`.
    Each plugin keeps its `__ef_migrations_<name>` history table in its own schema, and the platform
    snapshot excludes its tables. Include new contexts in the CI pending-model check.
@@ -987,12 +990,13 @@ Use `src/os-web` as the startup project for plugin migrations. For example, to s
 (no database connection is required):
 
 ```powershell
-dotnet ef migrations add <MigrationName> --project src/TayOs.Data --startup-project src/os-web --context MailMigrationsDbContext --output-dir Persistence/Migrations/Mail
+dotnet ef migrations add <MigrationName> --project src/TayOs.Data.Postgres --startup-project src/os-web --context MailMigrationsDbContext --output-dir Persistence/Migrations/Mail
 ```
 
-Use `AsJson()`, `AsIdentityAlways()` and `AsVector()` to express storage needs without PostgreSQL
-types or APIs in a plugin. `TayOs.Data` maps them to `jsonb`, generated-always identity columns and
-pgvector. Use the SDK's database operation and failure-detection contracts for provider-specific behavior.
+Use `AsJson()`, `AsIdentityAlways()`, `AsVector()`, `WithRowVersion()` and `AsOrdinal()` to express storage
+needs without PostgreSQL types or APIs in a plugin. `TayOs.Data.Postgres` maps them to `jsonb`,
+generated-always identity columns, pgvector, `xmin` and `C` collation, respectively. Use the SDK's
+database operation and failure-detection contracts for provider-specific behavior.
 
 `tests/TayOs.Testing.Plugin` and `tests/TayOs.Testing.Postgres` show a separate test model and
 provider-specific migrations assembly. `TayOsDbContextDesignFactory` generates platform migrations
@@ -1048,7 +1052,7 @@ its `IDbFeedStateCleanup` removes the state when the source is unfollowed.
 
 The frozen RSS baseline is separate from the platform baseline. It owns `rss.rss_feed_state`
 and the history table `rss.__ef_migrations_rss`; `builder.TayOs.AddRss()` registers the provider
-and the model plugin. Add later RSS migrations in `src/TayOs.Data/Persistence/Migrations/Rss`.
+and the model plugin. Add later RSS migrations in `src/TayOs.Data.Postgres/Persistence/Migrations/Rss`.
 They run after the platform
 migrations for the `owners` table RSS references.
 

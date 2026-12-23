@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TayOs.Data.Postgres</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+    <PackageReference Include="Pgvector.EntityFrameworkCore" Version="0.3.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <InternalsVisibleTo Include="TayOs.Testing.AppHost" />
+    <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
+    <InternalsVisibleTo Include="os-web.Tests" />
+    <InternalsVisibleTo Include="TayOs.Agents.Tests" />
+    <InternalsVisibleTo Include="TayOs.News.Tests" />
+    <InternalsVisibleTo Include="TayOs.Today.Tests" />
+    <InternalsVisibleTo Include="TayOs.AI.Tests" />
+  </ItemGroup>
+</Project>

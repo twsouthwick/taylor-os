@@ -403,6 +403,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
             .AddSingleton(alice.GetRequiredService<IMessageDigests>())
             .AddSingleton(alice.GetRequiredService<ICurrentUser>())
             .AddSingleton(Substitute.For<IAgentOrchestratorService>())
+            .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
             .AddSharedPaneInputs()
             .AddMessagesPaneInputs();
         var tab = ui.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,

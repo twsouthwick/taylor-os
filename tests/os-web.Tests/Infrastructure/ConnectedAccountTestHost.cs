@@ -69,6 +69,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddOptions<CircuitOptions>();
         builder.Services.AddSingleton(time);
         builder.Services.AddSingleton<OwnerSessions>();
+        builder.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         builder.Services.AddTaylorOsExecutionScopes();
         builder.Services.AddScoped(sp => stores(sp.GetRequiredService<ICurrentUser>().User.Id));
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();

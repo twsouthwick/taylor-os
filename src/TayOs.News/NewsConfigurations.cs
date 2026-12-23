@@ -8,14 +8,14 @@ internal sealed class NewsSubscriptionConfiguration : IEntityTypeConfiguration<N
     {
         entity.ToTable(NewsModel.SubscriptionsTable);
         entity.HasKey(feed => new { feed.OwnerId, feed.Id });
-        entity.Property(feed => feed.FeedUrl).HasMaxLength(2048).UseCollation("C");
+        entity.Property(feed => feed.FeedUrl).HasMaxLength(2048).AsOrdinal();
         entity.Property(feed => feed.Title).HasMaxLength(256);
         entity.Property(feed => feed.SiteUrl).HasMaxLength(2048);
         entity.Property(feed => feed.Group).HasMaxLength(256);
         entity.Property(feed => feed.RefreshError).HasMaxLength(256);
         entity.Property(feed => feed.Version).IsRowVersion();
         entity.HasIndex(feed => new { feed.OwnerId, feed.FeedUrl }).IsUnique();
-        entity.Property(feed => feed.OpmlEntryUrl).HasMaxLength(2048).UseCollation("C");
+        entity.Property(feed => feed.OpmlEntryUrl).HasMaxLength(2048).AsOrdinal();
         // Unfollowing a list removes the feeds it added (and their credentials); saved digest entries are kept.
         entity.HasOne<NewsOpmlList>().WithMany().HasForeignKey(feed => new { feed.OwnerId, feed.OpmlListId })
             .IsRequired(false).OnDelete(DeleteBehavior.Cascade);
@@ -28,7 +28,7 @@ internal sealed class NewsOpmlListConfiguration : IEntityTypeConfiguration<NewsO
     {
         entity.ToTable(NewsModel.OpmlListsTable);
         entity.HasKey(list => new { list.OwnerId, list.Id });
-        entity.Property(list => list.Url).HasMaxLength(2048).UseCollation("C");
+        entity.Property(list => list.Url).HasMaxLength(2048).AsOrdinal();
         entity.Property(list => list.Title).HasMaxLength(256);
         entity.Property(list => list.SyncError).HasMaxLength(256);
         entity.HasIndex(list => new { list.OwnerId, list.Url }).IsUnique();
@@ -51,7 +51,7 @@ internal sealed class NewsEntryConfiguration : IEntityTypeConfiguration<NewsEntr
         entity.Property(entry => entry.ArticleText).HasMaxLength(32768);
         entity.Property(entry => entry.ArticleTitle).HasMaxLength(256);
         entity.Property(entry => entry.ArticleAuthor).HasMaxLength(256);
-        entity.Property(entry => entry.ArticleCredentialOrigin).HasMaxLength(2048).UseCollation("C");
+        entity.Property(entry => entry.ArticleCredentialOrigin).HasMaxLength(2048).AsOrdinal();
         entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc }).IsDescending(false, true);
         entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc, entry.SubscriptionId, entry.Key })
             .IsDescending(false, true, false, false).HasFilter("\"ArticleText\" IS NOT NULL");
@@ -66,7 +66,7 @@ internal sealed class NewsCredentialConfiguration : IEntityTypeConfiguration<New
     {
         entity.ToTable("credentials");
         entity.HasKey(credential => new { credential.OwnerId, credential.SubscriptionId, credential.Use });
-        entity.Property(credential => credential.Origin).HasMaxLength(2048).UseCollation("C");
+        entity.Property(credential => credential.Origin).HasMaxLength(2048).AsOrdinal();
         entity.HasOne<NewsSubscription>().WithMany()
             .HasForeignKey(credential => new { credential.OwnerId, credential.SubscriptionId })
             .OnDelete(DeleteBehavior.Cascade);
@@ -79,9 +79,9 @@ internal sealed class NewsPublisherConfiguration : IEntityTypeConfiguration<News
     {
         entity.ToTable("publishers");
         entity.HasKey(publisher => new { publisher.OwnerId, publisher.PublisherId });
-        entity.Property(publisher => publisher.PublisherId).HasMaxLength(64).UseCollation("C");
+        entity.Property(publisher => publisher.PublisherId).HasMaxLength(64).AsOrdinal();
         entity.Property(publisher => publisher.Name).HasMaxLength(128);
-        entity.Property(publisher => publisher.Origin).HasMaxLength(2048).UseCollation("C");
+        entity.Property(publisher => publisher.Origin).HasMaxLength(2048).AsOrdinal();
         entity.Property(publisher => publisher.SignInUrl).HasMaxLength(2048);
         entity.HasIndex(publisher => new { publisher.OwnerId, publisher.Origin }).IsUnique();
     }
@@ -93,6 +93,6 @@ internal sealed class NewsPreferenceConfiguration : IEntityTypeConfiguration<New
     {
         entity.ToTable("preferences");
         entity.HasKey(preference => new { preference.OwnerId, preference.Kind, preference.Value });
-        entity.Property(preference => preference.Value).HasMaxLength(TayOs.Models.NewsPreferences.MaxSourceLength).UseCollation("C");
+        entity.Property(preference => preference.Value).HasMaxLength(TayOs.Models.NewsPreferences.MaxSourceLength).AsOrdinal();
     }
 }

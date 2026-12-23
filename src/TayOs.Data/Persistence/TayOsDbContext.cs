@@ -4,20 +4,15 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 namespace TayOs.Data;
 
 /// <summary>
-/// The platform's EF Core context for the whole app, not just mailbox data. Aspire provisions the database as the single
-/// PostgreSQL resource "taylordb", and configuration supplies its connection string. Platform entities get a <c>DbSet</c>
+/// The platform's EF Core context for the whole app, not just mailbox data. Platform entities get a <c>DbSet</c>
 /// here and an <see cref="IEntityTypeConfiguration{TEntity}"/> in <c>Persistence/Configurations</c>, applied from
 /// <see cref="ConfigurePlatform"/>. Plugin assemblies add their entities through <see cref="IDbModelBuilderPlugin"/> and
 /// extension properties on <see cref="TayOsDbContextBase"/> instead; this context never declares their sets.
 /// </summary>
-internal sealed class TayOsDbContext : TayOsDbContextBase
+internal sealed class TayOsDbContext(
+    DbContextOptions<TayOsDbContext> options, IPlatformDatabaseOperations? operations = null) : TayOsDbContextBase(options)
 {
     internal const string AppUserIdentityIndex = "IX_app_users_Issuer_Subject";
-
-    public TayOsDbContext(DbContextOptions<TayOsDbContext> options)
-        : base(options)
-    {
-    }
 
     internal Guid RequiredOwnerId => CurrentOwnerId
         ?? throw new UnauthorizedAccessException("A Taylor OS user context is required.");
@@ -36,40 +31,21 @@ internal sealed class TayOsDbContext : TayOsDbContextBase
 
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
 
+    private IPlatformDatabaseOperations Operations => operations
+        ?? throw new InvalidOperationException("No platform database operations were configured for this context.");
 
+    public Task LockUserAsync(CancellationToken ct = default) => LockOwnerAsync(ct);
 
+    public override Task LockOwnerAsync(CancellationToken ct) => Operations.LockOwnerAsync(this, ct);
 
+    public override IJobDatabaseOperations JobOperations => Operations.Jobs;
 
+    public override IOwnedRowLockStore RowLocks => Operations.RowLocks;
 
+    public override ICopilotSessionDatabaseOperations CopilotSessionOperations => Operations.CopilotSessions;
 
-
-    /// <summary>Locks the current owner's row until the active transaction ends.</summary>
-    /// <exception cref="OwnerMissingException">The current owner no longer exists.</exception>
-    public async Task LockUserAsync(CancellationToken cancellationToken = default)
-    {
-        if ((await UserLockQuery().ToListAsync(cancellationToken)).Count == 0)
-        {
-            throw new OwnerMissingException();
-        }
-    }
-
-    public override Task LockOwnerAsync(CancellationToken ct) => LockUserAsync(ct);
-
-    public override IJobDatabaseOperations JobOperations => PostgresJobOperations.Instance;
-
-    public override IOwnedRowLockStore RowLocks => PostgresOwnedRowLockStore.Instance;
-
-    public override ICopilotSessionDatabaseOperations CopilotSessionOperations => PostgresCopilotSessionOperations.Instance;
-
-    private IQueryable<Guid> UserLockQuery()
-    {
-        if (CurrentOwnerId is not Guid ownerId || Database.CurrentTransaction is null)
-        {
-            throw new InvalidOperationException("An owner-scoped transaction is required.");
-        }
-
-        return Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM owners WHERE "Id" = {ownerId} FOR UPDATE""");
-    }
+    internal bool IsUniqueViolation(DbUpdateException exception, string constraintName) =>
+        Operations.IsUniqueViolation(exception, constraintName);
 
     protected override void ConfigurePlatform(ModelBuilder modelBuilder)
     {
@@ -109,4 +85,13 @@ internal sealed class TayOsDbContext : TayOsDbContextBase
 
         base.ValidateUnownedChange(entry, ownerId);
     }
+}
+
+internal interface IPlatformDatabaseOperations
+{
+    IJobDatabaseOperations Jobs { get; }
+    IOwnedRowLockStore RowLocks { get; }
+    ICopilotSessionDatabaseOperations CopilotSessions { get; }
+    Task LockOwnerAsync(TayOsDbContext db, CancellationToken ct);
+    bool IsUniqueViolation(DbUpdateException exception, string constraintName);
 }

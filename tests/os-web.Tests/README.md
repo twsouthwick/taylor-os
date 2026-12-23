@@ -11,7 +11,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | Project | Contents | Needs |
 |---|---|---|
 | `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, and durable job wiring. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
-| `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads, Data Protection registration, and the key repository against an offline Npgsql context. | Nothing. |
+| `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads and model plugin boundaries. Offline PostgreSQL implementation tests run in `os-web.Tests`. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Agents.Tests` | The Agents module: run admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. It compiles `src/TayOs.Agents` into the test assembly instead of referencing it; it must not reference `os-web` or `TayOs.Agents`. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
@@ -159,8 +159,8 @@ the composed platform model. To run the EF guards locally without a database or 
 
 ```powershell
 dotnet tool restore
-dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data --context TayOsDbContext
-dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/os-web --context RssMigrationsDbContext
+dotnet ef migrations has-pending-model-changes --project src/TayOs.Data.Postgres --startup-project src/TayOs.Data.Postgres --context TayOsDbContext
+dotnet ef migrations has-pending-model-changes --project src/TayOs.Data.Postgres --startup-project src/os-web --context RssMigrationsDbContext
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~ProviderBoundaryTests
 ```
 

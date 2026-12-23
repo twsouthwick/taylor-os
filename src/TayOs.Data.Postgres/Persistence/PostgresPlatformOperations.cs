@@ -1,0 +1,33 @@
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace TayOs.Data;
+
+internal sealed class PostgresPlatformOperations : IPlatformDatabaseOperations
+{
+    internal static PostgresPlatformOperations Instance { get; } = new();
+
+    public IJobDatabaseOperations Jobs => PostgresJobOperations.Instance;
+    public IOwnedRowLockStore RowLocks => PostgresOwnedRowLockStore.Instance;
+    public ICopilotSessionDatabaseOperations CopilotSessions => PostgresCopilotSessionOperations.Instance;
+
+    public async Task LockOwnerAsync(TayOsDbContext db, CancellationToken ct)
+    {
+        if (db.CurrentOwnerId is not Guid ownerId || db.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("An owner-scoped transaction is required.");
+        }
+
+        var owners = await db.Database
+            .SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM owners WHERE "Id" = {ownerId} FOR UPDATE""")
+            .ToListAsync(ct);
+        if (owners.Count == 0)
+        {
+            throw new OwnerMissingException();
+        }
+    }
+
+    public bool IsUniqueViolation(DbUpdateException exception, string constraintName) =>
+        exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } failure
+        && failure.ConstraintName == constraintName;
+}

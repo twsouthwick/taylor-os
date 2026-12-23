@@ -57,11 +57,11 @@ internal sealed class WatchedMailFolderConfiguration : IEntityTypeConfiguration<
         entity.ToTable("watched_folders");
         entity.HasKey(f => new { f.OwnerId, f.MailboxAlias, f.FolderId });
         entity.Property(f => f.MailboxAlias).HasMaxLength(64);
-        entity.Property(f => f.FolderId).HasMaxLength(512).UseCollation("C");
+        entity.Property(f => f.FolderId).HasMaxLength(512).AsOrdinal();
         entity.Property(f => f.DisplayName).HasMaxLength(256);
         entity.Property(f => f.Status).HasConversion<string>().HasMaxLength(32);
         entity.Property(f => f.LastError).HasMaxLength(256);
-        entity.Property<uint>("xmin").IsRowVersion();
+        entity.WithRowVersion();
         entity.HasOne<AccountConnection>().WithMany().HasForeignKey(f => new { f.OwnerId, f.MailboxAlias })
             .OnDelete(DeleteBehavior.Cascade);
     }
@@ -74,12 +74,12 @@ internal sealed class MailFolderMessageConfiguration : IEntityTypeConfiguration<
         entity.ToTable("folder_messages");
         entity.HasKey(m => new { m.OwnerId, m.MailboxAlias, m.FolderId, m.ProviderMessageId });
         entity.Property(m => m.MailboxAlias).HasMaxLength(64);
-        entity.Property(m => m.FolderId).HasMaxLength(512).UseCollation("C");
-        entity.Property(m => m.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+        entity.Property(m => m.FolderId).HasMaxLength(512).AsOrdinal();
+        entity.Property(m => m.ProviderMessageId).HasMaxLength(512).AsOrdinal();
         entity.Property(m => m.Sender).HasMaxLength(256);
-        entity.Property(m => m.SenderKey).HasMaxLength(256).UseCollation("C");
+        entity.Property(m => m.SenderKey).HasMaxLength(256).AsOrdinal();
         entity.Property(m => m.Subject).HasMaxLength(512);
-        entity.Property(m => m.ConversationId).HasMaxLength(512).UseCollation("C");
+        entity.Property(m => m.ConversationId).HasMaxLength(512).AsOrdinal();
         entity.HasIndex(m => new { m.OwnerId, m.MailboxAlias, m.ProviderMessageId });
         entity.HasIndex(m => new { m.OwnerId, m.MailboxAlias, m.FolderId, m.ReceivedAtUtc });
         // Unwatching a folder removes its messages with it.

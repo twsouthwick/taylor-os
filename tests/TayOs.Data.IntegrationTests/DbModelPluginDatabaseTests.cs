@@ -24,7 +24,7 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
         services.AddLogging();
         services.AddSingleton(dbFactory);
         builder.TayOs.AddDbModelPlugin<TestPlugin>();
-        services.AddDatabaseMigrator();
+        services.AddPostgresDatabaseMigrator();
         services.AddPostgresPluginMigrations<PluginMigrationsDbContext<TestPlugin>>(
             TestPlugin.PluginName, typeof(TestPluginDesignFactory).Assembly.FullName);
         await using (var provider = services.BuildServiceProvider())

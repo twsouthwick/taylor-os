@@ -70,6 +70,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         await using var component = new BunitContext();
         component.JSInterop.Mode = JSRuntimeMode.Loose;
         component.Services.AddSingleton(store);
+        component.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         component.Services.AddSharedPaneInputs().AddAccountsPaneInputs();
         // As in Program.cs, the providers declare the scopes their features use.
         component.Services.AddTestMicrosoft();

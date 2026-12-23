@@ -174,6 +174,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             briefings.MailboxesAsync(default).ReturnsForAnyArgs([]);
             ui.Services.AddSingleton(inbox);
             ui.Services.AddSingleton(briefings);
+            ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             ui.Services.AddSharedPaneInputs().AddTodayPaneInputs()
                 .AddPaneView<TodayPaneView>();
             ui.Services.AddLogging();

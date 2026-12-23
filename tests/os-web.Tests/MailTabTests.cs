@@ -33,7 +33,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
         AddMail(context, test);
-        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
+        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -83,7 +83,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
         AddMail(context, test);
-        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
+        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -135,7 +135,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
         AddMail(context, test);
-        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
+        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         var poll = new FakeTimeProvider();

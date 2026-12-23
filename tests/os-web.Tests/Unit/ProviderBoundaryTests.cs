@@ -51,6 +51,7 @@ public sealed partial class ProviderBoundaryTests
             typeof(CopilotSessionExport), typeof(CopilotSessionRedaction),
         ],
         [typeof(TayOsDbContext).Assembly] = [],
+        [typeof(PostgresPersistence).Assembly] = [typeof(PostgresPersistence)],
     };
     private static readonly Assembly[] Platform =
     [
@@ -94,12 +95,15 @@ public sealed partial class ProviderBoundaryTests
     }
 
     [Fact]
-    public void PlatformServicesExposeOnlyTheirReviewedSurfaceAndReferenceOnlyCoreAndPlugins()
+    public void PlatformServicesExposeOnlyTheirReviewedSurfaceAndReferenceOnlyAllowedProjects()
     {
         foreach (var (assembly, surface) in PlatformSurfaces)
         {
             Assert.Equal(surface.Select(type => type.FullName!).Order(StringComparer.Ordinal), ExportedTypes(assembly));
-            Assert.All(TaylorOsReferences(assembly), reference => Assert.Contains(reference, new[] { "TayOs.Core", "TayOs.Plugins" }));
+            string[] allowed = assembly == typeof(PostgresPersistence).Assembly
+                ? ["TayOs.Core", "TayOs.Plugins", "TayOs.Data"]
+                : ["TayOs.Core", "TayOs.Plugins"];
+            Assert.All(TaylorOsReferences(assembly), reference => Assert.Contains(reference, allowed));
         }
     }
 
@@ -112,7 +116,15 @@ public sealed partial class ProviderBoundaryTests
             typeof(ServiceDefaultsExtensions).Assembly };
         foreach (var assembly in shared.Concat(PlatformSurfaces.Keys).Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly)))
         {
-            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => implementations.Contains(reference.Name!));
+            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference =>
+                implementations.Contains(reference.Name!) &&
+                !(assembly == typeof(PostgresPersistence).Assembly && reference.Name == "TayOs.Data"));
+            if (assembly != typeof(PostgresPersistence).Assembly)
+            {
+                Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference =>
+                    reference.Name!.StartsWith("Npgsql", StringComparison.Ordinal) ||
+                    reference.Name!.StartsWith("Pgvector", StringComparison.Ordinal));
+            }
         }
     }
 
@@ -258,7 +270,12 @@ public sealed partial class ProviderBoundaryTests
         // The runtime model includes plugin-level annotations such as mail's pgvector extension.
         // The platform snapshot is generated from the standalone platform model.
         await using var platformMigrations = new TayOsDbContextDesignFactory().CreateDbContext([]);
-        Assert.False(platformMigrations.Database.HasPendingModelChanges(), "Add a platform migration in TayOs.Data.");
+        var postgresAssembly = typeof(PostgresPersistence).Assembly;
+        var platformAssembly = platformMigrations.GetService<IMigrationsAssembly>();
+        Assert.Equal(postgresAssembly, platformAssembly.Assembly);
+        Assert.NotEmpty(platformAssembly.Migrations);
+        Assert.False(platformMigrations.Database.HasPendingModelChanges(), "Add a platform migration in TayOs.Data.Postgres.");
+        AssertRowVersionsMatchSnapshot(platformMigrations, platformAssembly);
         var modelPlugins = services.GetServices<IDbModelBuilderPlugin>().ToDictionary(plugin => plugin.Name, StringComparer.Ordinal);
         var migrations = scope.ServiceProvider.GetServices<IDatabaseMigration>().ToArray();
         Assert.Equal(modelPlugins.Keys.Order(StringComparer.Ordinal), migrations.Select(migration => migration.Name).Order(StringComparer.Ordinal));
@@ -271,11 +288,12 @@ public sealed partial class ProviderBoundaryTests
         {
             await using var context = await migration.CreateContextAsync(default);
             var assembly = context.GetService<IMigrationsAssembly>();
-            Assert.Equal(typeof(TayOsDbContext).Assembly, assembly.Assembly);
+            Assert.Equal(postgresAssembly, assembly.Assembly);
             var options = RelationalOptionsExtension.Extract(context.GetService<IDbContextOptions>());
             Assert.Equal($"__ef_migrations_{migration.Name}", options.MigrationsHistoryTableName);
             Assert.Equal(modelPlugins[migration.Name].Schema, options.MigrationsHistoryTableSchema);
             Assert.False(context.Database.HasPendingModelChanges(), $"Add a migration in {assembly.Assembly.GetName().Name}.");
+            AssertRowVersionsMatchSnapshot(context, assembly);
             var baseline = assembly.Migrations.First();
             Assert.EndsWith("_InitialCreate", baseline.Key, StringComparison.Ordinal);
             var creation = assembly.CreateMigration(baseline.Value, context.Database.ProviderName!);
@@ -307,10 +325,24 @@ public sealed partial class ProviderBoundaryTests
         }
     }
 
-    [Fact]
-    public void AllProductionMigrationsAndSnapshotsLiveInData()
+    // PostgreSQL's system columns are excluded from migration DDL, so a pending-model check alone
+    // doesn't verify that EF still uses them for optimistic concurrency.
+    private static void AssertRowVersionsMatchSnapshot(DbContext context, IMigrationsAssembly migrations)
     {
-        var data = typeof(TayOsDbContext).Assembly;
+        Assert.Equal(RowVersions(migrations.ModelSnapshot!.Model), RowVersions(context.GetService<IDesignTimeModel>().Model));
+
+        static IEnumerable<(string Entity, Type Type, bool ConcurrencyToken, ValueGenerated Generated, string? StoreType)> RowVersions(IModel model) =>
+            from entity in model.GetEntityTypes()
+            let version = entity.FindProperty("xmin")
+            where version is not null
+            orderby entity.Name
+            select (entity.Name, version.ClrType, version.IsConcurrencyToken, version.ValueGenerated, version.GetColumnType());
+    }
+
+    [Fact]
+    public void AllProductionMigrationsAndSnapshotsLiveInPostgres()
+    {
+        var postgres = typeof(PostgresPersistence).Assembly;
         var assemblies = Platform.Concat(PlatformSurfaces.Keys).Distinct()
             .Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly))
             .Append(typeof(DashboardHost).Assembly).Append(typeof(ServiceDefaultsExtensions).Assembly);
@@ -318,8 +350,8 @@ public sealed partial class ProviderBoundaryTests
             .Where(type => !type.IsAbstract && (type.IsSubclassOf(typeof(Migration)) || type.IsSubclassOf(typeof(ModelSnapshot)))))
         {
             var context = Assert.IsType<DbContextAttribute>(type.GetCustomAttribute<DbContextAttribute>()).ContextType;
-            Assert.Equal(data, type.Assembly);
-            Assert.Equal(data, context.Assembly);
+            Assert.Equal(postgres, type.Assembly);
+            Assert.True(context == typeof(TayOsDbContext) || context.Assembly == postgres, context.FullName);
         }
     }
 

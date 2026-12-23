@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     TayOs.Today declares no friend assemblies, so these tests compile its source directly to reach its internal types.
-    Don't reference the TayOs.Today assembly or os-web here: either would add a second copy of the module's types.
+    The test AppHost brings in the production assembly transitively. Keep it out of the global alias
+    so extension methods bind to the linked source.
   -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -39,6 +40,7 @@
     <ProjectReference Include="..\..\src\TayOs.Calendar\TayOs.Calendar.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Mail\TayOs.Mail.csproj" />
     <ProjectReference Include="..\..\src\TayOs.News\TayOs.News.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Today\TayOs.Today.csproj" Aliases="ProductionToday" />
     <ProjectReference Include="..\TayOs.Testing.AppHost\TayOs.Testing.AppHost.csproj" />
   </ItemGroup>
   <ItemGroup>

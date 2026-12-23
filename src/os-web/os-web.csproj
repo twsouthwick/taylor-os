@@ -34,6 +34,7 @@
     <ProjectReference Include="..\TayOs.Calendar\TayOs.Calendar.csproj" />
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
+    <ProjectReference Include="..\TayOs.Data.Postgres\TayOs.Data.Postgres.csproj" />
     <ProjectReference Include="..\TayOs.Google\TayOs.Google.csproj" />
     <ProjectReference Include="..\TayOs.Jobs\TayOs.Jobs.csproj" />
     <ProjectReference Include="..\TayOs.Mail\TayOs.Mail.csproj" />

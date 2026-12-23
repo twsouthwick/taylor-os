@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using TayOs.Data;
 
 namespace TayOs.Services;
@@ -29,10 +28,7 @@ internal sealed class AppUserStore(IDbContextFactory<TayOsDbContext> contextFact
             await db.SaveChangesAsync(cancellationToken);
             return newId;
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: TayOsDbContext.AppUserIdentityIndex
-        })
+        catch (DbUpdateException ex) when (db.IsUniqueViolation(ex, TayOsDbContext.AppUserIdentityIndex))
         {
             // A simultaneous first sign-in won the insert. EF rolled back this attempt's owner.
             return await identity.SingleAsync(cancellationToken)
