@@ -5,6 +5,8 @@ namespace TayOs.Panes.Tests;
 
 public sealed record PaneDependency(Type Target, string Via);
 
+public sealed record PaneLiteral(string Value, string Via);
+
 public sealed record PaneBoundaryViolation(string SourcePane, string Source, string TargetPane, string Target, string Via)
 {
     public override string ToString() => $"{SourcePane}: {Source} -> {TargetPane}: {Target} (via {Via})";
@@ -152,7 +154,7 @@ public static class PaneNamespaceBoundary
                     Add(clause.CatchType, $"{via} catch");
             }
 
-            foreach (var member in ResolveBodyTokens(method, body))
+            foreach (var member in BodyOperands(method, body).OfType<MemberInfo>())
             {
                 switch (member)
                 {
@@ -222,7 +224,50 @@ public static class PaneNamespaceBoundary
         yield return type;
     }
 
-    private static IEnumerable<MemberInfo> ResolveBodyTokens(MethodBase method, MethodBody body)
+    // String constants a type declares or loads: const and static field values, attribute arguments and ldstr operands in
+    // its own method bodies. Nested and compiler-generated types report their own literals.
+    public static IEnumerable<PaneLiteral> StringLiteralsOf(Type type)
+    {
+        var name = Describe(type);
+        IEnumerable<PaneLiteral> FromAttributes(IEnumerable<CustomAttributeData> attributes, string via) => attributes
+            .SelectMany(attribute => attribute.ConstructorArguments.Concat(attribute.NamedArguments.Select(n => n.TypedValue)))
+            .SelectMany(argument => argument.Value is IEnumerable<CustomAttributeTypedArgument> elements ? elements : [argument])
+            .Select(argument => argument.Value).OfType<string>().Select(value => new PaneLiteral(value, via));
+
+        foreach (var literal in FromAttributes(type.CustomAttributes, $"{name} attribute"))
+            yield return literal;
+        foreach (var field in type.GetFields(Declared))
+        {
+            if (field.IsLiteral && field.GetRawConstantValue() is string value)
+                yield return new(value, $"{name}.{field.Name}");
+            foreach (var literal in FromAttributes(field.CustomAttributes, $"{name}.{field.Name}"))
+                yield return literal;
+        }
+
+        foreach (var member in type.GetProperties(Declared).Cast<MemberInfo>().Concat(type.GetEvents(Declared)))
+        {
+            foreach (var literal in FromAttributes(member.CustomAttributes, $"{name}.{member.Name}"))
+                yield return literal;
+        }
+
+        foreach (var method in type.GetMethods(Declared).Cast<MethodBase>().Concat(type.GetConstructors(Declared)))
+        {
+            var via = $"{name}.{method.Name}";
+            foreach (var literal in FromAttributes(method.CustomAttributes, via)
+                .Concat(method.GetParameters().SelectMany(parameter => FromAttributes(parameter.CustomAttributes, via))))
+            {
+                yield return literal;
+            }
+
+            if (method.GetMethodBody() is not { } body)
+                continue;
+            foreach (var value in BodyOperands(method, body).OfType<string>())
+                yield return new(value, $"{via} body");
+        }
+    }
+
+    // Resolved member tokens and ldstr strings in a method body, in IL order.
+    private static IEnumerable<object> BodyOperands(MethodBase method, MethodBody body)
     {
         var il = body.GetILAsByteArray() ?? [];
         var module = method.Module;
@@ -246,6 +291,10 @@ public static class PaneNamespaceBoundary
                     var token = BitConverter.ToInt32(il, position);
                     yield return module.ResolveMember(token, typeArguments, methodArguments)
                         ?? throw new InvalidOperationException($"Could not resolve token 0x{token:X8}.");
+                    position += 4;
+                    break;
+                case OperandType.InlineString:
+                    yield return module.ResolveString(BitConverter.ToInt32(il, position));
                     position += 4;
                     break;
                 case OperandType.InlineSwitch:
