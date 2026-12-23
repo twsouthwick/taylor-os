@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using Google.Apis.Gmail.v1;
 
@@ -77,38 +78,69 @@ internal sealed class GmailRawMessageFeature(AccountBinding binding) : IRawMessa
             {
                 return RawMessage.TooLarge;
             }
-            string? raw;
-            try
+            return DecodeBody(body, messageId, maxBytes);
+        }
+    }
+
+    private static RawMessage DecodeBody(ReadOnlySpan<byte> body, string messageId, int maxBytes)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(body);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             {
-                using var json = JsonDocument.Parse(body);
-                if (json.RootElement.ValueKind != JsonValueKind.Object || ProviderResponses.ReadString(json.RootElement, "id") != messageId)
+                throw new AccountProviderException(AccountProviderFailure.Transient);
+            }
+
+            var matchesId = false;
+            Utf8JsonReader raw = default;
+            // Validate the whole envelope and keep the last value of duplicate properties, as JsonDocument did.
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                var isId = reader.ValueTextEquals("id"u8);
+                var isRaw = reader.ValueTextEquals("raw"u8);
+                reader.Read();
+                if (isId)
                 {
-                    throw new AccountProviderException(AccountProviderFailure.Transient);
+                    matchesId = reader.TokenType == JsonTokenType.String && reader.ValueTextEquals(messageId);
                 }
-                raw = ProviderResponses.ReadString(json.RootElement, "raw");
+                else if (isRaw)
+                {
+                    raw = reader;
+                }
+                reader.Skip();
             }
-            catch (JsonException)
+            if (reader.TokenType != JsonTokenType.EndObject || reader.Read() || !matchesId || raw.TokenType != JsonTokenType.String)
             {
                 throw new AccountProviderException(AccountProviderFailure.Transient);
             }
-            if (raw is null)
-            {
-                throw new AccountProviderException(AccountProviderFailure.Transient);
-            }
-            if (Base64Url.GetMaxDecodedLength(raw.Length) > maxBytes + 2)
+
+            var encoded = raw.ValueSpan;
+            var escaped = raw.ValueIsEscaped ? raw.GetString() : null;
+            // Non-ASCII input can cross the byte limit without crossing the original UTF-16 length limit.
+            if (Base64Url.GetMaxDecodedLength(escaped?.Length ?? encoded.Length) > maxBytes + 2
+                && (escaped is not null || Base64Url.GetMaxDecodedLength(Encoding.UTF8.GetCharCount(encoded)) > maxBytes + 2))
             {
                 return RawMessage.TooLarge;
             }
-            try
+
+            // Gmail uses base64url; accept standard Base64 as the conversation reader does.
+            if (escaped is not null)
             {
-                // Gmail uses base64url; accept standard Base64 as the conversation reader does.
-                var bytes = raw.AsSpan().IndexOfAny("+/") >= 0 ? Convert.FromBase64String(raw) : Base64Url.DecodeFromChars(raw);
+                var bytes = escaped.AsSpan().IndexOfAny("+/") >= 0 ? Convert.FromBase64String(escaped) : Base64Url.DecodeFromChars(escaped);
                 return bytes.Length > maxBytes ? RawMessage.TooLarge : RawMessage.Read(bytes);
             }
-            catch (FormatException)
-            {
-                throw new AccountProviderException(AccountProviderFailure.Transient);
-            }
+
+            // Spaces are the only Base64 whitespace that can appear unescaped in a JSON string.
+            var decoded = new byte[Base64Url.GetMaxDecodedLength(encoded.Length - encoded.Count((byte)' '))];
+            var length = encoded.IndexOfAny("+/"u8) >= 0
+                ? Base64.DecodeFromUtf8(encoded, decoded)
+                : Base64Url.DecodeFromUtf8(encoded, decoded);
+            return length > maxBytes ? RawMessage.TooLarge : RawMessage.Read(decoded.AsMemory(0, length));
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
+        {
+            throw new AccountProviderException(AccountProviderFailure.Transient);
         }
     }
 }
