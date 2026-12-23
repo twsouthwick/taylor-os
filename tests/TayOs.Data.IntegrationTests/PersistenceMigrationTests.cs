@@ -154,10 +154,10 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             var bobsUser = new TestCurrentUser(bob);
             var bobsContexts = new UserDbContextFactory(bobsUser, restartedContexts.Factory);
             var changes = new OwnerChanges(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-            var queue = new PostgresJobQueue(currentContexts, currentUser, new JobSignals(), cache, changes);
+            var queue = new JobQueue(currentContexts, currentUser, new JobSignals(), cache, changes);
             var job = Assert.IsType<JobSnapshot>(await queue.GetAsync(jobId, default));
             Assert.Equal(summary, Assert.Single(queue.ReadResult(job)!.Summaries).Value);
-            Assert.Null(await new PostgresJobQueue(bobsContexts, bobsUser, new JobSignals(), cache, changes).GetAsync(jobId, default));
+            Assert.Null(await new JobQueue(bobsContexts, bobsUser, new JobSignals(), cache, changes).GetAsync(jobId, default));
         }
         finally
         {
@@ -280,7 +280,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             }
         }
 
-        var jobStore = new PostgresJobStateStore(contexts.For(owners[0]), new ProtectedJobData(new EphemeralDataProtectionProvider()));
+        var jobStore = new JobStateStore(contexts.For(owners[0]), new ProtectedJobData(new EphemeralDataProtectionProvider()));
         var retention = new DatabaseRetentionStore(factory, new FakeTimeProvider(now), jobStore);
         await retention.PruneAsync(default);
         await retention.PruneAsync(default);

@@ -7,7 +7,7 @@ using TayOs.Plugins;
 
 namespace TayOs.Jobs;
 
-internal sealed class PostgresJobStateStore(IUserDbContextFactory contexts, ProtectedJobData cache) : IJobStateStore, IJobLifecycleStore
+internal sealed class JobStateStore(IUserDbContextFactory contexts, ProtectedJobData cache) : IJobStateStore, IJobLifecycleStore
 {
     public Task<JobLeaseState> LockLeaseAsync(TayOsDbContextBase db, JobLease lease, CancellationToken ct)
     {
@@ -15,7 +15,7 @@ internal sealed class PostgresJobStateStore(IUserDbContextFactory contexts, Prot
         {
             throw new InvalidOperationException("The job lease requires its owner's transaction.");
         }
-        return lease.LockAsync(db, ct);
+        return db.JobOperations.LockLeaseAsync(db, lease, ct);
     }
 
     public IQueryable<JobState> Query(TayOsDbContextBase db) =>
@@ -82,17 +82,13 @@ internal sealed class PostgresJobStateStore(IUserDbContextFactory contexts, Prot
         }
         if (lockForCommit)
         {
-            return await lease.LockAsync(db, ct) == JobLeaseState.Held;
+            return await db.JobOperations.LockLeaseAsync(db, lease, ct) == JobLeaseState.Held;
         }
-        return await db.Database.SqlQuery<bool>($"""
-            SELECT EXISTS(SELECT 1 FROM jobs.jobs WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {lease.JobId}
-                AND "Status" = 'Running' AND "LeaseToken" = {lease.Token}
-                AND "LeaseUntil" > clock_timestamp() AND NOT "CancelRequested") AS "Value"
-            """).SingleAsync(ct);
+        return await db.JobOperations.HoldsLeaseAsync(db, lease, ct);
     }
 
     public Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContextBase db, CancellationToken ct) =>
-        PostgresJobSystemStore.DatabaseTimeAsync(db, ct);
+        db.JobOperations.ReadTimeAsync(db, ct);
 
     public async Task OnAccountReconnectedAsync(TayOsDbContextBase db, string alias,
         IEnumerable<JobRegistration> registrations, CancellationToken ct)
@@ -129,9 +125,9 @@ internal static class JobStateStoreRegistration
     {
         internal ITayOsBuilder AddJobStateStore()
         {
-            builder.Builder.Services.TryAddScoped<PostgresJobStateStore>();
-            builder.Builder.Services.TryAddScoped<IJobStateStore>(services => services.GetRequiredService<PostgresJobStateStore>());
-            builder.Builder.Services.TryAddScoped<IJobLifecycleStore>(services => services.GetRequiredService<PostgresJobStateStore>());
+            builder.Builder.Services.TryAddScoped<JobStateStore>();
+            builder.Builder.Services.TryAddScoped<IJobStateStore>(services => services.GetRequiredService<JobStateStore>());
+            builder.Builder.Services.TryAddScoped<IJobLifecycleStore>(services => services.GetRequiredService<JobStateStore>());
             return builder;
         }
     }

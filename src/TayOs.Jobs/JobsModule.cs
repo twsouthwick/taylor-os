@@ -8,7 +8,7 @@ public static class JobsModule
 {
     extension(ITayOsBuilder builder)
     {
-        /// <summary>Registers the PostgreSQL job engine, job-owned schema, orchestrator and worker.</summary>
+        /// <summary>Registers the job engine, job-owned schema, orchestrator and worker.</summary>
         public ITayOsBuilder AddJobs()
         {
             var services = builder.Builder.Services;
@@ -34,14 +34,14 @@ public static class JobsModule
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<JobSignals>();
             services.TryAddSingleton<ProtectedJobData>();
-            services.TryAddScoped<PostgresJobQueue>();
-            services.TryAddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
-            services.TryAddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
+            services.TryAddScoped<JobQueue>();
+            services.TryAddScoped<IJobQueue>(provider => provider.GetRequiredService<JobQueue>());
+            services.TryAddScoped<IAgentOrchestratorService, AgentOrchestrator>();
             services.TryAddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
             builder.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(JobKind.AnalyzeDashboard, replaySafe: true);
             services.TryAddScoped<JobLogStore>();
             services.TryAddScoped<IJobLogReader>(provider => provider.GetRequiredService<JobLogStore>());
-            services.AddPostgresJobSystemStore();
+            services.AddJobSystemStore();
             builder.AddJobStateStore();
             services.AddHostedService<JobWorker>();
             services.AddAccountSyncScheduler();

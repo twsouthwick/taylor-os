@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Time.Testing;
+using Npgsql;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -63,5 +64,44 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         Assert.Equal(NewsEditResult.Updated,
             await store(owner).EditAsync(current.Id, current.Version, current.Title, null, true));
         Assert.True(Assert.Single(await store(owner).ListAsync()).IsPaused);
+    }
+
+    [PostgresFact]
+    public async Task RowLockIsOwnerScopedAndReturnsTheTrackedVersion()
+    {
+        var ct = CancellationToken.None;
+        await using var database = await postgres.CreateNewsMigratedAsync();
+        var factory = database.CreateNewsContextFactory();
+        var users = new AppUserStore(factory, new FakeTimeProvider());
+        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, ct);
+        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, ct);
+        var contexts = new OwnerContexts(factory);
+        var store = new NewsSubscriptionStore(contexts.For(alice));
+        Assert.Equal(1, await store.InsertAsync([(Feed, null)], ct));
+        var opened = Assert.Single(await store.ListAsync(ct));
+
+        await using var db = await contexts.For(alice).CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var locked = Assert.IsType<NewsSubscription>(
+            await db.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(db, opened.Id, ct));
+        Assert.Equal(opened.Version, locked.Version);
+
+        await using (var other = await contexts.For(bob).CreateDbContextAsync(ct))
+        await using (var otherTx = await other.Database.BeginTransactionAsync(ct))
+        {
+            Assert.Null(await other.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(other, opened.Id, ct));
+            var error = await Assert.ThrowsAsync<PostgresException>(() => other.Database.ExecuteSqlAsync($"""
+                SELECT "Id" FROM news.subscriptions WHERE "OwnerId" = {alice} AND "Id" = {opened.Id}
+                FOR UPDATE NOWAIT
+                """, ct));
+            Assert.Equal(PostgresErrorCodes.LockNotAvailable, error.SqlState);
+        }
+
+        locked.Title = "Changed under lock";
+        Assert.Equal(1, await db.SaveChangesAsync(ct));
+        await tx.CommitAsync(ct);
+        var saved = Assert.Single(await store.ListAsync(ct));
+        Assert.Equal(locked.Title, saved.Title);
+        Assert.NotEqual(opened.Version, saved.Version);
     }
 }

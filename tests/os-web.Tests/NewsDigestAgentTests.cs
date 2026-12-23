@@ -133,7 +133,7 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         services.AddSingleton<IAgentFactory>(agent);
         services.AddCopilotChatClient();
         services.AddTayOsCopilotSessions();
-        services.AddPostgresJobSystemStore();
+        services.AddJobSystemStore();
         builder.AddSharedCache();
         builder.TayOs.AddJobs();
         configure?.Invoke(builder);

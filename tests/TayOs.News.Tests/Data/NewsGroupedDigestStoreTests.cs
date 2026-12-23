@@ -93,7 +93,7 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
         public Guid OtherOwnerId { get; } = Guid.NewGuid();
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateNewsContextFactory();
 
-        public PostgresJobQueue Queue
+        public JobQueue Queue
         {
             get
             {
@@ -103,7 +103,7 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
             }
         }
 
-        public PostgresJobSystemStore SystemJobs
+        public JobSystemStore SystemJobs
         {
             get
             {
@@ -115,7 +115,7 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
         }
 
         public NewsGroupedDigestStore NewsDigests(Guid owner) =>
-            new(new OwnerContexts(Factory).For(owner), new PostgresJobStateStore(new OwnerContexts(Factory).For(owner), JobData));
+            new(new OwnerContexts(Factory).For(owner), new JobStateStore(new OwnerContexts(Factory).For(owner), JobData));
 
         public static async Task<JobTest> CreateAsync(PostgresFixture postgres)
         {

@@ -91,12 +91,7 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // The row lock serializes the append with the job finishing or retention ending the session.
-        var running = await db.Database.SqlQuery<Guid>($"""
-            SELECT "Id" AS "Value" FROM ai.copilot_sessions
-            WHERE "Id" = {sessionId} AND "OwnerId" = {ownerId} AND "Status" = 'Running'
-            FOR UPDATE
-            """).ToListAsync(ct);
-        if (running.Count == 0)
+        if (!await db.CopilotSessionOperations.LockRunningAsync(db, ownerId, sessionId, ct))
         {
             return false;
         }

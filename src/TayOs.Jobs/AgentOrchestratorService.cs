@@ -5,7 +5,7 @@ using TayOs.Services.News;
 
 namespace TayOs.Jobs;
 
-internal sealed class PostgresAgentOrchestrator(
+internal sealed class AgentOrchestrator(
     IJobQueue queue,
     IEnumerable<JobRegistration> handlers,
     IEnumerable<AgentWorkflow>? workflows = null) : IAgentOrchestratorService

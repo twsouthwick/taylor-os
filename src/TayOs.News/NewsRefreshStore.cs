@@ -51,10 +51,8 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         // Lock the feed before the job lease so a subscription edit cannot race the paused check.
-        var rows = await db.NewsSubscriptions.FromSql($"""
-            SELECT *, xmin FROM news.subscriptions WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {id} FOR UPDATE
-            """).ToListAsync(ct);
-        if (rows.SingleOrDefault() is not { IsPaused: false, FeedSignInRequired: false } feed
+        var row = await db.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(db, id, ct);
+        if (row is not { IsPaused: false, FeedSignInRequired: false } feed
             || feed.CredentialRevision != (access?.Revision ?? Guid.Empty))
         {
             return null;
