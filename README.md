@@ -75,6 +75,13 @@ and Taylor OS. Only Caddy is exposed.
 
 ## Set up
 
+> [!IMPORTANT]
+> Upgrading an existing installation? Follow the [operations upgrade runbook](deploy/OPERATIONS.md#upgrades-and-reviewed-ef-migrations)
+> **before pulling or starting the new image**. A database created before the new `InitialCreate`
+> migration baseline must be dropped and recreated once; its rows don't carry forward. Ordinary
+> upgrades from that baseline keep existing data and apply forward migrations. The steps below are
+> for fresh installs, which start with an empty database and need no reset.
+
 1. Get the deployment files.
 
    ```bash
@@ -133,16 +140,13 @@ To email codes instead, configure
 
 | Task | Command (from `deploy/`) |
 |---|---|
-| Update to the latest version | `docker compose pull && docker compose up -d` |
+| Upgrade Taylor OS | Follow the [operations upgrade runbook](deploy/OPERATIONS.md#upgrades-and-reviewed-ef-migrations) before pulling or starting a new image. |
 | See logs | `docker compose logs -f taylor-os` |
 | Stop | `docker compose down` |
 | Add a user | Add them to `authelia/users_database.yml`, then `docker compose restart authelia` |
 | Remove a user | Delete their entry or set `disabled: true`, then run `docker compose restart authelia taylor-os` |
 
 Restarting Taylor OS revokes its locally stored sign-in sessions, which signs out **everyone**.
-
-Taylor OS applies database updates automatically when it starts. To pin a version, set
-`TAYLOR_OS_IMAGE` in `.env`, for example `ghcr.io/twsouthwick/taylor-os:1.2.0`.
 
 The dashboard opens on **Today**, which shows your schedule and Inbox when those features are enabled,
 plus jobs that need attention and up to three recommendations. The other dashboard tabs are
@@ -187,7 +191,9 @@ Back up these together:
 - `deploy/.env` and `deploy/secrets/`. Keep them private.
 - `deploy/authelia/` (users, two-factor registrations and sign-in history).
 - The PostgreSQL database:
-  `docker compose exec postgres pg_dump -U taylor taylordb > taylordb.sql`
+  `docker compose exec -T postgres pg_dump -U taylor taylordb > taylordb.sql`
+- The exact Taylor OS image tag or digest running when the backup was taken. If you run `latest`,
+  record the running image's digest before pulling another image.
 
 `secrets/dataprotection.pfx` encrypts Taylor OS's sign-in and stored keys. If you lose it, everyone
 is signed out and previously protected data can't be read.
