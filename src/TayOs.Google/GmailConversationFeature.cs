@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Text;
 using System.Net;
 using System.Text;
@@ -171,13 +172,23 @@ internal sealed class GmailConversationFeature(AccountBinding binding) : IConver
                 ? type.CharSet?.Trim('"') : null;
             var encoding = charset is null ? new UTF8Encoding(false, true)
                 : Encoding.GetEncoding(charset, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
-            // Gmail normally uses base64url; keep accepting standard Base64 as the previous decoder did.
-            var alphabet = data.AsSpan().IndexOfAny("-_+/");
-            var bytes = alphabet >= 0 && data[alphabet] is '+' or '/'
-                ? Convert.FromBase64String(data)
-                : Base64Url.DecodeFromChars(data);
-            if (body.Size is > 0 && bytes.Length != body.Size) throw Incomplete();
-            var text = encoding.GetString(bytes);
+            var buffer = ArrayPool<byte>.Shared.Rent(Base64Url.GetMaxDecodedLength(data.Length));
+            string text;
+            try
+            {
+                // Gmail normally uses base64url; keep accepting standard Base64 as the previous decoder did.
+                var alphabet = data.AsSpan().IndexOfAny("-_+/");
+                int written;
+                var decoded = alphabet >= 0 && data[alphabet] is '+' or '/'
+                    ? Convert.TryFromBase64Chars(data, buffer, out written)
+                    : Base64Url.DecodeFromChars(data, buffer, out _, out written) == OperationStatus.Done;
+                if (!decoded || (body.Size is > 0 && written != body.Size)) throw Incomplete();
+                text = encoding.GetString(buffer.AsSpan(0, written));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
             return mediaType == "text/html" ? binding.Services.GetRequiredService<IHtmlToText>().Convert(text) : CheckedText(text);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or NotSupportedException)
