@@ -26,7 +26,7 @@ For self-hosting, see [README.md](README.md).
 | Path | What it is |
 |---|---|
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, and composition. It's the only production project that references platform services, modules and providers. `Services` holds only host concerns (sign-in, OAuth, current user, owner sessions, shared cache, HTTP policy, origins and composition), and each `Components/Panes/<Pane>` folder holds only that pane's input adapter. The host declares no feature code; see [assembly layering](#assembly-layering). |
-| `src/TayOs.Agents` | Agent runs: the run job and its admission, read tools, tool bindings and source access, the built-in catalog and Daily Briefing, private agents, cron schedules, card output and the `agents` schema. Only references Core, `TayOs.Plugins` and its own packages (`Microsoft.Extensions.AI` for the model); registers through `builder.TayOs.AddAgents()` and exposes only the Core agent contracts in `TayOs.Services.Agents`. It reads mail, calendar and news only through Core interfaces (`IMailContentSource`, `ICalendarAgenda`, `INewsAgentFeeds`) that those modules register, so any of them can be left out. Only the host references it. |
+| `src/TayOs.Agents` | Agent runs: the run job and its admission, tool bindings and source access, the built-in catalog and Daily Briefing, private agents, cron schedules, card output and the `agents` schema. Only references Core, `TayOs.Plugins` and its own packages (`Microsoft.Extensions.AI` for the model); registers through `builder.TayOs.AddAgents()` and exposes only the Core agent contracts in `TayOs.Services.Agents`. It uses the read tools and scope providers registered by modules, so any optional source module can be left out. Only the host references it. |
 | `src/TayOs.AI` | Copilot and AI services: the Copilot SDK adapter, the `IChatClient` and `IEmbeddingGenerator` registrations, and Copilot session journaling with its `ai` schema model. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddAI()`. Only the host references it; modules depend on `Microsoft.Extensions.AI` abstractions instead. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
 | `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox operations, the HTML-to-text conversion that connected accounts' mail features use for message bodies, and the `mail` schema. Only references Core, `TayOs.Plugins` and its allowlisted packages (such as AngleSharp); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
@@ -250,9 +250,10 @@ See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue con
 
 Agent runs live in `TayOs.Agents`, registered with `builder.TayOs.AddAgents()`. The dashboard reaches them only through the
 Core contracts in `TayOs.Services.Agents`; a module's entry point starts its agent workflow through
-`IAgentWorkflowEntryPoints` (the News digest's host adapter does). Source access fences account sources on the grant
-revision from the host's `IConnectedAccountRevisions`, and reads mail, calendar and news through the Core interfaces their
-modules register. Without one of those modules, its source has no options and runs report it as unavailable.
+`IAgentWorkflowEntryPoints` (the News digest's host adapter does). Mail, Calendar and News register their own read tools and
+scope providers. The runner checks the selected source through its provider; Mail and Calendar fence against the host's
+`IConnectedAccountRevisions`, Calendar also checks the inclusion revision, and News checks the public feed's access revision.
+Without one of those modules, its optional tools appear unavailable and runs can start with the other sources.
 
 The module's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable
 request ID, definition revision, instructions and typed tool targets. Each start is limited to the sources
@@ -284,11 +285,19 @@ declarative choices. New typed handlers need no worker, Copilot factory or dashb
 outside the web host, see [`TestAgentTools`](tests/TayOs.Testing.Plugin/TestAgentTools.cs).
 
 Implement `IAgentToolHandler<TResource, TArguments, TResult>` and read only `context.Resource` in the
-current user's scope. Choose `AgentOwnerResource`, `AgentAccountResource`, `AgentCalendarResource` or
-`AgentFeedResource`. Owner-wide is an explicit scope, not a fallback for a missing account, calendar or feed.
-For another resource, derive a typed record from `AgentToolResource` and supply `resolveNamedScope` in the
-same registration. It must resolve only the exact host-selected key for that owner, return null when denied
-and change its grant revision whenever authorization or the resolved resource identity changes.
+current user's scope. Agents provides `AgentOwnerResource` as an explicit scope, not a fallback for a
+missing account, calendar or feed. Mail, Calendar and News provide `AgentAccountResource`, `AgentCalendarResource`
+and `AgentFeedResource`, respectively. A scope provider supplies picker labels, missing-source guidance,
+selectable options (including disabled options), attribution and the resource's current grant revision.
+For another resource, derive a typed record from `AgentToolResource` and register its
+`AgentToolScopeProvider<TResource>` with `AddAgentToolScope<TResource, TProvider>()`. Set `IsNamed` for a scope
+that accepts a key instead of listing options. Both picker values and entered keys for custom resources use the
+existing `named` target format. Resolve only the exact host-selected value for that owner,
+return null when denied and change the grant revision whenever authorization or the resolved resource identity changes.
+
+A tool may supply a typed `readBriefing` callback to `AddAgentTool`. Share retrieval with the handler;
+return bounded `AgentReadItem` excerpts and separate citation links. The runner checks the same binding before and
+after retrieval and sends only excerpts to the model. Taylor OS renders the citation links.
 
 Arguments are JSON objects with strict member binding; supply validation for values and result shape.
 Don't accept target IDs or authorization in either contract. Return bounded excerpts, timestamps and references,
@@ -303,7 +312,8 @@ Register a shared definition in the plugin's `extension(ITayOsBuilder)` block wi
 `builder.AddBuiltInAgent(new("example.summary", "1", "Summary", "Summarize a saved source.",
 "Summarize only the selected records.", [new("example.recent-items", Required: true)]))`.
 The ID is namespaced, and `(ID, version)` must be unique. Definitions and tools may register in either order;
-the host rejects unknown tool references at startup. Optional tools are available only if the owner selects a source.
+the host rejects unknown required tools at startup. Missing optional tools appear unavailable, and installed optional
+tools are only available to a run if the owner selects a source.
 
 Publish a new version when metadata, instructions or requirements change. A durable run stores its exact
 definition version and selected sources in the encrypted job snapshot. The worker will not substitute
@@ -926,8 +936,8 @@ grouped digest in the `news` schema, with its own `news.__ef_migrations_news` hi
 hooks: job registrations and the `RefreshNews` admission policy, which saves the owner's active
 feeds and lists in the job payload, and the `AgentWorkflow` registration through which host agent
 runs admit and run the News digest. Its `ResultProjector` maps the saved `NewsDigest` to the text and links agent run
-history shows, so `TayOs.Agents` never decodes it; workflows without a projector use the standard summary. Agents read feeds through Core's `INewsAgentFeeds`, which is
-absent when News isn't installed. Feed providers keep their own state: News calls each registered
+history shows, so `TayOs.Agents` never decodes it; workflows without a projector use the standard summary.
+News also registers the `tayos.news` read tool and its feed scope. Feed providers keep their own state: News calls each registered
 `IDbFeedStateCleanup` in the transaction that removes a feed or list, so `TayOs.News.Rss` needs no
 foreign key to a News table.
 

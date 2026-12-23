@@ -110,7 +110,7 @@ public static class NewsModule
     {
         /// <summary>
         /// Registers News: the <c>news</c> schema, feed subscriptions and OPML lists, refresh and digest jobs, the refresh
-        /// schedule, article reading, publisher sign-in and the Core interfaces the News pane and agents read.
+        /// schedule, article reading, publisher sign-in, the News pane's read APIs and the News agent tool.
         /// </summary>
         public ITayOsBuilder AddNews()
         {
@@ -124,6 +124,7 @@ public static class NewsModule
                 .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "NewsRefresh interval must be at least one minute.")
                 .ValidateOnStart();
             tayOs.AddNewsModel();
+            tayOs.AddNewsAgentTools();
             services.TryAddSingleton(TimeProvider.System);
             services.AddNewsFetching();
             services.TryAddScoped<INewsRefreshStore, NewsRefreshStore>();

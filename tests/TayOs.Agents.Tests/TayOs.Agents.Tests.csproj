@@ -16,7 +16,6 @@
     <Compile Include="..\TayOs.Testing.AppHost\AppHostCollection.cs" Link="Infrastructure\AppHostCollection.cs" />
     <Compile Include="..\TayOs.Testing.AppHost\OwnerContexts.cs" Link="Infrastructure\OwnerContexts.cs" />
     <Compile Include="..\os-web.Tests\Infrastructure\TestUsers.cs" Link="Infrastructure\TestUsers.cs" />
-    <Compile Include="..\os-web.Tests\Infrastructure\TestNewsFeeds.cs" Link="Infrastructure\TestNewsFeeds.cs" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
   <ItemGroup>

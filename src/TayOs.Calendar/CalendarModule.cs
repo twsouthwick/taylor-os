@@ -11,6 +11,7 @@ public static class CalendarModule
             .AddCalendarStore()
             .AddCalendarAgenda()
             .AddCalendarAgendaCache()
+            .AddCalendarAgentTools()
             .AddCalendarSync()
             .AddCalendarChangePlans()
             .AddCalendarChangeSafety()

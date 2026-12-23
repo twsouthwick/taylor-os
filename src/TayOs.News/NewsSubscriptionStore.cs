@@ -2,7 +2,7 @@
 namespace TayOs.News;
 
 internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwnerChangePublisher? changes = null,
-    IEnumerable<IDbFeedStateCleanup>? feedState = null) : INewsAgentFeeds
+    IEnumerable<IDbFeedStateCleanup>? feedState = null)
 {
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
     internal sealed record ModelFeedExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp, string? Url);
@@ -39,15 +39,6 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwn
             .OrderByDescending(entry => entry.PublishedAtUtc ?? entry.FirstSeenAtUtc).ThenBy(entry => entry.Key)
             .Take(limit).Select(entry => new ModelFeedExcerpt(entry.Key, entry.Title, entry.Excerpt,
                 entry.PublishedAtUtc ?? entry.FirstSeenAtUtc, entry.Url)).ToListAsync(ct));
-
-    async Task<IReadOnlyList<NewsAgentFeed>> INewsAgentFeeds.ListAsync(CancellationToken ct) =>
-        [.. (await ListModelFeedsAsync(ct)).Select(feed => new NewsAgentFeed(feed.Id, feed.Title))];
-
-    Task<Guid?> INewsAgentFeeds.ReadRevisionAsync(Guid feed, CancellationToken ct) => ReadModelFeedRevisionAsync(feed, ct);
-
-    async Task<IReadOnlyList<NewsAgentExcerpt>> INewsAgentFeeds.ReadExcerptsAsync(Guid feed, int limit, CancellationToken ct) =>
-        [.. (await ReadModelFeedExcerptsAsync(feed, limit, ct)).Select(entry =>
-            new NewsAgentExcerpt(entry.Key, entry.Title, entry.Excerpt, entry.Timestamp, entry.Url))];
 
     private static IQueryable<NewsSubscription> ModelFeeds(TayOsDbContextBase db) =>
         db.NewsSubscriptions.AsNoTracking().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired
