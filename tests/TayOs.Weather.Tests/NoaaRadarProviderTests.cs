@@ -90,6 +90,75 @@ public sealed class NoaaRadarProviderTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RejectsOversizedBodiesWithoutBufferingBeyondTheLimit(bool advertiseLength)
+    {
+        const int limit = 2 * 1024 * 1024;
+        var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")] };
+        using var body = new CountingBody(Png(visible: true, pngLength: limit + 8192));
+        clients.FrameContent = () => new StreamContent(body) { Headers = { ContentLength = advertiseLength ? body.Length : null } };
+
+        var report = await Provider(clients).ReadRadarAsync(40, -100, default);
+
+        var frame = Assert.Single(report.Frames);
+        Assert.Equal(RadarFrameState.Unavailable, frame.State);
+        Assert.Null(frame.Image);
+        Assert.Equal(advertiseLength ? 0 : limit + 1, body.BytesRead);
+    }
+
+    [Fact]
+    public async Task AcceptsAnUnadvertisedBodyAtTheLimitWithSplitImageData()
+    {
+        var bytes = Png(visible: true, pngLength: 2 * 1024 * 1024);
+        using var body = new CountingBody(bytes);
+        var clients = new FakeClients
+        {
+            PointFeatures = [Feature(1, Now, "CONUS")],
+            FrameContent = () => new StreamContent(body),
+        };
+
+        var frame = Assert.Single((await Provider(clients).ReadRadarAsync(40, -100, default)).Frames);
+
+        Assert.Equal(RadarFrameState.Precipitation, frame.State);
+        Assert.Equal("data:image/png;base64," + Convert.ToBase64String(bytes), frame.Image);
+    }
+
+    [Fact]
+    public async Task StalledImageBodyIsUnavailableWhenDownloadTimesOut()
+    {
+        var clock = new FakeTimeProvider(Now);
+        using var body = new StalledBody();
+        var clients = new FakeClients
+        {
+            PointFeatures = [Feature(1, Now, "CONUS")],
+            FrameContent = () => new StreamContent(body),
+        };
+
+        var reading = Provider(clients, clock).ReadRadarAsync(40, -100, default);
+        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromSeconds(10));
+        var frame = Assert.Single((await reading.WaitAsync(TimeSpan.FromSeconds(5))).Frames);
+
+        Assert.Equal(RadarFrameState.Unavailable, frame.State);
+    }
+
+    [Theory]
+    [InlineData("bad filter")]
+    [InlineData("short scanline")]
+    [InlineData("extra scanline data")]
+    public async Task RejectsMalformedScanlinesAfterAVisiblePixel(string fault)
+    {
+        var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")] };
+        clients.Frames[1] = (HttpStatusCode.OK, Png(visible: true, fault: fault));
+
+        var frame = Assert.Single((await Provider(clients).ReadRadarAsync(40, -100, default)).Frames);
+
+        Assert.Equal(RadarFrameState.Unavailable, frame.State);
+        Assert.Null(frame.Image);
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.ServiceUnavailable, "{}")]
     [InlineData(HttpStatusCode.OK, """{"error":{"code":500}}""")]
     [InlineData(HttpStatusCode.OK, "not json")]
@@ -100,8 +169,8 @@ public sealed class NoaaRadarProviderTests
         await Assert.ThrowsAsync<RadarUnavailableException>(() => Provider(clients).ReadRadarAsync(40, -100, default));
     }
 
-    private static IRadarProvider Provider(FakeClients clients) =>
-        WeatherTestServices.Resolve<IRadarProvider>(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
+    private static IRadarProvider Provider(FakeClients clients, TimeProvider? clock = null) =>
+        WeatherTestServices.Resolve<IRadarProvider>(tayOs => tayOs.AddNoaa(), clients, clock ?? new FakeTimeProvider(Now));
 
     private static object Feature(long id, DateTimeOffset time, string region) => new
     {
@@ -109,13 +178,19 @@ public sealed class NoaaRadarProviderTests
     };
 
     /// <summary>A 600 × 400 RGBA PNG, transparent except for one opaque pixel when <paramref name="visible"/>.</summary>
-    private static byte[] Png(bool visible)
+    private static byte[] Png(bool visible, string? fault = null, int? pngLength = null)
     {
-        var raw = new byte[RadarReport.Height * (1 + RadarReport.Width * 4)];
-        if (visible) raw[200 * (1 + RadarReport.Width * 4) + 1 + 300 * 4 + 3] = 255;
+        const int stride = 1 + RadarReport.Width * 4;
+        var raw = new byte[RadarReport.Height * stride + (fault == "extra scanline data" ? 1 : 0)];
+        if (visible)
+        {
+            raw[200 * stride] = 2;
+            raw[200 * stride + 1 + 300 * 4 + 3] = 255;
+        }
+        if (fault == "bad filter") raw[(RadarReport.Height - 1) * stride] = 5;
         using var compressed = new MemoryStream();
         using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
-            zlib.Write(raw);
+            zlib.Write(raw.AsSpan(0, raw.Length - (fault == "short scanline" ? 1 : 0)));
 
         using var png = new MemoryStream();
         png.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
@@ -125,11 +200,16 @@ public sealed class NoaaRadarProviderTests
         header[8] = 8;
         header[9] = 6;
         Chunk(png, "IHDR", header);
-        Chunk(png, "IDAT", compressed.ToArray());
+        var data = compressed.ToArray();
+        Chunk(png, "IDAT", data.AsSpan(0, 1));
+        Chunk(png, "IDAT", []);
+        Chunk(png, "IDAT", data.AsSpan(1, data.Length - 2));
+        Chunk(png, "IDAT", data.AsSpan(data.Length - 1));
+        if (pngLength is { } length) Chunk(png, "tEXt", new byte[length - (int)png.Length - 24]);
         Chunk(png, "IEND", []);
         return png.ToArray();
 
-        static void Chunk(Stream stream, string type, byte[] data)
+        static void Chunk(Stream stream, string type, ReadOnlySpan<byte> data)
         {
             Span<byte> length = stackalloc byte[4];
             BinaryPrimitives.WriteInt32BigEndian(length, data.Length);
@@ -140,6 +220,32 @@ public sealed class NoaaRadarProviderTests
         }
     }
 
+    private sealed class CountingBody(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+        public int BytesRead { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var count = await base.ReadAsync(buffer, cancellationToken);
+            BytesRead += count;
+            return count;
+        }
+    }
+
+    private sealed class StalledBody : MemoryStream
+    {
+        public override bool CanSeek => false;
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
     private sealed class FakeClients : IHttpClientFactory
     {
         public List<object> PointFeatures { get; set; } = [];
@@ -147,13 +253,14 @@ public sealed class NoaaRadarProviderTests
         public HttpStatusCode QueryStatus { get; set; } = HttpStatusCode.OK;
         public string? QueryBody { get; set; }
         public Dictionary<long, (HttpStatusCode Status, byte[] Body)> Frames { get; } = [];
+        public Func<HttpContent>? FrameContent { get; set; }
         public byte[]? BaseMap { get; set; }
         public List<Uri> Requests { get; } = [];
 
         public HttpClient CreateClient(string name)
         {
             Assert.Equal("weather-radar", name);
-            return new(new FakeHandler(this)) { BaseAddress = new("https://radar.example.test/") };
+            return new(new FakeHandler(this)) { BaseAddress = new("https://radar.example.test/"), Timeout = TimeSpan.FromSeconds(10) };
         }
 
         private sealed class FakeHandler(FakeClients clients) : HttpMessageHandler
@@ -175,14 +282,16 @@ public sealed class NoaaRadarProviderTests
                 }
 
                 var (status, body) = (HttpStatusCode.OK, Png(visible: false));
+                HttpContent? content = null;
                 if (uri.AbsolutePath.EndsWith("/exportImage"))
                 {
                     var id = long.Parse(query["mosaicRule"].ToString().Split('[', ']')[1]);
                     if (clients.Frames.TryGetValue(id, out var frame)) (status, body) = frame;
+                    content = clients.FrameContent?.Invoke();
                 }
                 else if (clients.BaseMap is { } baseMap)
                     body = baseMap;
-                var content = new ByteArrayContent(body);
+                content ??= new ByteArrayContent(body);
                 content.Headers.ContentType = new("image/png");
                 return Task.FromResult(new HttpResponseMessage(status) { Content = content });
             }

@@ -23,7 +23,7 @@ public static class NoaaExtensions
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<IRadarProvider, NoaaRadarProvider>();
             services.TryAddSingleton<IAlertProvider, NwsAlertProvider>();
-            WeatherHttp.AddClient(services, NoaaRadarProvider.RadarClient, "Weather:RadarUrl", 2 * 1024 * 1024);
+            WeatherHttp.AddClient(services, NoaaRadarProvider.RadarClient, "Weather:RadarUrl", NoaaRadarProvider.MaxImageBytes);
             WeatherHttp.AddClient(services, NwsAlertProvider.AlertsClient, "Weather:AlertsUrl", 1024 * 1024);
             // The NWS API requires a User-Agent that identifies the application. It names the deployment, never the user.
             services.AddHttpClient(NwsAlertProvider.AlertsClient, (provider, client) =>
