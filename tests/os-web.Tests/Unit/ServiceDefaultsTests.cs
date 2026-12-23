@@ -5,12 +5,14 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Trace;
 using StackExchange.Redis;
+using TayOs.Data;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using Xunit;
@@ -48,11 +50,14 @@ public sealed class ServiceDefaultsTests
         var builder = CreateBuilder();
         builder.Configuration["ConnectionStrings:taylordb"] =
             $"Host=127.0.0.1;Port={((IPEndPoint)listener.LocalEndpoint).Port};Username=probe;SSL Mode=Disable;Timeout=30";
-        var check = new TaylorOsDatabaseHealthCheck(builder.Configuration);
+        builder.Services.AddPostgresHealthCheck(builder.Configuration);
+        await using var app = builder.Build();
+        var registration = Assert.Single(app.Services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations);
+        Assert.Equal(TimeSpan.FromSeconds(3), registration.Timeout);
         using var testDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var readiness = check.CheckHealthAsync(new HealthCheckContext(), default);
+        var readiness = app.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(testDeadline.Token);
         using var connection = await listener.AcceptTcpClientAsync(testDeadline.Token);
-        var result = await readiness.WaitAsync(testDeadline.Token);
+        var result = (await readiness.WaitAsync(testDeadline.Token)).Entries["postgres"];
 
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
         Assert.Null(result.Description);

@@ -15,7 +15,7 @@ namespace TayOs.Tests;
 /// <c>PersistenceMigrationTests</c>.
 /// </summary>
 [Trait("Category", "Unit")]
-public sealed class PostgresXmlRepositoryTests
+public sealed class DatabaseXmlRepositoryTests
 {
     private readonly OfflineDatabase _database = new();
 
@@ -29,7 +29,7 @@ public sealed class PostgresXmlRepositoryTests
             """);
         const string friendlyName = "key-'; DROP TABLE data_protection_keys; --";
 
-        new PostgresXmlRepository(_database).StoreElement(key, friendlyName);
+        new DatabaseXmlRepository(_database).StoreElement(key, friendlyName);
 
         var command = Assert.Single(_database.Commands);
         Assert.DoesNotContain(friendlyName, command.Text);
@@ -42,7 +42,7 @@ public sealed class PostgresXmlRepositoryTests
     {
         _database.Rows = ["<key id=\"a\"/>", "<key id=\"b\"><value>v</value></key>"];
 
-        var keys = new PostgresXmlRepository(_database).GetAllElements();
+        var keys = new DatabaseXmlRepository(_database).GetAllElements();
 
         Assert.Equal(["a", "b"], keys.Select(key => (string?)key.Attribute("id")));
         Assert.Equal("v", keys.Last().Element("value")?.Value);
@@ -54,7 +54,7 @@ public sealed class PostgresXmlRepositoryTests
     {
         _database.Rows = ["<key id=\"a\"/>", "<key"];
 
-        Assert.Throws<XmlException>(() => new PostgresXmlRepository(_database).GetAllElements());
+        Assert.Throws<XmlException>(() => new DatabaseXmlRepository(_database).GetAllElements());
     }
 
     private sealed record RecordedCommand(string Text, object?[] Parameters);
@@ -68,7 +68,7 @@ public sealed class PostgresXmlRepositoryTests
         public TayOsDbContext CreateDbContext() => new(new DbContextOptionsBuilder<TayOsDbContext>()
             .UseNpgsql("Host=offline.invalid;Database=unused", npgsql => npgsql.UseVector())
             .AddInterceptors(this)
-            .Options);
+            .Options, PostgresPlatformOperations.Instance);
 
         public InterceptionResult ConnectionOpening(DbConnection connection, ConnectionEventData eventData,
             InterceptionResult result) => InterceptionResult.Suppress();

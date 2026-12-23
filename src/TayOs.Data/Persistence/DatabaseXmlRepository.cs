@@ -4,17 +4,17 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TayOs.Data;
 
-internal sealed class PostgresXmlRepository : IXmlRepository
+internal sealed class DatabaseXmlRepository : IXmlRepository
 {
     private readonly IDbContextFactory<TayOsDbContext>? _dbContextFactory;
     private readonly IServiceScopeFactory? _scopes;
 
-    public PostgresXmlRepository(IDbContextFactory<TayOsDbContext> dbContextFactory)
+    public DatabaseXmlRepository(IDbContextFactory<TayOsDbContext> dbContextFactory)
     {
         _dbContextFactory = dbContextFactory;
     }
 
-    internal PostgresXmlRepository(IServiceScopeFactory scopes) => _scopes = scopes;
+    internal DatabaseXmlRepository(IServiceScopeFactory scopes) => _scopes = scopes;
 
     public IReadOnlyCollection<XElement> GetAllElements() => WithDatabase(db =>
     {
@@ -30,8 +30,7 @@ internal sealed class PostgresXmlRepository : IXmlRepository
     public void StoreElement(XElement element, string friendlyName)
     {
         var xml = element.ToString(SaveOptions.DisableFormatting);
-        WithDatabase(db => db.Database.ExecuteSql(
-            $"INSERT INTO data_protection_keys (\"FriendlyName\", \"Xml\") VALUES ({friendlyName}, {xml}) ON CONFLICT (\"FriendlyName\") DO NOTHING"));
+        WithDatabase(db => db.StoreDataProtectionKey(friendlyName, xml));
     }
 
     private T WithDatabase<T>(Func<TayOsDbContext, T> work)

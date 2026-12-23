@@ -20,7 +20,7 @@ public static class PostgresPersistence
 
             builder.Services.TryAddSingleton<PostgresMarker>();
             builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
-            builder.Services.AddDatabaseHealthCheck();
+            builder.Services.AddPostgresHealthCheck(builder.Configuration);
             builder.Services.AddDatabaseRetention();
             return tayOs.AddSystemDbContextFactory();
         }
@@ -48,7 +48,7 @@ public static class PostgresPersistence
         services.RemoveAll<TayOsDbContext>(); // AddDbContextFactory also registers the context itself as scoped.
         services.TryAddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresModuleServices();
-        services.AddPostgresDataProtection(configuration, isDevelopment);
+        services.AddDatabaseDataProtection(configuration, isDevelopment);
         services.AddPostgresDatabaseMigrator();
     }
 

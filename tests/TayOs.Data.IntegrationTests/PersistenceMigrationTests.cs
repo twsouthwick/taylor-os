@@ -134,7 +134,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
                 await before.SaveChangesAsync();
             }
 
-            var key = Assert.Single(new PostgresXmlRepository(dbFactory).GetAllElements());
+            var key = Assert.Single(new DatabaseXmlRepository(dbFactory).GetAllElements());
             Assert.Contains(key.Descendants(), element => element.Name.LocalName == "encryptedSecret");
             Assert.DoesNotContain(key.Descendants(), element => element.Name.LocalName == "masterKey");
 
@@ -300,7 +300,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(dbFactory);
-        services.AddPostgresDataProtection(configuration, isDevelopment: false);
+        services.AddDatabaseDataProtection(configuration, isDevelopment: false);
         return services.BuildServiceProvider();
     }
 
