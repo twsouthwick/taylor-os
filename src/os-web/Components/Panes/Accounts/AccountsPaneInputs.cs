@@ -22,7 +22,8 @@ internal static class AccountsPaneInputs
             .Where(provider => scopes.Supported(provider.ProviderId) != ConnectedAccountAccess.None)
             .ToDictionary(provider => provider.ProviderId, provider => new AccountProvider(provider.Provider.Kind.Label,
                 $"{ConnectedAccountOAuth.RoutePrefix}/{provider.ProviderId}/connect",
-                scopes.Areas(provider.ProviderId).Select(area => new AccountAccessArea(area.Access, area.Scopes)).ToArray(),
+                scopes.Areas(provider.ProviderId).Select(area => new AccountAccessArea(area.Access, area.Scopes)
+                    { Label = scopes.AreaLabel(area.Access) }).ToArray(),
                 provider.Provider.SignInScopes, provider.Provider.PermissionsUrl)
                 { PersonalPermissionsUrl = provider.Provider.PersonalPermissionsUrl });
 

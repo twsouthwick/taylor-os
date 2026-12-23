@@ -30,16 +30,15 @@ public sealed class MailTabTests(PostgresFixture postgres)
         var orchestrator = new BlockingOrchestrator();
 
         await using var context = new BunitContext();
-        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
         AddMail(context, test);
+        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
         var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext() with { OwnerId = ownerId }));
-        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll("[data-state=loading]")));
 
         // Find and click on the renderer's dispatcher so a concurrent re-render cannot replace the handler.
         async Task<Task> Click(string text)
@@ -50,7 +49,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
         }
 
         // Mailbox selection and its jobs are in the Settings view.
-        await tab.InvokeAsync(() => RailItem(tab, "Settings").Click());
+        await ClickAsync(tab, () => RailItem(tab, "Settings"));
+        tab.WaitForAssertion(() => Assert.False(tab.Find(".settings-view .mailbox-actions button:last-child").HasAttribute("disabled")));
         var stale = await Click("Sync and classify");
         var staleRequest = await orchestrator.Requests.Reader.ReadAsync();
         Assert.Equal("workiq", staleRequest.Request.ConnectionAlias);
@@ -80,10 +80,10 @@ public sealed class MailTabTests(PostgresFixture postgres)
             ("b", MailCategory.None, MailSuggestion.Archive));
 
         await using var context = new BunitContext();
-        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
         AddMail(context, test);
+        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -132,10 +132,10 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("a", "Contract to sign"));
 
         await using var context = new BunitContext();
-        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
         AddMail(context, test);
+        context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         var poll = new FakeTimeProvider();

@@ -1,4 +1,6 @@
 using Bunit;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -16,7 +18,12 @@ using TayOs.Components.Panes.Weather;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Services.News;
 using TayOs.Data;
+using TayOs.Models;
+using TayOs.Plugins;
+using TayOs.Services;
+using TayOs.Services.Agents;
 using TayOs.Tests.Infrastructure;
+using TayOs.Weather;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -28,6 +35,7 @@ public sealed class PaneViewRegistrationTests
     public void RegisteringPaneViewsRepeatedlyDoesNotDuplicateServicesOrPanes()
     {
         var services = new ServiceCollection();
+        AddModuleInputs(services, mail: true, calendar: true, news: true, agents: true);
 
         services.AddPaneViews();
         services.AddPaneViews();
@@ -45,8 +53,7 @@ public sealed class PaneViewRegistrationTests
                 .ToArray());
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxToolsFactory));
         Assert.Equal(typeof(CopilotSessionsPaneSource), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)).ImplementationType);
-        // News inputs come from the module's AddNews(); the host adds only the digest start.
-        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsDigestRuns));
     }
 
@@ -65,16 +72,19 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Theory]
-    [InlineData(true, true, true, true)]
-    [InlineData(true, false, false, false)]
-    [InlineData(false, true, false, true)]
-    [InlineData(false, false, true, false)]
-    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar, bool weather, bool news)
+    [InlineData(true, true, true, true, true)]
+    [InlineData(true, false, false, false, false)]
+    [InlineData(false, true, false, true, true)]
+    [InlineData(false, false, true, false, false)]
+    [InlineData(false, false, false, false, false)]
+    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar, bool weather, bool news, bool agents)
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        var services = context.Services.AddPaneViews(includeMail: mail, includeCalendar: calendar, includeWeather: weather,
-            includeNews: news);
+        AddModuleInputs(context.Services, mail, calendar, news, agents);
+        if (weather)
+            context.Services.AddSingleton(new WeatherOptions { Enabled = true });
+        var services = context.Services.AddPaneViews();
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var tabs = manager.Compose(new([], null, default, default));
 
@@ -85,9 +95,10 @@ public sealed class PaneViewRegistrationTests
         if (news) expectedTabs.Add(("news", "News"));
         if (mail) expectedTabs.Add(("messages", "Messages"));
         Assert.Equal(expectedTabs, tabs.Where(tab => tab.Group == PaneGroup.Main).Select(tab => (tab.Id, tab.Title)));
-        Assert.Equal(
-            [("agent-runs", "Agent runs", "Agent activity"), ("copilot-sessions", "Copilot sessions", "Agent activity"),
-                ("workstreams", "Queue", null), ("accounts", "Accounts", null)],
+        List<(string, string, string?)> expectedManage = agents ? [("agent-runs", "Agent runs", "Agent activity")] : [];
+        expectedManage.AddRange([("copilot-sessions", "Copilot sessions", "Agent activity"), ("workstreams", "Queue", null),
+            ("accounts", "Accounts", null)]);
+        Assert.Equal(expectedManage,
             tabs.Where(tab => tab.Group == PaneGroup.Manage).Select(tab => (tab.Id, tab.Title, tab.TabGroup)));
         var shell = context.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, tabs)
@@ -111,7 +122,8 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedControllers.Add(typeof(MailTab));
         if (news) expectedControllers.Add(typeof(NewsTab));
         if (mail) expectedControllers.Add(typeof(MessagesTab));
-        expectedControllers.AddRange([typeof(AgentRunsTab), typeof(CopilotSessionsTab), typeof(TasksTab), typeof(AccountsTab)]);
+        if (agents) expectedControllers.Add(typeof(AgentRunsTab));
+        expectedControllers.AddRange([typeof(CopilotSessionsTab), typeof(TasksTab), typeof(AccountsTab)]);
         Assert.Equal(expectedControllers, tabs.Select(tab => tab.ControlPage.ControllerType));
         List<(string, PaneRegion)> expectedToday = [];
         if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
@@ -119,18 +131,56 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
     }
 
-    [Fact]
-    public async Task LegacyOverviewSelectionOpensTodayEvenWhenItIsNotFirst()
+    [Theory]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, true, true, true)]
+    public async Task DashboardUsesWeatherModuleOptionsRegardlessOfRegistrationOrder(
+        bool addWeather, bool allowOpenMeteo, bool dashboardLast, bool expectedWeather)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Weather:AllowNonCommercialOpenMeteo"] = allowOpenMeteo.ToString()
+        });
+        if (!dashboardLast) builder.AddDashboard();
+        if (addWeather) builder.TayOs.AddWeather();
+        if (dashboardLast) builder.AddDashboard();
+
+        await using var app = builder.Build();
+        await using var scope = app.Services.CreateAsyncScope();
+        var panes = scope.ServiceProvider.GetServices<IPaneView>().Select(pane => pane.Id);
+        Assert.Equal(expectedWeather ? ["today", "weather", "copilot-sessions", "workstreams", "accounts"]
+            : new[] { "today", "copilot-sessions", "workstreams", "accounts" }, panes);
+    }
+
+    [Theory]
+    [InlineData("overview", "Today")]
+    [InlineData("queue", "Queue")]
+    public async Task LegacySelectionOpensItsPaneEvenWhenItIsNotFirst(string alias, string title)
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        context.Services.AddPaneViews(includeMail: false, includeCalendar: false);
+        context.Services.AddPaneViews();
         var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
         var shell = context.Render<DashboardShell>(parameters => parameters
-            .Add(component => component.Tabs, new[] { tabs[1], tabs[0] })
-            .Add(component => component.DefaultTabId, "overview")
+            .Add(component => component.Tabs, tabs.Skip(1).Append(tabs[0]).ToArray())
+            .Add(component => component.DefaultTabId, alias)
             .Add(component => component.ShowActivePane, false));
 
-        Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal(title, shell.Find("nav [aria-current=true]").TextContent.Trim());
+    }
+
+    private static void AddModuleInputs(IServiceCollection services, bool mail, bool calendar, bool news, bool agents)
+    {
+        if (mail)
+        {
+            services.AddSingleton(Substitute.For<IMailInbox>());
+            services.AddSingleton(Substitute.For<IMessageThreadSource>());
+        }
+        if (calendar) services.AddSingleton(Substitute.For<ICalendarAgenda>());
+        if (news) services.AddSingleton(Substitute.For<INewsSubscriptionStore>());
+        if (agents) services.AddSingleton(Substitute.For<IAgentRunHistory>());
     }
 }

@@ -22,8 +22,6 @@ internal sealed record ConnectedAccountRegistration(AccountProviderRegistration 
 
 internal sealed class ConnectedAccountSettings
 {
-    internal const string Graph = ConnectedAccountProviders.Graph;
-    internal const string Google = ConnectedAccountProviders.Google;
     private const string OriginKey = "TAYOS_CONNECTED_ACCOUNTS_ORIGIN";
 
     public IReadOnlyList<ConnectedAccountRegistration> Enabled { get; }

@@ -374,16 +374,16 @@ internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountP
     {
         [typeof(MailThreadSource)] = new MailThreadSource(providerId switch
         {
-            ConnectedAccountSettings.Google => new MessageSourceKind("Gmail"),
-            ConnectedAccountSettings.Graph => new MessageSourceKind("Outlook"),
+            ConnectedAccountProviders.Google => new MessageSourceKind("Gmail"),
+            ConnectedAccountProviders.Graph => new MessageSourceKind("Outlook"),
             _ => new("Synthetic mail"),
         }),
         [typeof(MailCleanupFeature)] = providerId switch
         {
-            ConnectedAccountSettings.Google => new MailCleanupFeature(
+            ConnectedAccountProviders.Google => new MailCleanupFeature(
                 new(GmailCleanupDestination.Archive, "Archive (remove Inbox label)", MailCleanupCacheEffect.RemoveSourceAndKeepOtherMemberships, "Remove label"),
                 new(GmailCleanupDestination.Trash, "Move to Trash", MailCleanupCacheEffect.RemoveAll), ExcludedFolderId: "SENT"),
-            ConnectedAccountSettings.Graph => new MailCleanupFeature(
+            ConnectedAccountProviders.Graph => new MailCleanupFeature(
                 new(OutlookCleanupDestination.Archive, "Move to Archive", MailCleanupCacheEffect.RemoveSource),
                 new(OutlookCleanupDestination.DeletedItems, "Move to Deleted Items", MailCleanupCacheEffect.RemoveSource)),
             _ => new MailCleanupFeature(

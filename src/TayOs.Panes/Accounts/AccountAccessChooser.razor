@@ -22,7 +22,7 @@ else
                     <label @key="area.Access">
                         <input type="checkbox" name="access" value="@((int)area.Access)" checked="@_selected.HasFlag(area.Access)"
                                @onchange="args => SetAccess(area.Access, args.Value is true)" />
-                        <span>@AccountAccessText.Label(area.Access)</span>
+                        <span>@(area.Label ?? AccountAccessText.Label(area.Access))</span>
                         <code>@string.Join(", ", area.Scopes)</code>
                     </label>
                 }
@@ -55,7 +55,7 @@ else
             {
                 ConnectedAccountAccess.MailRead => ~ConnectedAccountAccess.MailWrite,
                 ConnectedAccountAccess.CalendarRead => ~ConnectedAccountAccess.CalendarWrite,
-                _ => ConnectedAccountAccess.All
+                _ => ~ConnectedAccountAccess.None
             };
         }
     }

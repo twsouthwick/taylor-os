@@ -25,7 +25,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var raw = new FakeFolderBody();
         test.Provider.Folders = _ => folders;
         test.Provider.RawMessages = _ => raw;
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
@@ -107,7 +107,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         folders.Add("archive", Message("a1", "Old invoice"), Message("a2", "Trip"), Message("a3", "Plans"));
         folders.Add("receipts", Message("r1", "Receipt"));
 
@@ -164,7 +164,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var folders = FakeFolders.Standard();
         folders.Tree.Add(new MailFolder("projects", "Projects", null, false));
         test.Provider.Folders = _ => folders;
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", true, default));
@@ -216,7 +216,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
         var message = Message("m1", "Labelled receipt");
@@ -244,7 +244,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
         await selection.SetWatchedAsync(alias, "archive", true, default);
         await selection.SetWatchedAsync(alias, "receipts", true, default);
@@ -267,7 +267,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
         await selection.SetWatchedAsync(alias, "archive", true, default);
         await selection.SetWatchedAsync(alias, "receipts", true, default);
@@ -309,7 +309,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
         await selection.SetWatchedAsync(alias, "archive", true, default);
         folders.Add("archive", Message("a1", "Unchanged"));

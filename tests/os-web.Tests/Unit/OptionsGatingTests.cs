@@ -32,8 +32,8 @@ public sealed class OptionsGatingTests
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = origin
         };
         var options = TestAccountProviders.Settings(env.GetValueOrDefault);
-        Assert.Equal(enabled, options.Find(ConnectedAccountSettings.Graph) is not null);
-        Assert.Null(options.Find(ConnectedAccountSettings.Google));
+        Assert.Equal(enabled, options.Find(ConnectedAccountProviders.Graph) is not null);
+        Assert.Null(options.Find(ConnectedAccountProviders.Google));
         var builder = WebApplication.CreateBuilder().UseSettings(env);
         builder.RegisterTestAccountProviders();
         builder.AddConnectedAccounts();

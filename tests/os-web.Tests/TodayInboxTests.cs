@@ -24,9 +24,9 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
     public async Task TodayShowsOwnedNeedsYouAndJobsAndHandlesMailLocally()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
-        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
-        var (other, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob-gmail");
+        var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
+        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
+        var (other, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob-gmail");
         await test.SeedAsync(test.OwnerId, gmail, InboxDatabaseTest.Message("shared", "Gmail needs a reply"),
             InboxDatabaseTest.Message("unclassified", "Unclassified mail"));
         await test.SeedAsync(test.OwnerId, outlook, InboxDatabaseTest.Message("shared", "Outlook needs action"));
@@ -56,7 +56,6 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
 
         await using var ui = new BunitContext();
         ui.AddDashboardShell();
-        ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IMailContentSource>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
@@ -78,6 +77,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(test.Orchestrator);
         ui.Services.AddSingleton(TimeProvider.System);
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
+        ui.Services.AddPaneViews();
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
 

@@ -18,7 +18,7 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     public async Task IncompleteMailboxOperationsAreRejectedWithoutBeingPrepared()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var operations = test.Alice.GetRequiredService<IMailboxOperationStore>();
 
         Assert.Equal("At least one messageId is required.", Read(await operations.PrepareBatchMoveAsync(alias, "Inbox", [], "archive"), "message"));
@@ -34,8 +34,8 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     public async Task MailboxSelectionAndPreparedOperationsStayWithTheirOwner()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (aliceMail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
-        var (bobMail, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob");
+        var (aliceMail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        var (bobMail, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob");
         var aliceOps = test.Alice.GetRequiredService<IMailboxOperationStore>();
         var bobOps = test.Bob.GetRequiredService<IMailboxOperationStore>();
 
@@ -50,9 +50,9 @@ public sealed class MailModuleTests(PostgresFixture postgres)
 
         var now = DateTimeOffset.UtcNow;
         await test.Alice.GetRequiredService<IMailboxSelectionStore>().SaveAsync(
-            new MailboxSelectionState { SelectedAlias = aliceMail, Provider = ConnectedAccountSettings.Google, UpdatedAtUtc = now }, default);
+            new MailboxSelectionState { SelectedAlias = aliceMail, Provider = ConnectedAccountProviders.Google, UpdatedAtUtc = now }, default);
         await test.Bob.GetRequiredService<IMailboxSelectionStore>().SaveAsync(
-            new MailboxSelectionState { SelectedAlias = bobMail, Provider = ConnectedAccountSettings.Google, UpdatedAtUtc = now }, default);
+            new MailboxSelectionState { SelectedAlias = bobMail, Provider = ConnectedAccountProviders.Google, UpdatedAtUtc = now }, default);
         Assert.Equal(aliceMail, (await test.Alice.GetRequiredService<IMailboxSelectionStore>().LoadAsync(default)).SelectedAlias);
         Assert.Equal(bobMail, (await test.Bob.GetRequiredService<IMailboxSelectionStore>().LoadAsync(default)).SelectedAlias);
     }
@@ -61,20 +61,20 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     public async Task RemovingMoveAccessRevokesPreparedOperationsWithoutAffectingOtherOwners()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
-        var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
+        var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob", cleanup: true);
         Assert.NotNull(await MoveFeatureAsync(test, alias));
         var operations = test.Alice.GetRequiredService<IMailboxOperationStore>();
         var prepared = Read(await operations.PrepareReviewAsync(alias, "Inbox", 1), "operationId");
 
         var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
-        var target = await accounts.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default);
+        var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default);
         var profile = new ProviderAccount("alice", "alice@example.test");
         var tokens = new DelegatedTokens("synthetic-access-alice", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1),
             InboxDatabaseTest.GoogleClientId);
         Assert.Equal("connection-changed", await test.Bob.GetRequiredService<ConnectedAccountStore>()
-            .SaveAsync(ConnectedAccountSettings.Google, target, profile, tokens, default, ConnectedAccountAccess.MailRead));
-        Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountSettings.Google, target, profile, tokens, default,
+            .SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default, ConnectedAccountAccess.MailRead));
+        Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default,
             ConnectedAccountAccess.MailRead));
         Assert.Equal(ConnectedAccountAccess.MailRead, (await accounts.GetGrantAsync(alias, default))!.Access);
         Assert.Null(await MoveFeatureAsync(test, alias));
@@ -87,7 +87,7 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     public async Task CleanupIsConfirmedOnlyFromTheOwnersCompletedPreview()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         var preview = await test.Orchestrator.QueueAsync(new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
             Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias));
         TabWorkRequest Confirm(Guid previewId) => new("confirm", "mail", "Apply cleanup", Kind: MailJobKinds.ApplyCleanupPlan,
@@ -108,8 +108,8 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services =>
             services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new SubjectEmbeddings()));
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
-        var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob");
         await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("a", "Invoice"), InboxDatabaseTest.Message("b", "Invoice copy"));
         Assert.Equal("2 messages indexed", await EmbedAsync(test, test.OwnerId));
         await test.SeedAsync(test.OtherOwnerId, otherAlias, InboxDatabaseTest.Message("a", "Invoice"));
