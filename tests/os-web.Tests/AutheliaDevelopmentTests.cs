@@ -102,8 +102,8 @@ public sealed class AutheliaDevelopmentTests
         {
             var settings = TestAccountProviders.Settings(webEnvironment.GetValueOrDefault);
             Assert.Empty(settings.Diagnostics);
-            var microsoft = Assert.Single(settings.Enabled, r => r.ProviderId == ConnectedAccountSettings.Graph);
-            var google = Assert.Single(settings.Enabled, r => r.ProviderId == ConnectedAccountSettings.Google);
+            var microsoft = Assert.Single(settings.Enabled, r => r.ProviderId == ConnectedAccountProviders.Graph);
+            var google = Assert.Single(settings.Enabled, r => r.ProviderId == ConnectedAccountProviders.Google);
             Assert.Equal(microsoftClientId, microsoft.Provider.ClientId);
             Assert.Equal(googleClientId, google.Provider.ClientId);
             Assert.Equal(accountsOrigin + "/auth/accounts/graph/callback", microsoft.CallbackUrl);

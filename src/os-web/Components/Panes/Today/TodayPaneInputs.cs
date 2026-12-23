@@ -2,19 +2,22 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.News;
 using static TayOs.Components.Panes.InboxPaneMapping;
 
 namespace TayOs.Components.Panes.Today;
 
 internal static class TodayPaneInputs
 {
-    internal static IServiceCollection AddTodayPaneInputs(this IServiceCollection services, bool includeMail, bool includeCalendar,
-        bool includeNews)
+    internal static IServiceCollection AddTodayPaneInputs(this IServiceCollection services)
     {
-        services.TryAddSingleton(new TodayPaneFeatures(includeMail, includeCalendar, includeNews));
-        if (includeMail)
+        var mail = HasInput<IMailInbox>();
+        services.TryAddSingleton(new TodayPaneFeatures(mail, HasInput<ICalendarAgenda>(), HasInput<INewsSubscriptionStore>()));
+        if (mail)
             services.TryAddScoped<ITodayPaneInbox, TodayPaneInbox>();
         return services;
+
+        bool HasInput<T>() => services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(T));
     }
 
     private sealed class TodayPaneInbox(IMailInbox store, IInboxBriefings briefings, ILogger<TodayPaneInbox> logger,

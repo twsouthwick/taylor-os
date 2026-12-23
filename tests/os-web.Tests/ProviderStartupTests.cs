@@ -224,7 +224,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         builder.Services.AddHostedService(services => services.GetRequiredService<SeedBeforeWorkers>());
 
         builder.AddServiceDefaults();
-        builder.AddDashboard(includeMail: mail, includeCalendar: calendar, includeNews: news);
+        builder.AddDashboard();
         builder.AddConnectedAccounts();
         var tayOs = builder.TayOs.AddPlatform().AddPostgres().AddToday();
         if (news)

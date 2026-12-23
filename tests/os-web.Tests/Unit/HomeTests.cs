@@ -199,7 +199,7 @@ public sealed class HomeTests
             new OwnerPaneView("today", "Today"),
             new OwnerPaneView("agent-runs", "Agent runs", PaneGroup.Manage, "Agent activity"),
             new OwnerPaneView("copilot-sessions", "Copilot sessions", PaneGroup.Manage, "Agent activity"),
-            new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage),
+            new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage, alias: "queue"),
             new OwnerPaneView("accounts", "Accounts", PaneGroup.Manage)
         ]);
         return ui.Services.GetRequiredService<NavigationManager>();
@@ -230,7 +230,7 @@ public sealed class HomeTests
     private static WorkItemProgress Job(string id) =>
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);
 
-    private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null)
+    private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null, string? alias = null)
         : ControlPaneView<OwnerPane>, IPaneView
     {
         public override string Id => id;
@@ -238,6 +238,7 @@ public sealed class HomeTests
         public override string Icon => "";
         public PaneGroup Group => group;
         public string? TabGroup => tabGroup;
+        public string? NavigationAlias => alias;
     }
 
     private sealed class OwnerPane : ControlPane

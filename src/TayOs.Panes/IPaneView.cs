@@ -9,10 +9,13 @@ public interface IPaneView
     string Icon { get; }
     PaneGroup Group => PaneGroup.Main;
     string? TabGroup => null;
+    string? NavigationAlias => null;
+    string? LinkId => null;
     Type ControlPaneType { get; }
 
     /// <summary>Controls this pane contributes to Today, in declaration order.</summary>
     IEnumerable<PaneControl> TodayControls => [];
 
     static virtual void RegisterServices(IServiceCollection services) { }
+    static virtual bool ShouldRegister(IServiceCollection services) => true;
 }

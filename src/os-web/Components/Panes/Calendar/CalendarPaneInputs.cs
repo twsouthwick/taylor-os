@@ -7,8 +7,10 @@ internal static class CalendarPaneInputs
 {
     internal static IServiceCollection AddCalendarPaneInputs(this IServiceCollection services)
     {
+        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(ICalendarAgenda)))
+            return services;
         services.TryAddScoped<ICalendarPaneSource, CalendarPaneSource>();
-        return services.AddConnectedAccountAccessGaps();
+        return services.AddConnectedAccountAccessGaps().AddPaneView<CalendarPaneView>();
     }
 
     // Calendar and Today share this adapter; neither needs the module's internal types.

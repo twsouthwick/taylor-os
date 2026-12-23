@@ -21,7 +21,11 @@ internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, Can
 /// One message an ApplyCleanupPlan job may move after revalidation. <paramref name="UnsubscribeSelected"/> marks the message
 /// whose group's approved one-click unsubscribe is sent first.
 /// </summary>
-internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey, bool UnsubscribeSelected, string? SourceFolderId);
+internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey, bool UnsubscribeSelected,
+    string? SourceFolderId, MailCleanupCacheEffect CacheEffect)
+{
+    public bool ChangesFolderMembership => SourceFolderId is not null || CacheEffect == MailCleanupCacheEffect.RemoveAll;
+}
 
 internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId = default, string Provider = "",
     Guid GrantRevision = default, IReadOnlyList<CleanupApplyItem>? Items = null, int Skipped = 0);
@@ -54,7 +58,11 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         {
             return (stop.Value, existing);
         }
-        var candidates = CleanupEligibility.Candidates(db, platform, alias, semantic);
+        if (platform.AccountMetadata<MailCleanupFeature>(provider!) is not { } cleanup)
+        {
+            return (CleanupBuildResult.CleanupNotEnabled, null);
+        }
+        var candidates = CleanupEligibility.Candidates(db, platform, alias, semantic, cleanup);
         var total = await candidates.CountAsync(ct);
         var messages = await candidates.OrderBy(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(MaxItems)
             .Select(m => new CleanupCandidate(m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc,
@@ -62,7 +70,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
             .ToListAsync(ct);
         var plan = CleanupPlanBuilder.NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic, CleanupPlanSource.Suggestions);
         plan.Omitted = total - messages.Count;
-        CleanupPlanBuilder.AddSuggestions(plan, messages);
+        CleanupPlanBuilder.AddSuggestions(plan, cleanup, messages);
         if (semantic is not null && plan.Items.Count > 1)
         {
             // Only vectors of the current content and model; anything else keeps its exact group.
@@ -107,6 +115,10 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         {
             return (stop.Value, existing, 0);
         }
+        if (platform.AccountMetadata<MailCleanupFeature>(provider!) is not { } cleanup)
+        {
+            return (CleanupBuildResult.CleanupNotEnabled, null, 0);
+        }
         Dictionary<string, int>? versions = null;
         if (briefingRequest is not null)
         {
@@ -123,13 +135,13 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         }
 
         var requested = groups.SelectMany(g => g.MessageIds).Distinct(StringComparer.Ordinal).ToList();
-        var eligible = await CleanupEligibility.Eligible(db, platform, alias, semantic).Where(m => requested.Contains(m.ProviderMessageId))
+        var eligible = await CleanupEligibility.Eligible(db, platform, alias, semantic, cleanup).Where(m => requested.Contains(m.ProviderMessageId))
             .Select(m => new CleanupCandidate(m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc,
                 null, m.FolderId, m.FolderName))
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var plan = CleanupPlanBuilder.NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic,
             briefingRequest is null ? CleanupPlanSource.Agent : CleanupPlanSource.Briefing);
-        var dropped = CleanupPlanBuilder.AddSelected(plan, groups, eligible, versions);
+        var dropped = CleanupPlanBuilder.AddSelected(plan, cleanup, groups, eligible, versions);
         return (CleanupBuildResult.Saved, await SavePlanAsync(db, transaction, plan, now, ct), dropped);
     }
 
@@ -165,7 +177,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         return (null, null, account.Provider);
     }
 
-    private static async Task<CleanupPlanView> SavePlanAsync(TayOsDbContextBase db,
+    private async Task<CleanupPlanView> SavePlanAsync(TayOsDbContextBase db,
         Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, CleanupPlan plan, DateTimeOffset now, CancellationToken ct)
     {
         plan.Digest = CleanupGrouping.Digest(plan.Id, plan.GrantRevision, plan.Items);
@@ -259,8 +271,9 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         return View(plan, time.GetUtcNow());
     }
 
-    internal static CleanupPlanView View(CleanupPlan plan, DateTimeOffset now)
+    private CleanupPlanView View(CleanupPlan plan, DateTimeOffset now)
     {
+        var cleanup = platform.AccountMetadata<MailCleanupFeature>(plan.Provider);
         var status = plan.Status == CleanupPlanStatus.Prepared && plan.ExpiresAtUtc <= now ? CleanupPlanStatus.Expired : plan.Status;
         var groups = plan.Items.GroupBy(i => i.GroupKey, StringComparer.Ordinal)
             .Select(g =>
@@ -272,10 +285,17 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
                 var reason = plan.Source == CleanupPlanSource.Agent
                     ? CleanupGrouping.AgentReason(shown.Select(i => i.Reason).FirstOrDefault(r => r is not null))
                     : CleanupGrouping.MatchReason(shown.Count - similar.Count, similar.Count, similar.Count == 0 ? null : similar.Min(i => i.Similarity));
+                var destination = cleanup?.FindDestination(anchor.DestinationId);
                 return new CleanupGroupView(g.Key, anchor.Sender, anchor.Subject, anchor.DestinationId, shown.Count, g.All(i => i.Excluded),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Moved), g.Count(i => i.Outcome == CleanupItemOutcome.Skipped),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Failed), g.Count(i => i.Outcome == CleanupItemOutcome.Attempting),
-                    reason) { Unsubscribe = UnsubscribeView(g), SourceFolderName = anchor.SourceFolderName };
+                    reason)
+                {
+                    Unsubscribe = UnsubscribeView(g),
+                    SourceFolderName = anchor.SourceFolderName,
+                    DestinationLabel = destination?.Label ?? "Unknown destination",
+                    FolderDestinationLabel = anchor.SourceFolderName is null ? null : destination?.FolderLabel,
+                };
             })
             .OrderBy(g => g.Excluded).ThenByDescending(g => g.Count).ThenBy(g => g.Sender, StringComparer.OrdinalIgnoreCase)
             .ThenBy(g => g.Key, StringComparer.Ordinal)

@@ -232,7 +232,7 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
     public async Task AnInvalidReplyFailsClosed(string reply)
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         test.Agent = new FakeAIAgent(reply);
         var job = await test.Orchestrator.QueueAsync(Turn(alias, new CleanupChatTurn("Tidy up.")));
 
@@ -254,7 +254,7 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         });
         var test = turn.Test;
         var (alias, _) = await turn.ConnectAsync();
-        var (bobs, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob", cleanup: true);
+        var (bobs, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob", cleanup: true);
         await test.SeedAsync(test.OtherOwnerId, bobs, InboxDatabaseTest.Message("b1", "Bob's own newsletter"));
         await test.ClassifyAsync(test.OtherOwnerId, bobs, ("b1", MailCategory.None, MailSuggestion.Archive));
 
@@ -327,7 +327,7 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         /// <summary>Connects Alice's Gmail with cleanup on and seeds the standard Inbox.</summary>
         public async Task<(string Alias, ProviderAccountKey Mailbox)> ConnectAsync(params (InboxMessage, MailSuggestion)[] extra)
         {
-            var connected = await Test.ConnectAsync(Test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+            var connected = await Test.ConnectAsync(Test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
             Alias = connected.Alias;
             await SeedStandardAsync(Test, Test.OwnerId, Alias, extra);
             return connected;

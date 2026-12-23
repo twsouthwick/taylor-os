@@ -28,11 +28,16 @@ public static class AccountsOutcomes
         var prefix = outcome?.StartsWith(connected, StringComparison.Ordinal) == true ? connected
             : outcome?.StartsWith(reconnected, StringComparison.Ordinal) == true ? reconnected : null;
         if (prefix is null || !int.TryParse(outcome!.AsSpan(prefix.Length), out var bits)
-            || bits is < 1 or > (int)ConnectedAccountAccess.All)
+            || bits < 1)
         {
             return null;
         }
         var access = (ConnectedAccountAccess)bits;
+        if ((access & ~ConnectedAccountAccess.All) != 0)
+        {
+            return prefix == connected ? "Account connected with partial access."
+                : "Account access updated. The provider granted only part of your selection. Prepare a new preview before confirming any changes.";
+        }
         return prefix == connected ? $"Account connected with partial access. {AccountAccessText.Summary(access)}."
             : $"Account access updated. The provider granted only part of your selection. {AccountAccessText.Summary(access)}. Prepare a new preview before confirming any changes.";
     }

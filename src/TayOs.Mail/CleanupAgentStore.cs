@@ -21,7 +21,7 @@ internal sealed record CleanupAgentPage(int Total, IReadOnlyList<CleanupAgentMes
 
 /// <summary>
 /// The read-only view of one owner's mailbox that agentic cleanup tools use. Every read is scoped to the owner and one
-/// connection, and returns only mail a cleanup plan may include (<see cref="CleanupPlanStore.Eligible"/>): never mail that
+/// connection, and returns only mail a cleanup plan may include (<see cref="CleanupEligibility.Eligible"/>): never mail that
 /// needs the owner, is handled or comes from a kept sender. Nothing here writes, and full message bodies are never read.
 /// </summary>
 internal interface ICleanupAgentMail
@@ -47,7 +47,8 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         // One row per sender, with its latest subject picked in PostgreSQL so only the overview rows are read.
-        var senders = await CleanupEligibility.Eligible(db, platform, alias, semantic)
+        var eligible = await CleanupEligibility.EligibleAsync(db, platform, alias, semantic, ct);
+        var senders = await eligible
             .GroupBy(m => m.SenderKey)
             .Select(g => new
             {
@@ -65,7 +66,7 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
-        var messages = CleanupEligibility.Eligible(db, platform, alias, semantic);
+        var messages = await CleanupEligibility.EligibleAsync(db, platform, alias, semantic, ct);
         if (filter.Sender?.Trim().ToLowerInvariant() is { Length: > 0 } sender)
         {
             messages = sender.StartsWith('@') ? messages.Where(m => m.SenderKey.EndsWith(sender)) : messages.Where(m => m.SenderKey == sender);
@@ -104,10 +105,11 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
         }
 
         // Eligibility is part of the query, so the limit counts only mail a plan may include.
+        var eligible = await CleanupEligibility.EligibleAsync(db, platform, alias, semantic, ct);
         var rows = await db.MessageEmbeddings.AsNoTracking()
             .Where(e => e.MailboxAlias == alias && e.ProviderMessageId != messageId && e.Model == source.Model
                 && e.Dimensions == source.Dimensions)
-            .Join(CleanupEligibility.Eligible(db, platform, alias, semantic),
+            .Join(eligible,
                 e => new { e.MailboxAlias, e.ProviderMessageId, e.ContentVersion },
                 m => new { m.MailboxAlias, m.ProviderMessageId, m.ContentVersion },
                 (e, m) => new { Distance = IDatabaseVectorQueries.CosineDistance(e.Vector, source.Vector), m.ProviderMessageId, m.Sender, m.Subject,

@@ -22,8 +22,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task OwnersNeverSeeEachOthersMessagesCursorsOrClassifications()
     {
         await using var test = await CreateAsync(postgres);
-        var (aliceAlias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "same-provider-subject");
-        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "same-provider-subject");
+        var (aliceAlias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "same-provider-subject");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "same-provider-subject");
         await test.SeedAsync(test.OwnerId, aliceAlias, Message("shared-id", "Alice's message"));
         await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("shared-id", "Bob's message"), Message("bob-only", "Bob only"));
         var aliceContent = test.Alice.GetRequiredService<IMailContentSource>();
@@ -59,8 +59,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task NarrowingToCalendarOnlyHidesCachedMailAndRejectsMessageJobs()
     {
         await using var test = await CreateAsync(postgres);
-        var (mailbox, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "mail");
-        var (calendarOnly, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "narrow");
+        var (mailbox, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "mail");
+        var (calendarOnly, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "narrow");
         var receivedAt = test.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(-1);
         await test.SeedAsync(test.OwnerId, mailbox, Message("a", "Keep visible") with { ReceivedAt = receivedAt });
         await test.SeedAsync(test.OwnerId, calendarOnly, Message("b", "Hide after narrowing") with { ReceivedAt = receivedAt });
@@ -70,8 +70,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var hiddenThread = Assert.Single(before.Threads, thread => thread.Connection.Alias == calendarOnly);
 
         var store = test.Alice.GetRequiredService<ConnectedAccountStore>();
-        var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountSettings.Google, calendarOnly, default));
-        Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountSettings.Google, target,
+        var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountProviders.Google, calendarOnly, default));
+        Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountProviders.Google, target,
             new ProviderAccount("narrow", "Calendar only"),
             new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
@@ -99,8 +99,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     {
         var disposition = notForMe ? InboxDisposition.NotForMe : InboxDisposition.Handled;
         await using var test = await CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
-        var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob-gmail");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
+        var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob-gmail");
         var bobInbox = test.Bob.GetRequiredService<IMailInbox>();
         var message = Message("same", "Please verify");
         await test.SeedAsync(test.OwnerId, alias, message);
@@ -139,8 +139,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task OverviewFiltersAndSortsBeforeLimitingAndPagesThroughOlderMessages()
     {
         await using var test = await CreateAsync(postgres);
-        var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
-        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
+        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         static InboxMessage At(string id, string subject, int minutes, bool isRead = false) =>
             Message(id, subject, isRead) with { ReceivedAt = Received.AddMinutes(minutes) };
         await test.SeedAsync(test.OwnerId, gmail, At("old", "Old invoice", 1), At("n1", "Newer 1", 10), At("n2", "Newer 2", 11),
@@ -173,7 +173,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task SyncedChangesKeepTaylorOsStateUntilTheContentChanges()
     {
         await using var test = await CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Invoice"), Message("b", "Lunch?"), Message("c", "Newsletter"),
             Message("s", "Sender changes"), Message("p", "Preview removed"), Message("k", "Unchanged"));
         Assert.True(await test.Inbox.SetHandledAsync(alias, "a", true, default));
@@ -212,8 +212,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task AThreadIsReadOwnerScopedNewestCappedAndOldestFirstAndAMovedMessageChangesBothConversations()
     {
         await using var test = await CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
-        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Graph, "bob-outlook");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Graph, "bob-outlook");
         static InboxMessage At(string id, string subject, int minutes, string? thread) =>
             Message(id, subject) with { ReceivedAt = Received.AddMinutes(minutes), ConversationId = thread };
         await test.SeedAsync(test.OwnerId, alias, At("t1", "Plan", 1, "conv"), At("t2", "Re: Plan", 2, "conv"),
@@ -239,10 +239,10 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task RecentThreadsAreOwnerScopedNeedsYouFirstWithTheirConnectionState()
     {
         await using var test = await CreateAsync(postgres);
-        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
-        var (gmail, gmailMailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
-        var (orphan, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-old");
-        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Graph, "bob-outlook");
+        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
+        var (gmail, gmailMailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
+        var (orphan, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-old");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Graph, "bob-outlook");
         var now = DateTimeOffset.UtcNow;
         InboxMessage At(string id, string subject, double hoursAgo, string? thread, string? sender = null) =>
             Message(id, subject) with { ReceivedAt = now.AddHours(-hoursAgo), ConversationId = thread, Sender = sender ?? $"Sender {id} <{id}@example.test>" };
@@ -269,7 +269,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
             list.Threads.Select(t => (t.Subject, t.NeedsYou, t.Connection.State, t.Messages.Count)));
         Assert.Equal(new[] { gmail, orphan, outlook }.Order(), list.Connections.Select(c => c.Alias).Order());
         var saved = Assert.Single(list.Connections, c => c.Alias == orphan);
-        Assert.Equal(("alice-old@example.test", MessageSourceKind.Gmail, lastSync), (saved.DisplayName, saved.Source, saved.LastSyncedAtUtc));
+        Assert.Equal(("alice-old@example.test", new MessageSourceKind("Gmail"), lastSync), (saved.DisplayName, saved.Source, saved.LastSyncedAtUtc));
         // Participants are minimized to names or domains.
         var plan = list.Threads[1];
         Assert.Equal(["Ana Smith", "corp.example"], plan.Participants);
@@ -293,7 +293,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task ALongThreadKeepsItsLatestMessagesOldestFirstWithBoundedText()
     {
         await using var test = await CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         var now = DateTimeOffset.UtcNow;
         await test.SeedAsync(test.OwnerId, alias, [.. Enumerable.Range(1, 25).Select(i => Message($"m{i:00}", new string('s', 300)) with
         {
@@ -315,7 +315,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task AReconnectSupersedesAnInFlightSyncAndNeverLosesACacheGeneration()
     {
         await using var test = await CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
 
@@ -354,7 +354,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         Assert.Equal(before + 21, await InboxSyncScenarioTests.GenerationAsync(test, alias));
 
         // Disconnecting bumps the generation too, and the bump outlives the deleted connection and its Inbox.
-        Assert.Equal(ConnectedAccountSettings.Google, await accounts.RemoveAsync(alias, default));
+        Assert.Equal(ConnectedAccountProviders.Google, await accounts.RemoveAsync(alias, default));
         Assert.Null(await accounts.GetCacheScopeAsync(alias, default));
         Assert.Empty((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages);
         await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId);
@@ -366,7 +366,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task ClassificationsAreSavedProtectedAndOnlyForTheContentThatWasRead()
     {
         await using var test = await CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Old note"), Message("b", "Contract to sign"), Message("c", "Sale today only"));
         Assert.True(await test.Inbox.SetHandledAsync(alias, "a", true, default));
         var content = test.Alice.GetRequiredService<IMailContentSource>();
@@ -409,7 +409,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task AClassificationWriteFailureRollsBackTheWholeBatch()
     {
         await using var test = await CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
         var messages = await test.Alice.GetRequiredService<IMailContentSource>().ReadMessagesAsync(alias, 2, default);
         Assert.Equal(2, messages.Count);
@@ -428,7 +428,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task UnreadableSavedPayloadsDegradePerMessageAndAFullRefreshReplacesThem()
     {
         await using var test = await CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
         await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.Reply, MailSuggestion.Keep), ("b", MailCategory.Reply, MailSuggestion.Keep));
         var content = test.Alice.GetRequiredService<IMailContentSource>();
@@ -462,8 +462,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     public async Task AnInboxSyncIsDueForEveryOwnersAccountWithoutAnActiveRecentOrReconnectSync()
     {
         await using var test = await CreateAsync(postgres);
-        var (aliceAlias, aliceMailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
-        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Graph, "bob-outlook");
+        var (aliceAlias, aliceMailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Graph, "bob-outlook");
         var schedule = test.System.GetRequiredService<IAccountSyncScheduleStore>();
         var recent = DateTimeOffset.UtcNow.AddMinutes(-15);
         (Guid, string)[] Both() => [.. new[] { (test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias) }.OrderBy(d => d.Item2)];
