@@ -1,7 +1,6 @@
 using System.Text.Json;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Services.News;
 
 namespace TayOs.Jobs;
 
@@ -52,23 +51,19 @@ internal sealed class AgentOrchestrator(
 
     private WorkItemProgress ToProgress(JobSnapshot job)
     {
-        Guid? calendarPreviewId = null;
-        var (source, title) = job.Kind switch
-        {
-            var kind when kind == NewsJobKinds.RefreshNews => (NewsRefreshRequest.Source, NewsRefreshRequest.Title),
-            var kind when _workflows.TryGetValue(kind, out var workflow) => (workflow.Source, workflow.ActionTitle),
-            _ => Labels()
-        };
+        var registration = _handlers.GetValueOrDefault(job.Kind);
+        var (source, title) = registration?.Labels is { } labels ? (labels.Source, labels.Title)
+            : _workflows.TryGetValue(job.Kind, out var workflow) ? (workflow.Source, workflow.ActionTitle)
+            : Labels();
         // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.
         var message = queue.TryReadResult(job, out var result) ? job.Message : $"{job.Message} {UnreadableResultMessage}";
-        return new WorkItemProgress(job.Id.ToString(), source, title, job.Status, job.Progress, message,
+        var progress = new WorkItemProgress(job.Id.ToString(), source, title, job.Status, job.Progress, message,
             job.UpdatedAt, result?.Summaries ?? [], result?.Recommendations ?? [], job.Kind, job.ConnectionAlias,
             job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0)
         {
-            ResultCardJson = result?.CardJson,
-            CalendarPreviewExpires = result?.GetSection<CalendarPreviewInfo>(CalendarJobs.PreviewExpiresSection)?.Expires,
-            ConfirmedCalendarPreviewId = calendarPreviewId
+            ResultCardJson = result?.CardJson
         };
+        return registration?.Progress is { } project ? project(progress, job.Payload, result) : progress;
 
         // A module's payload is its own type; show its Source and Title when it has them, and otherwise the kind.
         (string Source, string Title) Labels()
@@ -79,10 +74,6 @@ internal sealed class AgentOrchestrator(
                 throw new JsonException($"Job {job.Id} has no payload object.");
             }
             var root = payload.RootElement;
-            if (root.TryGetProperty(nameof(DashboardJobPayload.CalendarPreviewId), out var preview) && preview.ValueKind == JsonValueKind.String)
-            {
-                calendarPreviewId = preview.GetGuid();
-            }
             return (Text(nameof(DashboardJobPayload.Source)), Text(nameof(DashboardJobPayload.Title)));
 
             string Text(string name) =>

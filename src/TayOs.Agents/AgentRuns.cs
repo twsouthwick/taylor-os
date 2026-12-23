@@ -288,7 +288,8 @@ internal static class AgentRunRegistration
             return builder.AddAgentSourceAccess().AddBuiltInAgentCatalog().AddPrivateAgentStore()
                 .AddAgentSchedules()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
-                connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
+                connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId),
+                recordCopilotSessions: false);
         }
     }
 }

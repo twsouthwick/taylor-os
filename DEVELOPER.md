@@ -284,16 +284,22 @@ To add a job:
    `.`, `-` or `_`, stored as text, so a module needs no Core or schema change for a new kind.
    Reuse the public `DashboardJobPayload` if it carries the inputs you need. Otherwise pass
    `createPayload` to build your own payload from the request on the server; only the value it
-   returns is saved. Progress shows the payload's `Source` and `Title`, or the kind's name.
+   returns is saved. Progress shows the payload's `Source` and `Title`, or the kind's name, unless
+   the registration sets fixed `labels`.
 2. Register it with `AddJob<TPayload, THandler>(kind, ...)` on `ITayOsBuilder` or
    `IServiceCollection`, in the feature's `Add…`. The registration also tells the queue how to
    admit the kind: its `lane` (null runs on the job's connection), its `coalescing` (which active
    job a new request is acknowledged as), its `idempotencyKey` (null uses the request ID) and its
-   `connection` (`Required`, or `None` for owner-wide jobs that must not name one). Mark
-   it replay-safe only if it's safe to resume or retry, and keep approval and grant rechecks at
-   the point of an external write.
-3. The queue checks that a named connection belongs to the owner. Platform kinds with extra request
-   rules check them in `JobAdmission.RequireConnectionRules`.
+   `connection` (`Required`; `None` for owner-wide jobs that must not name one, with an optional
+   `connectionNotUsedMessage`; or `Optional`). Mark it replay-safe only if it's safe to resume or
+   retry, and keep approval and grant rechecks at the point of an external write.
+3. Declare the rest of the kind's policy on the same call. Pass `recordCopilotSessions: false` when
+   the job keeps only its result, not its prompts, tool inputs or source text, and `progress` to add
+   the kind's own `WorkItemProgress` fields from its payload and result, as Calendar's preview and
+   apply jobs do. `TayOs.Jobs` doesn't name module kinds.
+4. The queue checks that a named connection belongs to the owner. Kinds with extra request rules
+   register an `IJobAdmissionPolicy`. A module that schedules its own requests sets
+   `TabWorkRequest.ScheduledDueBeforeUtc` to the slot's due time, as the News refresh scheduler does.
 
 See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue contract and
 [Copilot job handlers](src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.

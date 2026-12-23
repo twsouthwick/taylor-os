@@ -96,7 +96,19 @@ public enum JobConnection
 
     /// <summary>The job covers the owner, not one connection, and a request must not name one.</summary>
     None,
+
+    /// <summary>A request may name a connection the owner has. Without one the job covers the owner.</summary>
+    Optional,
 }
+
+/// <summary>The fixed source and title shown with a kind's progress, instead of the ones saved in its payload.</summary>
+public sealed record JobLabels(string Source, string Title);
+
+/// <summary>
+/// Adds a kind's own fields to the progress shown for one of its jobs, from the job's saved payload JSON and its readable
+/// result, if any.
+/// </summary>
+public delegate WorkItemProgress JobProgressProjection(WorkItemProgress progress, string payload, JobResult? result);
 
 /// <summary>A job's result and the message shown to the owner. The message must not contain credentials, prompts or mail text.</summary>
 public sealed record JobOutcome(JobResult Result, string Message);
@@ -328,8 +340,26 @@ public sealed record JobRegistration
     /// <summary>Whether a request names a connection.</summary>
     public JobConnection Connection { get; init; }
 
+    /// <summary>
+    /// The admission error shown when a request for a kind registered with <see cref="JobConnection.None"/> names a
+    /// connection, or null for the platform's message.
+    /// </summary>
+    public string? ConnectionNotUsedMessage { get; init; }
+
     /// <summary>What happens to the kind's jobs on a connection when its owner reconnects that account.</summary>
     public JobReconnect Reconnect { get; init; }
+
+    /// <summary>The source and title shown with the kind's progress, or null to show the ones saved in its payload.</summary>
+    public JobLabels? Labels { get; init; }
+
+    /// <summary>
+    /// Whether the Copilot sessions an attempt runs are recorded for the owner. Kinds that keep only their result, not
+    /// their instructions, tool inputs or retrieved source text, turn this off.
+    /// </summary>
+    public bool RecordCopilotSessions { get; init; } = true;
+
+    /// <summary>Adds the kind's own fields to its progress, or null when it has none.</summary>
+    public JobProgressProjection? Progress { get; init; }
 
     private Func<TabWorkRequest, string>? CreatePayloadJson { get; init; }
 
@@ -403,25 +433,33 @@ public static class TayOsJobBuilderExtensions
         /// Builds the saved payload from a request, on the server. Null saves a <see cref="DashboardJobPayload"/>.
         /// </param>
         /// <param name="reconnect">What happens to the kind's jobs on a connection when its account is reconnected.</param>
+        /// <param name="labels">The source and title shown with the kind's progress, or null for the payload's.</param>
+        /// <param name="recordCopilotSessions">Whether the Copilot sessions an attempt runs are recorded for the owner.</param>
+        /// <param name="progress">Adds the kind's own fields to its progress.</param>
+        /// <param name="connectionNotUsedMessage">
+        /// The admission error when a request for an owner-wide kind names a connection, or null for the platform's.
+        /// </param>
         public ITayOsBuilder AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
             JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null,
             JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null,
-            JobReconnect reconnect = JobReconnect.Keep)
+            JobReconnect reconnect = JobReconnect.Keep, JobLabels? labels = null, bool recordCopilotSessions = true,
+            JobProgressProjection? progress = null, string? connectionNotUsedMessage = null)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
             tayOs.Builder.Services.AddJob<TPayload, THandler>(kind, replaySafe, lane, coalescing, idempotencyKey, connection, createPayload,
-                reconnect);
+                reconnect, labels, recordCopilotSessions, progress, connectionNotUsedMessage);
             return tayOs;
         }
     }
 
     extension(IServiceCollection services)
     {
-        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?, JobConnection, Func{TabWorkRequest, TPayload}?, JobReconnect)"/>
+        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?, JobConnection, Func{TabWorkRequest, TPayload}?, JobReconnect, JobLabels?, bool, JobProgressProjection?, string?)"/>
         public IServiceCollection AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
             JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null,
             JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null,
-            JobReconnect reconnect = JobReconnect.Keep)
+            JobReconnect reconnect = JobReconnect.Keep, JobLabels? labels = null, bool recordCopilotSessions = true,
+            JobProgressProjection? progress = null, string? connectionNotUsedMessage = null)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
             if (!typeof(THandler).IsAbstract)
@@ -433,7 +471,8 @@ public static class TayOsJobBuilderExtensions
                 var registration = JobRegistration.For<TPayload, THandler>(kind, replaySafe) with
                 {
                     Lane = lane, Coalescing = coalescing, IdempotencyKey = idempotencyKey, Connection = connection,
-                    Reconnect = reconnect
+                    Reconnect = reconnect, Labels = labels, RecordCopilotSessions = recordCopilotSessions, Progress = progress,
+                    ConnectionNotUsedMessage = connectionNotUsedMessage
                 };
                 services.AddSingleton(createPayload is null ? registration : registration.WithPayload(createPayload));
             }

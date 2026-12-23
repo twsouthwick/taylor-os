@@ -44,7 +44,8 @@ internal static class NewsDigestAgent
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, NewsDigestAdmission>());
             return builder.AddAgentWorkflow(Workflow)
                 .AddJob<JsonElement, NewsDigestDispatch>(NewsJobKinds.DigestNews, replaySafe: true,
-                    lane: lane, coalescing: JobCoalescing.SameKind, connection: JobConnection.None);
+                    lane: lane, coalescing: JobCoalescing.SameKind, connection: JobConnection.None, recordCopilotSessions: false,
+                    connectionNotUsedMessage: "The News digest does not use a mailbox connection.");
         }
     }
 }

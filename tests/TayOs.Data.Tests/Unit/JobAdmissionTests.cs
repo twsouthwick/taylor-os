@@ -12,37 +12,47 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class JobAdmissionTests
 {
-    public static TheoryData<JobKind, string?, string?> ConnectionRules => new()
+    [Theory]
+    [InlineData(JobConnection.None, null, null)]
+    [InlineData(JobConnection.None, "personal", "This job covers every connection; don't select one.")]
+    [InlineData(JobConnection.Required, null, "Select a connection before queueing this job.")]
+    [InlineData(JobConnection.Required, "personal", null)]
+    [InlineData(JobConnection.Optional, null, null)]
+    [InlineData(JobConnection.Optional, "personal", null)]
+    public void AKindNamesAConnectionAsItsRegistrationSays(JobConnection connection, string? alias, string? error)
     {
-        { NewsJobKinds.RefreshNews, "personal", "News refresh does not use a mailbox connection." },
-        { NewsJobKinds.DigestNews, "personal", "The News digest does not use a mailbox connection." },
-        { NewsJobKinds.RefreshNews, null, null },
-        { JobKind.AnalyzeDashboard, null, null },
-    };
+        var request = new TabWorkRequest("r", "module", "Job", Kind: new JobKind("Module.Job"), ConnectionAlias: alias);
+        var registration = JobRegistration.For<DashboardJobPayload>(request.Kind) with { Connection = connection };
+
+        var thrown = Record.Exception(() => JobAdmission.RequireConnectionRules(request, alias, registration));
+
+        Assert.Equal(error, thrown is null ? null : Assert.IsType<InvalidOperationException>(thrown).Message);
+    }
 
     [Theory]
-    [MemberData(nameof(ConnectionRules))]
-    public void ARequestNamesAConnectionExactlyWhenItsKindUsesOne(JobKind kind, string? alias, string? error)
+    [InlineData(null, "Select a connection before queueing this job.")]
+    [InlineData("personal", null)]
+    public void AnUnregisteredKindNeedsAConnection(string? alias, string? error)
     {
-        var request = new TabWorkRequest("r", "mail", "Job", Kind: kind, ConnectionAlias: alias);
+        var request = new TabWorkRequest("r", "module", "Job", Kind: new JobKind("Module.Job"), ConnectionAlias: alias);
 
         var thrown = Record.Exception(() => JobAdmission.RequireConnectionRules(request, alias));
 
         Assert.Equal(error, thrown is null ? null : Assert.IsType<InvalidOperationException>(thrown).Message);
     }
 
-    [Theory]
-    [InlineData(JobConnection.None, null, null)]
-    [InlineData(JobConnection.None, "personal", "This job covers every connection; don't select one.")]
-    [InlineData(JobConnection.Required, null, "Select a connection before queueing this job.")]
-    [InlineData(JobConnection.Required, "personal", null)]
-    public void AModuleKindNamesAConnectionAsItsRegistrationSays(JobConnection connection, string? alias, string? error)
+    [Fact]
+    public void AnOwnerWideKindRejectsAConnectionWithItsRegisteredMessage()
     {
-        var request = new TabWorkRequest("r", "module", "Job", Kind: new JobKind("Module.Job"), ConnectionAlias: alias);
+        var request = new TabWorkRequest("r", "module", "Job", Kind: new JobKind("Module.Job"), ConnectionAlias: "personal");
+        var registration = JobRegistration.For<DashboardJobPayload>(request.Kind) with
+        {
+            Connection = JobConnection.None, ConnectionNotUsedMessage = "This module doesn't use a connection."
+        };
 
-        var thrown = Record.Exception(() => JobAdmission.RequireConnectionRules(request, alias, connection));
+        var thrown = Assert.Throws<InvalidOperationException>(() => JobAdmission.RequireConnectionRules(request, "personal", registration));
 
-        Assert.Equal(error, thrown is null ? null : Assert.IsType<InvalidOperationException>(thrown).Message);
+        Assert.Equal("This module doesn't use a connection.", thrown.Message);
     }
 
     [Fact]
