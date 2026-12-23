@@ -11,6 +11,7 @@ internal sealed class MessageEmbeddingConfiguration : IEntityTypeConfiguration<M
         entity.Property(e => e.MailboxAlias).HasMaxLength(64);
         entity.Property(e => e.ProviderMessageId).HasMaxLength(512).UseCollation("C");
         entity.Property(e => e.Model).HasMaxLength(256).IsRequired();
+        entity.Property(e => e.Vector).AsVector().IsRequired();
         entity.HasOne<InboxMessageRecord>().WithOne()
             .HasForeignKey<MessageEmbedding>(e => new { e.OwnerId, e.MailboxAlias, e.ProviderMessageId })
             .OnDelete(DeleteBehavior.Cascade);
@@ -27,6 +28,7 @@ internal sealed class InboxKeepVectorConfiguration : IEntityTypeConfiguration<In
         entity.Property(k => k.SenderKey).HasMaxLength(256).UseCollation("C");
         entity.Property(k => k.ProviderMessageId).HasMaxLength(512).UseCollation("C");
         entity.Property(k => k.Model).HasMaxLength(256).IsRequired();
+        entity.Property(k => k.Vector).AsVector().IsRequired();
         entity.HasOne<InboxSenderPreference>().WithMany()
             .HasForeignKey(k => new { k.OwnerId, k.MailboxAlias, k.SenderKey })
             .OnDelete(DeleteBehavior.Cascade);

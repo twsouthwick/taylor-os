@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Pgvector;
 
 namespace TayOs.Data;
 
@@ -16,15 +15,16 @@ internal sealed class PostgresModelCustomizer(ModelCustomizerDependencies depend
             {
                 property.SetColumnType("jsonb");
             }
-            if (property.ClrType == typeof(Vector))
+            if (property.RemoveAnnotation(DbPropertyStorage.VectorAnnotation) is not null)
             {
-                property.SetColumnType("vector");
+                PostgresVectorQueries.MapVector(property);
                 hasVector = true;
             }
         }
         if (hasVector)
         {
             modelBuilder.HasPostgresExtension("vector");
+            PostgresVectorQueries.MapDistanceFunctions(modelBuilder, context);
         }
     }
 }

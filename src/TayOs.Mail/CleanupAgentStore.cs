@@ -1,5 +1,3 @@
-using Pgvector.EntityFrameworkCore;
-
 namespace TayOs.Mail;
 
 /// <summary>
@@ -112,7 +110,7 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
             .Join(CleanupEligibility.Eligible(db, platform, alias, semantic),
                 e => new { e.MailboxAlias, e.ProviderMessageId, e.ContentVersion },
                 m => new { m.MailboxAlias, m.ProviderMessageId, m.ContentVersion },
-                (e, m) => new { Distance = e.Vector.CosineDistance(source.Vector), m.ProviderMessageId, m.Sender, m.Subject,
+                (e, m) => new { Distance = IDatabaseVectorQueries.CosineDistance(e.Vector, source.Vector), m.ProviderMessageId, m.Sender, m.Subject,
                     m.ReceivedAtUtc, m.Suggestion, m.Preview })
             .OrderBy(r => r.Distance).ThenBy(r => r.ProviderMessageId).Take(limit).ToListAsync(ct);
         return rows.Select(r => new CleanupAgentMessage(r.ProviderMessageId, r.Sender, r.Subject, r.ReceivedAtUtc, r.Suggestion,

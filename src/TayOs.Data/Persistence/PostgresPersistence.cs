@@ -37,6 +37,7 @@ internal static class PostgresPersistence
         services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.TryAddSingleton<IForeignKeyViolationDetector, PostgresForeignKeyViolationDetector>();
         services.TryAddSingleton<IDatabaseTextQueries, PostgresTextQueries>();
+        services.TryAddSingleton<IDatabaseVectorQueries, PostgresVectorQueries>();
     }
 }
 

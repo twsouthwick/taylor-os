@@ -35,6 +35,30 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task ExactSearchOrdersMatchingDimensionsAndSkipsOtherSizes()
+    {
+        var generator = new ScriptedEmbeddings(dimensions: null)
+        {
+            Respond = (inputs, _) => Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(inputs.Select(input =>
+                new Embedding<float>(Subject(input) switch
+                {
+                    "Far" => new float[] { 0, 1 },
+                    "Wrong size" => new float[] { 1, 0, 0 },
+                    _ => new float[] { 1, 0 }
+                }))))
+        };
+        await using var test = await CreateAsync(postgres, generator);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        await test.SeedAsync(test.OwnerId, alias,
+            Message("a", "Source"), Message("b", "Far"), Message("c", "Near"), Message("d", "Wrong size"));
+        Assert.Equal("4 messages indexed", await EmbedAsync(test, test.OwnerId));
+
+        var matches = await test.Alice.GetRequiredService<IMessageSimilarity>().FindSimilarMessagesAsync(alias, "a", 10, default);
+
+        Assert.Equal(["c", "b"], matches.Select(match => match.MessageId));
+    }
+
+    [PostgresFact]
     public async Task OnlyPendingMessagesAreEmbeddedFromMinimizedTextAndAgainOnlyWhenContentModelOrSizeChanges()
     {
         var generator = new ScriptedEmbeddings();

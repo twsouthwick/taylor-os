@@ -132,6 +132,6 @@ internal sealed class InboxKeepVector : IOwnedEntity
     public string ProviderMessageId { get; set; } = null!;
     public string Model { get; set; } = null!;
     public int Dimensions { get; set; }
-    public Pgvector.Vector Vector { get; set; } = null!;
+    public float[] Vector { get; set; } = null!;
     public DateTimeOffset LearnedAtUtc { get; set; }
 }
