@@ -156,6 +156,44 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task DashboardListOrdersActiveJobsThenCapsRecentTerminalJobsForTheOwner()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        var running = await test.EnqueueAsync("first", "personal");
+        Assert.Equal(running.Id, (await test.SystemJobs.ClaimAsync(default))?.Id);
+        var queued = await test.EnqueueAsync("second", "personal");
+        var otherQueued = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(
+            new TabWorkRequest("other", "dashboard", "Other owner", Kind: JobKind.AnalyzeDashboard), replaySafe: true, default);
+
+        var time = new DateTimeOffset(2026, 12, 21, 0, 0, 0, TimeSpan.Zero);
+        var terminal = Enumerable.Range(0, 51).Select(index => TerminalJob(test.OwnerId, index)).ToArray();
+        var contexts = new OwnerContexts(test.Factory);
+        await using (var db = contexts.CreateDbContext(test.OwnerId))
+        {
+            db.Jobs.AddRange(terminal);
+            await db.SaveChangesAsync();
+        }
+        await using (var db = contexts.CreateDbContext(test.OtherOwnerId))
+        {
+            db.Jobs.Add(TerminalJob(test.OtherOwnerId, 51));
+            await db.SaveChangesAsync();
+        }
+
+        var listed = await test.Queue.ListAsync(default);
+
+        Assert.Equal([running.Id, queued.Id, .. terminal.Skip(1).Reverse().Select(job => job.Id)], listed.Select(job => job.Id));
+        Assert.Equal(await test.Queue.GetAsync(running.Id, default), listed[0]);
+        Assert.DoesNotContain(listed, job => job.Id == otherQueued.Id);
+
+        Job TerminalJob(Guid ownerId, int index) => new()
+        {
+            Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), IdempotencyKey = $"terminal:{index}",
+            OwnerId = ownerId, Kind = JobKind.AnalyzeDashboard, Lane = ":test", Status = WorkItemStatus.Completed,
+            Payload = "{}", CreatedAt = time, AvailableAt = time, UpdatedAt = time.AddMinutes(index),
+        };
+    }
+
+    [PostgresFact]
     public async Task LatestTerminalStatusesAreScopedToEachSourceEvenAfterUnrelatedJobs()
     {
         await using var test = await JobTest.CreateAsync(postgres);

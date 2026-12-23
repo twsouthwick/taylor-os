@@ -19,6 +19,7 @@ internal interface IJobQueue
 {
     Task<JobSnapshot> EnqueueAsync(TabWorkRequest request, bool replaySafe, CancellationToken ct);
     Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct);
+    Task<IReadOnlyList<T>> ListAsync<T>(Func<JobSnapshot, T> project, CancellationToken ct);
     Task<IReadOnlyList<JobSourceStatus>> ReadLatestTerminalStatusesAsync(JobKind kind, CancellationToken ct);
 
     /// <summary>The owner's newest job of <paramref name="kind"/>, or its newest one with <paramref name="status"/>.</summary>
@@ -64,16 +65,32 @@ internal sealed partial class JobQueue(
     private JobSnapshot RequireOwnedResult(JobSnapshot job) => job.OwnerId == currentUser.User.Id
         ? job : throw new UnauthorizedAccessException("The job does not belong to the current user.");
 
-    public async Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct)
+    public Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct) => ListAsync(static job => job, ct);
+
+    public async Task<IReadOnlyList<T>> ListAsync<T>(Func<JobSnapshot, T> project, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         var jobs = db.Jobs.AsNoTracking();
-        var active = await jobs.Where(j => j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)
-            .OrderBy(j => j.Sequence).ToListAsync(ct);
-        var recent = await jobs.Where(j => j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
-            .OrderByDescending(j => j.UpdatedAt).Take(50).ToListAsync(ct);
-        return active.Where(j => recent.All(terminal => terminal.Id != j.Id)).Concat(recent)
-            .Select(j => j.ToSnapshot()).ToList();
+        var active = jobs.Where(j => j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running);
+        var recentIds = jobs.Where(j => j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
+            .OrderByDescending(j => j.UpdatedAt).Take(50).Select(j => j.Id);
+        // Use set membership in the same read so a job that changes status cannot be listed twice.
+        var rows = jobs.Where(j => j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running || recentIds.Contains(j.Id))
+            .OrderBy(j => j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running ? 0 : 1)
+            .ThenBy(j => j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running ? j.Sequence : 0)
+            .ThenByDescending(j => j.UpdatedAt)
+            .Select(j => new JobSnapshot
+            {
+                Id = j.Id, ExecutionId = j.ExecutionId, OwnerId = j.OwnerId, ConnectionAlias = j.ConnectionAlias,
+                Kind = j.Kind, Payload = j.Payload, Status = j.Status, Attempts = j.Attempts, ReplaySafe = j.ReplaySafe,
+                Progress = j.Progress, Checkpoint = j.Checkpoint, Message = j.Message, Result = j.Result, Error = j.Error,
+                UpdatedAt = j.UpdatedAt, LeaseToken = j.LeaseToken, CancelRequested = j.CancelRequested
+            });
+
+        var result = new List<T>(await active.Select(j => j.Id).Concat(recentIds).CountAsync(ct));
+        await foreach (var job in rows.AsAsyncEnumerable().WithCancellation(ct))
+            result.Add(project(job));
+        return result;
     }
 
     public async Task<IReadOnlyList<JobSourceStatus>> ReadLatestTerminalStatusesAsync(JobKind kind, CancellationToken ct)
