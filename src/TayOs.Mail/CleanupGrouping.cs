@@ -8,25 +8,9 @@ namespace TayOs.Mail;
 /// <summary>Grouping keys, destinations and the confirmation digest for cleanup previews.</summary>
 internal static partial class CleanupGrouping
 {
-    // Outlook well-known folders. A move never targets anything else.
-    internal const string OutlookArchive = OutlookCleanupDestination.Archive;
-    internal const string OutlookDeletedItems = OutlookCleanupDestination.DeletedItems;
-
-    // Gmail label changes: archive removes the INBOX label, delete moves the message to Trash.
-    internal const string GmailArchive = GmailCleanupDestination.Archive;
-    internal const string GmailTrash = GmailCleanupDestination.Trash;
-
     /// <summary>The provider destination for a suggestion, or null when the provider or suggestion can't be cleaned up.</summary>
-    internal static string? Destination(string provider, MailSuggestion suggestion) => (provider, suggestion) switch
-    {
-        (ConnectedAccountProviders.Graph, MailSuggestion.Archive) => OutlookArchive,
-        (ConnectedAccountProviders.Graph, MailSuggestion.Delete) => OutlookDeletedItems,
-        (ConnectedAccountProviders.Google, MailSuggestion.Archive) => GmailArchive,
-        (ConnectedAccountProviders.Google, MailSuggestion.Delete) => GmailTrash,
-        _ => null
-    };
-
-    internal static string DestinationLabel(string destinationId) => CleanupDestinations.Label(destinationId);
+    internal static string? Destination(MailCleanupFeature? feature, MailSuggestion suggestion) =>
+        feature?.Destination(suggestion)?.Id;
 
     /// <summary>The sender's lowercased address: the last "&lt;address&gt;" if present, otherwise the whole sender.</summary>
     internal static string SenderKey(string? sender)

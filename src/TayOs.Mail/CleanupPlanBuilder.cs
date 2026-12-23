@@ -23,11 +23,11 @@ internal static class CleanupPlanBuilder
     /// Adds each candidate with its classifier suggestion, grouped by sender, normalized subject and destination. A
     /// suggestion without an allowlisted destination on the plan's provider is left out.
     /// </summary>
-    internal static void AddSuggestions(CleanupPlan plan, IEnumerable<CleanupCandidate> candidates)
+    internal static void AddSuggestions(CleanupPlan plan, MailCleanupFeature feature, IEnumerable<CleanupCandidate> candidates)
     {
         foreach (var message in candidates)
         {
-            if (message.Suggestion is not { } action || CleanupGrouping.Destination(plan.Provider, action) is not { } destination)
+            if (message.Suggestion is not { } action || CleanupGrouping.Destination(feature, action) is not { } destination)
             {
                 continue;
             }
@@ -43,7 +43,7 @@ internal static class CleanupPlanBuilder
     /// all, and only for actions with an allowlisted destination. With <paramref name="versions"/>, a message is added
     /// only while its content version still matches the one that was selected.
     /// </summary>
-    internal static int AddSelected(CleanupPlan plan, IReadOnlyList<CleanupProposalGroup> groups,
+    internal static int AddSelected(CleanupPlan plan, MailCleanupFeature feature, IReadOnlyList<CleanupProposalGroup> groups,
         IReadOnlyDictionary<string, CleanupCandidate> eligible, IReadOnlyDictionary<string, int>? versions)
     {
         var remaining = new Dictionary<string, CleanupCandidate>(eligible, StringComparer.Ordinal);
@@ -52,7 +52,7 @@ internal static class CleanupPlanBuilder
         for (var index = 0; index < groups.Count; index++)
         {
             var group = groups[index];
-            var destination = CleanupGrouping.Destination(plan.Provider, group.Action);
+            var destination = CleanupGrouping.Destination(feature, group.Action);
             var reason = InboxText.Clean(group.Reason, CleanupPlanStore.MaxReasonLength);
             foreach (var id in group.MessageIds)
             {

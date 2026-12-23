@@ -269,7 +269,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
             list.Threads.Select(t => (t.Subject, t.NeedsYou, t.Connection.State, t.Messages.Count)));
         Assert.Equal(new[] { gmail, orphan, outlook }.Order(), list.Connections.Select(c => c.Alias).Order());
         var saved = Assert.Single(list.Connections, c => c.Alias == orphan);
-        Assert.Equal(("alice-old@example.test", MessageSourceKind.Gmail, lastSync), (saved.DisplayName, saved.Source, saved.LastSyncedAtUtc));
+        Assert.Equal(("alice-old@example.test", new MessageSourceKind("Gmail"), lastSync), (saved.DisplayName, saved.Source, saved.LastSyncedAtUtc));
         // Participants are minimized to names or domains.
         var plan = list.Threads[1];
         Assert.Equal(["Ana Smith", "corp.example"], plan.Participants);
