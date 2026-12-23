@@ -1,7 +1,7 @@
 using TayOs.Models;
 using TayOs.Services;
 
-namespace TayOs.Components.Panes.Today;
+namespace TayOs.Today;
 
 public sealed record TodayPaperEdition(DateTimeOffset PreparedAt, TimeZoneInfo Zone, string? ZoneNotice,
     PaperSection<PaperAppointment> Agenda, PaperSection<PaperMailStory> Mail, PaperSection<PaperNewsStory> News,

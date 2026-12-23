@@ -47,7 +47,7 @@ internal static class ConnectedAccountOAuth
             Func<string, string?> read = name => values.GetOrAdd(name, key => configuration[key]);
             services.AddSingleton(sp => new ConnectedAccountSettings(sp.GetServices<AccountProviderDefinition>(), read));
             services.AddOptions<ConnectedAccountScopeOptions>();
-            services.TryAddSingleton<ConnectedAccountScopes>();
+            services.AddConnectedAccountAccessGaps();
             services.TryAddScoped<ConnectedAccountStore>();
             services.TryAddScoped<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
             var auth = services.AddAuthentication();
