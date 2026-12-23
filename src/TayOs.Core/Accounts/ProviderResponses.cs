@@ -65,37 +65,138 @@ public static class InboxReaderHttp
 
 public static class BoundedContent
 {
+    private const int ChunkSize = 64 * 1024;
+
     /// <summary>
-    /// Reads <paramref name="content"/> into memory, or returns null as soon as it is known to exceed
+    /// Reads <paramref name="content"/> into a caller-owned array, or returns null as soon as it is known to exceed
     /// <paramref name="maxBytes"/>, from its declared length or while reading. Nothing past the limit is buffered.
     /// </summary>
+    /// <exception cref="IOException">The body does not match its declared length or cannot fit in an array.</exception>
     public static async Task<byte[]?> ReadAsync(HttpContent content, long maxBytes, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
-        if (content.Headers.ContentLength is { } declared && declared > maxBytes)
+        var declared = content.Headers.ContentLength;
+        if (declared > maxBytes)
         {
             return null;
         }
+
         await using var stream = await content.ReadAsStreamAsync(ct);
-        using var buffer = new MemoryStream();
-        const int chunkSize = 64 * 1024;
-        var chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
+        if (declared is not { } length)
+        {
+            return await ReadUndeclaredAsync(stream, maxBytes, ct);
+        }
+
+        if (length > Array.MaxLength)
+        {
+            throw new IOException("The provider response is too large to fit in a byte array.");
+        }
+
+        var result = new byte[(int)length];
+        await stream.ReadExactlyAsync(result, ct);
+        if (!await ExceedsRemainingLimitAsync(stream, 0, ct))
+        {
+            return result;
+        }
+
+        // One extra byte was consumed. Discard only enough to distinguish a mismatch from overflow.
+        if (length == maxBytes || await ExceedsRemainingLimitAsync(stream, maxBytes - length - 1, ct))
+        {
+            return null;
+        }
+        throw new IOException("The provider response exceeded its declared content length.");
+    }
+
+    private static async Task<byte[]?> ReadUndeclaredAsync(Stream stream, long maxBytes, CancellationToken ct)
+    {
+        var bufferLimit = (int)Math.Min(maxBytes, Array.MaxLength);
+        List<byte[]>? chunks = null;
+        byte[]? tail = null;
+        var total = 0;
+        var tailLength = 0;
         try
         {
-            int read;
-            while ((read = await stream.ReadAsync(chunk.AsMemory(0, chunkSize), ct)) > 0)
+            while (total < bufferLimit)
             {
-                if (buffer.Length + read > maxBytes)
+                var length = Math.Min(ChunkSize, bufferLimit - total);
+                tail = ArrayPool<byte>.Shared.Rent(length);
+                tailLength = await stream.ReadAtLeastAsync(tail.AsMemory(0, length), length, throwOnEndOfStream: false, ct);
+                total += tailLength;
+                if (tailLength < ChunkSize)
+                {
+                    break;
+                }
+
+                (chunks ??= []).Add(tail);
+                tail = null;
+                tailLength = 0;
+            }
+
+            if (total == bufferLimit && await ExceedsRemainingLimitAsync(stream, 0, ct))
+            {
+                if (total == maxBytes)
                 {
                     return null;
                 }
-                buffer.Write(chunk, 0, read);
+                throw new IOException("The provider response is too large to fit in a byte array.");
             }
-            return buffer.ToArray();
+            if (total == 0)
+            {
+                return [];
+            }
+
+            var result = new byte[total];
+            var offset = 0;
+            if (chunks is not null)
+            {
+                foreach (var chunk in chunks)
+                {
+                    chunk.AsSpan(0, ChunkSize).CopyTo(result.AsSpan(offset));
+                    offset += ChunkSize;
+                }
+            }
+            tail.AsSpan(0, tailLength).CopyTo(result.AsSpan(offset));
+            return result;
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(chunk, clearArray: true);
+            if (tail is not null)
+            {
+                ArrayPool<byte>.Shared.Return(tail, clearArray: true);
+            }
+            if (chunks is not null)
+            {
+                foreach (var chunk in chunks)
+                {
+                    ArrayPool<byte>.Shared.Return(chunk, clearArray: true);
+                }
+            }
+        }
+    }
+
+    private static async ValueTask<bool> ExceedsRemainingLimitAsync(Stream stream, long remaining, CancellationToken ct)
+    {
+        var probe = ArrayPool<byte>.Shared.Rent((int)Math.Min(ChunkSize - 1, remaining) + 1);
+        try
+        {
+            while (true)
+            {
+                var length = (int)Math.Min(ChunkSize - 1, remaining) + 1;
+                var read = await stream.ReadAsync(probe.AsMemory(0, length), ct);
+                if (read == 0)
+                {
+                    return false;
+                }
+                if (read > remaining)
+                {
+                    return true;
+                }
+                remaining -= read;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(probe, clearArray: true);
         }
     }
 }

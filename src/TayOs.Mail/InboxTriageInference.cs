@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -53,11 +54,20 @@ internal sealed class InboxTriageInference(IChatClient agents)
     public string Fingerprint(IReadOnlyList<ConversationMessage> messages, TriageTarget[] targets)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { PromptVersion, Model = agents.GetService<ChatClientMetadata>()?.DefaultModelId }));
-        foreach (var message in messages) hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(message));
-        foreach (var target in targets) hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(
-            new { target.Id, target.Version, target.FolderId, target.FolderName }));
-        return Convert.ToHexString(hash.GetHashAndReset());
+        using var buffer = new HashBuffer(hash);
+        using var writer = new Utf8JsonWriter(buffer);
+        Append(new { PromptVersion, Model = agents.GetService<ChatClientMetadata>()?.DefaultModelId });
+        foreach (var message in messages) Append(message);
+        foreach (var target in targets) Append(new { target.Id, target.Version, target.FolderId, target.FolderName });
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        hash.GetHashAndReset(digest);
+        return Convert.ToHexString(digest);
+
+        void Append<T>(T value)
+        {
+            JsonSerializer.Serialize(writer, value);
+            writer.Reset();
+        }
     }
 
     public async Task<IReadOnlyDictionary<string, SavedTriage>> SummarizeAsync(Guid owner, Guid grant, string fingerprint,
@@ -69,7 +79,7 @@ internal sealed class InboxTriageInference(IChatClient agents)
             new Chunk(m.Ref, m.Message.Sent, m.Message.From, m.Message.Subject, text))).ToArray();
         var calls = 0;
         object evidence;
-        if (JsonSerializer.Serialize(parts).Length <= ChunkSize)
+        if (FitsInOnePrompt(parts))
         {
             evidence = parts;
         }
@@ -141,6 +151,21 @@ internal sealed class InboxTriageInference(IChatClient agents)
         }
     }
 
+    private static bool FitsInOnePrompt(Chunk[] parts)
+    {
+        // The default JSON encoder escapes non-ASCII, so UTF-8 bytes equal UTF-16 code units here.
+        using var writer = new Utf8JsonWriter(Stream.Null);
+        writer.WriteStartArray();
+        foreach (var part in parts)
+        {
+            JsonSerializer.Serialize(writer, part);
+            if (writer.BytesCommitted >= ChunkSize) return false; // The closing bracket still remains.
+        }
+        writer.WriteEndArray();
+        writer.Flush();
+        return writer.BytesCommitted <= ChunkSize;
+    }
+
     private static string ValidateEvidence(EvidenceReply reply, IEnumerable<string> expected) =>
         reply.Covered is { } covered && InputReferences.CoverExactly(covered, expected)
             ? Required(reply.Notes, EvidenceLimit) : throw AiReplies.InvalidOutput();
@@ -165,4 +190,31 @@ internal sealed class InboxTriageInference(IChatClient agents)
     private sealed record EvidenceReply(string?[]? Covered, string? Notes);
     private sealed record TriageReply(string? Summary, List<MessageReply?>? Messages);
     private sealed record MessageReply(string? Id, string? Category, string? Why, List<string?>? Actions);
+
+    private sealed class HashBuffer(IncrementalHash hash) : IBufferWriter<byte>, IDisposable
+    {
+        private byte[]? buffer;
+
+        public void Advance(int count) => hash.AppendData(buffer.AsSpan(0, count));
+        public Memory<byte> GetMemory(int sizeHint = 0) => GetBuffer(sizeHint);
+        public Span<byte> GetSpan(int sizeHint = 0) => GetBuffer(sizeHint);
+
+        private byte[] GetBuffer(int sizeHint)
+        {
+            if (buffer is null || buffer.Length < sizeHint)
+            {
+                var next = ArrayPool<byte>.Shared.Rent(Math.Max(1, sizeHint));
+                Dispose();
+                buffer = next;
+            }
+            return buffer;
+        }
+
+        public void Dispose()
+        {
+            if (buffer is null) return;
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            buffer = null;
+        }
+    }
 }
