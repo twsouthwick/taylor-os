@@ -94,11 +94,13 @@ public static class BoundedContent
 
         var result = new byte[(int)length];
         await stream.ReadExactlyAsync(result, ct);
-        if (!await HasMoreAsync(stream, ct))
+        if (!await ExceedsRemainingLimitAsync(stream, 0, ct))
         {
             return result;
         }
-        if (length == maxBytes)
+
+        // One extra byte was consumed. Discard only enough to distinguish a mismatch from overflow.
+        if (length == maxBytes || await ExceedsRemainingLimitAsync(stream, maxBytes - length - 1, ct))
         {
             return null;
         }
@@ -130,7 +132,7 @@ public static class BoundedContent
                 tailLength = 0;
             }
 
-            if (total == bufferLimit && await HasMoreAsync(stream, ct))
+            if (total == bufferLimit && await ExceedsRemainingLimitAsync(stream, 0, ct))
             {
                 if (total == maxBytes)
                 {
@@ -172,12 +174,25 @@ public static class BoundedContent
         }
     }
 
-    private static async ValueTask<bool> HasMoreAsync(Stream stream, CancellationToken ct)
+    private static async ValueTask<bool> ExceedsRemainingLimitAsync(Stream stream, long remaining, CancellationToken ct)
     {
-        var probe = ArrayPool<byte>.Shared.Rent(1);
+        var probe = ArrayPool<byte>.Shared.Rent((int)Math.Min(ChunkSize - 1, remaining) + 1);
         try
         {
-            return await stream.ReadAsync(probe.AsMemory(0, 1), ct) != 0;
+            while (true)
+            {
+                var length = (int)Math.Min(ChunkSize - 1, remaining) + 1;
+                var read = await stream.ReadAsync(probe.AsMemory(0, length), ct);
+                if (read == 0)
+                {
+                    return false;
+                }
+                if (read > remaining)
+                {
+                    return true;
+                }
+                remaining -= read;
+            }
         }
         finally
         {

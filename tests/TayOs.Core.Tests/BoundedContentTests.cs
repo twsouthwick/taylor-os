@@ -58,6 +58,7 @@ public sealed class BoundedContentTests
 
     [Theory]
     [InlineData(null, 5)]
+    [InlineData(2, 5)]
     [InlineData(4, 5)]
     [InlineData(10, 0)]
     public async Task OversizedPayloadReturnsNullAsSoonAsTheLimitIsKnown(int? declared, int bytesRead)
