@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Services.News;
 using Xunit;
@@ -160,6 +161,60 @@ public sealed class PublicHttpFetcherTests
         Assert.Equal(new FeedValidators(FeedUrl.AbsoluteUri, "\"v3\"", new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero)),
             response.Validators);
         Assert.False(response.NotModified);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(PublicHttpFetcher.MaxBytes)]
+    public async Task FetchReturnsAnExactLengthBodyWithOrWithoutADeclaredLength(int? contentLength)
+    {
+        var payload = new byte[PublicHttpFetcher.MaxBytes];
+        new Random(42).NextBytes(payload);
+        using var stream = new ResponseStream(payload);
+        var content = new StreamContent(stream) { Headers = { ContentLength = contentLength } };
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+
+        var body = (await fetcher.FetchAsync(FeedUrl, default)).Body;
+
+        Assert.Equal(payload, body);
+        if (contentLength.HasValue)
+        {
+            Assert.Same(stream.FirstReadBuffer, body);
+        }
+        else
+        {
+            Assert.NotSame(stream.FirstReadBuffer, body);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(4)]
+    public async Task BoundedReadReturnsOnlyTheBytesReadWhenTheDeclaredLengthDiffers(int contentLength)
+    {
+        byte[] payload = [1, 2, 3];
+        using var stream = new ResponseStream(payload);
+
+        var body = await PublicHttpFetcher.ReadBoundedAsync(stream, "too large", default, maxBytes: 4, contentLength: contentLength);
+
+        Assert.Equal(payload, body);
+    }
+
+    [Theory]
+    [InlineData(null, PublicHttpFetcher.MaxBytes + 1)]
+    [InlineData(PublicHttpFetcher.MaxBytes, PublicHttpFetcher.MaxBytes + 1)]
+    [InlineData(PublicHttpFetcher.MaxBytes + 1, 0)]
+    public async Task FetchRejectsOversizedBodiesWithoutReadingPastTheLimitProbe(int? contentLength, int bytesRead)
+    {
+        using var stream = new ResponseStream(new byte[PublicHttpFetcher.MaxBytes + 2]);
+        var content = new StreamContent(stream) { Headers = { ContentLength = contentLength } };
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default));
+
+        Assert.Equal("The feed response exceeds 1 MiB.", error.Message);
+        Assert.Equal(bytesRead, stream.BytesRead);
     }
 
     [Theory]
@@ -331,6 +386,25 @@ public sealed class PublicHttpFetcherTests
             return failFirst && dials.Count == 1
                 ? throw new SocketException((int)SocketError.ConnectionRefused)
                 : new ValueTask<Stream>(stream);
+        }
+    }
+
+    private sealed class ResponseStream(byte[] payload) : MemoryStream(payload)
+    {
+        public override bool CanSeek => false;
+        public byte[]? FirstReadBuffer { get; private set; }
+        public int BytesRead { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (FirstReadBuffer is null && MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer, out var segment))
+            {
+                FirstReadBuffer = segment.Array;
+            }
+
+            var count = await base.ReadAsync(buffer[..Math.Min(buffer.Length, 4093)], cancellationToken);
+            BytesRead += count;
+            return count;
         }
     }
 }

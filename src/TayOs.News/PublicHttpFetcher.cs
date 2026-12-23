@@ -287,7 +287,8 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
                     transient: status is 408 or 429 or >= 500, status: status);
             }
 
-            if (response.Content.Headers.ContentLength > MaxBytes)
+            var contentLength = response.Content.Headers.ContentLength;
+            if (contentLength > MaxBytes)
             {
                 throw new FeedInputException("The feed response exceeds 1 MiB.");
             }
@@ -296,7 +297,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             byte[] body;
             try
             {
-                body = await ReadBoundedAsync(stream, "The feed response exceeds 1 MiB.", ct);
+                body = await ReadBoundedAsync(stream, "The feed response exceeds 1 MiB.", ct, contentLength: contentLength);
             }
             catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
             {
@@ -399,27 +400,89 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
         public void Dispose() => RobotsLock.Dispose();
     }
 
-    internal static async Task<byte[]> ReadBoundedAsync(Stream stream, string tooLarge, CancellationToken ct, int maxBytes = MaxBytes)
+    internal static async Task<byte[]> ReadBoundedAsync(Stream stream, string tooLarge, CancellationToken ct,
+        int maxBytes = MaxBytes, long? contentLength = null)
     {
-        using var result = new MemoryStream();
-        var buffer = ArrayPool<byte>.Shared.Rent(8192);
+        if (contentLength > maxBytes)
+        {
+            throw new FeedInputException(tooLarge);
+        }
+
+        var prefix = contentLength is > 0 ? new byte[(int)contentLength.Value] : [];
+        if (prefix.Length != 0)
+        {
+            var read = await stream.ReadAtLeastAsync(prefix, prefix.Length, throwOnEndOfStream: false, ct);
+            if (read < prefix.Length)
+            {
+                return prefix.AsSpan(0, read).ToArray();
+            }
+        }
+
+        const int segmentSize = 8192;
+        List<byte[]>? segments = null;
+        byte[]? buffer = null;
+        var total = prefix.Length;
+        var count = 0;
         try
         {
-            int count;
-            while ((count = await stream.ReadAsync(buffer.AsMemory(0,
-                Math.Min(buffer.Length, maxBytes + 1 - (int)result.Length)), ct)) != 0)
+            while (total < maxBytes)
             {
-                if (result.Length + count > maxBytes)
+                buffer = ArrayPool<byte>.Shared.Rent(segmentSize);
+                var length = Math.Min(segmentSize, maxBytes - total);
+                count = await stream.ReadAtLeastAsync(buffer.AsMemory(0, length), length, throwOnEndOfStream: false, ct);
+                total += count;
+                if (count < segmentSize)
+                {
+                    break;
+                }
+
+                (segments ??= []).Add(buffer);
+                buffer = null;
+                count = 0;
+            }
+
+            // At the limit, probe for overflow without adding the extra byte to the body.
+            if (total == maxBytes)
+            {
+                buffer ??= ArrayPool<byte>.Shared.Rent(segmentSize);
+                if (await stream.ReadAsync(buffer.AsMemory(count, 1), ct) != 0)
                 {
                     throw new FeedInputException(tooLarge);
                 }
-                result.Write(buffer, 0, count);
             }
-            return result.ToArray();
+
+            if (total == prefix.Length)
+            {
+                return prefix;
+            }
+
+            var result = new byte[total];
+            prefix.CopyTo(result, 0);
+            var offset = prefix.Length;
+            if (segments is not null)
+            {
+                foreach (var segment in segments)
+                {
+                    segment.AsSpan(0, segmentSize).CopyTo(result.AsSpan(offset));
+                    offset += segmentSize;
+                }
+            }
+            buffer.AsSpan(0, count).CopyTo(result.AsSpan(offset));
+            return result;
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            if (buffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
+            if (segments is not null)
+            {
+                foreach (var segment in segments)
+                {
+                    ArrayPool<byte>.Shared.Return(segment, clearArray: true);
+                }
+            }
         }
     }
 
