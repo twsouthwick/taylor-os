@@ -77,11 +77,16 @@ public sealed class CardWriterTests
     [Fact]
     public void RefusesACardTheParserWouldRejectAsTooLarge()
     {
-        // The card wrapper and one TextBlock add well under 100 bytes to the text.
-        var fits = Card.Create().Text(new string('x', CardParser.MaxJsonBytes - 100)).Build();
-        var tooLarge = Card.Create().Text(new string('x', CardParser.MaxJsonBytes)).Build();
+        const string prefix = """{"type":"AdaptiveCard","version":"1.5","body":[{"type":"TextBlock","text":""" + "\"";
+        const string suffix = "\"}]}";
+        var text = new string('x', CardParser.MaxJsonBytes - prefix.Length - suffix.Length);
+        var fits = Card.Create().Text(text).Build();
+        var tooLarge = Card.Create().Text(text + "x").Build();
 
-        Assert.IsType<CardParseResult.Success>(CardParser.Parse(CardWriter.Write(fits)));
+        var json = CardWriter.Write(fits);
+
+        Assert.Equal(prefix + text + suffix, json);
+        Assert.IsType<CardParseResult.Success>(CardParser.Parse(json));
         Assert.Throws<ArgumentException>(() => CardWriter.Write(tooLarge));
     }
 }
