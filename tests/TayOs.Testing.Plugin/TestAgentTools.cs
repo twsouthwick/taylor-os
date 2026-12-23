@@ -20,7 +20,8 @@ public static class TestAgentTools
     {
         public ITayOsBuilder AddTestAgentTools(bool listPluginSources = false)
         {
-            builder.AddAgentTool<ReadFeed, AgentFeedResource, Arguments, Result>(Feed, "Read a synthetic feed.", Valid, Valid)
+            builder.AddAgentTool<ReadFeed, AgentFeedResource, Arguments, Result>(Feed, "Read a synthetic feed.", Valid, Valid,
+                    (handler, context, ct) => handler.ReadBriefingAsync(context, ct))
                 .AddAgentTool<ReadAccount, AgentAccountResource, Arguments, Result>(Mail, "Read a synthetic account.", Valid, Valid)
                 .AddAgentTool<ReadNamed, NamedResource, Arguments, Result>(Named, "Read a synthetic named source.", Valid, Valid)
                 .AddAgentToolScope<AgentFeedResource, FeedScope>()
@@ -81,6 +82,11 @@ public static class TestAgentTools
     {
         public async Task<Result> ReadAsync(AgentToolContext<AgentFeedResource> context, Arguments args, CancellationToken ct) =>
             new(await source.ReadAsync(context.OwnerId, context.Resource, ct));
+
+        public async Task<AgentReadItem[]> ReadBriefingAsync(AgentToolContext<AgentFeedResource> context, CancellationToken ct) =>
+            await source.ReadAsync(context.OwnerId, context.Resource, ct) is { Length: > 0 } text
+                ? [new(AgentExcerpts.Item("feed-item", "Synthetic feed item", null, text), "https://feed.example.test/item")]
+                : [];
     }
 
     private sealed class ReadAccount(ITestAgentReadSource source) : IAgentToolHandler<AgentAccountResource, Arguments, Result>

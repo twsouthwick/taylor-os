@@ -21,6 +21,14 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
     public IReadOnlyList<AgentToolRegistration> Catalog() =>
         services.GetKeyedServices<AgentToolRegistration>(KeyedService.AnyKey).OrderBy(tool => tool.Id, StringComparer.Ordinal).ToArray();
 
+    /// <summary>The tool's display label: its scope's tool label, else the definition's unavailable label, else its ID.</summary>
+    public string Label(BuiltInAgentTool requirement, Binding? binding)
+    {
+        var scope = binding?.Scope ?? (services.GetKeyedServices<AgentToolRegistration>(requirement.Id).Take(2).ToArray() is [var tool]
+            ? services.GetKeyedService<AgentToolScopeProvider>(tool.ResourceType) : null);
+        return scope?.ToolLabel ?? requirement.UnavailableLabel ?? requirement.Id;
+    }
+
     public AgentRunToolSession OpenSession(AgentRunAuthorization authorization, Action requireInference, CancellationToken ct) =>
         new(services, this, authorization, requireInference, ct, failures);
 

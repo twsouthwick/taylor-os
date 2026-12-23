@@ -23,6 +23,33 @@ public sealed record BuiltInAgentDefinition(string Id, string Version, string Ti
     // Omitted when false so existing definitions keep their fingerprints.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool CardOutput { get; init; }
+
+    /// <summary>
+    /// How a run reads its sources. These run settings aren't part of the definition fingerprint, so existing
+    /// definitions keep theirs; publish a new version when changing them.
+    /// </summary>
+    [JsonIgnore]
+    public BuiltInAgentMode Mode { get; init; }
+
+    /// <summary>The fewest sources a run must select. Required tools always count toward it.</summary>
+    [JsonIgnore]
+    public int MinimumSources { get; init; }
+
+    /// <summary>Featured definitions are listed first, by ascending order, before the rest of the catalog.</summary>
+    [JsonIgnore]
+    public int? FeaturedOrder { get; init; }
+}
+
+public enum BuiltInAgentMode
+{
+    /// <summary>The model gets the selected sources as read tools and decides what to read.</summary>
+    ToolCalls,
+
+    /// <summary>
+    /// Taylor OS reads every selected source up front through its tool's briefing reader and gives the model the
+    /// excerpts, one section per tool in definition order, with no tools. Every tool needs a briefing reader.
+    /// </summary>
+    PreRead
 }
 
 public static class BuiltInAgentExtensions
@@ -36,7 +63,9 @@ public static class BuiltInAgentExtensions
                 || !ValidText(definition.Description, 512) || string.IsNullOrWhiteSpace(definition.Instructions)
                 || definition.Instructions.Length > 16_000 || definition.Tools.IsDefault || definition.Tools.Length > 16
                 || definition.Tools.Any(tool => tool is null || !ValidId(tool.Id, 64))
-                || definition.Tools.Select(tool => tool.Id).Distinct(StringComparer.Ordinal).Count() != definition.Tools.Length)
+                || definition.Tools.Select(tool => tool.Id).Distinct(StringComparer.Ordinal).Count() != definition.Tools.Length
+                || !Enum.IsDefined(definition.Mode) || definition.MinimumSources < 0
+                || definition.MinimumSources > definition.Tools.Length || definition.FeaturedOrder < 0)
             {
                 throw new ArgumentException("Invalid built-in agent definition.", nameof(definition));
             }
