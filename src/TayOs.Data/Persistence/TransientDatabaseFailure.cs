@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using TayOs.Services;
@@ -29,4 +30,11 @@ internal static class TransientDatabaseFailure
 internal sealed class TransientDatabaseFailureDetector : ITransientFailureDetector
 {
     public bool IsTransient(Exception? exception) => TransientDatabaseFailure.IsTransient(exception);
+}
+
+internal sealed class PostgresForeignKeyViolationDetector : IForeignKeyViolationDetector
+{
+    public bool IsForeignKeyViolation(DbUpdateException exception, string constraintName) =>
+        exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation } failure
+        && failure.ConstraintName == constraintName;
 }

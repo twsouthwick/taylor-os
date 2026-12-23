@@ -32,8 +32,8 @@ internal sealed class CalendarModel : IDbModelBuilderPlugin
         var settings = modelBuilder.Entity<CalendarSettingsRow>();
         settings.ToTable("settings");
         settings.HasKey(row => new { row.OwnerId, row.ConnectionAlias });
-        settings.Property(row => row.ExcludedCalendarIds).HasColumnType("jsonb");
-        settings.Property(row => row.AgentSelectionRevisions).HasColumnType("jsonb");
+        settings.Property(row => row.ExcludedCalendarIds).AsJson();
+        settings.Property(row => row.AgentSelectionRevisions).AsJson();
         settings.HasOne<AccountConnection>().WithMany()
             .HasForeignKey(row => new { row.OwnerId, row.ConnectionAlias }).OnDelete(DeleteBehavior.Cascade);
 
@@ -44,12 +44,6 @@ internal sealed class CalendarModel : IDbModelBuilderPlugin
         plans.HasOne<AccountConnection>().WithMany()
             .HasForeignKey(row => new { row.OwnerId, row.ConnectionAlias }).OnDelete(DeleteBehavior.Cascade);
     }
-}
-
-internal sealed class CalendarModelDesignFactory : PluginMigrationsDesignFactory<CalendarModel>
-{
-    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
-        options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
 }
 
 internal static class CalendarModelRegistration

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using TayOs.Data;
+using TayOs.Services;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -9,6 +10,8 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class TransientDatabaseFailureTests
 {
+    private static readonly ITransientFailureDetector Transient = new TransientDatabaseFailureDetector();
+
     private static NpgsqlException ConnectionLoss() => new("Connection lost.", new IOException("Connection reset."));
 
     public static TheoryData<Exception> TransientFailures() => new()
@@ -34,10 +37,21 @@ public sealed class TransientDatabaseFailureTests
     [Theory]
     [MemberData(nameof(TransientFailures))]
     public void RecognizesTransientDatabaseFailuresEvenWhenWrapped(Exception exception) =>
-        Assert.True(TransientDatabaseFailure.IsTransient(exception));
+        Assert.True(Transient.IsTransient(exception));
 
     [Theory]
     [MemberData(nameof(PermanentFailures))]
     public void DoesNotTreatDomainOrPermanentFailuresAsTransient(Exception exception) =>
-        Assert.False(TransientDatabaseFailure.IsTransient(exception));
+        Assert.False(Transient.IsTransient(exception));
+
+    [Theory]
+    [InlineData(PostgresErrorCodes.ForeignKeyViolation, "FK_account", true)]
+    [InlineData(PostgresErrorCodes.ForeignKeyViolation, "FK_other", false)]
+    [InlineData(PostgresErrorCodes.UniqueViolation, "FK_account", false)]
+    public void OnlyTheNamedForeignKeyViolationMatches(string code, string constraint, bool expected)
+    {
+        IForeignKeyViolationDetector detector = new PostgresForeignKeyViolationDetector();
+        var postgres = new PostgresException("Rejected write.", "ERROR", "ERROR", code, constraintName: constraint);
+        Assert.Equal(expected, detector.IsForeignKeyViolation(new DbUpdateException("Save failed.", postgres), "FK_account"));
+    }
 }

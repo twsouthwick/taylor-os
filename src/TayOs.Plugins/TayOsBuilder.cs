@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -135,6 +136,7 @@ public static class TayOsBuilderExtensions
             var services = tayOs.Builder.Services;
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IDbModelBuilderPlugin, TPlugin>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IDatabaseMigration, PluginDatabaseMigration<TPlugin>>());
+            services.TryAddSingleton<IDbContextFactory<PluginMigrationsDbContext<TPlugin>>, PluginDatabaseMigration<TPlugin>>();
             return tayOs;
         }
     }

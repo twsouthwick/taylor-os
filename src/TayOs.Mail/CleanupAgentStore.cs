@@ -38,7 +38,8 @@ internal interface ICleanupAgentMail
         string messageId, int limit, CancellationToken ct);
 }
 
-internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, ProtectedCache cache, MailPlatform platform)
+internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, ProtectedCache cache, MailPlatform platform,
+    IDatabaseTextQueries textQueries)
     : ICleanupAgentMail
 {
     internal const int PreviewLength = 200;
@@ -73,8 +74,9 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
         }
         if (filter.SubjectContains?.Trim() is { Length: > 0 } subject)
         {
-            var pattern = "%" + EscapeLike(subject) + "%";
-            messages = messages.Where(m => EF.Functions.ILike(m.Subject, pattern));
+            var pattern = "%" + InboxQueries.EscapeLike(subject) + "%";
+            // Keep the cleanup filter's existing LIKE escape behavior, distinct from Inbox and folder search.
+            messages = textQueries.WhereCaseInsensitiveLike(messages, pattern, escapeCharacter: null, m => m.Subject);
         }
         if (filter.ReceivedBefore is { } before)
         {
@@ -119,7 +121,4 @@ internal sealed class CleanupAgentStore(IUserDbContextFactory contexts, Protecte
 
     private string Preview(Guid ownerId, string alias, string messageId, string? stored) =>
         InboxText.Clean(InboxStore.ReadPreview(cache, ownerId, alias, messageId, stored), PreviewLength);
-
-    private static string EscapeLike(string value) =>
-        value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
 }

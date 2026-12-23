@@ -20,12 +20,6 @@ internal sealed class JobsModel : IDbModelBuilderPlugin
     }
 }
 
-internal sealed class JobsModelDesignFactory : PluginMigrationsDesignFactory<JobsModel>
-{
-    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
-        options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
-}
-
 internal static class JobsModelRegistration
 {
     extension(ITayOsBuilder builder)

@@ -36,7 +36,7 @@ internal interface IInboxStore
 /// Sync, failure, disposition and classification writes live here; reads are in InboxStore.Queries.cs.
 /// </summary>
 internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache, MailPlatform platform,
-    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser)
+    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser, IDatabaseTextQueries textQueries)
     : IInboxStore, IMailInbox, IMailContentSource, IMailClassificationStore, IInboxThreadIndex
 {
     /// <summary>

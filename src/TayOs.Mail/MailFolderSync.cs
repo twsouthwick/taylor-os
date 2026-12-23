@@ -12,7 +12,7 @@ internal sealed record MailFolderSyncSummary(int Synced, int Failed, bool Retry,
 /// handling. A folder's failure is recorded on that folder and leaves its last good copy; a rejected grant stops the whole
 /// sync. It never writes to the provider.
 /// </summary>
-internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSync> logger)
+internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSync> logger, ITransientFailureDetector failures)
 {
     public async Task<MailFolderSyncSummary> SyncAsync(string alias, IMailFoldersFeature? feature, InboxWriteFence fence, Guid jobId,
         CancellationToken ct)
@@ -71,7 +71,7 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
             {
                 applied = await store.ApplyAsync(alias, folderId, watchId, batch, fence, ct);
             }
-            catch (Exception ex) when (TransientDatabaseFailure.IsNonTransientWriteFailure(ex))
+            catch (DbUpdateException ex) when (!failures.IsTransient(ex))
             {
                 logger.LogWarning("Folder sync for job {JobId} could not save its changes: {ExceptionType}.", jobId, ex.GetType().Name);
                 failed++;
@@ -153,7 +153,7 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
                 logger.LogInformation("Discarded a folder sync failure from a superseded grant or attempt, or an unwatched folder.");
             }
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
+        catch (Exception ex) when (failures.IsTransient(ex))
         {
             logger.LogWarning("Could not record the folder sync failure.");
         }

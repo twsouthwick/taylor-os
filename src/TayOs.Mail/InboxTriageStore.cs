@@ -16,7 +16,7 @@ internal sealed class InboxTriageChangedException() : InvalidOperationException(
 internal sealed class InboxTriageReconnectException() : InvalidOperationException("Reconnect the mailbox in Accounts before triaging it.");
 
 internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCache cache, TimeProvider clock,
-    MailPlatform platform, InboxTriageWake wake, IOwnerChangePublisher changes) : IInboxTriage
+    MailPlatform platform, InboxTriageWake wake, IOwnerChangePublisher changes, IDatabaseTextQueries textQueries) : IInboxTriage
 {
     public async Task<InboxTriageStatus?> StatusAsync(string alias, CancellationToken ct)
     {
@@ -145,8 +145,8 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         var owner = db.RequiredOwnerId;
         var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
             && s.ConsentId == attempt.Consent && s.SweepId == attempt.Sweep, ct) ?? throw new InboxTriageSupersededException();
-        var keys = db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias)
-            .Select(m => EF.Functions.Collate(m.ConversationId == null ? "m:" + m.ProviderMessageId : "t:" + m.ConversationId, "C"));
+        var keys = textQueries.CollateStableKeys(db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias)
+            .Select(m => m.ConversationId == null ? "m:" + m.ProviderMessageId : "t:" + m.ConversationId));
         if (state.AfterThread is { } after) keys = keys.Where(key => string.Compare(key, after) > 0);
         var key = await keys.Distinct().OrderBy(key => key).FirstOrDefaultAsync(ct);
         if (key is null) return null;

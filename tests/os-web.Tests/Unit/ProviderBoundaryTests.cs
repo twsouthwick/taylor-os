@@ -248,7 +248,7 @@ public sealed class ProviderBoundaryTests
             .AddMail().AddCalendar().AddWeather().AddToday().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
         builder.Services.AddLogging().AddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
         builder.Services.AddDbContextFactory<TayOsDbContext>((services, options) => options
-            .UseNpgsql("Host=127.0.0.1;Database=unused", npgsql => npgsql.UseVector())
+            .UseTaylorOsPostgres("Host=127.0.0.1;Database=unused")
             .UseModelPlugins(services.GetServices<IDbModelBuilderPlugin>()));
         await using var services = builder.Services.BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();

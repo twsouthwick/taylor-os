@@ -95,7 +95,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
     {
         var modelPlugins = plugins.Prepend(new CopilotSessionModel()).Prepend(new JobsModel()).DistinctBy(plugin => plugin.Name);
         var builder = new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql(ConnectionString, npgsql => npgsql.UseVector())
+            .UseTaylorOsPostgres(ConnectionString)
             .UseModelPlugins(modelPlugins);
         if (interceptors.Length > 0)
         {

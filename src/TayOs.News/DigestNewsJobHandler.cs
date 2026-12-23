@@ -8,7 +8,7 @@ namespace TayOs.News;
 /// statement and citation in the reply is validated before the digest is saved.
 /// </summary>
 internal sealed class DigestNewsJobHandler(IChatClient chat, INewsGroupedDigestStore store, InternalFeeds internalFeeds,
-    TimeProvider time)
+    TimeProvider time, ITransientFailureDetector failures)
 {
     private const string AgentName = "tayos-news-digest";
     internal const int MaxArticles = 24;
@@ -84,7 +84,7 @@ internal sealed class DigestNewsJobHandler(IChatClient chat, INewsGroupedDigestS
                 return await store.ReadInputsAsync(start, end, internalFeeds.UrlsFor(ownerId), MaxArticles + 1, token)
                     .WaitAsync(token);
             }
-            catch (PersistenceAccessException ex) when (TransientDatabaseFailure.IsTransient(ex.InnerException!))
+            catch (PersistenceAccessException ex) when (failures.IsTransient(ex.InnerException))
             {
                 throw new TransientJobException("Could not read saved News articles.", "database_unavailable");
             }
