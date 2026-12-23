@@ -3,6 +3,7 @@ using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Testing.Plugin;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -32,7 +33,7 @@ public sealed class SyntheticDashboardJobHandlerTests
         var queue = Substitute.For<IJobLeaseStore>();
         queue.CheckpointAsync(job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
 
-        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("mail", "Classify", null), TestUsers.Execution(job, queue), default);
+        var outcome = await new TestSampleMailJobHandler().RunAsync(new("mail", "Classify", null), TestUsers.Execution(job, queue), default);
 
         var recommendation = Assert.Single(outcome.Result.Recommendations);
         Assert.Equal("Review sample follow-up", recommendation.Title);

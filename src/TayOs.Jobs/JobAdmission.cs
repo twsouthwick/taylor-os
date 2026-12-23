@@ -14,40 +14,23 @@ internal static class JobAdmission
 
     internal static string RetryKey(Guid jobId) => $"retry:{jobId:N}";
 
-    internal static TabWorkRequest ScheduledNewsRefresh(long slot, DateTimeOffset dueBefore) =>
-        new($"scheduled-news:{slot}", NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews)
-        {
-            ScheduledNewsDueBeforeUtc = dueBefore
-        };
-
     /// <summary>
-    /// Checks that the request names a connection exactly when its kind uses one. Owner-wide jobs
-    /// (News refresh and digest, and kinds registered with <see cref="JobConnection.None"/>) must not name one.
+    /// Checks that the request names a connection as its kind's registration says. Owner-wide kinds, registered with
+    /// <see cref="JobConnection.None"/>, must not name one. Kinds registered with <see cref="JobConnection.Optional"/> may.
     /// Other kinds, including unregistered ones, need one.
     /// </summary>
-    internal static void RequireConnectionRules(TabWorkRequest request, string? alias, JobConnection? connection = null)
+    internal static void RequireConnectionRules(TabWorkRequest request, string? alias, JobRegistration? registration = null)
     {
-        if (request.Kind == NewsJobKinds.RefreshNews && alias is not null)
-        {
-            throw new InvalidOperationException("News refresh does not use a mailbox connection.");
-        }
-
-        if (request.Kind == NewsJobKinds.DigestNews && alias is not null)
-        {
-            throw new InvalidOperationException("The News digest does not use a mailbox connection.");
-        }
-
-        var ownerWide = connection == JobConnection.None || request.Kind.IsAnyOf(JobKind.AnalyzeDashboard, NewsJobKinds.RefreshNews,
-            NewsJobKinds.DigestNews);
-        if (alias is null && !ownerWide)
+        var connection = registration?.Connection ?? JobConnection.Required;
+        if (alias is null && connection == JobConnection.Required)
         {
             throw new InvalidOperationException("Select a connection before queueing this job.");
         }
 
         if (alias is not null && connection == JobConnection.None)
         {
-            throw new InvalidOperationException("This job covers every connection; don't select one.");
+            throw new InvalidOperationException(registration?.ConnectionNotUsedMessage
+                ?? "This job covers every connection; don't select one.");
         }
     }
-
 }

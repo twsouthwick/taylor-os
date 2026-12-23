@@ -38,7 +38,8 @@ public static class JobsModule
             services.TryAddScoped<IJobQueue>(provider => provider.GetRequiredService<JobQueue>());
             services.TryAddScoped<IAgentOrchestratorService, AgentOrchestrator>();
             services.TryAddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
-            builder.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(JobKind.AnalyzeDashboard, replaySafe: true);
+            builder.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(JobKind.AnalyzeDashboard, replaySafe: true,
+                connection: JobConnection.Optional);
             services.TryAddScoped<JobLogStore>();
             services.TryAddScoped<IJobLogReader>(provider => provider.GetRequiredService<JobLogStore>());
             services.AddJobSystemStore();
