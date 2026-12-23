@@ -130,7 +130,7 @@ internal sealed partial class JobQueue(
                 : "This kind of job doesn't take that request.");
         }
 
-        JobAdmission.RequireConnectionRules(request, alias, Registration(request.Kind)?.Connection);
+        JobAdmission.RequireConnectionRules(request, alias, registration);
 
         if (alias is not null && !await db.Set<AccountConnection>().AnyAsync(a => a.Alias == alias, ct))
         {
@@ -164,7 +164,7 @@ internal sealed partial class JobQueue(
             return aliased;
         }
 
-        if (await ActiveJobAsync(db, request.Kind, Coalescing(request.Kind), alias, request.ScheduledNewsDueBeforeUtc, ct) is { } active)
+        if (await ActiveJobAsync(db, request.Kind, Coalescing(request.Kind), alias, request.ScheduledDueBeforeUtc, ct) is { } active)
         {
             return await AcknowledgeAsAsync(locked, key, active, ct);
         }

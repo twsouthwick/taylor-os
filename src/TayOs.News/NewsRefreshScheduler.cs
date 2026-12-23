@@ -44,6 +44,16 @@ internal sealed class NewsRefreshScheduler(
         }
     }
 
+    /// <summary>
+    /// The refresh request for one schedule slot. Its ID is the same for every request in the slot, and a refresh that
+    /// finished after <paramref name="dueBefore"/> satisfies it.
+    /// </summary>
+    internal static TabWorkRequest ScheduledRefresh(long slot, DateTimeOffset dueBefore) =>
+        new($"scheduled-news:{slot}", NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews)
+        {
+            ScheduledDueBeforeUtc = dueBefore
+        };
+
     internal async Task EnqueueDueAsync(CancellationToken ct)
     {
         await using var scope = await scopes.CreateSystemScopeAsync();
@@ -58,8 +68,7 @@ internal sealed class NewsRefreshScheduler(
             {
                 await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId);
                 await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
-                    .QueueAsync(new TabWorkRequest($"scheduled-news:{slot}", NewsRefreshRequest.Source, NewsRefreshRequest.Title,
-                        Kind: NewsJobKinds.RefreshNews) { ScheduledNewsDueBeforeUtc = dueBefore }, ct);
+                    .QueueAsync(ScheduledRefresh(slot, dueBefore), ct);
             }
             catch (InvalidOperationException)
             {
@@ -132,7 +141,9 @@ public static class NewsModule
             NewsRefreshJobHandler.AddServices(services);
             // A scheduled refresh is acknowledged as an active one, or one that finished since it was due.
             tayOs.AddJob<NewsRefreshPayload, IJobHandler<NewsRefreshPayload>>(NewsJobKinds.RefreshNews, replaySafe: true,
-                lane: NewsLane, coalescing: JobCoalescing.SameKindOrFinishedSinceDue, connection: JobConnection.None);
+                lane: NewsLane, coalescing: JobCoalescing.SameKindOrFinishedSinceDue, connection: JobConnection.None,
+                labels: new(NewsRefreshRequest.Source, NewsRefreshRequest.Title),
+                connectionNotUsedMessage: "News refresh does not use a mailbox connection.");
             tayOs.AddNewsDigestAgent(NewsLane);
             services.AddNewsSettings();
             services.AddHostedService<NewsRefreshScheduler>();

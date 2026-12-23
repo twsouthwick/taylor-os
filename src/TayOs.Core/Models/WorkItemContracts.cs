@@ -132,8 +132,11 @@ public sealed record TabWorkRequest(
     bool Thread = false,
     string? ConfirmationDigest = null)
 {
-    /// <summary>The scheduled due time used by owner-wide refresh jobs to coalesce a recent completion.</summary>
-    public DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
+    /// <summary>
+    /// The due time of the schedule slot a scheduled request fills. A kind registered with
+    /// <c>JobCoalescing.SameKindOrFinishedSinceDue</c> acknowledges it as a job that finished after this time.
+    /// </summary>
+    public DateTimeOffset? ScheduledDueBeforeUtc { get; init; }
 
     public CalendarChangeRequest? CalendarChange { get; init; }
     public CleanupChatTurn? CleanupChat { get; init; }

@@ -13,12 +13,25 @@ internal static class TestJobRegistrations
     public static IReadOnlyList<JobRegistration> Platform { get; } =
     [
         Rule(MailJobKinds.SyncInbox) with { Coalescing = JobCoalescing.SameKindAndConnection },
-        Rule(MailJobKinds.TriageInbox) with { Coalescing = JobCoalescing.SameKindAndConnection },
+        Rule(JobKind.AnalyzeDashboard) with { Connection = JobConnection.Optional },
+        Rule(MailJobKinds.TriageInbox) with { Coalescing = JobCoalescing.SameKindAndConnection, RecordCopilotSessions = false },
         Rule(CalendarJobKinds.SyncCalendar) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(MailJobKinds.DigestMessages) with { Lane = ":messages", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
-        Rule(NewsJobKinds.DigestNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
-        Rule(TodayPaperJobKinds.CurateTodayPaper) with { Lane = ":today-paper", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
-        Rule(NewsJobKinds.RefreshNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue, Connection = JobConnection.None },
+        Rule(NewsJobKinds.DigestNews) with
+        {
+            Lane = ":news", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None, RecordCopilotSessions = false,
+            ConnectionNotUsedMessage = "The News digest does not use a mailbox connection."
+        },
+        Rule(TodayPaperJobKinds.CurateTodayPaper) with
+        {
+            Lane = ":today-paper", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None, RecordCopilotSessions = false
+        },
+        Rule(NewsJobKinds.RefreshNews) with
+        {
+            Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue, Connection = JobConnection.None,
+            Labels = new(NewsRefreshRequest.Source, NewsRefreshRequest.Title),
+            ConnectionNotUsedMessage = "News refresh does not use a mailbox connection."
+        },
         Rule(MailJobKinds.ApplyCleanupPlan) with
         {
             IdempotencyKey = request => request.PreviewJobId is { } preview ? $"confirm:{preview:N}" : null

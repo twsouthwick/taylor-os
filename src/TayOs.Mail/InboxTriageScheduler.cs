@@ -155,8 +155,9 @@ internal static class InboxSyncRegistration
             // is acknowledged as the connection's active one.
             services.AddJob<DashboardJobPayload, SyncInboxJobHandler>(MailJobKinds.SyncInbox, replaySafe: true,
                 coalescing: JobCoalescing.SameKindAndConnection);
+            // Automatic triage keeps its result, not the prompts or message text its Copilot sessions saw.
             services.AddJob<DashboardJobPayload, InboxTriageJob>(MailJobKinds.TriageInbox, replaySafe: true,
-                coalescing: JobCoalescing.SameKindAndConnection);
+                coalescing: JobCoalescing.SameKindAndConnection, recordCopilotSessions: false);
             if (options.ScheduleEnabled)
             {
                 services.AddAccountSync<IInboxChangesFeature>(MailJobKinds.SyncInbox, options.Interval, "mail", "Scheduled Inbox sync");
