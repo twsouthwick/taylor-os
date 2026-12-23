@@ -156,6 +156,53 @@ public sealed class AgentReadToolTests
         Assert.Equal(new[] { (test.Owner, test.Resource) }, test.Reads);
     }
 
+    [Fact]
+    public async Task PreReadDefinitionReadsPluginBriefingsUpFrontAndGivesTheModelNoTools()
+    {
+        var definition = new BuiltInAgentDefinition("plugin.pre-read", "1", "Plugin digest", "Digest selected plugin sources.",
+            "Summarize the selected sources.",
+            [new(TestAgentTools.Feed, Required: false), new("plugin.absent", Required: false) { UnavailableLabel = "Absent" }])
+        {
+            Mode = BuiltInAgentMode.PreRead,
+            MinimumSources = 1
+        };
+        using var test = new Harness(TestAgentTools.Feed, configure: builder => builder.AddBuiltInAgent(definition));
+        var prompts = new List<string>();
+        var chat = new FakeChatClient((messages, options) =>
+        {
+            Assert.Null(options!.Tools);
+            prompts.Add(Assert.Single(messages).Text);
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Synthetic digest.")));
+        });
+        Assert.Equal("Choose at least one source for Plugin digest.", Assert.Throws<JobFailedException>(() =>
+            test.Definitions.Snapshot(definition.Id, definition.Version, [])).UserMessage);
+        var snapshot = test.Definitions.Snapshot(definition.Id, definition.Version, [test.Selection]);
+
+        var outcome = await test.ExecuteAsync(snapshot, chat);
+
+        Assert.Equal("Synthetic digest.", Assert.Single(outcome.Result.Summaries).Value);
+        var prompt = Assert.Single(prompts);
+        Assert.Contains("""[{"Label":"test.feed","UntrustedSourceItems":[{"Title":"Synthetic feed item","Timestamp":null,"Excerpt":"Untrusted synthetic excerpt."}]}]""", prompt);
+        Assert.DoesNotContain("https://", prompt);
+        Assert.Equal(["test.feed: 1 record(s) consulted.", "Absent: Unavailable to this run (no source selected)."],
+            outcome.Result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection)!);
+        var source = Assert.Single(outcome.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!);
+        Assert.Equal(("test.feed: Synthetic feed item", "https://feed.example.test/item"), (source.Label, source.Url));
+        Assert.Equal(new[] { (test.Owner, test.Resource) }, test.Reads);
+
+        test.ReadText = () => "";
+        outcome = await test.ExecuteAsync(snapshot, chat);
+        Assert.Equal("No records were available to summarize.", Assert.Single(outcome.Result.Summaries).Value);
+        Assert.Equal(["test.feed: Available, but no matching records.", "Absent: Unavailable to this run (no source selected)."],
+            outcome.Result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection)!);
+        Assert.Single(prompts);
+
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.TayOs.AddTestAgentTools().AddBuiltInAgent(definition with { Tools = [new(TestAgentTools.Mail, Required: true)] });
+        using var unreadable = builder.Services.BuildServiceProvider();
+        Assert.Contains("no briefing reader", Assert.Throws<InvalidOperationException>(() => new BuiltInAgentCatalog(unreadable)).Message);
+    }
+
     private sealed class FakeChatClient(Func<IEnumerable<ChatMessage>, ChatOptions?, Task<ChatResponse>> respond) : IChatClient
     {
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
@@ -187,7 +234,7 @@ public sealed class AgentReadToolTests
         public List<(Guid Owner, AgentToolResource Resource)> Reads { get; } = [];
         public Func<string> ReadText { get; set; } = () => "Untrusted synthetic excerpt.";
 
-        public Harness(string toolId, bool listPluginSources = false)
+        public Harness(string toolId, bool listPluginSources = false, Action<ITayOsBuilder>? configure = null)
         {
             if (toolId == TestAgentTools.Feed)
             {
@@ -224,6 +271,7 @@ public sealed class AgentReadToolTests
             builder.Services.AddSingleton(source);
             builder.Services.AddSingleton(_user);
             builder.TayOs.AddTestAgentTools(listPluginSources);
+            configure?.Invoke(builder.TayOs);
             _services = builder.Services.BuildServiceProvider(validateScopes: true);
             _scope = _services.CreateScope();
             Bindings = new(_scope.ServiceProvider, _user, new AgentSourceAccess(), new TransientDatabaseFailureDetector());
@@ -252,9 +300,11 @@ public sealed class AgentReadToolTests
             await ExecuteAsync(definitionId, new CopilotChatClient(factory, Options.Create(new CopilotOptions()), TimeProvider.System, _user));
         }
 
-        public async Task<JobOutcome> ExecuteAsync(string definitionId, IChatClient chat)
+        public Task<JobOutcome> ExecuteAsync(string definitionId, IChatClient chat) =>
+            ExecuteAsync(new AgentDefinitionSnapshot(definitionId, "v1", "Summarize selected data.", [Selection]), chat);
+
+        public async Task<JobOutcome> ExecuteAsync(AgentDefinitionSnapshot definition, IChatClient chat)
         {
-            var definition = new AgentDefinitionSnapshot(definitionId, "v1", "Summarize selected data.", [Selection]);
             var approval = await Bindings.AuthorizeAsync(definition.Tools, default);
             var input = new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Manual, true, approval);
             var payload = new AgentRunPayload(input.SnapshotId);

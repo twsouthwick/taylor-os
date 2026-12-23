@@ -11,7 +11,7 @@ internal sealed class BuiltInAgentCatalog
     public BuiltInAgentCatalog(IServiceProvider services)
     {
         var tools = services.GetKeyedServices<AgentToolRegistration>(KeyedService.AnyKey)
-            .Select(tool => tool.Id).ToHashSet(StringComparer.Ordinal);
+            .ToLookup(tool => tool.Id, StringComparer.Ordinal);
         foreach (var definition in services.GetKeyedServices<BuiltInAgentDefinition>(KeyedService.AnyKey))
         {
             foreach (var tool in definition.Tools)
@@ -19,6 +19,10 @@ internal sealed class BuiltInAgentCatalog
                 if (tool.Required && !tools.Contains(tool.Id))
                 {
                     throw new InvalidOperationException($"Built-in agent '{definition.Id}' version '{definition.Version}' references unknown tool '{tool.Id}'.");
+                }
+                if (definition.Mode == BuiltInAgentMode.PreRead && tools[tool.Id].Any(registered => !registered.HasBriefingReader))
+                {
+                    throw new InvalidOperationException($"Built-in agent '{definition.Id}' version '{definition.Version}' pre-reads tool '{tool.Id}', which has no briefing reader.");
                 }
             }
             if (!_definitions.TryAdd((definition.Id, definition.Version), definition))
@@ -29,7 +33,9 @@ internal sealed class BuiltInAgentCatalog
     }
 
     public IEnumerable<BuiltInAgentDefinition> Definitions => _definitions.Values
-        .OrderBy(definition => definition.Title, StringComparer.Ordinal)
+        .OrderBy(definition => definition.FeaturedOrder ?? int.MaxValue)
+        .ThenBy(definition => definition.FeaturedOrder is null)
+        .ThenBy(definition => definition.Title, StringComparer.Ordinal)
         .ThenBy(definition => definition.Id, StringComparer.Ordinal)
         .ThenBy(definition => definition.Version, StringComparer.Ordinal);
 
@@ -50,11 +56,12 @@ internal sealed class BuiltInAgentCatalog
         return snapshot;
     }
 
-    public void Validate(AgentDefinitionSnapshot snapshot)
+    /// <summary>Checks a saved snapshot against its built-in definition, which it returns; private agents return null.</summary>
+    public BuiltInAgentDefinition? Validate(AgentDefinitionSnapshot snapshot)
     {
         if (snapshot.BuiltInTitle is null)
         {
-            return;
+            return null;
         }
         var definition = Get(snapshot.Id, snapshot.Revision);
         if (definition.Instructions != snapshot.Instructions || definition.Title != snapshot.BuiltInTitle
@@ -69,10 +76,13 @@ internal sealed class BuiltInAgentCatalog
             throw new JobFailedException("agent_definition_sources",
                 "Choose the required sources listed for this agent version.");
         }
-        if (DailyBriefing.Matches(snapshot) && snapshot.Tools.Length == 0)
+        if (snapshot.Tools.Length < definition.MinimumSources)
         {
-            throw new JobFailedException("agent_definition_sources", "Choose at least one source for Daily Briefing.");
+            throw new JobFailedException("agent_definition_sources", definition.MinimumSources == 1
+                ? $"Choose at least one source for {definition.Title}."
+                : $"Choose at least {definition.MinimumSources} sources for {definition.Title}.");
         }
+        return definition;
     }
 
     private static string Fingerprint(BuiltInAgentDefinition definition) =>
