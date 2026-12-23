@@ -14,7 +14,6 @@ using TayOs.Plugins;
 using TayOs.Providers.Microsoft;
 using TayOs.Components;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.News;
@@ -44,18 +43,6 @@ public sealed class HostRegistrationTests
         builder.TayOs.AddAgents().AddNoaa().AddOpenMeteo().AddToday().AddWeather().AddCalendar().AddNews().AddPostgres().AddPlatform();
 
         Assert.Equal(registered, Describe(builder.Services));
-    }
-
-    [Theory]
-    [InlineData(null, false)]
-    [InlineData("true", true)]
-    public void WeatherRequiresTheNonCommercialOptIn(string? setting, bool enabled)
-    {
-        var builder = NewBuilder(new() { ["Weather:AllowNonCommercialOpenMeteo"] = setting });
-        builder.AddDashboard();
-
-        Assert.Equal(enabled, builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IPaneView)
-            && descriptor.ImplementationType == typeof(WeatherPaneView)));
     }
 
     [Theory]

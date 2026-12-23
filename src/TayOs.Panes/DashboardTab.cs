@@ -9,5 +9,7 @@ public sealed class DashboardTab
     public required string Icon { get; init; }
     public PaneGroup Group { get; init; }
     public string? TabGroup { get; init; }
+    public string? NavigationAlias { get; init; }
+    public string? LinkId { get; init; }
     public required PaneControlPage ControlPage { get; init; }
 }

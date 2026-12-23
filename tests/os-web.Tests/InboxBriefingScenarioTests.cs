@@ -23,9 +23,9 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
     public async Task ProducesThreeSectionsAndNeverMakesNeedsYouEligibleForApply()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
-        var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
-        var (bobs, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
+        var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
+        var (bobs, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob");
         await SeedBriefingInboxAsync(test, test.OwnerId, alias);
         await test.SeedAsync(test.OwnerId, other, InboxDatabaseTest.Message("elsewhere-id", "Different connection"));
         await test.SeedAsync(test.OtherOwnerId, bobs, InboxDatabaseTest.Message("foreign-owner-id", "Bob's mail"));
@@ -62,7 +62,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
     public async Task APreviouslyPromotedMessageRemainsProtectedWhenItReturnsToTheBriefing()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedBriefingInboxAsync(test, test.OwnerId, alias);
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 2)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
@@ -92,7 +92,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
     public async Task RejectsMalformedOrInjectedOutput(string mutation)
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedBriefingInboxAsync(test, test.OwnerId, alias);
         test.Agent = new FakeAIAgent(new Func<CancellationToken, Task<AgentResponse>>(_ =>
         {
@@ -126,8 +126,8 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
     public async Task BriefingCleanupBindsAccountRevisionAndNeverIncludesNeedsYou()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
-        var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
+        var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         await test.SeedAsync(test.OwnerId, other, InboxDatabaseTest.Message("elsewhere", "Different connection"));
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 2)
@@ -170,7 +170,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         Assert.False(refreshed.Messages.Single(m => m.Id == "n1").CanMove);
         var stale = await PrepareAsync(test, alias, refreshed, BriefingCleanupScope.All);
         Assert.Equal(2, stale.Included);
-        Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountSettings.Google, alias, "alice"));
+        Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountProviders.Google, alias, "alice"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, stale, stale.Digest)));
         Assert.Empty(test.Provider.AttemptedWrites);
 
@@ -185,7 +185,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
     public async Task OwnerCorrectionsAreKeptAcrossRefreshesUntilTheMessageChanges()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("a", "Review budget"), InboxDatabaseTest.Message("b", "Delivery update"));
         await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.Reply, MailSuggestion.Keep), ("b", MailCategory.None, MailSuggestion.Archive));
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 3)

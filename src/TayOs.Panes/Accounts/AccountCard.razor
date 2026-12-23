@@ -11,7 +11,7 @@
                 <h3 class="account-card__name" @ref="_name">@Account.DisplayName</h3>
                 <span class="account-card__provider">@Account.ProviderLabel</span>
             </div>
-            <p class="account-card__summary">@AccountAccessText.Summary(Account.Access)</p>
+            <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas)</p>
             @if (Account.NeedsReconnect)
             {
                 <p class="account-card__warning" role="status">
@@ -29,7 +29,7 @@
             @if (Account.ChangeAccessAction is { } changeAction && Account.Provider is { } accountProvider)
             {
                 <AccountCardSection Alias="@Account.Alias" Section="access" Title="Change access"
-                                    Summary="@(Account.NeedsReconnect ? "Reconnect required" : AccountAccessText.Compact(Account.Access))"
+                                    Summary="@(Account.NeedsReconnect ? "Reconnect required" : AccountAccessText.Compact(Account.Access, Account.Provider?.Areas))"
                                     Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)">
                     <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="accountProvider" Action="@changeAction"
                                           Label="Change access" Initial="@(Account.Access | (Account.AddAccess ?? 0))" Inline />

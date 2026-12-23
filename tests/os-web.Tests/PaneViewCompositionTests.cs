@@ -252,19 +252,20 @@ public sealed class PaneViewCompositionTests
     }
 
     private static IReadOnlyList<DashboardTab> ComposeNavigationTabs() =>
-        new PaneViewManager([new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail")])
+        new PaneViewManager([new NavigationTestPaneView("today", "Today", alias: "overview"), new NavigationTestPaneView("mail", "Mail")])
             .Compose(new([], null, default, default));
 
     private static IReadOnlyList<DashboardTab> ComposeNavigationTabsWithManage() =>
         new PaneViewManager([new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail"),
-            new NavigationTestPaneView("workstreams", "Queue", PaneGroup.Manage)]).Compose(new([], null, default, default));
+            new NavigationTestPaneView("workstreams", "Queue", PaneGroup.Manage, alias: "queue")]).Compose(new([], null, default, default));
 
-    private sealed class NavigationTestPaneView(string id, string title, PaneGroup group = PaneGroup.Main) : ControlPaneView<NavigationTestPane>, IPaneView
+    private sealed class NavigationTestPaneView(string id, string title, PaneGroup group = PaneGroup.Main, string? alias = null) : ControlPaneView<NavigationTestPane>, IPaneView
     {
         public override string Id => id;
         public override string Title => title;
         public override string Icon => "◷";
         public PaneGroup Group => group;
+        public string? NavigationAlias => alias;
     }
 
     private sealed class NavigationTestPane : ControlPane
@@ -287,7 +288,7 @@ public sealed class PaneViewCompositionTests
         await using var context = new BunitContext();
         context.AddDashboardShell();
         context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
-        context.Services.AddLogging().AddPaneViews(includeMail: false, includeCalendar: false);
+        context.Services.AddLogging().AddPaneViews();
         context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var failed = new WorkItemProgress("job-1", "test", "Failed job", WorkItemStatus.Failed, 25,

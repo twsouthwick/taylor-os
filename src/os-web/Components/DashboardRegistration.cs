@@ -13,8 +13,7 @@ internal static class DashboardRegistration
         /// Registers the interactive dashboard, owner sign-in, circuits and the registered panes. Exclude a module's panes
         /// when the host doesn't add that module.
         /// </summary>
-        public WebApplicationBuilder AddDashboard(bool includeMail = true, bool includeCalendar = true, bool includeNews = true,
-            bool includeAgents = true)
+        public WebApplicationBuilder AddDashboard()
         {
             if (builder.Services.Any(d => d.ServiceType == typeof(DashboardMarker)))
             {
@@ -30,10 +29,9 @@ internal static class DashboardRegistration
                 .AddOwnerCircuitFilter()
                 .AddDashboardOrigins()
                 .AddPaneNotifications()
-                .AddCardImages()
-                .AddPaneViews(includeMail, includeCalendar,
-                    includeWeather: builder.Configuration.GetValue<bool>("Weather:AllowNonCommercialOpenMeteo"),
-                    includeNews: includeNews, includeAgents: includeAgents);
+                .AddCardImages();
+            // Compose panes after all module registrations, but before the container validates their inputs.
+            builder.Host.ConfigureContainer<IServiceCollection>((_, services) => services.AddPaneViews());
             return builder;
         }
     }

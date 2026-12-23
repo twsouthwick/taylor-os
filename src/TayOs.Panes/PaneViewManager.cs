@@ -10,6 +10,8 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             Icon = pane.Icon,
             Group = pane.Group,
             TabGroup = pane.TabGroup,
+            NavigationAlias = pane.NavigationAlias,
+            LinkId = pane.LinkId,
             ControlPage = new(pane.ControlPaneType, context)
         }).ToArray();
 

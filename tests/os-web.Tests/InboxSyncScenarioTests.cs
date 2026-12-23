@@ -23,7 +23,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     {
         var refresher = new ScriptedRefresher();
         await using var test = await CreateAsync(postgres, refresher);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         test.Provider.InboxPageSize = 2;
         test.Provider.Deliver(mailbox, Message("a", "Invoice"), Message("b", "Lunch?"), Message("c", "Newsletter"));
 
@@ -56,7 +56,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     public async Task AnExpiredOrTooLargeCursorIsReplacedWithAFullSnapshot()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Keep"), Message("b", "Gone while expired"));
         test.Provider.RemoveFromInbox(mailbox, "b");
         test.Provider.ExpireCursors(mailbox);
@@ -91,7 +91,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     public async Task FailedReadsKeepTheLastGoodSnapshotAndCursorAndAreRetried()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         var good = await MailboxAsync(test);
         var generation = await GenerationAsync(test, alias);
@@ -136,7 +136,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     {
         var refresher = new ScriptedRefresher();
         await using var test = await CreateAsync(postgres, refresher);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         var good = await MailboxAsync(test);
         var generation = await GenerationAsync(test, alias);
@@ -159,7 +159,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     public async Task AMissingGrantRequiresReconnectAndACalendarOnlyAccountDoesNotReadMail()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         test.Provider.Deliver(mailbox, Message("a", "First"));
         var queued = await QueueSyncAsync(test, alias);
         await using (var db = test.Factory.CreateDbContext())
@@ -171,7 +171,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
 
         // A calendar-only grant binds no Inbox feature.
         var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
-        Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountSettings.Graph, null, new ProviderAccount("calendar", "Calendar only"),
+        Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
         var calendar = (await accounts.ListAsync(default)).Single(a => a.DisplayName == "Calendar only").Id;
@@ -190,7 +190,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     {
         var refresher = new ScriptedRefresher();
         await using var test = await CreateAsync(postgres, refresher);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         test.Provider.InboxPageSize = 1;
         test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"), Message("c", "Third"));
         // The token was valid when the sync started and expires after the first read.
@@ -219,7 +219,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     {
         var refresher = new ScriptedRefresher();
         await using var test = await CreateAsync(postgres, refresher);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         Assert.Empty(refresher.Calls);
 
@@ -236,7 +236,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     {
         var refresher = new ScriptedRefresher();
         await using var test = await CreateAsync(postgres, refresher);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         test.Provider.RejectedAccessTokens.UnionWith(["synthetic-access-alice", "refreshed-1"]);
 
@@ -267,7 +267,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     {
         var refresher = new ScriptedRefresher();
         await using var test = await CreateAsync(postgres, refresher, embeddings: true);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         test.Provider.InboxPageSize = 1;
         test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"));
         test.Provider.RejectedAccessTokens.Add("synthetic-access-alice");
@@ -295,13 +295,13 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     {
         await using (var disabled = await InboxDatabaseTest.CreateAsync(postgres))
         {
-            var (alias, _) = await disabled.ConnectAsync(disabled.OwnerId, ConnectedAccountSettings.Google, "alice");
+            var (alias, _) = await disabled.ConnectAsync(disabled.OwnerId, ConnectedAccountProviders.Google, "alice");
             await disabled.SeedAsync(disabled.OwnerId, alias, Message("a", "First"));
             Assert.DoesNotContain(await disabled.Orchestrator.GetAllAsync(), job => job.Kind == MailJobKinds.EmbedMessages);
         }
 
         await using var enabled = await CreateAsync(postgres, new ScriptedRefresher(), embeddings: true);
-        var (enabledAlias, _) = await enabled.ConnectAsync(enabled.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (enabledAlias, _) = await enabled.ConnectAsync(enabled.OwnerId, ConnectedAccountProviders.Google, "alice");
         await enabled.SeedAsync(enabled.OwnerId, enabledAlias, Message("a", "First"));
         var embed = Assert.Single(await enabled.Orchestrator.GetAllAsync(), job => job.Kind == MailJobKinds.EmbedMessages);
         Assert.Equal((enabledAlias, WorkItemStatus.Queued), (embed.ConnectionAlias, embed.Status));
@@ -311,7 +311,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     public async Task DatabaseFailuresWhileSavingKeepTheLastGoodSnapshot()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         var good = await MailboxAsync(test);
 
@@ -331,7 +331,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     public async Task CancellationIsRecordedOnlyIfTheOwnerCancelledAndALostLeaseSavesNothing()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         test.Provider.Deliver(mailbox, Message("b", "Second"));
 
@@ -403,8 +403,8 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     internal static async Task ReconnectAsync(InboxDatabaseTest test, string alias, string subject, string accessToken, DateTimeOffset expires)
     {
         var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
-        var target = await accounts.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default);
-        Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountSettings.Google, target,
+        var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default);
+        Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Google, target,
             new ProviderAccount(subject, $"{subject}@example.test"), new DelegatedTokens(accessToken, "synthetic-refresh", expires, GoogleClientId),
             default, access: ConnectedAccountAccess.MailRead));
     }

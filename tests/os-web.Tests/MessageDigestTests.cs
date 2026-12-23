@@ -72,7 +72,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
     public async Task NarrowingAccessHidesTheThreadAndNeutralizesItsSharedTopicTitle()
     {
         await using var host = await DigestHost.CreateAsync(postgres);
-        var (alias, _) = await host.Test.ConnectAsync(host.Test.OwnerId, ConnectedAccountSettings.Google, "scoped");
+        var (alias, _) = await host.Test.ConnectAsync(host.Test.OwnerId, ConnectedAccountProviders.Google, "scoped");
         var thread = PaneThread("scoped", new(alias, MessageSourceKind.Gmail, MessageConnectionState.Connected, "Scoped"),
             "Restricted", "Hidden after narrowing.", needsYou: true);
         host.Threads.Add(host.Test.OwnerId, thread, Dinner);
@@ -85,8 +85,8 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         Assert.Equal(thread.Key, action.ThreadKey);
 
         var store = host.Test.Alice.GetRequiredService<ConnectedAccountStore>();
-        var reconnect = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default));
-        Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountSettings.Google, reconnect, new("scoped", "Scoped"),
+        var reconnect = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default));
+        Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountProviders.Google, reconnect, new("scoped", "Scoped"),
             new("synthetic-access", "synthetic-refresh", Now.AddHours(1), InboxDatabaseTest.GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
 

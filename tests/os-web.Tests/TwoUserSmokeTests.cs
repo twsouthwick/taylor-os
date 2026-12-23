@@ -29,8 +29,8 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services => WorkerServices(services, agents));
         var alice = test.OwnerId;
         var bob = test.OtherOwnerId;
-        var (aliceMail, _) = await test.ConnectAsync(alice, ConnectedAccountSettings.Google, "alice-gmail", cleanup: true);
-        var (bobMail, _) = await test.ConnectAsync(bob, ConnectedAccountSettings.Google, "bob-gmail", cleanup: true);
+        var (aliceMail, _) = await test.ConnectAsync(alice, ConnectedAccountProviders.Google, "alice-gmail", cleanup: true);
+        var (bobMail, _) = await test.ConnectAsync(bob, ConnectedAccountProviders.Google, "bob-gmail", cleanup: true);
         // Both owners use the same provider message ids, so any cross-owner lookup would collide.
         await test.SeedAsync(alice, aliceMail,
             InboxDatabaseTest.Message("a1", "Please review the contract") with { Sender = "Dana <dana@partner.example>" },
@@ -116,7 +116,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         agent = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(_ => Task.FromResult(Classify(agent.Runs[^1]))));
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services => WorkerServices(services, new FakeAgentFactory(agent)));
         var alice = test.OwnerId;
-        var (aliceMail, _) = await test.ConnectAsync(alice, ConnectedAccountSettings.Google, "alice-gmail", cleanup: true);
+        var (aliceMail, _) = await test.ConnectAsync(alice, ConnectedAccountProviders.Google, "alice-gmail", cleanup: true);
         await test.SeedAsync(alice, aliceMail,
             InboxDatabaseTest.Message("n1", "Weekly newsletter 1") with { Sender = "News <news@example.test>" },
             InboxDatabaseTest.Message("n2", "Weekly newsletter 2") with { Sender = "News <news@example.test>" });
