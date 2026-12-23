@@ -121,7 +121,18 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.Equal(2, agent.Runs.Count);
         Assert.NotNull((await run.StatusAsync()).LastCompleteAtUtc);
         await run.AssertNotDueAsync();
+        string? briefingSql = null;
+        test.Faults.ArmBefore(sql =>
+        {
+            if (!sql.Contains("ORDER BY", StringComparison.Ordinal) ||
+                !sql.Contains("\"ProviderMessageId\"", StringComparison.Ordinal)) return false;
+            briefingSql = sql;
+            return true;
+        }, () => Task.CompletedTask);
         var saved = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
+        Assert.NotNull(briefingSql);
+        Assert.DoesNotContain("\"Preview\"", briefingSql);
+        Assert.Equal(["c", "b", "a"], saved.Messages.Select(m => m.Id));
         Assert.True(saved.Messages.Single(m => m.Id == "a").Actions[0].Done);
         Assert.Equal(BriefingSection.Fyi, saved.Messages.Single(m => m.Id == "b").Section);
         Assert.Equal(BriefingSection.Junk, saved.Messages.Single(m => m.Id == "c").Section);
