@@ -129,16 +129,18 @@ internal sealed class AgentRunHistory(IUserDbContextFactory contexts, IJobStateS
         {
             if (jobStates.TryReadResult(job, out var result))
             {
-                if (job.Kind == NewsJobKinds.DigestNews && result?.NewsDigest is { } digest)
+                if (job.Kind != AgentRunService.Kind && workflows.ForKind(job.Kind)?.ResultProjector is { } project)
                 {
-                    var text = digest.Developments.Count == 0 ? job.Message
-                        : string.Join("\n\n", digest.Developments.Select(development => string.Join(" ",
-                            development.Statements.Select(statement => statement.Text))));
-                    var links = digest.Developments.SelectMany(development => development.Sources)
-                        .Select(source => new AgentRunSource(source.Publisher, source.Url)).Distinct().ToArray();
-                    return new(revision, job.CompletedAt, AiJobReplies.Clean(text, AgentRunJobHandler.MaxOutputLength), links);
+                    if (result is not null && project(result, job.Message) is { } projected)
+                    {
+                        return new(revision, job.CompletedAt,
+                            AiJobReplies.Clean(projected.Text, AgentRunJobHandler.MaxOutputLength), projected.Sources)
+                        {
+                            SourceStatuses = projected.SourceStatuses
+                        };
+                    }
                 }
-                if (result?.Summaries is [ { Value: { } textSummary } ])
+                else if (result?.Summaries is [ { Value: { } textSummary } ])
                 {
                     var sources = result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection) ?? [];
                     var card = ReadCard(job, result);
