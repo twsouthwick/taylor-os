@@ -76,7 +76,7 @@ internal sealed class MailFolderBrowsing(MailFolderStore store, MailAccounts acc
             {
                 return await store.ReadPreviewAsync(folder, messageId, ct);
             }
-            using var stream = new MemoryStream(raw.Content.ToArray(), writable: false);
+            using var stream = RawMimeStream.Open(raw.Content);
             var mime = await MimeMessage.LoadAsync(stream, ct);
             var text = mime.TextBody is { Length: > 0 } plain ? ConversationContent.CheckedText(plain)
                 : mime.HtmlBody is { Length: > 0 } markup ? html.Convert(markup) : null;
