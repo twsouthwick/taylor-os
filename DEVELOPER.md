@@ -1176,7 +1176,7 @@ The image is framework-dependent on `mcr.microsoft.com/dotnet/aspnet:11.0`, runs
 ### Publishing
 
 The [Container workflow](.github/workflows/container.yml) builds the image on pull requests that
-touch the app or image inputs, without pushing. On pushes to `main` it publishes
+touch `src/`, root image inputs, or the workflow itself, without pushing. On pushes to `main` it publishes
 `ghcr.io/twsouthwick/taylor-os:latest` and a `sha-<commit>` tag. Pushing a `v1.2.3` tag also
 publishes `1.2.3` and `1.2`.
 
