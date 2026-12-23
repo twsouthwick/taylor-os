@@ -1,9 +1,8 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using static TayOs.Mail.ConversationContent;
 
-namespace TayOs.Services;
+namespace TayOs.Mail;
 
 internal sealed class MailHtmlToText : IHtmlToText
 {
@@ -21,15 +20,15 @@ internal sealed class MailHtmlToText : IHtmlToText
     }
 }
 
-internal static class HtmlToTextExtensions
+internal static class MailHtmlToTextExtensions
 {
-    extension(IServiceCollection services)
+    extension(ITayOsBuilder builder)
     {
-        /// <summary>Registers the shared HTML-to-text conversion that provider features use for message bodies.</summary>
-        public IServiceCollection AddHtmlToText()
+        /// <summary>Registers the HTML-to-text conversion that the mail features of connected accounts use for message bodies.</summary>
+        internal ITayOsBuilder AddMailHtmlToText()
         {
-            services.TryAddSingleton<IHtmlToText>(MailHtmlToText.Instance);
-            return services;
+            builder.Builder.Services.TryAddSingleton<IHtmlToText>(MailHtmlToText.Instance);
+            return builder;
         }
     }
 }

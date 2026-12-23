@@ -7,7 +7,7 @@ namespace TayOs.Data;
 /// Builds the platform <see cref="TayOsDbContext"/> model for <c>dotnet ef</c> and the pending-model-changes test.
 /// Add model contributions in <see cref="CreateOptions"/> so both see the same model.
 /// </summary>
-public sealed class TayOsDbContextDesignFactory : IDesignTimeDbContextFactory<TayOsDbContext>
+internal sealed class TayOsDbContextDesignFactory : IDesignTimeDbContextFactory<TayOsDbContext>
 {
     // Adding, listing and scripting migrations don't connect, so a placeholder is enough unless a command needs a database.
     private const string PlaceholderConnectionString = "Host=127.0.0.1;Database=taylordb";

@@ -2,10 +2,10 @@ using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace TayOs.Weather;
+namespace TayOs.Weather.Noaa;
 
-/// <summary>The outbound HTTP policy every weather provider applies to its named clients.</summary>
-public static class WeatherHttp
+/// <summary>The outbound HTTP policy for this provider's named clients. Keep it in step with the other weather providers.</summary>
+internal static class WeatherHttp
 {
     /// <summary>
     /// Adds a named client whose base address is the absolute HTTPS URL in <paramref name="urlSetting"/>, with a

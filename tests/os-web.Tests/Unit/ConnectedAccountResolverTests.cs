@@ -376,7 +376,7 @@ public sealed class ConnectedAccountResolverTests
         services.AddTestGoogle();
         services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
         services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Google);
-        services.AddSingleton<IHtmlToText>(MailHtmlToText.Instance);
+        services.AddSingleton(MailHtml.Converter);
         // Leave out the scopes of the components a test doesn't register, so the features that need them aren't bound.
         services.AddSingleton(provider =>
         {

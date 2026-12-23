@@ -16,6 +16,7 @@ using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Google;
 using TayOs.Jobs;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.News;
 using TayOs.News.Rss;
@@ -35,19 +36,22 @@ public sealed class ProviderBoundaryTests
 {
     private static readonly Type[] ProviderEntryPoints =
         [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions), typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
-    private static readonly Type[] WeatherProviderEntryPoints = [typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
-    private static readonly Type[] ModuleEntryPoints = [typeof(MailModule), typeof(CalendarModule), typeof(WeatherModule), typeof(TodayModule)];
+    private static readonly Type[] ModuleEntryPoints =
+        [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TodayModule)];
 
-    // Weather providers implement these contracts, so the module exposes them alongside its entry point.
-    private static readonly Type[] WeatherContracts =
-    [
-        typeof(WeatherLocation), typeof(SavedWeatherPlace), typeof(SaveWeatherPlaceResult), typeof(TemperatureUnit),
-        typeof(IWeatherPlaces), typeof(IWeatherProvider), typeof(IRadarProvider), typeof(IAlertProvider), typeof(WeatherHttp),
-        typeof(WeatherReport), typeof(CurrentWeather), typeof(WeatherForecast), typeof(HourlyForecast), typeof(DailyForecast),
-        typeof(WeatherUnavailableException), typeof(RadarCoverage), typeof(RadarFrameState), typeof(RadarFrame),
-        typeof(RadarReport), typeof(RadarUnavailableException), typeof(AlertCoverage), typeof(AlertSeverity),
-        typeof(WeatherAlert), typeof(AlertReport), typeof(AlertsUnavailableException),
-    ];
+    // Each platform service's reviewed public surface: its builder entry point, its options and the read APIs panes use.
+    // The host reaches TayOs.Data's internals as its friend assembly, so Data exports nothing.
+    private static readonly Dictionary<Assembly, Type[]> PlatformSurfaces = new()
+    {
+        [typeof(JobsModule).Assembly] = [typeof(JobsModule)],
+        [typeof(AiRegistration).Assembly] =
+        [
+            typeof(AiRegistration), typeof(CopilotOptions), typeof(CopilotSessionOptions), typeof(ICopilotSessionReader),
+            typeof(CopilotSessionView), typeof(CopilotSessionEventView), typeof(CopilotSessionStatus), typeof(CopilotSessionEventType),
+            typeof(CopilotSessionExport), typeof(CopilotSessionRedaction),
+        ],
+        [typeof(TayOsDbContext).Assembly] = [],
+    };
     private static readonly Assembly[] Platform =
     [
         typeof(TayOsUser).Assembly, typeof(ITayOsBuilder).Assembly,
@@ -61,14 +65,8 @@ public sealed class ProviderBoundaryTests
         {
             var provider = entryPoint.Assembly;
             Assert.Empty(provider.GetCustomAttributes<InternalsVisibleToAttribute>());
-            // Extension blocks produce nested language metadata, not separately callable public types.
-            Assert.Equal([entryPoint], provider.GetExportedTypes().Where(type => !type.Name.StartsWith('<')));
-            string[] allowed = WeatherProviderEntryPoints.Contains(entryPoint)
-                ? ["TayOs.Core", "TayOs.Plugins", "TayOs.Weather"]
-                : ["TayOs.Core", "TayOs.Plugins"];
-            Assert.All(provider.GetReferencedAssemblies()
-                .Where(reference => reference.Name!.StartsWith("TayOs", StringComparison.Ordinal)),
-                reference => Assert.Contains(reference.Name, allowed));
+            Assert.Equal([entryPoint.FullName!], ExportedTypes(provider));
+            Assert.All(TaylorOsReferences(provider), reference => Assert.Contains(reference, new[] { "TayOs.Core", "TayOs.Plugins" }));
             Assert.DoesNotContain(provider.GetReferencedAssemblies(),
                 reference => reference.Name!.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal));
         }
@@ -88,23 +86,90 @@ public sealed class ProviderBoundaryTests
         {
             var module = entryPoint.Assembly;
             Assert.Empty(module.GetCustomAttributes<InternalsVisibleToAttribute>());
-            Type[] exported = entryPoint == typeof(WeatherModule) ? [entryPoint, .. WeatherContracts] : [entryPoint];
-            Assert.Equal(exported.OrderBy(type => type.FullName),
-                module.GetExportedTypes().Where(type => !type.Name.StartsWith('<')).OrderBy(type => type.FullName));
-            Assert.All(module.GetReferencedAssemblies().Where(reference => reference.Name!.StartsWith("TayOs", StringComparison.Ordinal)),
-                reference => Assert.Contains(reference.Name, new[] { "TayOs.Core", "TayOs.Plugins" }));
-        }
-
-        var modules = ModuleEntryPoints.Select(type => type.Assembly.GetName().Name).ToHashSet();
-        foreach (var assembly in Platform.Concat(ProviderEntryPoints.Select(type => type.Assembly)).Concat(ModuleEntryPoints.Select(type => type.Assembly)))
-        {
-            // Only weather providers may use the weather module's contracts.
-            var allowed = WeatherProviderEntryPoints.Contains(ProviderEntryPoints.FirstOrDefault(type => type.Assembly == assembly))
-                ? typeof(WeatherModule).Assembly.GetName().Name
-                : null;
-            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => modules.Contains(reference.Name) && reference.Name != allowed);
+            Assert.Equal([entryPoint.FullName!], ExportedTypes(module));
+            Assert.All(TaylorOsReferences(module), reference => Assert.Contains(reference, new[] { "TayOs.Core", "TayOs.Plugins" }));
         }
     }
+
+    [Fact]
+    public void PlatformServicesExposeOnlyTheirReviewedSurfaceAndReferenceOnlyCoreAndPlugins()
+    {
+        foreach (var (assembly, surface) in PlatformSurfaces)
+        {
+            Assert.Equal(surface.Select(type => type.FullName!).Order(StringComparer.Ordinal), ExportedTypes(assembly));
+            Assert.All(TaylorOsReferences(assembly), reference => Assert.Contains(reference, new[] { "TayOs.Core", "TayOs.Plugins" }));
+        }
+    }
+
+    [Fact]
+    public void OnlyTheHostReferencesPlatformServicesModulesAndProviders()
+    {
+        var implementations = PlatformSurfaces.Keys.Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly))
+            .Select(assembly => assembly.GetName().Name!).ToHashSet(StringComparer.Ordinal);
+        var shared = new[] { typeof(TayOsUser).Assembly, typeof(ITayOsBuilder).Assembly, typeof(PaneComponent).Assembly,
+            typeof(ServiceDefaultsExtensions).Assembly };
+        foreach (var assembly in shared.Concat(PlatformSurfaces.Keys).Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly)))
+        {
+            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => implementations.Contains(reference.Name!));
+        }
+    }
+
+    [Fact]
+    public void HostDeclaresNoFeatureCode()
+    {
+        Type[] featureContracts =
+        [
+            typeof(IJobHandler<>), typeof(IDbModelBuilderPlugin), typeof(IDatabaseMigration), typeof(IAccountProvider),
+            typeof(IRetentionPolicy), typeof(IHostedService), typeof(IOwnedEntity), typeof(DbContext), typeof(Migration),
+        ];
+        var host = typeof(DashboardHost).Assembly;
+        var violations = host.GetTypes().Where(type => !type.Name.StartsWith('<'))
+            .Where(type => type.Name.EndsWith("Store", StringComparison.Ordinal) || type.Name.EndsWith("Scheduler", StringComparison.Ordinal)
+                || featureContracts.Any(contract => Implements(type, contract)))
+            .Select(type => type.FullName).ToArray();
+        Assert.Empty(violations);
+    }
+
+    [Fact]
+    public void HostPaneFeatureFoldersHoldOnlyPaneInputAdapters()
+    {
+        var panes = Path.Combine(SourceRoot().FullName, "src", "os-web", "Components", "Panes");
+        foreach (var folder in Directory.EnumerateDirectories(panes))
+        {
+            var name = Path.GetFileName(folder);
+            Assert.Equal([$"{name}PaneInputs.cs"], Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName));
+        }
+    }
+
+    [Fact]
+    public void HostServicesHoldOnlyHostConcerns()
+    {
+        string[] hostConcerns =
+        [
+            // Sign-in, owner sessions and the current user.
+            "OidcSignIn.cs", "OwnerSessions.cs", "OwnerCircuitFilter.cs", "CircuitCurrentUser.cs", "HttpCurrentUser.cs", "TayOsUserFeatures.cs",
+            // Connected-account OAuth and delegated tokens.
+            "ConnectedAccountOAuth.cs", "ConnectedAccountResolver.cs", "ConnectedAccountScopes.cs", "ConnectedAccountSettings.cs",
+            "ConnectedAccountAccessGaps.cs", "DelegatedAccessTokens.cs", "DelegatedTokenRefresher.cs",
+            // Shared cache, outbound HTTP policy, origins, the health check and composition.
+            "SharedCache.cs", "ProviderHttpPolicy.cs", "DashboardOrigins.cs", "TaylorOsDatabaseHealthCheck.cs", "PlatformRegistration.cs",
+        ];
+        var services = Path.Combine(SourceRoot().FullName, "src", "os-web", "Services");
+        Assert.Equal(hostConcerns.Order(StringComparer.Ordinal),
+            Directory.EnumerateFileSystemEntries(services).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    private static IEnumerable<string> ExportedTypes(Assembly assembly) =>
+        // Extension blocks produce nested language metadata, not separately callable public types.
+        assembly.GetExportedTypes().Where(type => !type.Name.StartsWith('<')).Select(type => type.FullName!).Order(StringComparer.Ordinal);
+
+    private static IEnumerable<string> TaylorOsReferences(Assembly assembly) =>
+        assembly.GetReferencedAssemblies().Select(reference => reference.Name!).Where(name => name.StartsWith("TayOs", StringComparison.Ordinal));
+
+    private static bool Implements(Type type, Type contract) =>
+        contract.IsGenericTypeDefinition
+            ? type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == contract)
+            : contract.IsAssignableFrom(type);
 
     [Fact]
     public void HostComposesProvidersOnlyThroughTheirTaylorOsBuilderExtensions()

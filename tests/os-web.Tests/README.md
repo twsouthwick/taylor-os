@@ -72,6 +72,8 @@ dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj
 To run just one pane's tests, add a namespace filter such as
 `--filter 'FullyQualifiedName~TayOs.Panes.Tests.Calendar'`. To run just the boundary checks,
 use `--filter 'FullyQualifiedName~PaneNamespaceBoundaryTests'` in the same project.
+For the [assembly layering](../../DEVELOPER.md#assembly-layering) checks, run
+`dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~ProviderBoundaryTests'`.
 
 ## Aspire end-to-end set
 

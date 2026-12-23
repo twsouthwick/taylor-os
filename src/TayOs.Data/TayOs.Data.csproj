@@ -4,8 +4,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>TayOs</RootNamespace>
-    <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
-    <PluginsProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))</PluginsProject>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -36,14 +34,4 @@
     <Using Include="TayOs.Calendar" />
     <Using Include="TayOs.Mail" />
   </ItemGroup>
-  <Target Name="CheckDataReferences" BeforeTargets="PrepareForBuild">
-    <ItemGroup>
-      <_DisallowedDataPackages Include="@(PackageReference)" Exclude="Npgsql.EntityFrameworkCore.PostgreSQL;Pgvector.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Relational;Microsoft.EntityFrameworkCore.Design" />
-      <_DisallowedDataFrameworks Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App;Microsoft.AspNetCore.App" />
-    </ItemGroup>
-    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)' and '%(ProjectReference.FullPath)' != '$(PluginsProject)'"
-           Text="TayOs.Data may only reference the TayOs.Core and TayOs.Plugins projects: %(ProjectReference.Identity)" />
-    <Error Condition="'@(_DisallowedDataPackages)' != '' Or '@(Reference)' != '' Or '@(_DisallowedDataFrameworks)' != ''"
-           Text="TayOs.Data may only use its EF Core and PostgreSQL packages and the .NET and ASP.NET Core shared frameworks, not other packages or assemblies." />
-  </Target>
 </Project>

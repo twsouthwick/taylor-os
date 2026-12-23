@@ -4,8 +4,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>TayOs</RootNamespace>
-    <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
-    <PluginsProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))</PluginsProject>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -37,14 +35,4 @@
     <Using Include="Microsoft.Extensions.Hosting" />
     <Using Include="Microsoft.Extensions.Logging" />
   </ItemGroup>
-  <Target Name="CheckJobsReferences" BeforeTargets="PrepareForBuild">
-    <ItemGroup>
-      <_DisallowedJobsPackages Include="@(PackageReference)" Exclude="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Relational;Microsoft.EntityFrameworkCore.Design" />
-      <_DisallowedJobsFrameworks Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App;Microsoft.AspNetCore.App" />
-    </ItemGroup>
-    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)' and '%(ProjectReference.FullPath)' != '$(PluginsProject)'"
-           Text="TayOs.Jobs may only reference the TayOs.Core and TayOs.Plugins projects: %(ProjectReference.Identity)" />
-    <Error Condition="'@(_DisallowedJobsPackages)' != '' Or '@(Reference)' != '' Or '@(_DisallowedJobsFrameworks)' != ''"
-           Text="TayOs.Jobs may only use its EF Core and PostgreSQL packages and the .NET and ASP.NET Core shared frameworks, not other packages or assemblies." />
-  </Target>
 </Project>

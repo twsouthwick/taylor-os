@@ -31,7 +31,6 @@ internal static class PlatformRegistration
             services.AddDatabaseHealthCheck();
             builder.AddSharedCache();
             services.AddOwnerChanges();
-            services.AddHtmlToText();
             services.AddConnectedAccountResolver();
             tayOs.AddSystemDbContextFactory().AddAI().AddConnectedAccountState().AddJobs();
             services.AddDatabaseRetention();
