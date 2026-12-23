@@ -48,7 +48,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
                 }))))
         };
         await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias,
             Message("a", "Source"), Message("b", "Far"), Message("c", "Near"), Message("d", "Wrong size"));
         Assert.Equal("4 messages indexed", await EmbedAsync(test, test.OwnerId));
@@ -63,8 +63,8 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
     {
         var generator = new ScriptedEmbeddings();
         await using var test = await CreateAsync(postgres, generator);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
-        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob");
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob");
         // More messages than one page, so every page is read.
         await test.SeedAsync(test.OwnerId, alias, [
             Message("a", "Re:   Invoice"), Message("b", "FWD: re: Invoice  copy"),
@@ -105,7 +105,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
     {
         var generator = new ScriptedEmbeddings(dimensions: null);
         await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
         Assert.Equal("2 messages indexed", await EmbedAsync(test, test.OwnerId));
 
@@ -134,7 +134,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
                 }))))
         };
         await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
 
         await RunUnfinishedAsync<InvalidOperationException>(test, await QueuedEmbedAsync(test, test.OwnerId));
@@ -172,7 +172,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
         using var generator = new EndpointEmbeddingGenerator(client,
             new EmbeddingSettings("https://embeddings.example.test/v1/embeddings", "synthetic-v1", "synthetic-key", null));
         await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Synthetic Inbox item"));
 
         var failure = await Assert.ThrowsAnyAsync<JobFailureException>(async () => await test.RunAsync(await QueuedEmbedAsync(test, test.OwnerId)));
@@ -198,7 +198,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             }
         };
         await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         var job = await test.ClaimAsync(await QueuedEmbedAsync(test, test.OwnerId));
         using var stop = new CancellationTokenSource();
@@ -236,7 +236,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             }
         };
         await using var test = harness = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, [.. Enumerable.Range(0, 40).Select(i => Message($"m{i:00}", $"Message {i}"))]);
         jobId = await QueuedEmbedAsync(test, test.OwnerId);
 
@@ -268,7 +268,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             }
         };
         await using var test = harness = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Invoice"), Message("b", "Lunch?"));
         changing = true;
 
@@ -285,7 +285,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
     public async Task IndexingWithoutAnEmbeddingServiceFailsWithoutRetrying()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice");
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var queued = await test.Orchestrator.QueueAsync(new TabWorkRequest("embed", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
             ConnectionAlias: alias));
 

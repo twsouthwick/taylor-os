@@ -93,10 +93,10 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             call.Arg<DelegatedTokens>() with { AccessToken = "synthetic-refreshed-access", ExpiresAtUtc = clock.GetUtcNow().AddHours(1) });
         services.AddSingleton(refresher);
         services.AddHttpClient();
-        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph,
-            (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Graph)!, fake, writes: true));
-        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Google,
-            (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Google)!, fake));
+        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Graph,
+            (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountProviders.Graph)!, fake, writes: true));
+        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google,
+            (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountProviders.Google)!, fake));
         services.AddConnectedAccountResolver();
         services.AddScoped<ITayOsUser>(sp =>
         {
@@ -114,12 +114,12 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var currentContexts = new UserDbContextFactory(currentUser, contexts.Factory);
         var orchestrator = JobsFor(owner);
         var other = await CreateOwnerAsync();
-        var graphAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "outlook");
-        var secondAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "second-outlook");
-        var otherAlias = await ConnectAsync(other, ConnectedAccountSettings.Graph, "outlook");
-        var gmailAlias = await ConnectAsync(owner, ConnectedAccountSettings.Google, "gmail");
+        var graphAlias = await ConnectAsync(owner, ConnectedAccountProviders.Graph, "outlook");
+        var secondAlias = await ConnectAsync(owner, ConnectedAccountProviders.Graph, "second-outlook");
+        var otherAlias = await ConnectAsync(other, ConnectedAccountProviders.Graph, "outlook");
+        var gmailAlias = await ConnectAsync(owner, ConnectedAccountProviders.Google, "gmail");
         var googleOwner = await CreateOwnerAsync();
-        var googleAlias = await ConnectAsync(googleOwner, ConnectedAccountSettings.Google, "google-calendar", MailAndCalendar);
+        var googleAlias = await ConnectAsync(googleOwner, ConnectedAccountProviders.Google, "google-calendar", MailAndCalendar);
         var googleMailbox = fake.Seed(googleOwner, "google-calendar", "Synthetic Google");
         var mailbox = fake.Seed(owner, "outlook", "Synthetic Outlook");
         var secondMailbox = fake.Seed(owner, "second-outlook", "Second Outlook");
@@ -216,8 +216,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             .Snapshot!.Calendars).Events).Title);
 
         // Reconnecting bumps the cache generation: the old agenda is unreachable, while settings and freshness stay.
-        var target = await connections(owner).GetReconnectTargetAsync(ConnectedAccountSettings.Graph, graphAlias, default);
-        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, target, new("outlook", "outlook"),
+        var target = await connections(owner).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, graphAlias, default);
+        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
             access: GraphMailAndCalendar));
         var reconnected = await ReadCalendarAccountAsync(graphAlias);
@@ -233,8 +233,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var revoked = await Assert.ThrowsAsync<JobReconnectException>(RunNextAsync);
         Assert.Equal("calendar_reconnect", revoked.ErrorCode);
         Assert.Null((await ReadCalendarAccountAsync(secondAlias)).Snapshot);
-        var secondTarget = await connections(owner).GetReconnectTargetAsync(ConnectedAccountSettings.Graph, secondAlias, default);
-        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, secondTarget,
+        var secondTarget = await connections(owner).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
+        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountProviders.Graph, secondTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
             access: GraphMailAndCalendar));
@@ -244,8 +244,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Contains(calendarJobs, job => job.Status == WorkItemStatus.Failed && job.Message.StartsWith("Reconnected.", StringComparison.Ordinal));
 
         // A reconnect whose grant lacks calendar access keeps mail but drops the account from calendars and refreshes.
-        var mailOnlyTarget = await connections(owner).GetReconnectTargetAsync(ConnectedAccountSettings.Graph, secondAlias, default);
-        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, mailOnlyTarget,
+        var mailOnlyTarget = await connections(owner).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
+        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountProviders.Graph, mailOnlyTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
         Assert.Equal(ConnectedAccountAccess.MailRead,
@@ -269,7 +269,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         {
             Assert.Equal("connected", await connections(id).SaveAsync(providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-                access: capabilities ?? (providerName == ConnectedAccountSettings.Graph ? GraphMailAndCalendar : ConnectedAccountAccess.MailRead)));
+                access: capabilities ?? (providerName == ConnectedAccountProviders.Graph ? GraphMailAndCalendar : ConnectedAccountAccess.MailRead)));
             return Assert.Single(await connections(id).ListAsync(default),
                 a => a.Provider == providerName && a.DisplayName == subject).Id;
         }
