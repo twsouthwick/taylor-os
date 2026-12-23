@@ -27,7 +27,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     {
         var transport = new Transport();
         await using var test = await CreateAsync(transport);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
 
         var plan = await PreviewAsync(test, alias);
@@ -65,7 +65,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     {
         var transport = new Transport();
         await using var test = await CreateAsync(transport);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plan = await PreviewAsync(test, alias);
         var promo = Promo(plan);
@@ -94,7 +94,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     {
         var transport = new Transport();
         await using var test = await CreateAsync(transport, unsigned: true);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
 
         var plan = await PreviewAsync(test, alias);
@@ -113,7 +113,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var transport = new Transport();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         await using var test = await CreateAsync(transport, clock);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plan = await PreviewAsync(test, alias);
         var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, Promo(plan).Key, true, default));
@@ -138,7 +138,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
             await Task.Delay(Timeout.Infinite, ct);
         });
         await using var test = await CreateAsync(transport);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plan = await PreviewAsync(test, alias);
         var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, Promo(plan).Key, true, default));
@@ -166,7 +166,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     {
         var transport = new Transport();
         await using var test = await CreateAsync(transport);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plan = await PreviewAsync(test, alias);
         var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, Promo(plan).Key, true, default));
@@ -176,7 +176,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         test.Faults.ArmBefore(command => command.Contains("UPDATE jobs.jobs SET \"Checkpoint\"", StringComparison.Ordinal),
             async () =>
             {
-            Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountSettings.Google, alias, "alice"));
+            Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountProviders.Google, alias, "alice"));
                 reconnected = true;
             });
 
@@ -195,7 +195,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     {
         var transport = new Transport();
         await using var test = await CreateAsync(transport);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice", cleanup: true);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plan = await PreviewAsync(test, alias);
         var promo = Promo(plan);

@@ -15,6 +15,11 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
     public ConnectedAccountAccess Supported(string provider) =>
         Areas(provider).Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
 
+    public bool SupportsArea(string provider, ConnectedAccountAccess access) =>
+        _requests.Any(request => request.Provider == provider && request.Access == access);
+
+    public string? AreaLabel(ConnectedAccountAccess access) => options.Value.AccessAreaLabel(access);
+
     public bool Allows(AccountGrant grant, Type feature) =>
         _requests.Any(request => request.Provider == grant.Provider && grant.Access.HasFlag(request.Access)
             && request.Features.Contains(feature));
@@ -39,10 +44,10 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
             return ConnectedAccountAccess.None;
         }
 
-        var returned = scope.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        var returned = scope.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => options.Value.Normalize(provider, value)).ToHashSet(StringComparer.Ordinal);
         var granted = Areas(provider)
-            .Where(area => area.Scopes.All(s => returned.Contains(s)
-                || (provider == ConnectedAccountSettings.Graph && returned.Contains($"https://graph.microsoft.com/{s}"))))
+            .Where(area => area.Scopes.All(returned.Contains))
             .Aggregate(ConnectedAccountAccess.None, (access, area) => access | area.Access);
         // Providers may return earlier consent alongside the current request. Honor it only within the current selection.
         return granted.IncludingReads() & selected;

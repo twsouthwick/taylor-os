@@ -35,7 +35,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
 
     /// <summary>Starts the host with each signed-in user's scope resolving that user's store from <paramref name="stores"/>.</summary>
     public static async Task<ConnectedAccountTestHost> StartAsync(Func<Guid, IConnectedAccountStore> stores, TimeProvider time,
-        string provider = "google", bool inMemory = true)
+        string provider = "google", bool inMemory = true, Action<ITayOsBuilder>? configure = null)
     {
         var variables = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
@@ -55,6 +55,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" }).UseSettings(variables);
         builder.RegisterTestAccountProviders();
+        configure?.Invoke(builder.TayOs);
         var registration = Assert.Single(new ConnectedAccountSettings(builder.TayOs.AccountProviders, variables.GetValueOrDefault).Enabled);
         if (inMemory)
         {
@@ -221,9 +222,8 @@ internal sealed class Browser(HttpClient client) : IDisposable
         ConnectedAccountAccess access = ConnectedAccountAccess.None) =>
         SendAsync(HttpMethod.Post, path, includeAntiforgery
             ? new FormUrlEncodedContent([new("__RequestVerificationToken", Session.AntiforgeryToken),
-                .. new[] { ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, ConnectedAccountAccess.CalendarRead,
-                    ConnectedAccountAccess.CalendarWrite }.Where(area => access.HasFlag(area))
-                    .Select(area => KeyValuePair.Create("access", ((int)area).ToString()))]) : null, host);
+                .. Enumerable.Range(0, 31).Select(bit => 1 << bit).Where(area => ((int)access & area) != 0)
+                    .Select(area => KeyValuePair.Create("access", area.ToString()))]) : null, host);
 
     public async Task<string?> CallbackAsync(string path, string host = "accounts.example.test", bool includeCorrelation = true)
     {

@@ -8,6 +8,7 @@ public static class MicrosoftExtensions
 {
     internal const string CalendarClientName = "GraphCalendarProvider";
     internal const string CalendarWriteClientName = "GraphCalendarChanges";
+    private const string ScopePrefix = "https://graph.microsoft.com/";
 
     extension(ITayOsBuilder tayOs)
     {
@@ -25,6 +26,8 @@ public static class MicrosoftExtensions
                 .RemoveAllLoggers();
             // Mail.ReadWrite permits moves but never sending.
             return tayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind, GraphAccountProvider.ReadConfiguration)
+                .AddAccountScopeNormalizer(ConnectedAccountProviders.Graph, scope =>
+                    scope.StartsWith(ScopePrefix, StringComparison.Ordinal) ? scope[ScopePrefix.Length..] : scope)
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailRead,
                     [GraphAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
                     typeof(IMessageBodyFeature),                     typeof(IRawMessageFeature), typeof(IMessageLinkFeature))

@@ -14,24 +14,16 @@ namespace TayOs.Components.Panes;
 
 internal static class PaneViewExtensions
 {
-    public static IServiceCollection AddPaneViews(this IServiceCollection services, bool includeMail = true, bool includeCalendar = true,
-        bool includeWeather = false, bool includeNews = true, bool includeAgents = true)
+    public static IServiceCollection AddPaneViews(this IServiceCollection services)
     {
-        services.AddSharedPaneInputs();
-        services.AddTodayPaneInputs(includeMail, includeCalendar, includeNews).AddPaneView<TodayPaneView>();
-        if (includeWeather)
-            services.AddWeatherPaneInputs().AddPaneView<WeatherPaneView>();
-        if (includeCalendar)
-            services.AddCalendarPaneInputs().AddPaneView<CalendarPaneView>();
-        if (includeMail)
-            services.AddMailPaneInputs().AddPaneView<MailPaneView>();
-        if (includeNews)
-            services.AddNewsPaneInputs().AddPaneView<NewsPaneView>();
-        if (includeMail)
-            services.AddMessagesPaneInputs().AddPaneView<MessagesPaneView>();
-        if (includeAgents)
-            services.AddPaneView<AgentRunsPaneView>();
-        return services
+        return services.AddSharedPaneInputs()
+            .AddTodayPaneInputs().AddPaneView<TodayPaneView>()
+            .AddWeatherPaneInputs()
+            .AddCalendarPaneInputs()
+            .AddMailPaneInputs()
+            .AddNewsPaneInputs()
+            .AddMessagesPaneInputs()
+            .AddPaneView<AgentRunsPaneView>()
             .AddCopilotSessionsPaneInputs()
             .AddPaneView<CopilotSessionsPaneView>()
             .AddPaneView<TasksPaneView>()

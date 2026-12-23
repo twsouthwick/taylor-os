@@ -74,7 +74,7 @@ else
                     @foreach (var tab in groupTabs)
                     {
                         var selected = tab.Id == SelectedTabId;
-                        <a class="@GetTabClass(selected)" href="@GetPaneHref(tab.Id)"
+                        <a class="@GetTabClass(selected)" href="@GetPaneHref(tab)"
                            aria-current="@(selected ? "page" : null)">@tab.Title</a>
                     }
                 </div>
@@ -276,11 +276,11 @@ else
     private void SelectDestination(PaneDestination destination)
     {
         destination = NormalizeDestination(destination);
-        if (Tabs.Any(tab => tab.Id == destination.PaneId))
+        if (Tabs.FirstOrDefault(tab => tab.Id == destination.PaneId) is { } tab)
         {
             CloseDrawerForNavigation();
             _destination = destination;
-            var href = GetPaneHref(destination.PaneId);
+            var href = GetPaneHref(tab);
             if (Navigation.ToAbsoluteUri(href).AbsoluteUri != Navigation.Uri)
             {
                 Navigation.NavigateTo(href);
@@ -288,15 +288,13 @@ else
         }
     }
 
-    private static PaneDestination NormalizeDestination(PaneDestination destination) => destination.PaneId switch
-    {
-        "overview" => destination with { PaneId = "today" },
-        "queue" => destination with { PaneId = "workstreams" },
-        _ => destination
-    };
+    private PaneDestination NormalizeDestination(PaneDestination destination) =>
+        Tabs.Any(tab => tab.Id == destination.PaneId)
+        || Tabs.FirstOrDefault(tab => tab.NavigationAlias == destination.PaneId) is not { } tab
+            ? destination : destination with { PaneId = tab.Id };
 
-    private static string GetPaneHref(string tabId) =>
-        $"./?pane={Uri.EscapeDataString(tabId == "workstreams" ? "queue" : tabId)}";
+    private static string GetPaneHref(DashboardTab tab) =>
+        $"./?pane={Uri.EscapeDataString(tab.LinkId ?? tab.Id)}";
 
     private static string GetTabClass(bool selected) => selected ? "tab-button active" : "tab-button";
 

@@ -8,9 +8,11 @@ internal static class MessagesPaneInputs
 {
     internal static IServiceCollection AddMessagesPaneInputs(this IServiceCollection services)
     {
+        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IMessageThreadSource)))
+            return services;
         services.TryAddScoped<IMessagesPaneSource, MessagesPaneSource>();
         services.TryAddScoped<IMessagesPaneDigest, MessagesPaneDigest>();
-        return services;
+        return services.AddPaneView<MessagesPaneView>();
     }
 
     private sealed class MessagesPaneSource(IMessageThreadSource threads) : IMessagesPaneSource
