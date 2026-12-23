@@ -221,12 +221,17 @@ database.
 
 For the stock Compose deployment, run these steps from `deploy/`:
 
-1. If restoring in place, stop all Taylor OS replicas and Authelia before replacing their data.
-   Restore `.env`, `secrets/` and `authelia/` from the same backup as the dump. Set `TAYLOR_OS_IMAGE`
-   to the exact image tag or digest recorded with that backup.
-2. Start only PostgreSQL: `docker compose up -d postgres`.
-3. Once PostgreSQL is ready, verify the target database name and role, then replace only the
-   Taylor OS database with the dump:
+1. If restoring in place, stop all Taylor OS replicas, Authelia and Redis before restoring their
+   configuration and secrets. Restore `.env`, `secrets/` and `authelia/` from the same backup as
+   the dump. Set `TAYLOR_OS_IMAGE` to the exact image tag or digest recorded with that backup.
+2. Start only PostgreSQL: `docker compose up -d postgres`. Wait until it's ready.
+3. If the PostgreSQL password changed since the backup and you're reusing the existing volume,
+   set the database role password to the restored `POSTGRES_PASSWORD` before starting Taylor OS.
+   The dump doesn't include role passwords, and `.env` can't change one on an existing volume.
+   In the stock stack, open `docker compose exec postgres psql -U taylor -d postgres`, run
+   `\password taylor` at the `psql` prompt, enter the restored password when prompted, then exit
+   with `\q`. On managed PostgreSQL, use your database administrator's equivalent.
+4. Verify the target database name and role, then replace only the Taylor OS database with the dump:
 
    ```bash
    docker compose exec -T postgres dropdb -U taylor --if-exists taylordb &&
@@ -234,7 +239,7 @@ For the stock Compose deployment, run these steps from `deploy/`:
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U taylor -d taylordb < taylordb.sql
    ```
 
-4. Only after the restore succeeds, start the stack with the pinned image: `docker compose up -d`.
+5. Only after the restore succeeds, start the stack with the pinned image: `docker compose up -d`.
 
 If the Data Protection certificate is lost, a restored database can still be used, but everyone is
 signed out, every owner must reconnect their accounts, and protected payloads are unreadable; the
