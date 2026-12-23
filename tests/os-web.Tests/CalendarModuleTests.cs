@@ -169,7 +169,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         Assert.Contains(preview.Summaries, step => step.Description == "2026-08-01 to 2026-08-15 UTC (end excluded).");
         await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(confirm));
         await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm with { ConnectionAlias = source }));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm with { CalendarChange = request }));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm with { Input = request }));
 
         if (stop != "expired")
         {
@@ -243,11 +243,13 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         Assert.Equal(0, await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM calendar.change_plans""").SingleAsync());
 
         TabWorkRequest CalendarPreview() => new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: CalendarJobKinds.PreviewCalendarChanges,
-            ConnectionAlias: dest) { CalendarChange = request };
+            ConnectionAlias: dest) { Input = request };
     }
 
-    [PostgresFact]
-    public async Task ApplyRechecksProviderDataBeforeMakingAnyWrites()
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyRechecksProviderDataBeforeMakingAnyWrites(bool legacy)
     {
         await using var host = await CalendarHost.CreateAsync(postgres);
         await using var owner = await host.AddOwnerAsync("alice");
@@ -256,14 +258,23 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         var preview = await jobs.QueueAsync(new("preview", "Calendar", "Preview", Kind: CalendarJobKinds.PreviewCalendarChanges,
             ConnectionAlias: alias)
         {
-            CalendarChange = new(new(alias, "destination"), new(2026, 8, 1), new(2026, 8, 15))
+            Input = new CalendarChangeRequest(new(alias, "destination"), new(2026, 8, 1), new(2026, 8, 15))
         });
         await host.RunAsync(Guid.Parse(preview.Id));
         var apply = await jobs.QueueAsync(new("apply", "Calendar", "Apply", Kind: CalendarJobKinds.ApplyCalendarChanges,
             PreviewJobId: Guid.Parse(preview.Id)));
+        var applyId = Guid.Parse(apply.Id);
+        if (legacy)
+        {
+            await using var db = host.Factory.CreateDbContext();
+            var payload = System.Text.Json.JsonSerializer.Serialize(new { Source = "Calendar", Title = "Apply", CalendarPreviewId = Guid.Parse(preview.Id) });
+            Assert.Equal(1, await db.Database.ExecuteSqlAsync(
+                $"""UPDATE jobs.jobs SET "Payload" = CAST({payload} AS jsonb) WHERE "Id" = {applyId}"""));
+        }
+        Assert.Equal(Guid.Parse(preview.Id), (await jobs.GetByIdAsync(apply.Id))!.ConfirmedCalendarPreviewId);
         host.Provider.EventChanged = true;
 
-        var stale = await Assert.ThrowsAsync<JobFailedException>(() => host.RunAsync(Guid.Parse(apply.Id)));
+        var stale = await Assert.ThrowsAsync<JobFailedException>(() => host.RunAsync(applyId));
 
         Assert.Equal("calendar_preview_stale", stale.ErrorCode);
         Assert.Empty(host.Provider.Writes);

@@ -121,7 +121,8 @@ public sealed class MailTabTests
         var prepare = Assert.Single(orchestrator.Requests);
         Assert.Equal((OwnerId, "outlook-1", MailJobKinds.PrepareBriefingCleanup),
             (prepare.OwnerId, prepare.Request.ConnectionAlias, prepare.Request.Kind));
-        Assert.Equal(new BriefingCleanupRequest(inputs.Briefing.JobId, inputs.Briefing.Revision, BriefingCleanupScope.All, false), prepare.Request.BriefingCleanup);
+        Assert.Equal(new BriefingCleanupRequest(inputs.Briefing.JobId, inputs.Briefing.Revision, BriefingCleanupScope.All, false),
+            Assert.IsType<BriefingCleanupRequest>(prepare.Request.Input));
         Assert.Contains("Preparing the review", tab.Markup);
 
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
@@ -699,8 +700,9 @@ public sealed class MailTabTests
         Assert.Equal(2, orchestrator.Requests.Count);
         var (owner, request) = orchestrator.Requests[1];
         Assert.Equal((OwnerId, MailJobKinds.AgenticCleanupTurn, "gmail-1"), (owner, request.Kind, request.ConnectionAlias));
-        Assert.Equal("Also old receipts.", request.CleanupChat!.Message);
-        Assert.Equal(["Archive newsletters."], request.CleanupChat.History!);
+        var chat = Assert.IsType<CleanupChatTurn>(request.Input);
+        Assert.Equal("Also old receipts.", chat.Message);
+        Assert.Equal(["Archive newsletters."], chat.History!);
 
         var reply = Job(request.Id, MailJobKinds.AgenticCleanupTurn, "gmail-1", WorkItemStatus.Completed) with
         {

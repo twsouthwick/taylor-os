@@ -13,21 +13,25 @@ namespace TayOs.Calendar;
 
 internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, CalendarChangeSafety safety, TimeProvider clock,
     ILogger<CalendarChangeJobHandler> logger)
-    : IJobHandler<DashboardJobPayload>
+    : IJobHandler<JobPayload<CalendarChangeRequest>>, IJobHandler<JobPayload<Guid>>
 {
     private static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(15);
 
     // The destination's calendar name, such as "Outlook", once its account is bound.
     private string _label = "The calendar provider";
 
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
+    public Task<JobOutcome> RunAsync(JobPayload<CalendarChangeRequest> payload, JobContext context, CancellationToken ct) =>
+        RunAsync(() => PreviewAsync(payload.Input, context, ct), preview: true, ct);
+
+    public Task<JobOutcome> RunAsync(JobPayload<Guid> payload, JobContext context, CancellationToken ct) =>
+        RunAsync(() => ApplyAsync(payload.Input, context, ct), preview: false, ct);
+
+    private async Task<JobOutcome> RunAsync(Func<Task<JobOutcome>> run, bool preview, CancellationToken ct)
     {
         _label = "The calendar provider";
         try
         {
-            return context.Job.Kind == CalendarJobKinds.PreviewCalendarChanges
-                ? await PreviewAsync(payload, context, ct)
-                : await ApplyAsync(payload, context, ct);
+            return await run();
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
@@ -41,7 +45,7 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning("Calendar change review failed ({FailureType}).", ex.GetType().Name);
-            if (context.Job.Kind == CalendarJobKinds.PreviewCalendarChanges)
+            if (preview)
             {
                 throw new TransientJobException($"{_label} could not be read. No calendar changes were made.", "calendar_unavailable");
             }
@@ -50,9 +54,8 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
         }
     }
 
-    private async Task<JobOutcome> PreviewAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
+    private async Task<JobOutcome> PreviewAsync(CalendarChangeRequest request, JobContext context, CancellationToken ct)
     {
-        var request = payload.CalendarChange ?? throw Stale();
         if (request.Destination.Connection != context.Job.ConnectionAlias)
         {
             throw Stale();
@@ -82,9 +85,9 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
             changes.Actions.Length == 0 ? "No calendar changes to apply." : $"Review the exact {_label} changes before applying.");
     }
 
-    private async Task<JobOutcome> ApplyAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
+    private async Task<JobOutcome> ApplyAsync(Guid previewId, JobContext context, CancellationToken ct)
     {
-        if (payload.CalendarPreviewId is not { } previewId || context.Checkpoint != 0
+        if (context.Checkpoint != 0
             || await plans.ReadCompletedAsync(previewId, ct) is not { } plan || plan.Owner != context.User.Id
             || plan.Destination.Alias != context.Job.ConnectionAlias || plan.Expires <= clock.GetUtcNow())
         {
@@ -252,7 +255,7 @@ internal sealed class CalendarPreviewAdmission(CalendarStore store) : IJobAdmiss
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        var change = request.CalendarChange ?? throw new CalendarChangeRejectedException("Select calendars and a UTC date range.");
+        var change = RequireChange(request);
         change.Validate();
         if (request.ConnectionAlias != change.Destination.Connection
             || await store.ReadConnectionAsync(db, change.Destination.Connection, ct) is null
@@ -265,11 +268,14 @@ internal sealed class CalendarPreviewAdmission(CalendarStore store) : IJobAdmiss
 
     public void ValidateExisting(TabWorkRequest request, string payload)
     {
-        if (JsonSerializer.Deserialize<DashboardJobPayload>(payload)?.CalendarChange != request.CalendarChange)
+        if (CalendarChangeJobRegistration.ReadPreview(payload).Input != RequireChange(request))
         {
             throw new CalendarChangeRejectedException("The request ID already belongs to a different calendar selection.");
         }
     }
+
+    internal static CalendarChangeRequest RequireChange(TabWorkRequest request) =>
+        request.Input as CalendarChangeRequest ?? throw new CalendarChangeRejectedException("Select calendars and a UTC date range.");
 }
 
 internal sealed class CalendarApplyAdmission(CalendarStore store, CalendarChangePlans plans, IJobStateStore jobs) : IJobAdmissionPolicy
@@ -278,7 +284,7 @@ internal sealed class CalendarApplyAdmission(CalendarStore store, CalendarChange
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        if (request.CalendarChange is not null || request.PreviewJobId is not { } id
+        if (request.Input is not null || request.PreviewJobId is not { } id
             || await plans.ReadCompletedAsync(db, id, ct) is not { } plan
             || request.ConnectionAlias is { } alias && alias != plan.Destination.Alias
             || plan.Expires <= await jobs.DatabaseTimeAsync(db, ct) || !await IsCurrentAsync(store, db, plan, ct))
@@ -304,17 +310,21 @@ internal static class CalendarChangeJobRegistration
     {
         internal ITayOsBuilder AddCalendarChangeJobs()
         {
-            builder.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.PreviewCalendarChanges, replaySafe: true,
-                connection: JobConnection.Required, createPayload: request => new(request.Source, request.Title, request.Description)
+            builder.AddJob<JobPayload<CalendarChangeRequest>, CalendarChangeJobHandler>(CalendarJobKinds.PreviewCalendarChanges, replaySafe: true,
+                createPayload: request => new(request.Source, request.Title, request.Description, CalendarPreviewAdmission.RequireChange(request)),
+                progress: (progress, _, result) => progress with
                 {
-                    CalendarChange = request.CalendarChange
-                }, progress: Progress);
-            builder.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.ApplyCalendarChanges,
+                    CalendarPreviewExpires = result?.GetSection<CalendarPreviewInfo>(CalendarJobs.PreviewExpiresSection)?.Expires
+                },
+                requestInputType: typeof(CalendarChangeRequest), readPayload: ReadPreview);
+            builder.AddJob<JobPayload<Guid>, CalendarChangeJobHandler>(CalendarJobKinds.ApplyCalendarChanges,
                 idempotencyKey: request => request.PreviewJobId is { } id ? $"calendar-confirm:{id:N}" : null,
-                connection: JobConnection.Required, createPayload: request => new(request.Source, request.Title, request.Description)
+                createPayload: request => new(request.Source, request.Title, request.Description,
+                    request.PreviewJobId ?? throw new CalendarChangeRejectedException("Confirm a current calendar preview.")),
+                progress: (progress, payload, _) => progress with
                 {
-                    CalendarPreviewId = request.PreviewJobId
-                }, progress: Progress);
+                    ConfirmedCalendarPreviewId = ReadApply(payload).Input
+                }, readPayload: ReadApply);
             var services = builder.Builder.Services;
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarPreviewAdmission>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarApplyAdmission>());
@@ -323,16 +333,8 @@ internal static class CalendarChangeJobRegistration
         }
     }
 
-    // A preview shows when it expires, and an apply job names the preview it confirms.
-    private static WorkItemProgress Progress(WorkItemProgress progress, string payload, JobResult? result)
-    {
-        using var document = JsonDocument.Parse(payload);
-        return progress with
-        {
-            CalendarPreviewExpires = result?.GetSection<CalendarPreviewInfo>(CalendarJobs.PreviewExpiresSection)?.Expires,
-            ConfirmedCalendarPreviewId = document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty(nameof(DashboardJobPayload.CalendarPreviewId), out var preview)
-                && preview.ValueKind == JsonValueKind.String ? preview.GetGuid() : null
-        };
-    }
+    internal static JobPayload<CalendarChangeRequest> ReadPreview(string json) =>
+        JobPayload<CalendarChangeRequest>.Read(json, "CalendarChange");
+
+    private static JobPayload<Guid> ReadApply(string json) => JobPayload<Guid>.Read(json, "CalendarPreviewId");
 }

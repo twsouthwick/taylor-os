@@ -1,4 +1,6 @@
 
+using System.Text.Json;
+
 namespace TayOs.News;
 
 internal sealed record NewsDigestCandidate(Uri Url, string Text, bool ExcerptOnly, DateTimeOffset CoverageUtc)
@@ -69,8 +71,15 @@ internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, IJo
                 return null;
             }
 
-            return jobs.TryReadResult(latest, out var result) && result?.NewsDigest is { } digest
-                ? digest
-                : throw new PersistenceAccessException(new InvalidDataException("Missing or unreadable News digest result."));
+            try
+            {
+                return jobs.TryReadResult(latest, out var result) && result?.GetNewsDigest() is { } digest
+                    ? digest
+                    : throw new PersistenceAccessException(new InvalidDataException("Missing or unreadable News digest result."));
+            }
+            catch (JsonException ex)
+            {
+                throw new PersistenceAccessException(ex);
+            }
         });
 }

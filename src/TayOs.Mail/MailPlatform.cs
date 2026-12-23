@@ -1,7 +1,9 @@
+using System.Text.Json;
+
 namespace TayOs.Mail;
 
 /// <summary>The platform state the mail stores compose into their own queries: jobs, connections and job leases.</summary>
-internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState accounts, IServiceProvider services)
+internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState accounts, IServiceProvider services, ILogger<MailPlatform> logger)
 {
     public IJobStateStore JobStore => jobs;
 
@@ -35,7 +37,21 @@ internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState a
     public Task<JobLeaseState> LockAsync(JobLease lease, TayOsDbContextBase db, CancellationToken ct) =>
         jobs.LockLeaseAsync(db, lease, ct);
 
-    public bool TryReadResult(JobState job, out JobResult? result) => jobs.TryReadResult(job, out result);
+    public InboxBriefing? ReadBriefing(JobState job, out JobResult? result)
+    {
+        if (jobs.TryReadResult(job, out result))
+        {
+            try
+            {
+                return result?.GetInboxBriefing();
+            }
+            catch (JsonException)
+            {
+                logger.LogWarning("The saved Inbox briefing for job {JobId} could not be read.", job.Id);
+            }
+        }
+        return null;
+    }
 
     public Task InvalidateCacheAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
         accounts.InvalidateCacheAsync(db, alias, ct);

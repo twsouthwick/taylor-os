@@ -20,12 +20,6 @@ public sealed record JobResult(
     int SuccessfulSteps,
     int FailedSteps)
 {
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public NewsGroupedDigest? NewsDigest { get; init; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public InboxBriefing? InboxBriefing { get; init; }
-
     /// <summary>
     /// Optional Adaptive Card JSON shown in place of <see cref="Summaries"/>, which stay the fallback when the card is missing
     /// or fails validation. Set it with <see cref="WithCard"/>.
@@ -71,21 +65,28 @@ public sealed record JobResult(
 /// </summary>
 public sealed record DashboardJobPayload(string Source, string Title, string? Description,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MessageId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Thread = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Thread = false);
+
+/// <summary>A kind's typed input and its dashboard labels. The kind decides how to validate and build the input.</summary>
+public sealed record JobPayload<TInput>(string Source, string Title, string? Description, TInput Input) where TInput : notnull
 {
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public CalendarChangeRequest? CalendarChange { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? CalendarPreviewId { get; init; }
-
-    /// <summary>An AgenticCleanupTurn's request: the owner's own words, validated by the queue. Never mail content.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public CleanupChatTurn? CleanupChat { get; init; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public BriefingCleanupRequest? BriefingCleanup { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? InboxTriageConsentId { get; init; }
+    /// <summary>Reads the saved input, falling back to the kind's previous top-level property on older jobs.</summary>
+    public static JobPayload<TInput> Read(string json, string legacyProperty)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            throw new JsonException("Expected an object for the saved job payload.");
+        }
+        if ((!root.TryGetProperty(nameof(Input), out var input) && !root.TryGetProperty(legacyProperty, out input))
+            || input.ValueKind == JsonValueKind.Null || input.Deserialize<TInput>() is not { } value)
+        {
+            throw new JsonException("Missing input in the saved job payload.");
+        }
+        var labels = root.Deserialize<DashboardJobPayload>()!;
+        return new(labels.Source, labels.Title, labels.Description, value);
+    }
 }
 
 /// <summary>Whether a kind's jobs run on one of the owner's connections.</summary>
@@ -361,6 +362,9 @@ public sealed record JobRegistration
     /// <summary>Adds the kind's own fields to its progress, or null when it has none.</summary>
     public JobProgressProjection? Progress { get; init; }
 
+    /// <summary>The only input type this kind accepts on a dashboard request, or null if it takes none.</summary>
+    public Type? RequestInputType { get; init; }
+
     private Func<TabWorkRequest, string>? CreatePayloadJson { get; init; }
 
     /// <summary>
@@ -401,9 +405,13 @@ public sealed record JobRegistration
     /// <summary>A registration whose handler is resolved as <typeparamref name="THandler"/>.</summary>
     public static JobRegistration For<TPayload, THandler>(JobKind kind, bool replaySafe = false)
         where TPayload : notnull where THandler : IJobHandler<TPayload> =>
+        For<TPayload, THandler>(kind, replaySafe, null);
+
+    internal static JobRegistration For<TPayload, THandler>(JobKind kind, bool replaySafe, Func<string, TPayload>? readPayload)
+        where TPayload : notnull where THandler : IJobHandler<TPayload> =>
         new(kind, typeof(TPayload), (services, json, context, ct) =>
         {
-            var payload = JsonSerializer.Deserialize<TPayload>(json)
+            var payload = (readPayload is null ? JsonSerializer.Deserialize<TPayload>(json) : readPayload(json))
                 ?? throw new JsonException($"Missing payload for {kind}.");
             return services.GetRequiredService<THandler>().RunAsync(payload, context, ct);
         })
@@ -414,6 +422,7 @@ public sealed record JobRegistration
     /// <summary>A registration whose handler is resolved as <see cref="IJobHandler{TPayload}"/>.</summary>
     public static JobRegistration For<TPayload>(JobKind kind, bool replaySafe = false) where TPayload : notnull =>
         For<TPayload, IJobHandler<TPayload>>(kind, replaySafe);
+
 }
 
 public static class TayOsJobBuilderExtensions
@@ -439,27 +448,31 @@ public static class TayOsJobBuilderExtensions
         /// <param name="connectionNotUsedMessage">
         /// The admission error when a request for an owner-wide kind names a connection, or null for the platform's.
         /// </param>
+        /// <param name="requestInputType">The type accepted in <see cref="TabWorkRequest.Input"/>, if any.</param>
+        /// <param name="readPayload">Reads the kind's saved payload when it needs compatibility with an older shape.</param>
         public ITayOsBuilder AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
             JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null,
             JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null,
             JobReconnect reconnect = JobReconnect.Keep, JobLabels? labels = null, bool recordCopilotSessions = true,
-            JobProgressProjection? progress = null, string? connectionNotUsedMessage = null)
+            JobProgressProjection? progress = null, string? connectionNotUsedMessage = null,
+            Type? requestInputType = null, Func<string, TPayload>? readPayload = null)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
             tayOs.Builder.Services.AddJob<TPayload, THandler>(kind, replaySafe, lane, coalescing, idempotencyKey, connection, createPayload,
-                reconnect, labels, recordCopilotSessions, progress, connectionNotUsedMessage);
+                reconnect, labels, recordCopilotSessions, progress, connectionNotUsedMessage, requestInputType, readPayload);
             return tayOs;
         }
     }
 
     extension(IServiceCollection services)
     {
-        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?, JobConnection, Func{TabWorkRequest, TPayload}?, JobReconnect, JobLabels?, bool, JobProgressProjection?, string?)"/>
+        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?, JobConnection, Func{TabWorkRequest, TPayload}?, JobReconnect, JobLabels?, bool, JobProgressProjection?, string?, Type?, Func{string, TPayload}?)"/>
         public IServiceCollection AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
             JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null,
             JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null,
             JobReconnect reconnect = JobReconnect.Keep, JobLabels? labels = null, bool recordCopilotSessions = true,
-            JobProgressProjection? progress = null, string? connectionNotUsedMessage = null)
+            JobProgressProjection? progress = null, string? connectionNotUsedMessage = null,
+            Type? requestInputType = null, Func<string, TPayload>? readPayload = null)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
             if (!typeof(THandler).IsAbstract)
@@ -468,11 +481,11 @@ public static class TayOsJobBuilderExtensions
             }
             if (!services.Any(service => !service.IsKeyedService && service.ImplementationInstance is JobRegistration job && job.Kind == kind))
             {
-                var registration = JobRegistration.For<TPayload, THandler>(kind, replaySafe) with
+                var registration = JobRegistration.For<TPayload, THandler>(kind, replaySafe, readPayload) with
                 {
                     Lane = lane, Coalescing = coalescing, IdempotencyKey = idempotencyKey, Connection = connection,
                     Reconnect = reconnect, Labels = labels, RecordCopilotSessions = recordCopilotSessions, Progress = progress,
-                    ConnectionNotUsedMessage = connectionNotUsedMessage
+                    ConnectionNotUsedMessage = connectionNotUsedMessage, RequestInputType = requestInputType
                 };
                 services.AddSingleton(createPayload is null ? registration : registration.WithPayload(createPayload));
             }

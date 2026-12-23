@@ -102,15 +102,6 @@ public sealed partial class ProviderBoundaryTests
         "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.News.INewsGroupedDigestReader",
         "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.News.INewsPreferenceSettings",
         "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.ProviderCalendar",
-
-        // #511: module job data moves to named result sections and typed payloads.
-        "#511 TayOs.Jobs.JobQueue -> TayOs.Models.BriefingCleanupRequest",
-        "#511 TayOs.Jobs.JobQueue -> TayOs.Models.CleanupChatTurn",
-        "#511 TayOs.Services.DashboardJobPayload -> TayOs.Models.BriefingCleanupRequest",
-        "#511 TayOs.Services.DashboardJobPayload -> TayOs.Models.CalendarChangeRequest",
-        "#511 TayOs.Services.DashboardJobPayload -> TayOs.Models.CleanupChatTurn",
-        "#511 TayOs.Services.JobResult -> TayOs.Models.InboxBriefing",
-        "#511 TayOs.Services.JobResult -> TayOs.Models.NewsGroupedDigest",
     ];
 
     private static readonly int[] OwnershipStories = [503, 504, 505, 507, 508, 509, 510, 511];

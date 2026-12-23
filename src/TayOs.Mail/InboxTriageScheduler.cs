@@ -156,8 +156,9 @@ internal static class InboxSyncRegistration
             services.AddJob<DashboardJobPayload, SyncInboxJobHandler>(MailJobKinds.SyncInbox, replaySafe: true,
                 coalescing: JobCoalescing.SameKindAndConnection);
             // The triage consent promises that prompts aren't saved, so its Copilot sessions aren't journaled.
-            services.AddJob<DashboardJobPayload, InboxTriageJob>(MailJobKinds.TriageInbox, replaySafe: true,
-                coalescing: JobCoalescing.SameKindAndConnection, recordCopilotSessions: false);
+            services.AddJob<JobPayload<Guid>, InboxTriageJob>(MailJobKinds.TriageInbox, replaySafe: true,
+                coalescing: JobCoalescing.SameKindAndConnection, recordCopilotSessions: false,
+                readPayload: json => JobPayload<Guid>.Read(json, "InboxTriageConsentId"));
             if (options.ScheduleEnabled)
             {
                 services.AddAccountSync<IInboxChangesFeature>(MailJobKinds.SyncInbox, options.Interval, "mail", "Scheduled Inbox sync");

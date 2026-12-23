@@ -4,15 +4,15 @@ using System.Text.Json;
 namespace TayOs.Mail;
 
 internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInference inference, MailAccounts accounts,
-    TimeProvider clock, ITransientFailureDetector failures) : IJobHandler<DashboardJobPayload>
+    TimeProvider clock, ITransientFailureDetector failures) : IJobHandler<JobPayload<Guid>>
 {
     private const int BatchSize = 8;
     private static readonly TimeSpan ThreadDeadline = TimeSpan.FromMinutes(3);
 
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(JobPayload<Guid> payload, JobContext context, CancellationToken ct)
     {
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Inbox triage requires a connection.");
-        var consent = payload.InboxTriageConsentId ?? throw new InvalidOperationException("Inbox triage requires explicit consent.");
+        var consent = payload.Input;
         var owner = context.User.Id;
         var lease = context.Job.Lease;
         try
