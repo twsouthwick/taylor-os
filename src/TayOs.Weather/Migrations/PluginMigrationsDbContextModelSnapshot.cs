@@ -16,7 +16,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222225822_InitialCreate";
+    public override string LastMigrationId => "20261223013536_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -115,38 +115,6 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("preferences", "weather");
 
                 b.HasAnnotation("TayOs:ModelPlugin", "weather");
-            });
-
-        modelBuilder.Entity("news_opml_lists", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<Guid>("Id")
-                    .HasColumnType("uuid");
-
-                b.HasKey("OwnerId", "Id");
-
-                b.ToTable("news_opml_lists", t =>
-                    {
-                        t.ExcludeFromMigrations();
-                    });
-            });
-
-        modelBuilder.Entity("news_subscriptions", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<Guid>("Id")
-                    .HasColumnType("uuid");
-
-                b.HasKey("OwnerId", "Id");
-
-                b.ToTable("news_subscriptions", t =>
-                    {
-                        t.ExcludeFromMigrations();
-                    });
             });
 
         modelBuilder.Entity("owners", b =>

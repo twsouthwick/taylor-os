@@ -3,6 +3,7 @@ bin/
 obj/
 .vs/
 *.user
+/.tayos-test-db
 /deploy/.env
 /deploy/secrets/
 /deploy/compose.override.yaml

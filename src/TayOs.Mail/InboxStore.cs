@@ -203,7 +203,6 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
     public async Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, platform, time, alias, ct);
         DateTimeOffset? value = handled ? time.GetUtcNow() : null;
         return await InboxQueries.ReadableMessages(db, platform).Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId)
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.HandledAtUtc, value), ct) == 1;

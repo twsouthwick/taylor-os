@@ -45,18 +45,7 @@ internal sealed class NewsDigestDispatch(DigestNewsJobHandler digest, IAgentWork
 {
     public Task<JobOutcome> RunAsync(JsonElement payload, JobContext context, CancellationToken ct)
     {
-        Guid? snapshotId;
-        if (payload.ValueKind == JsonValueKind.String && payload.TryGetGuid(out var id) && id != Guid.Empty)
-        {
-            snapshotId = id;
-        }
-        else if (payload.ValueKind == JsonValueKind.Object
-            && payload.TryGetProperty(nameof(DashboardJobPayload.Source), out var source)
-            && source.ValueKind == JsonValueKind.String && source.GetString() == NewsRefreshRequest.Source)
-        {
-            snapshotId = null;
-        }
-        else
+        if (payload.ValueKind != JsonValueKind.String || !payload.TryGetGuid(out var snapshotId) || snapshotId == Guid.Empty)
         {
             throw NewsDigestAgent.UnreadableConfiguration();
         }

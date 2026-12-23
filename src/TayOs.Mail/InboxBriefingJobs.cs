@@ -58,8 +58,7 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
         {
             InboxBriefing = new(context.Job.Id, Guid.NewGuid(), snapshot.GrantRevision, clock.GetUtcNow(), messages, summaries, rows.Count - input.Length)
             {
-                Corrections = snapshot.Corrections,
-                UsesSavedDispositions = true
+                Corrections = snapshot.Corrections
             }
         }, messageText);
     }
@@ -176,7 +175,7 @@ internal static class InboxBriefingRegistration
 
     private sealed class SavedTodayInbox(InboxStore inbox, InboxBriefingStore briefings) : ISavedTodayInbox
     {
-        public Task<InboxToday> ReadNeedsYouAsync(CancellationToken ct) => inbox.ReadSavedTodayAsync(ct);
-        public Task<InboxBriefing?> ReadBriefingAsync(string alias, CancellationToken ct) => briefings.ReadSavedAsync(alias, ct);
+        public Task<InboxToday> ReadNeedsYouAsync(CancellationToken ct) => inbox.GetTodayAsync(ct);
+        public Task<InboxBriefing?> ReadBriefingAsync(string alias, CancellationToken ct) => briefings.ReadAsync(alias, ct);
     }
 }

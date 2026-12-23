@@ -38,12 +38,11 @@ internal sealed class AgentWorkflowRuns(AgentRunAdmission admission, IOptionsMon
         var decision = await admission.AdmitAsync(request, input, workflow.Kind, db, ct);
         return decision with
         {
-            // Legacy workers expect a JSON object. A bare snapshot reference cannot be mistaken for an unprotected request.
             Payload = JsonSerializer.Serialize(input.SnapshotId)
         };
     }
 
-    public Task<JobOutcome> RunAsync(AgentWorkflow workflow, Guid? snapshotId, JobContext context, AgentWorkflowStep step,
+    public Task<JobOutcome> RunAsync(AgentWorkflow workflow, Guid snapshotId, JobContext context, AgentWorkflowStep step,
         CancellationToken ct) =>
         services.GetRequiredService<AgentRunJobHandler>().RunWorkflowAsync(workflow, snapshotId, context, step, ct);
 }

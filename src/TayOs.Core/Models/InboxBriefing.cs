@@ -24,7 +24,6 @@ public sealed record BriefingCorrection(int ContentVersion, BriefingSection? Sec
 public sealed record InboxBriefing(Guid JobId, Guid Revision, Guid GrantRevision, DateTimeOffset GeneratedAtUtc,
     IReadOnlyList<BriefingMessage> Messages, IReadOnlyList<BriefingGroup> Groups, int Omitted)
 {
-    public bool UsesSavedDispositions { get; init; }
     public bool Automatic { get; init; }
 
     // Corrections include current-version messages outside the bounded briefing window.

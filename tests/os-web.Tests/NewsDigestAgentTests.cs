@@ -27,7 +27,7 @@ namespace TayOs.Tests;
 public sealed class NewsDigestAgentTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task NewsDigestDrainsLegacyWorkAndPublishesVersionedResultsWithoutReplacingTheLastSuccessOnFailure()
+    public async Task NewsDigestRequiresAnApprovedSnapshotAndPreservesTheLastSuccessOnFailure()
     {
         await using var database = await postgres.CreateNewsAndAgentsMigratedAsync();
         var factory = database.CreateNewsAndAgentsContextFactory();
@@ -61,16 +61,15 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         var pane = ownerScope.ServiceProvider.GetRequiredService<INewsDigestRuns>();
         var history = ownerScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
 
-        var legacyRun = Assert.Single((await history.ListAsync(null, default)).Runs);
-        Assert.Equal("Legacy", legacyRun.Revision);
-        Assert.Equal(legacyRun.Id.ToString(), (await pane.StartAsync(default)).Job!.Id);
+        var obsoleteRun = Assert.Single((await history.ListAsync(null, default)).Runs);
         agent.Respond = _ => Task.FromResult("""
             {"developments":[{"conflictingReports":false,"statements":[{"text":"Public excerpt.","articleIds":["a1"]}]}]}
             """);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         Assert.True(await worker.ClaimAndRunAsync(default));
         Assert.False(await worker.ClaimAndRunAsync(default));
-        Assert.Single(agent.Requests);
+        Assert.Equal(WorkItemStatus.Failed, (await history.ReadAsync(obsoleteRun.Id, default))!.Run.Status);
+        Assert.Empty(agent.Requests);
 
         var run = (await pane.StartAsync(default)).Job!;
         Assert.Equal(run.Id, (await pane.StartAsync(default)).Job!.Id);
@@ -100,7 +99,7 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         var failed = Guid.Parse((await pane.StartAsync(default)).Job!.Id);
         agent.Respond = _ => Task.FromResult("Not a digest.");
         Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.Equal(3, agent.Requests.Count);
+        Assert.Equal(2, agent.Requests.Count);
         foreach (var (id, status) in new[] { (cancelled, WorkItemStatus.Cancelled), (failed, WorkItemStatus.Failed) })
         {
             var detail = (await history.ReadAsync(id, default))!;

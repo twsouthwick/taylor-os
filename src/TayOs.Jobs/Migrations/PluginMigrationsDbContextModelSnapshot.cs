@@ -5,11 +5,10 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using TayOs.Data;
-using TayOs.Jobs;
 
 #nullable disable
 
-namespace TayOs.Migrations;
+namespace TayOs.Jobs.Migrations;
 
 [DbContext(typeof(PluginMigrationsDbContext<JobsModel>))]
 partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
@@ -17,7 +16,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222200329_InitialJobs";
+    public override string LastMigrationId => "20261223013511_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -201,38 +200,6 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("job_request_aliases", "jobs");
 
                 b.HasAnnotation("TayOs:ModelPlugin", "jobs");
-            });
-
-        modelBuilder.Entity("news_opml_lists", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<Guid>("Id")
-                    .HasColumnType("uuid");
-
-                b.HasKey("OwnerId", "Id");
-
-                b.ToTable("news_opml_lists", t =>
-                    {
-                        t.ExcludeFromMigrations();
-                    });
-            });
-
-        modelBuilder.Entity("news_subscriptions", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<Guid>("Id")
-                    .HasColumnType("uuid");
-
-                b.HasKey("OwnerId", "Id");
-
-                b.ToTable("news_subscriptions", t =>
-                    {
-                        t.ExcludeFromMigrations();
-                    });
             });
 
         modelBuilder.Entity("owners", b =>

@@ -54,11 +54,6 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         {
             return (stop.Value, existing);
         }
-        if (cache is not null)
-        {
-            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, cache, platform, time, alias, ct);
-        }
-
         var candidates = CleanupEligibility.Candidates(db, platform, alias, semantic);
         var total = await candidates.CountAsync(ct);
         var messages = await candidates.OrderBy(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(MaxItems)
@@ -112,11 +107,6 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         {
             return (stop.Value, existing, 0);
         }
-        if (cache is not null)
-        {
-            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, cache, platform, time, alias, ct);
-        }
-
         Dictionary<string, int>? versions = null;
         if (briefingRequest is not null)
         {

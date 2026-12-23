@@ -25,11 +25,28 @@ internal sealed class DatabaseMigrator(IServiceScopeFactory scopes, ILogger<Data
             await using (await services.GetRequiredService<IDatabaseMigrationLock>().AcquireAsync(cancellationToken))
             {
                 var platform = services.GetRequiredService<IPlatformDatabaseMigration>();
-                await ApplyAsync(await platform.CreateContextAsync(cancellationToken), "platform", cancellationToken);
+                await using var platformContext = await platform.CreateContextAsync(cancellationToken);
+                await ApplyAsync(platformContext, "platform", cancellationToken);
+                var pluginMigrated = false;
                 foreach (var contribution in contributions)
                 {
                     logger.LogInformation("Applying database migrations for {Migration}.", contribution.Name);
-                    await ApplyAsync(await contribution.CreateContextAsync(cancellationToken), contribution.Name, cancellationToken);
+                    await using var context = await contribution.CreateContextAsync(cancellationToken);
+                    pluginMigrated |= await ApplyAsync(context, contribution.Name, cancellationToken);
+                }
+
+                if (pluginMigrated && platformContext.Database.GetDbConnection() is NpgsqlConnection connection)
+                {
+                    // Plugins can install types such as vector after the runtime data source has cached the catalog.
+                    await platformContext.Database.OpenConnectionAsync(cancellationToken);
+                    try
+                    {
+                        await connection.ReloadTypesAsync(cancellationToken);
+                    }
+                    finally
+                    {
+                        await platformContext.Database.CloseConnectionAsync();
+                    }
                 }
             }
 
@@ -52,20 +69,23 @@ internal sealed class DatabaseMigrator(IServiceScopeFactory scopes, ILogger<Data
 
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    private async Task ApplyAsync(DbContext context, string name, CancellationToken cancellationToken)
+    private async Task<bool> ApplyAsync(DbContext context, string name, CancellationToken cancellationToken)
     {
-        await using var db = context;
-        if (!db.Database.GetMigrations().Any())
+        if (!context.Database.GetMigrations().Any())
         {
-            return;
+            return false;
         }
 
-        var migrator = db.GetService<IMigrator>();
-        foreach (var migration in await db.Database.GetPendingMigrationsAsync(cancellationToken))
+        var migrator = context.GetService<IMigrator>();
+        var applied = false;
+        foreach (var migration in await context.Database.GetPendingMigrationsAsync(cancellationToken))
         {
             logger.LogInformation("Applying {Context} migration {Migration}.", name, migration);
             await migrator.MigrateAsync(migration, cancellationToken);
+            applied = true;
         }
+
+        return applied;
     }
 
     /// <summary>Orders contributions so each runs after its dependencies, otherwise keeping registration order.</summary>

@@ -20,6 +20,21 @@ namespace TayOs.Tests;
 public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
 {
     [PostgresFact]
+    public async Task FreshMailMigrationCreatesThePartialHnswIndex()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        await using var db = test.Factory.CreateDbContext();
+        var definition = await db.Database.SqlQuery<string>($"""
+            SELECT indexdef AS "Value" FROM pg_indexes
+            WHERE schemaname = 'mail' AND tablename = 'message_embeddings'
+                AND indexname = 'IX_message_embeddings_vector_1536_hnsw'
+            """).SingleAsync();
+        Assert.Contains("USING hnsw", definition, StringComparison.Ordinal);
+        Assert.Contains("vector_cosine_ops", definition, StringComparison.Ordinal);
+        Assert.Contains("""WHERE ("Dimensions" = 1536)""", definition, StringComparison.Ordinal);
+    }
+
+    [PostgresFact]
     public async Task OnlyPendingMessagesAreEmbeddedFromMinimizedTextAndAgainOnlyWhenContentModelOrSizeChanges()
     {
         var generator = new ScriptedEmbeddings();

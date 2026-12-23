@@ -139,19 +139,6 @@ The News digest starts from **News → Grouped digest** and appears in **Agent r
 the same hosted-inference settings, but keeps its existing public News source policy and does not
 enable a schedule.
 
-When upgrading from a release with the old digest worker, stop all old web/worker replicas before
-starting the new release on the same database. Do not run mixed versions: they share the digest job
-kind but only the new worker understands the protected run snapshot. An old worker rejects the
-new payload instead of running it without authorization checks. Keep the existing database
-and Data Protection keys. The new worker drains queued legacy requests in the original lane if
-hosted inference is enabled and the owner has opted in; otherwise it fails them without sending
-articles. Existing completed digests are still readable.
-
-Do not roll back to an older release against the same database while it contains any versioned
-News digest jobs. The old dashboard cannot read their payloads, even after the jobs finish or
-are canceled. Use a forward fix, or wait for all versioned digest jobs to expire under normal
-retention before returning to the older release.
-
 ### Hosted Weather
 
 Weather is off by default. Set `Weather__AllowNonCommercialOpenMeteo=true` on the web host only
@@ -251,12 +238,28 @@ At startup, before it serves requests or starts background work, Taylor OS appli
 migrations under a PostgreSQL advisory lock and logs each one it applies. If a migration fails,
 the app exits without running against the old schema. There are no automatic down-migrations.
 
-The platform starts from a frozen `InitialCreate` in `src/TayOs.Data/Persistence/Migrations`.
-Later builds append migrations. Each database plugin has a separate baseline and migration history.
-A database created before the frozen platform baseline has no automatic upgrade path; preserve a
-backup if you need its data and provision an empty database for the frozen baseline. Taylor OS
-connects before migrating, so the database must already exist. See
-[adding migrations](../DEVELOPER.md#adding-migrations).
+**One-time database reset ([#469](https://github.com/twsouthwick/taylor-os/issues/469)).** Before
+upgrading a hosted installation from before the new `InitialCreate` migrations, stop all Taylor OS
+replicas, take an encrypted backup, then drop and recreate only the Taylor OS database. This
+discards all existing rows, including saved data, connected accounts, jobs, and the Data Protection
+key ring. Do not import the old dump into the new database. Keep it with the old image and secrets
+for rollback. After starting the new image, sign in again, reconnect accounts and recreate settings.
+
+For the stock Compose deployment, with PostgreSQL running:
+
+```bash
+docker compose stop taylor-os
+docker compose exec -T postgres dropdb -U taylor taylordb
+docker compose exec -T postgres createdb -U taylor taylordb
+```
+
+For managed PostgreSQL, use your provider's equivalent and ensure the app role can create its
+schemas and install `vector` (or have the database administrator install `vector` first). Verify
+the database name and role against your configuration before dropping it.
+
+The platform and each plugin start from separate `InitialCreate` migrations and histories.
+Later builds append migrations to these new baselines. Taylor OS connects before migrating,
+so the database must already exist. See [adding migrations](../DEVELOPER.md#adding-migrations).
 
 For every change to the schema:
 

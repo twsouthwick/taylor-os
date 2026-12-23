@@ -224,9 +224,7 @@ internal sealed class AgentRunStore(IUserDbContextFactory contexts, IJobStateSto
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         var kinds = workflows.RunKinds;
-        // A workflow job runs as an agent only with its protected snapshot; earlier jobs of its kind carry none.
-        var job = await jobs.Query(db).SingleOrDefaultAsync(job => job.Id == id && kinds.Contains(job.Kind)
-            && (job.Kind == AgentRunService.Kind || job.ProtectedInput != null), ct);
+        var job = await jobs.Query(db).SingleOrDefaultAsync(job => job.Id == id && kinds.Contains(job.Kind), ct);
         if (job is null)
         {
             return null;
