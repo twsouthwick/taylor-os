@@ -56,8 +56,8 @@
                 <div class="print-slot" data-fit-slot>
                     @ReportsSection(Edition.Reports.Items, movable: true)
                     @CorrespondenceSection(SupportingCorrespondence, Edition.Lead is PaperCorrespondence ? "In brief" : CorrespondenceDisplay.Heading, movable: true)
-                    @Articles
                 </div>
+                @Articles
             </div>
         </div>
     }
@@ -119,7 +119,7 @@
     private RenderFragment Articles => @<text>
         @foreach (var section in Edition.Sections.Where(section => section.Descriptor.Presentation == PaperSectionPresentation.Articles))
         {
-            <section class="print-section" data-fit-section data-fit-one="story" data-fit-many="stories" data-fit-move="@Desk">
+            <section class="print-section" data-fit-section data-fit-one="story" data-fit-many="stories">
                 <h2>@section.Descriptor.Label</h2>
                 @Notices(section.Content.Notices)
                 <ul class="print-rows">

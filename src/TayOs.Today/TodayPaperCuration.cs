@@ -41,13 +41,15 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         var zone = TodayPaperTime.FindZone(payload.ZoneId);
         var edition = await source.ReadAsync(zone ?? TimeZoneInfo.Utc,
             zone is null ? "The device time zone was not recognized. Times are shown in UTC." : null, ct);
-        var candidates = Candidates(edition, contributors);
+        var owners = contributors.ToDictionary(owner => owner.Section.Id, StringComparer.Ordinal);
+        var candidates = Candidates(edition, owners);
         if (candidates.Count == 0)
         {
             throw new JobFailedException("today_paper_empty",
                 "Your saved sources have nothing to curate yet, so the edition was left as it is.");
         }
 
+        var candidateAccess = candidates.Values.Select(candidate => (candidate.Owner, candidate.Value.Story)).ToArray();
         var options = new ChatOptions
         {
             Instructions = string.Join("\n", new[] { Instructions }.Concat(candidates.Values.Select(candidate => candidate.Owner)
@@ -58,10 +60,10 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
                 [AiChatOptions.AgentName] = "tayos-today-paper",
                 [AiChatOptions.DiscardSessionFiles] = true,
                 // Recheck source access immediately before candidates leave Taylor OS.
-                [AiChatOptions.BeforeDispatch] = (Func<CancellationToken, Task>)(token => RecheckSourcesAsync(candidates.Values, token))
+                [AiChatOptions.BeforeDispatch] = (Func<CancellationToken, Task>)(token => RecheckSourcesAsync(candidateAccess, token))
             }
         };
-        await RecheckSourcesAsync(candidates.Values, ct);
+        await RecheckSourcesAsync(candidateAccess, ct);
         var reply = await AiJobReplies.RunAsync(() => chat.GetResponseAsync(
             [new ChatMessage(ChatRole.User, BuildPrompt(edition, candidates))], options, ct), ct);
         var selection = Validate(reply.Text, candidates.ToDictionary(pair => pair.Key, pair => pair.Value.Value, StringComparer.Ordinal));
@@ -90,7 +92,9 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
                 lead = new(section.Id, index);
         }
 
-        await RecheckSourcesAsync(candidates.Values, ct);
+        var retainedAccess = edition.Sections.Where(section => section.Descriptor.KeepAll)
+            .SelectMany(section => selected[section.Descriptor.Id].Select(story => (owners[section.Descriptor.Id], story)));
+        await RecheckSourcesAsync(candidateAccess.Concat(retainedAccess), ct);
         var sections = edition.Sections.Select(section => section with
         {
             Content = section.Content with { Items = selected[section.Descriptor.Id] },
@@ -103,24 +107,26 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
             $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");
     }
 
-    private static async Task RecheckSourcesAsync(IEnumerable<BoundCandidate> candidates, CancellationToken ct)
+    private static async Task RecheckSourcesAsync(IEnumerable<(ITodayPaperContributor Owner, PaperStory Story)> stories,
+        CancellationToken ct)
     {
-        foreach (var group in candidates.GroupBy(candidate => candidate.Owner))
+        foreach (var group in stories.GroupBy(item => item.Owner))
         {
-            if (!await group.Key.HasAccessAsync(group.Select(candidate => candidate.Value.Story).ToArray(), ct))
+            var sourceStories = group.Select(item => item.Story).Distinct<PaperStory>(ReferenceEqualityComparer.Instance).ToArray();
+            if (!await group.Key.HasAccessAsync(sourceStories, ct))
                 throw AccessChanged();
         }
     }
 
     internal static JobFailedException AccessChanged() => new("today_paper_access_changed",
-        "Access to a saved source changed while curating, so nothing was sent or saved. Try again.");
+        "Access to a saved source changed while curating, so no new edition was saved. Try again.");
 
     internal sealed record BoundCandidate(PaperCandidate Value, PaperSectionDescriptor Section, ITodayPaperContributor Owner);
 
-    internal static Dictionary<string, BoundCandidate> Candidates(TodayPaperEdition edition, IEnumerable<ITodayPaperContributor> contributors)
+    internal static Dictionary<string, BoundCandidate> Candidates(TodayPaperEdition edition,
+        IReadOnlyDictionary<string, ITodayPaperContributor> owners)
     {
         var context = new PaperReadContext(edition.PreparedAt, edition.Zone);
-        var owners = contributors.ToDictionary(owner => owner.Section.Id, StringComparer.Ordinal);
         var candidates = new Dictionary<string, BoundCandidate>(StringComparer.Ordinal);
         foreach (var section in edition.Sections)
         {

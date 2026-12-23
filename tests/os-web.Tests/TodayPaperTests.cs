@@ -125,6 +125,12 @@ public sealed class TodayPaperTests
         Assert.Equal("Library hours", paper.Find(".paper-lead h2").TextContent);
         Assert.Contains("Check today's hours before leaving.", paper.Find(".paper").TextContent);
         Assert.Contains("Mail is disabled.", paper.Find(".paper").TextContent);
+
+        await paper.FindAll(".paper-layouts button")[1].ClickAsync(new());
+        var printSection = Assert.Single(paper.FindAll(".paper-print-source .print-column .print-section"),
+            section => section.QuerySelector("h2")?.TextContent == "Library");
+        Assert.False(printSection.HasAttribute("data-fit-move"));
+        Assert.Contains("The library closes at six.", printSection.TextContent);
     }
 
     [Fact]

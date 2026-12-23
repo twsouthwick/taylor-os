@@ -275,6 +275,31 @@ public sealed class TodayPaperCurationTests
         Assert.Empty(curation.Chat.Sent);
     }
 
+    [Fact]
+    public async Task CurationRechecksRetainedStoriesEvenWhenTheirSectionSentNoCandidates()
+    {
+        var baseline = CurationEdition(out var proofs, out _);
+        var retained = new PaperArticle("Unnominated story", "This text is kept only in the edition.");
+        var descriptor = new PaperSectionDescriptor("retained-test", "Retained", 40, KeepAll: true);
+        var owner = Substitute.For<ITodayPaperContributor>();
+        owner.Section.Returns(descriptor);
+        owner.Candidates(Arg.Any<PaperSection<PaperStory>>(), Arg.Any<PaperReadContext>()).Returns([]);
+        owner.HasAccessAsync(Arg.Any<IReadOnlyList<PaperStory>>(), Arg.Any<CancellationToken>()).Returns(false);
+        var edition = baseline with { Sections = [.. baseline.Sections, new(descriptor, new([retained], []))] };
+        var curation = new CurationHost(edition, """
+            {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due.","standfirstIds":["m1"],
+             "stories":[{"id":"m1","priority":1,"fullText":false}]}
+            """, [proofs], extra: owner);
+
+        var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
+
+        Assert.Equal("today_paper_access_changed", failure.ErrorCode);
+        Assert.DoesNotContain(retained.Text, Assert.Single(curation.Chat.Sent).Prompt);
+        await owner.Received(1).HasAccessAsync(
+            Arg.Is<IReadOnlyList<PaperStory>>(stories => stories.Count == 1 && ReferenceEquals(stories[0], retained)),
+            Arg.Any<CancellationToken>());
+    }
+
     private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5),
         new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"));
 
@@ -304,7 +329,8 @@ public sealed class TodayPaperCurationTests
     }
 
     private static Dictionary<string, PaperCandidate> Candidates(IServiceProvider services) =>
-        TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _), services.GetServices<ITodayPaperContributor>())
+        TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _),
+                services.GetServices<ITodayPaperContributor>().ToDictionary(owner => owner.Section.Id, StringComparer.Ordinal))
             .ToDictionary(pair => pair.Key, pair => pair.Value.Value, StringComparer.Ordinal);
 
     private static TodayPaperEdition CurationEdition(out PaperCorrespondence proofs, out PaperCorrespondence invoice)
@@ -335,7 +361,8 @@ public sealed class TodayPaperCurationTests
         private readonly ITayOsUser _user;
         private readonly Guid _owner = Guid.NewGuid();
 
-        public CurationHost(TodayPaperEdition edition, string reply, PaperCorrespondence[] current, bool mail = true)
+        public CurationHost(TodayPaperEdition edition, string reply, PaperCorrespondence[] current, bool mail = true,
+            ITodayPaperContributor? extra = null)
         {
             var source = Substitute.For<ITodayPaperSource>();
             source.ReadAsync(Arg.Any<TimeZoneInfo>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(edition);
@@ -367,6 +394,8 @@ public sealed class TodayPaperCurationTests
                 host.Services.AddSingleton(Inbox);
                 host.TayOs.AddMail();
             }
+            if (extra is not null)
+                host.Services.AddSingleton(extra);
             _handler = new(source, Chat, BuildSourceServices(host).GetServices<ITodayPaperContributor>(), new FakeTimeProvider(Now));
         }
 
