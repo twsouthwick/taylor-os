@@ -26,15 +26,48 @@ public sealed class GmailRawMessageFeatureTests
     }
 
     [Theory]
+    [InlineData("""{"id":"m1","raw":"-_8"}""", new byte[] { 0xfb, 0xff })]
+    [InlineData("""{"id":"m1","raw":"-A= "}""", new byte[] { 0xf8 })]
+    [InlineData("""{"id":"m1","raw":"+ /8="}""", new byte[] { 0xfb, 0xff })]
+    [InlineData("""{"raw":false,"r\u0061w":"\u002B\/8=","id":"m\u0031","extra":{"raw":null}}""", new byte[] { 0xfb, 0xff })]
+    public async Task DecodesRawValuesAtTheByteCap(string response, byte[] expected)
+    {
+        var (feature, _) = Bind(_ => JsonText(response));
+
+        var result = await feature.ReadAsync("m1", expected.Length, _ => Task.CompletedTask, default);
+
+        Assert.Equal(RawMessageStatus.Read, result.Status);
+        Assert.Equal(expected, result.Content.ToArray());
+    }
+
+    [Theory]
+    [InlineData(1025)]
     [InlineData(2048)]
     [InlineData(64 * 1024 + 4096)]
-    public async Task MessagesOverTheCapAreTooLargeBeforeDecoding(int size)
+    public async Task MessagesOverTheCapAreTooLarge(int size)
     {
         var (feature, _) = Bind(_ => Json(new { id = "m1", raw = WebEncoders.Base64UrlEncode(new byte[size]) }));
 
         var result = await feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default);
 
         Assert.Equal(RawMessageStatus.TooLarge, result.Status);
+    }
+
+    [Theory]
+    [InlineData("""{"id":"m1","raw":"-_8","extra":[}""")]
+    [InlineData("""{"id":"m1","raw":"-_8"} {}""")]
+    [InlineData("""{"id":"m1","extra":{"raw":"-_8"}}""")]
+    [InlineData("""{"id":"m1","raw":"-_8","raw":null}""")]
+    [InlineData("""{"id":"m1","raw":"!!!!"}""")]
+    [InlineData("{\"id\":\"m1\",\"raw\":\"\u00e9\u00e9\u00e9\u00e9\"}")]
+    [InlineData("""{"id":"m1","raw":"\uD800"}""")]
+    public async Task InvalidRawResponsesAreTransient(string response)
+    {
+        var (feature, _) = Bind(_ => JsonText(response));
+
+        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("m1", 2, _ => Task.CompletedTask, default));
+
+        Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
     }
 
     [Fact]
@@ -87,8 +120,10 @@ public sealed class GmailRawMessageFeatureTests
         return (GoogleTestServices.Bind<IRawMessageFeature>(host.Services, new HttpClient(transport)), transport);
     }
 
-    private static HttpResponseMessage Json(object value) =>
-        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
+    private static HttpResponseMessage Json(object value) => JsonText(JsonSerializer.Serialize(value));
+
+    private static HttpResponseMessage JsonText(string value) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(value, Encoding.UTF8, "application/json") };
 
     private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
