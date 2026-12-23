@@ -14,17 +14,17 @@ internal static class TestJobRegistrations
     [
         Rule(MailJobKinds.SyncInbox) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(JobKind.AnalyzeDashboard) with { Connection = JobConnection.Optional },
-        Rule(MailJobKinds.TriageInbox) with { Coalescing = JobCoalescing.SameKindAndConnection, RecordCopilotSessions = false },
+        Rule(MailJobKinds.TriageInbox) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(CalendarJobKinds.SyncCalendar) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(MailJobKinds.DigestMessages) with { Lane = ":messages", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
         Rule(NewsJobKinds.DigestNews) with
         {
-            Lane = ":news", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None, RecordCopilotSessions = false,
+            Lane = ":news", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None,
             ConnectionNotUsedMessage = "The News digest does not use a mailbox connection."
         },
         Rule(TodayPaperJobKinds.CurateTodayPaper) with
         {
-            Lane = ":today-paper", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None, RecordCopilotSessions = false
+            Lane = ":today-paper", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None
         },
         Rule(NewsJobKinds.RefreshNews) with
         {

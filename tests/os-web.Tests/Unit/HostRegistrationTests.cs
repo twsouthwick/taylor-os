@@ -199,7 +199,7 @@ public sealed class HostRegistrationTests
         Assert.False(calendarApply.ReplaySafe);
         Assert.NotNull(calendarApply.IdempotencyKey);
         var agentRun = Assert.Single(registrations, r => r.Kind == new JobKind("RunAgent"));
-        Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, false),
+        Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, true),
             (agentRun.ReplaySafe, agentRun.Lane, agentRun.Connection, agentRun.Coalescing, agentRun.RecordCopilotSessions));
         Assert.All(registrations.Where(r => r != calendarApply && r != agentRun && !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
             r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required, null, true),

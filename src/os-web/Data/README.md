@@ -705,7 +705,8 @@ write Redis or raw string keys directly.
 ### Copilot session journals
 
 Copilot sessions run by jobs are stored in PostgreSQL ([#263](https://github.com/twsouthwick/taylor-os/issues/263)),
-except for automatic Inbox triage, which never journals its full-conversation prompts or replies.
+including automatic Inbox triage, agent runs, the News digest and Today Paper curation. A job kind
+registered with `recordCopilotSessions: false` isn't journaled.
 `JobWorker` begins an attempt around the handler run, and `TayOs.AI`'s `AddAI()` decorates its
 internal `IAgentFactory`, so sessions are captured at the `AIAgent` layer under every `IChatClient` call,
 never from Copilot SDK session types. Agents created outside a job aren't recorded.
