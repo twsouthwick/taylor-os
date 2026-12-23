@@ -157,9 +157,8 @@ replicas or other apps on the same egress IP is not coordinated.
 Open-Meteo receives the submitted city or postal code for search and the selected coordinates
 for weather, not account identities or private place labels. No device location is requested.
 Saved places, defaults and the °C/°F unit preference are stored in PostgreSQL for their owner, in the
-`weather` schema; turning the pane off doesn't delete them. Upgrading from a release that kept them in
-the platform tables removes previously saved places and units. The pane credits Open-Meteo and GeoNames; timestamped
-current conditions are model estimates, marked stale when at least one hour old.
+`weather` schema; turning the pane off doesn't delete them. The pane credits Open-Meteo and GeoNames;
+timestamped current conditions are model estimates, marked stale when at least one hour old.
 
 Each weather view uses one forecast request for current conditions, the next 48 hours and a
 7-day outlook, with times in the place's own time zone. The forecast shows when it was retrieved
@@ -213,19 +212,34 @@ Back up `.env`, `secrets/`, `authelia/` and the database together; see [Back up]
 Encrypt the backups. The database dump contains encrypted tokens and payloads that the
 certificate in `secrets/` can unwrap.
 
-To restore onto a new or rebuilt server:
+**Choose the image before restoring.** For a backup from the current migration baseline or later,
+restore it with the image that was running when it was taken. After recovery, follow
+[ordinary upgrades](#ordinary-upgrades) to move forward. A **pre-reset backup** is only for rollback
+to the old image, with its matching configuration and secrets. Do not import that dump or copy any
+of its rows into a new-baseline database. Simply switching the image tag does not roll back a
+database.
 
-1. Restore `deploy/.env`, `deploy/secrets/` and `deploy/authelia/` from the same backup.
-2. Start only PostgreSQL: `docker compose up -d postgres`.
-3. Replace the database with the dump:
+For the stock Compose deployment, run these steps from `deploy/`:
+
+1. If restoring in place, stop all Taylor OS replicas, Authelia and Redis before restoring their
+   configuration and secrets. Restore `.env`, `secrets/` and `authelia/` from the same backup as
+   the dump. Set `TAYLOR_OS_IMAGE` to the exact image tag or digest recorded with that backup.
+2. Start only PostgreSQL: `docker compose up -d postgres`. Wait until it's ready.
+3. If the PostgreSQL password changed since the backup and you're reusing the existing volume,
+   set the database role password to the restored `POSTGRES_PASSWORD` before starting Taylor OS.
+   The dump doesn't include role passwords, and `.env` can't change one on an existing volume.
+   In the stock stack, open `docker compose exec postgres psql -U taylor -d postgres`, run
+   `\password taylor` at the `psql` prompt, enter the restored password when prompted, then exit
+   with `\q`. On managed PostgreSQL, use your database administrator's equivalent.
+4. Verify the target database name and role, then replace only the Taylor OS database with the dump:
 
    ```bash
-   docker compose exec -T postgres dropdb -U taylor --if-exists taylordb
-   docker compose exec -T postgres createdb -U taylor taylordb
-   docker compose exec -T postgres psql -U taylor -d taylordb < taylordb.sql
+   docker compose exec -T postgres dropdb -U taylor --if-exists taylordb &&
+   docker compose exec -T postgres createdb -U taylor taylordb &&
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U taylor -d taylordb < taylordb.sql
    ```
 
-4. Start everything: `docker compose up -d`. Taylor OS applies any newer migrations at startup.
+5. Only after the restore succeeds, start the stack with the pinned image: `docker compose up -d`.
 
 If the Data Protection certificate is lost, a restored database can still be used, but everyone is
 signed out, every owner must reconnect their accounts, and protected payloads are unreadable; the
@@ -234,28 +248,57 @@ replaces the last good Inbox copy, so a transient outage needs no recovery.
 
 ## Upgrades and reviewed EF migrations
 
+Before pulling or starting a new image, choose the path for your database:
+
+- **Before the new `InitialCreate` baseline:** follow the [one-time reset](#one-time-reset-for-pre-baseline-databases).
+  There is no in-place upgrade and existing rows are not retained.
+- **On the new baseline or later:** follow [ordinary upgrades](#ordinary-upgrades); don't reset the database.
+- **Fresh install:** follow [Set up](../README.md#set-up). Start with an empty database; no reset is needed.
+
+If you're unsure which baseline an existing database uses, check its EF migration history for
+the [new platform migration](../src/TayOs.Data/Persistence/Migrations/20261223013508_InitialCreate.cs),
+`20261223013508_InitialCreate`, before dropping anything.
+
 At startup, before it serves requests or starts background work, Taylor OS applies EF Core
 migrations under a PostgreSQL advisory lock and logs each one it applies. If a migration fails,
 the app exits without running against the old schema. There are no automatic down-migrations.
 
-**One-time database reset ([#469](https://github.com/twsouthwick/taylor-os/issues/469)).** Before
-upgrading a hosted installation from before the new `InitialCreate` migrations, stop all Taylor OS
-replicas, take an encrypted backup, then drop and recreate only the Taylor OS database. This
-discards all existing rows, including saved data, connected accounts, jobs, and the Data Protection
-key ring. Do not import the old dump into the new database. Keep it with the old image and secrets
-for rollback. After starting the new image, sign in again, reconnect accounts and recreate settings.
+### One-time reset for pre-baseline databases
 
-For the stock Compose deployment, with PostgreSQL running:
+This reset ([#469](https://github.com/twsouthwick/taylor-os/issues/469)) discards all Taylor OS
+rows, including saved data, connected accounts, jobs and the Data Protection key ring.
 
-```bash
-docker compose stop taylor-os
-docker compose exec -T postgres dropdb -U taylor taylordb
-docker compose exec -T postgres createdb -U taylor taylordb
-```
+1. Stop all Taylor OS replicas (`docker compose stop taylor-os` in the stock stack). With
+   PostgreSQL still running, take and verify an encrypted [backup](#backup-and-recovery). Keep it
+   with the exact old image reference, matching configuration and secrets for rollback.
+2. Drop and recreate **only** the Taylor OS database. For the stock Compose deployment, verify
+   that `taylordb` and `taylor` are the target database and role before running:
 
-For managed PostgreSQL, use your provider's equivalent and ensure the app role can create its
-schemas and install `vector` (or have the database administrator install `vector` first). Verify
-the database name and role against your configuration before dropping it.
+   ```bash
+   docker compose exec -T postgres dropdb -U taylor taylordb &&
+   docker compose exec -T postgres createdb -U taylor taylordb
+   ```
+
+   For managed PostgreSQL, use your provider's equivalent and ensure the app role can create its
+   schemas and install `vector` (or have the database administrator install `vector` first).
+3. Leave the recreated database empty. [Start the new image](#start-the-new-image) to apply the
+   new baseline, then sign in again, reconnect accounts and recreate settings. Do not import
+   the pre-reset backup.
+
+### Ordinary upgrades
+
+Stop all Taylor OS replicas, then take and verify an encrypted [backup](#backup-and-recovery) with
+the exact previous image reference. Keep the existing database and [start the new image](#start-the-new-image).
+If you need to roll back either upgrade path, use the [restore procedure](#backup-and-recovery)
+with the previous image and its matching backup; don't start the old image against a newer schema.
+
+### Start the new image
+
+After completing the backup and, if required, the reset, pin the new `TAYLOR_OS_IMAGE` tag or
+digest in `.env`. From `deploy/`, run `docker compose pull taylor-os && docker compose up -d taylor-os`
+and watch the logs until startup finishes. Run one replica while migrations are applied.
+
+### Reviewing EF migrations
 
 The platform and each plugin start from separate `InitialCreate` migrations and histories.
 Later builds append migrations to these new baselines. Taylor OS connects before migrating,
@@ -280,11 +323,6 @@ For every change to the schema:
   and runs the PostgreSQL tests (fresh database, startup lock, restart) against pgvector. See
   [the test README](../tests/os-web.Tests/README.md#running-the-full-suite).
 - Schema PRs merge one at a time.
-
-To upgrade a server: take an encrypted backup, pin the new `TAYLOR_OS_IMAGE` tag in `.env`, run
-`docker compose pull taylor-os && docker compose up -d taylor-os`, and watch the logs until startup
-finishes. Run one replica during an upgrade. To roll back, restore the backup and the previous
-image tag; older images can't read a newer schema.
 
 ## Monitoring
 

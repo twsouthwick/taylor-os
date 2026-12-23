@@ -54,7 +54,7 @@ must not need PostgreSQL or Aspire:
 
 Unit tests in a class that also has PostgreSQL tests carry the `Unit` trait on the method.
 Prefer a separate unit class when the tests don't need the fixture, as in
-[`NewsSubscriptionUnitTests`](Unit/NewsSubscriptionUnitTests.cs).
+[`NewsSubscriptionUnitTests`](../TayOs.News.Tests/Unit/NewsSubscriptionUnitTests.cs) in `TayOs.News.Tests`.
 
 `os-web.Tests` and `TayOs.Data.IntegrationTests` reference the AppHost, so install the matching
 [Aspire CLI](../../DEVELOPER.md#prerequisites) before building the solution or running tests.
@@ -86,10 +86,6 @@ runtime use the shared PostgreSQL fixture:
   Authelia, then signs in through the real authorization-code flow.
 - **Connected-account OAuth:** [`ConnectedAccountFlowTests`](ConnectedAccountFlowTests.cs) runs one
   connect, reconnect and removal flow over loopback HTTP against Aspire PostgreSQL.
-- **A job end to end:** [`NewsRefreshTests`](NewsRefreshTests.cs) queues News refresh jobs and runs
-  them through `JobWorker` with a migrated Aspire PostgreSQL database. Followed-list refresh,
-  scheduling, and pane integration live in [`NewsOpmlRefreshTests`](NewsOpmlRefreshTests.cs),
-  [`NewsRefreshSchedulingTests`](NewsRefreshSchedulingTests.cs), and [`NewsRefreshPaneTests`](NewsRefreshPaneTests.cs).
 - **Two-user rollout smoke path:** [`TwoUserSmokeTests`](TwoUserSmokeTests.cs) gives two owners
   synthetic Gmail connections with colliding message ids, then runs Copilot classification (a
   scripted `FakeAIAgent`), a cleanup preview and a confirmed apply through `JobWorker`, and checks the
@@ -109,8 +105,16 @@ uses `AddCalendar()` and a synthetic provider to cover scheduling, changed agend
 approval, write receipts and retention without accessing a live calendar.
 News feed validation, OPML confirmation, pane behavior, refresh orchestration, subscription owner
 isolation and stale edits, and per-owner article retention live in `TayOs.News.Tests`.
-`os-web.Tests` covers how the host composes News: the News digest as an agent workflow (`NewsDigestAgentTests`), Today Paper and startup without a feed
-provider. `ProviderStartupTests` also starts the host with each combination of Mail, Calendar and News and runs Daily Briefing over the sources that remain. All three projects use the same `PostgresFixture` from `TayOs.Testing.AppHost`.
+[`NewsRefreshTests`](../TayOs.News.Tests/NewsRefreshTests.cs) queues News refresh jobs and runs
+them through `JobWorker` with a migrated PostgreSQL database. Followed-list refresh, scheduling,
+and pane integration live in [`NewsOpmlRefreshTests`](../TayOs.News.Tests/NewsOpmlRefreshTests.cs),
+[`NewsRefreshSchedulingTests`](../TayOs.News.Tests/NewsRefreshSchedulingTests.cs), and
+[`NewsRefreshPaneTests`](../TayOs.News.Tests/NewsRefreshPaneTests.cs).
+
+`os-web.Tests` covers how the host composes News: the News digest as an agent workflow
+(`NewsDigestAgentTests`), Today Paper and startup without a feed provider. `ProviderStartupTests`
+also starts the host with each combination of Mail, Calendar and News and runs Daily Briefing over
+the sources that remain. Database cases share `PostgresFixture` from `TayOs.Testing.AppHost`.
 
 ```powershell
 dotnet test tests/TayOs.News.Tests/TayOs.News.Tests.csproj --filter 'Category!=Integration'
