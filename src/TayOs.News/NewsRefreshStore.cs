@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -182,36 +183,40 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
         var stored = await db.NewsEntries.Where(entry => entry.SubscriptionId == feed.Id && keys.Contains(entry.Key))
             .ToDictionaryAsync(entry => entry.Key, ct);
         var changed = new HashSet<string>();
-        foreach (var item in items)
+        if (items.Count > 0)
         {
-            var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(item)));
-            if (!stored.TryGetValue(item.Key, out var entry))
+            using var hasher = new NewsContentHasher();
+            foreach (var item in items)
             {
-                entry = new NewsEntry
+                var hash = hasher.ComputeHash(item);
+                if (!stored.TryGetValue(item.Key, out var entry))
                 {
-                    OwnerId = feed.OwnerId, SubscriptionId = feed.Id, Key = item.Key, ContentHash = hash,
-                    Title = item.Title, FeedTitle = feed.Title, FirstSeenAtUtc = now
-                };
-                db.NewsEntries.Add(entry);
-                stored.Add(item.Key, entry);
-            }
-            else if (entry.ContentHash == hash && (!privateFeed || entry.FromPrivateFeed))
-            {
-                continue;
-            }
+                    entry = new NewsEntry
+                    {
+                        OwnerId = feed.OwnerId, SubscriptionId = feed.Id, Key = item.Key, ContentHash = hash,
+                        Title = item.Title, FeedTitle = feed.Title, FirstSeenAtUtc = now
+                    };
+                    db.NewsEntries.Add(entry);
+                    stored.Add(item.Key, entry);
+                }
+                else if (entry.ContentHash == hash && (!privateFeed || entry.FromPrivateFeed))
+                {
+                    continue;
+                }
 
-            if (entry.Url != item.Url || (entry.ArticleStatus is ArticleAvailability.FeedExcerptOnly or ArticleAvailability.Unavailable
-                && (entry.Excerpt is null) != (item.Excerpt is null)))
-            {
-                SetArticle(entry, null);
+                if (entry.Url != item.Url || (entry.ArticleStatus is ArticleAvailability.FeedExcerptOnly or ArticleAvailability.Unavailable
+                    && (entry.Excerpt is null) != (item.Excerpt is null)))
+                {
+                    SetArticle(entry, null);
+                }
+                entry.ContentHash = hash;
+                entry.FromPrivateFeed |= privateFeed;
+                entry.Title = item.Title;
+                entry.Url = item.Url;
+                entry.Excerpt = item.Excerpt;
+                entry.PublishedAtUtc = item.PublishedAtUtc;
+                changed.Add(item.Key);
             }
-            entry.ContentHash = hash;
-            entry.FromPrivateFeed |= privateFeed;
-            entry.Title = item.Title;
-            entry.Url = item.Url;
-            entry.Excerpt = item.Excerpt;
-            entry.PublishedAtUtc = item.PublishedAtUtc;
-            changed.Add(item.Key);
         }
         foreach (var (key, article) in articles)
         {
@@ -241,4 +246,62 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
         entry.ArticleCredentialOrigin = result?.CredentialOrigin;
     }
 
+}
+
+internal sealed class NewsContentHasher : IBufferWriter<byte>, IDisposable
+{
+    private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    private readonly Utf8JsonWriter writer;
+    private byte[]? buffer;
+
+    internal NewsContentHasher() => writer = new(this);
+
+    internal string ComputeHash<T>(T value)
+    {
+        JsonSerializer.Serialize(writer, value);
+        writer.Reset();
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        hash.GetHashAndReset(digest);
+        return Convert.ToHexString(digest);
+    }
+
+    // Once the writer advances, the bytes are hashed and the same storage can be reused.
+    void IBufferWriter<byte>.Advance(int count) => hash.AppendData(buffer.AsSpan(0, count));
+
+    Memory<byte> IBufferWriter<byte>.GetMemory(int sizeHint) => GetBuffer(sizeHint);
+
+    Span<byte> IBufferWriter<byte>.GetSpan(int sizeHint) => GetBuffer(sizeHint);
+
+    private byte[] GetBuffer(int sizeHint)
+    {
+        if (buffer is null || buffer.Length < sizeHint)
+        {
+            var next = ArrayPool<byte>.Shared.Rent(Math.Max(1, sizeHint));
+            ReturnBuffer();
+            buffer = next;
+        }
+        return buffer;
+    }
+
+    private void ReturnBuffer()
+    {
+        if (buffer is not null)
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            buffer = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            writer.Dispose();
+        }
+        finally
+        {
+            ReturnBuffer();
+            hash.Dispose();
+        }
+    }
 }

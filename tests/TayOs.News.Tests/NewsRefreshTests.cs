@@ -254,6 +254,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         Assert.Equal(2, original.Count);
         Assert.Single(original.Select(entry => entry.Key).Distinct());
         var originalAlpha = Assert.Single(original, entry => entry.SubscriptionId == alpha);
+        Assert.Equal("F98C3F19CCE6EB42DB8EF610F81DCD568E9FA1D5A783477ABEDBAE94CFD6CDBB", originalAlpha.ContentHash);
 
         // Simulate process loss after saving both feeds but before finalizing the job.
         await db.Jobs.Where(job => job.Id == firstAttempt.Id).ExecuteUpdateAsync(setters =>
