@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,10 +10,12 @@ namespace TayOs.Google.Tests;
 [Trait("Category", "Unit")]
 public sealed class GmailReaderTests
 {
-    [Fact]
-    public async Task GmailConversationReadsAllFoldersAndOnlyFetchesExtraPartsThatAreBodyText()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GmailConversationReadsAllFoldersAndOnlyFetchesExtraPartsThatAreBodyText(bool standardBase64)
     {
-        const string end = "Reply to the archived discussion!";
+        const string end = "\u083F Reply to the archived discussion!";
         const string html = "<p>HTML note</p>";
         var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
         {
@@ -27,7 +30,7 @@ public sealed class GmailReaderTests
                     {
                         mimeType = "multipart/mixed", parts = new object[]
                         {
-                            new { mimeType = "text/plain", body = new { size = end.Length, attachmentId = "inline-body" } },
+                            new { mimeType = "text/plain", body = new { size = Encoding.UTF8.GetByteCount(end), attachmentId = "inline-body" } },
                             new { mimeType = "text/plain", filename = "secret.txt", body = new { attachmentId = "file" } },
                             new { mimeType = "image/png", body = new { attachmentId = "tracking-image" } }
                         }
@@ -58,8 +61,36 @@ public sealed class GmailReaderTests
         Assert.Equal(2, transport.Requests.Count);
         Assert.All(transport.Requests, r => Assert.Equal(HttpMethod.Get, r.Method));
 
-        static object Plain(string value) => new { mimeType = "text/plain", body = Data(value) };
-        static object Data(string value) => new { data = WebEncoders.Base64UrlEncode(System.Text.Encoding.UTF8.GetBytes(value)), size = value.Length };
+        object Plain(string value) => new { mimeType = "text/plain", body = Data(value) };
+        object Data(string value)
+        {
+            var bytes = Encoding.UTF8.GetBytes(value);
+            return new { data = standardBase64 ? Convert.ToBase64String(bytes) : WebEncoders.Base64UrlEncode(bytes), size = bytes.Length };
+        }
+    }
+
+    [Fact]
+    public async Task GmailConversationRejectsDecodedLengthThatDoesNotMatchPartSize()
+    {
+        var transport = new Transport(_ => Json(new
+        {
+            id = "one",
+            messages = new[]
+            {
+                new { id = "g1", threadId = "one", internalDate = "1000", payload = new
+                {
+                    mimeType = "text/plain", body = new { data = "SGk", size = 3 }
+                } }
+            }
+        }));
+        using var client = new HttpClient(transport);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var feature = GoogleTestServices.Bind<IConversationFeature>(host.Services, client);
+        var thread = new TriageThread("t:one", "one", [new("g1", 0, null)]);
+
+        var failure = await Assert.ThrowsAsync<AccountProviderException>(() =>
+            feature.ReadAsync(thread, _ => Task.CompletedTask, default));
+        Assert.Equal(AccountProviderFailure.Incomplete, failure.Failure);
     }
 
     [Fact]
@@ -187,7 +218,7 @@ public sealed class GmailReaderTests
     };
 
     private static HttpResponseMessage Json(object value) =>
-        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), System.Text.Encoding.UTF8, "application/json") };
+        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
 
     private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
