@@ -39,10 +39,10 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
             return ConnectedAccountAccess.None;
         }
 
-        var returned = scope.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        var returned = scope.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => options.Value.Normalize(provider, value)).ToHashSet(StringComparer.Ordinal);
         var granted = Areas(provider)
-            .Where(area => area.Scopes.All(s => returned.Contains(s)
-                || (provider == ConnectedAccountSettings.Graph && returned.Contains($"https://graph.microsoft.com/{s}"))))
+            .Where(area => area.Scopes.All(returned.Contains))
             .Aggregate(ConnectedAccountAccess.None, (access, area) => access | area.Access);
         // Providers may return earlier consent alongside the current request. Honor it only within the current selection.
         return granted.IncludingReads() & selected;

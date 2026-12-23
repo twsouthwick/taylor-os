@@ -10,12 +10,14 @@ internal static class MailPaneInputs
 {
     internal static IServiceCollection AddMailPaneInputs(this IServiceCollection services)
     {
+        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IMailInbox)))
+            return services;
         services.TryAddScoped<IMailPaneInbox, MailPaneInbox>();
         services.TryAddScoped<IMailPaneCleanup, MailPaneCleanup>();
         services.TryAddScoped<IMailboxSelection, MailboxSelectionInput>();
         services.TryAddScoped<MailboxToolsFactory>();
         services.TryAddScoped<IInboxBriefingInputs, InboxBriefingPaneInputs>();
-        return services;
+        return services.AddPaneView<MailPaneView>();
     }
 
     private sealed class MailboxSelectionInput(IMailboxSelectionStore selections, MailboxToolsFactory factory) : IMailboxSelection

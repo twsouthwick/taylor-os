@@ -479,7 +479,7 @@ include one `NotificationAction` targeting a `PaneDestination`. Keep loading, em
 error states in the pane rather than publishing them as toasts.
 
 1. Put the controller, descriptor, and any pane-specific renderers, styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Inherit `ControlPane` for the controller and `ControlPaneView<YourController>, IPaneView` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace.
-2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order controls navigation order within each group. Descriptors in `PaneGroup.Manage` appear below the divider in dashboard navigation. Descriptors with the same `TabGroup` within a pane group share one navigation entry and an in-pane switcher. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
+2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order controls navigation order within each group. Descriptors in `PaneGroup.Manage` appear below the divider in dashboard navigation. Descriptors with the same `TabGroup` within a pane group share one navigation entry and an in-pane switcher. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` in place of the descriptor registration. Optional panes check for their module's input service in that registration or in the descriptor's `ShouldRegister`; the host composes panes after module registration. Put legacy navigation aliases on the descriptor and set `LinkId` only if generated links must keep using a legacy ID. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
 3. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Add the new namespace segment to the `Panes` set and the descriptor/component pair to the colocation theory in [`PaneNamespaceBoundaryTests`](tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs). Update the host's [`PaneViewRegistrationTests`](tests/os-web.Tests/PaneViewRegistrationTests.cs) for the new tab and its position. No route, `Home.razor`, project, solution, or container changes are needed just to add a pane.
 
 ### Registering controls
@@ -1085,7 +1085,10 @@ Provider extensions compose at three levels:
    `builder.TayOs.AddMicrosoft().AddGoogle().AddRss()`. `builder.TayOs` wraps the `IHostApplicationBuilder` and
    doesn't register services on read. Inside the extension, use `AddAccountProvider<T>` with the kind
    and configuration reader, `AddAccountScopes` to register each read or write area's scopes and the features that use them, and
-   `AddProviderHttpClient` to have the host apply its outbound read policy to a named client.
+   `AddProviderHttpClient` to have the host apply its outbound read policy to a named client. Modules
+   register additional single-bit areas with `AddAccountAccessArea`; keep their persisted values stable
+   and distinct. Providers with a special returned-scope format register an `AddAccountScopeNormalizer`
+   callback. The host only counts grants inside the current selection.
    Feed providers use `AddFeedProvider` and can register their own database model plugins.
 2. **User:** The platform builds an `ITayOsUser` from the current owner in each request, circuit or
    job scope. Register `IUserFeatureContributor` implementations with `AddUserFeatureContributor<T>`.

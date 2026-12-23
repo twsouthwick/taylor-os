@@ -56,7 +56,6 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
 
         await using var ui = new BunitContext();
         ui.AddDashboardShell();
-        ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IMailContentSource>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
@@ -78,6 +77,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(test.Orchestrator);
         ui.Services.AddSingleton(TimeProvider.System);
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
+        ui.Services.AddPaneViews();
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
 

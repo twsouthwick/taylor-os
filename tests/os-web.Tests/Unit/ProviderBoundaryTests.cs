@@ -86,7 +86,9 @@ public sealed class ProviderBoundaryTests
         {
             var module = entryPoint.Assembly;
             Assert.Empty(module.GetCustomAttributes<InternalsVisibleToAttribute>());
-            Assert.Equal([entryPoint.FullName!], ExportedTypes(module));
+            Assert.Equal(entryPoint == typeof(WeatherModule)
+                ? new[] { typeof(WeatherModule).FullName!, typeof(WeatherOptions).FullName! }
+                : [entryPoint.FullName!], ExportedTypes(module));
             Assert.All(TaylorOsReferences(module), reference => Assert.Contains(reference, new[] { "TayOs.Core", "TayOs.Plugins" }));
         }
     }

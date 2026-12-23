@@ -83,7 +83,19 @@ public static class TayOsBuilderExtensions
         public ITayOsBuilder AddAccountScopes(string provider, ConnectedAccountAccess access,
             IReadOnlyList<string> scopes, params Type[] features)
         {
-            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.Add(provider, access, scopes, features));
+            tayOs.Builder.Services.PostConfigure<ConnectedAccountScopeOptions>(options => options.Add(provider, access, scopes, features));
+            return tayOs;
+        }
+
+        public ITayOsBuilder AddAccountAccessArea(ConnectedAccountAccess access)
+        {
+            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.RegisterAccessArea(access));
+            return tayOs;
+        }
+
+        public ITayOsBuilder AddAccountScopeNormalizer(string provider, Func<string, string> normalize)
+        {
+            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.SetNormalizer(provider, normalize));
             return tayOs;
         }
 

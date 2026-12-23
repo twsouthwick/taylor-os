@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using System.Net;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -163,6 +165,29 @@ public sealed class ConnectedAccountOAuthTests
         Assert.Equal(ConnectedAccountAccess.MailRead, scopes.Supported("graph"));
         using var omitted = System.Text.Json.JsonDocument.Parse("{}");
         Assert.Equal(ConnectedAccountAccess.MailRead, scopes.Granted(omitted.RootElement, "graph", ConnectedAccountAccess.MailRead));
+    }
+
+    [Fact]
+    public void RegisteredAccessAreasAndProviderNormalizersApplyRegardlessOfRegistrationOrder()
+    {
+        const ConnectedAccountAccess extra = (ConnectedAccountAccess)16;
+        const ConnectedAccountAccess unregistered = (ConnectedAccountAccess)32;
+        var builder = Host.CreateApplicationBuilder();
+        builder.TayOs.AddAccountScopes("custom", extra, ["read"], typeof(IInboxChangesFeature))
+            .AddAccountScopes("other", extra, ["read"], typeof(IInboxChangesFeature))
+            .AddAccountAccessArea(extra)
+            .AddAccountScopeNormalizer("custom", scope => scope == "urn:custom:read" ? "read" : scope);
+        using var services = builder.Services.BuildServiceProvider();
+        var options = services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>();
+        var scopes = new ConnectedAccountScopes(options);
+        using var response = System.Text.Json.JsonDocument.Parse("""{"scope":"urn:custom:read"}""");
+
+        Assert.Equal(extra, scopes.Supported("custom"));
+        Assert.Equal(extra, scopes.Granted(response.RootElement, "custom", extra));
+        Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "other", extra));
+        Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "custom", ConnectedAccountAccess.MailRead));
+        Assert.Throws<ArgumentException>(() => options.Value.Add("custom", unregistered, ["read"], [typeof(IInboxChangesFeature)]));
+        Assert.Throws<ArgumentException>(() => options.Value.RegisterAccessArea(extra | ConnectedAccountAccess.MailRead));
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services.Agents;
+using TayOs.Services.News;
 using TayOs.Models;
 
 namespace TayOs.Components.Panes.News;
@@ -8,8 +9,10 @@ internal static class NewsPaneInputs
 {
     internal static IServiceCollection AddNewsPaneInputs(this IServiceCollection services)
     {
+        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(INewsSubscriptionStore)))
+            return services;
         services.TryAddScoped<INewsDigestRuns, NewsDigestRuns>();
-        return services;
+        return services.AddPaneView<NewsPaneView>();
     }
 }
 
