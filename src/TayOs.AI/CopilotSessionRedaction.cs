@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -11,6 +13,7 @@ namespace TayOs.Ai;
 public static partial class CopilotSessionRedaction
 {
     public const string Redacted = "[REDACTED]";
+    private const int SerializedJsonMaxDepth = 256;
 
     private const string SecretKeys =
         @"access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|apikey|x-api-key|password|passwd|pwd|"
@@ -50,6 +53,75 @@ public static partial class CopilotSessionRedaction
         catch (RegexMatchTimeoutException)
         {
             return Redacted;
+        }
+    }
+
+    /// <summary>
+    /// Redacts serialized JSON, such as tool data a tool returned as a string: secret-named properties are replaced and every
+    /// name and string value is redacted. Text that isn't JSON is returned unchanged.
+    /// </summary>
+    public static string RedactJson(string text)
+    {
+        JsonElement parsed;
+        try
+        {
+            parsed = JsonElement.Parse(text, new JsonDocumentOptions { MaxDepth = SerializedJsonMaxDepth });
+        }
+        catch (JsonException)
+        {
+            return text;
+        }
+
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = SerializedJsonMaxDepth });
+        try
+        {
+            WriteRedacted(writer, parsed);
+            writer.Flush();
+            return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        }
+        catch (InvalidOperationException)
+        {
+            // A malformed Unicode escape can fail during decoding, after the JSON has been parsed.
+            return Redacted;
+        }
+    }
+
+    private static void WriteRedacted(Utf8JsonWriter writer, JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in value.EnumerateObject())
+                {
+                    var name = property.Name;
+                    writer.WritePropertyName(Redact(name));
+                    if (IsSecretName(name))
+                    {
+                        writer.WriteStringValue(Redacted);
+                    }
+                    else
+                    {
+                        WriteRedacted(writer, property.Value);
+                    }
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var child in value.EnumerateArray())
+                {
+                    WriteRedacted(writer, child);
+                }
+                writer.WriteEndArray();
+                break;
+            case JsonValueKind.String:
+                writer.WriteStringValue(Redact(value.GetString()!));
+                break;
+            default:
+                value.WriteTo(writer);
+                break;
         }
     }
 

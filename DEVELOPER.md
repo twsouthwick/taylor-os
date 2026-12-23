@@ -116,7 +116,10 @@ The host declares no feature code: no job handlers, schedulers, stores, entities
 providers. `os-web/Services` holds only host concerns: sign-in, OAuth (including connected-account
 resolution and delegated tokens), the current user, owner sessions, the shared cache, outbound HTTP
 policy, origins, the database health check and composition. Each `Components/Panes/<Pane>` folder
-holds only `<Pane>PaneInputs.cs`, the adapter from the pane's inputs to Core contracts.
+holds only `<Pane>PaneInputs.cs`: an internal static `<Pane>PaneInputs` class whose only methods are
+`Add<Pane>PaneInputs()` extensions on `IServiceCollection`, and internal sealed adapters that implement
+only the pane's input contracts from `TayOs.Panes`. Anything else, such as redaction or workflow logic,
+belongs in the module or platform service whose read API the adapter calls.
 
 The build enforces the references: an unlisted project, a reference to a platform service, module or
 provider from anything but the host, a reference outside Core and `TayOs.Plugins`, a package outside
@@ -906,7 +909,7 @@ foreign key to a News table.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.
-The host adapts the module's contracts to the Weather pane's own types in `WeatherPaneInputs`.
+The host adapts the module's contracts to the Weather pane's own types in `WeatherPaneSource`.
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.
 Curated editions stay in job results. The paper learns which calendar accounts lack read access through

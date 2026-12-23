@@ -1,5 +1,3 @@
-using System.Buffers;
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -27,7 +25,6 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionReader store, IAg
     : ICopilotSessionsPaneSource
 {
     internal const int ListLimit = 100;
-    private const int SerializedToolMaxDepth = 256;
 
     // Event text is only ever rendered as encoded text, so the JSON doesn't need HTML-safe escaping.
     private static readonly JsonSerializerOptions Indented = new()
@@ -117,72 +114,7 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionReader store, IAg
     private static string? Json(JsonNode? node) => node switch
     {
         null => null,
-        JsonValue value when value.TryGetValue<string>(out var text) => RedactSerializedToolData(text),
+        JsonValue value when value.TryGetValue<string>(out var text) => CopilotSessionRedaction.RedactJson(text),
         _ => node.ToJsonString(Indented)
     };
-
-    private static string RedactSerializedToolData(string text)
-    {
-        JsonElement parsed;
-        try
-        {
-            parsed = JsonElement.Parse(text, new JsonDocumentOptions { MaxDepth = SerializedToolMaxDepth });
-        }
-        catch (JsonException)
-        {
-            return text;
-        }
-
-        var buffer = new ArrayBufferWriter<byte>();
-        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = SerializedToolMaxDepth });
-        try
-        {
-            WriteRedacted(writer, parsed);
-            writer.Flush();
-            return Encoding.UTF8.GetString(buffer.WrittenSpan);
-        }
-        catch (InvalidOperationException)
-        {
-            // A malformed Unicode escape can fail during decoding, after the JSON has been parsed.
-            return CopilotSessionRedaction.Redacted;
-        }
-    }
-
-    private static void WriteRedacted(Utf8JsonWriter writer, JsonElement value)
-    {
-        switch (value.ValueKind)
-        {
-            case JsonValueKind.Object:
-                writer.WriteStartObject();
-                foreach (var property in value.EnumerateObject())
-                {
-                    var name = property.Name;
-                    writer.WritePropertyName(CopilotSessionRedaction.Redact(name));
-                    if (CopilotSessionRedaction.IsSecretName(name))
-                    {
-                        writer.WriteStringValue(CopilotSessionRedaction.Redacted);
-                    }
-                    else
-                    {
-                        WriteRedacted(writer, property.Value);
-                    }
-                }
-                writer.WriteEndObject();
-                break;
-            case JsonValueKind.Array:
-                writer.WriteStartArray();
-                foreach (var child in value.EnumerateArray())
-                {
-                    WriteRedacted(writer, child);
-                }
-                writer.WriteEndArray();
-                break;
-            case JsonValueKind.String:
-                writer.WriteStringValue(CopilotSessionRedaction.Redact(value.GetString()!));
-                break;
-            default:
-                value.WriteTo(writer);
-                break;
-        }
-    }
 }

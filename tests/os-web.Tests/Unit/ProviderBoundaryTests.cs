@@ -133,11 +133,44 @@ public sealed class ProviderBoundaryTests
     [Fact]
     public void HostPaneFeatureFoldersHoldOnlyPaneInputAdapters()
     {
+        const string root = "TayOs.Components.Panes.";
         var panes = Path.Combine(SourceRoot().FullName, "src", "os-web", "Components", "Panes");
-        foreach (var folder in Directory.EnumerateDirectories(panes))
+        var folders = Directory.EnumerateDirectories(panes).Select(folder => Path.GetFileName(folder)!).ToArray();
+        foreach (var pane in folders)
         {
-            var name = Path.GetFileName(folder);
-            Assert.Equal([$"{name}PaneInputs.cs"], Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName));
+            Assert.Equal([$"{pane}PaneInputs.cs"], Directory.EnumerateFileSystemEntries(Path.Combine(panes, pane)).Select(Path.GetFileName));
+        }
+
+        // Each feature namespace holds its Add<Pane>PaneInputs() registration class and sealed adapters that implement
+        // only the pane's input contracts from TayOs.Panes. Nested types are part of the type that declares them.
+        var types = typeof(DashboardHost).Assembly.GetTypes()
+            .Where(type => !type.IsNested && type.Namespace?.StartsWith(root, StringComparison.Ordinal) == true).ToArray();
+        Assert.Equal(folders.Order(StringComparer.Ordinal),
+            types.Select(type => type.Namespace![root.Length..]).Distinct().Order(StringComparer.Ordinal));
+        foreach (var type in types)
+        {
+            var pane = type.Namespace![root.Length..];
+            Assert.False(type.IsPublic, $"{type.FullName} must be internal.");
+            if (type.Name == $"{pane}PaneInputs")
+            {
+                Assert.True(type.IsAbstract && type.IsSealed, $"{type.FullName} must be a static registration class.");
+                var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                    .Where(method => !method.Name.StartsWith('<'));
+                Assert.All(methods, method =>
+                {
+                    Assert.Equal($"Add{pane}PaneInputs", method.Name);
+                    Assert.True(method.IsDefined(typeof(ExtensionAttribute)), $"{method.Name} must extend IServiceCollection.");
+                    Assert.Equal(typeof(IServiceCollection), method.GetParameters()[0].ParameterType);
+                    Assert.Equal(typeof(IServiceCollection), method.ReturnType);
+                });
+            }
+            else
+            {
+                Assert.True(type.IsClass && type.IsSealed && !type.IsAbstract, $"{type.FullName} must be a sealed pane input adapter.");
+                var contracts = type.GetInterfaces();
+                Assert.NotEmpty(contracts);
+                Assert.All(contracts, contract => Assert.Equal(typeof(PaneComponent).Assembly, contract.Assembly));
+            }
         }
     }
 
