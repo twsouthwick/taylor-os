@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
@@ -18,6 +19,7 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
 {
     internal const string RadarClient = "weather-radar";
     internal const int MaxFrames = 10;
+    internal const int MaxImageBytes = 2 * 1024 * 1024;
 
     private const string ImageServer = "eventdriven/rest/services/radar/radar_base_reflectivity_time/ImageServer";
     private const string ReferenceMap = "static/rest/services/nws_reference_maps/nws_reference_map/MapServer";
@@ -120,12 +122,15 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
         try
         {
             if (_images.TryGetValue(key, out cached)) return cached;
-            using var response = await client.GetAsync(path, ct);
+            // With headers-only completion, the client's timeout no longer covers reading the body.
+            using var timeout = new CancellationTokenSource(client.Timeout, clock);
+            using var download = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+            using var response = await client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, download.Token);
             response.EnsureSuccessStatusCode();
             if (response.Content.Headers.ContentType?.MediaType != "image/png")
                 throw new InvalidDataException("The radar service did not return a PNG.");
 
-            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+            var bytes = await ReadImageBodyAsync(response.Content, download.Token);
             bool precipitation;
             if (radar)
                 precipitation = RadarPng.HasVisiblePixels(bytes, RadarReport.Width, RadarReport.Height)
@@ -135,7 +140,7 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
             else
                 precipitation = false;
 
-            var image = new Image("data:image/png;base64," + Convert.ToBase64String(bytes), precipitation);
+            var image = new Image("data:image/png;base64," + Convert.ToBase64String(bytes.Span), precipitation);
             _images.Set(key, image, new MemoryCacheEntryOptions { Size = image.Url.Length, AbsoluteExpirationRelativeToNow = lifetime });
             return image;
         }
@@ -149,6 +154,34 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
         finally
         {
             _downloads.Release();
+        }
+    }
+
+    private static async Task<ReadOnlyMemory<byte>> ReadImageBodyAsync(HttpContent content, CancellationToken ct)
+    {
+        const string tooLarge = "The radar image exceeds the response size limit.";
+        var length = content.Headers.ContentLength;
+        if (length > MaxImageBytes) throw new InvalidDataException(tooLarge);
+
+        using var body = new MemoryStream((int)(length ?? 0));
+        using var stream = await content.ReadAsStreamAsync(ct);
+        var buffer = ArrayPool<byte>.Shared.Rent(8192);
+        try
+        {
+            while (true)
+            {
+                var remaining = MaxImageBytes - (int)body.Length;
+                var read = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining + 1)), ct);
+                if (read == 0) return body.GetBuffer().AsMemory(0, (int)body.Length);
+                if (read > remaining) throw new InvalidDataException(tooLarge);
+                if (body.Length + read > body.Capacity)
+                    body.Capacity = Math.Min(MaxImageBytes, Math.Max((int)body.Length + read, body.Capacity * 2));
+                body.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -218,82 +251,137 @@ internal static class RadarPng
     private static ReadOnlySpan<byte> Signature => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
     /// <summary>Whether <paramref name="png"/> is a complete, non-interlaced PNG of the expected size.</summary>
-    public static bool IsPng(byte[] png, int width, int height) => Inflate(png, width, height) is not null;
+    public static bool IsPng(ReadOnlyMemory<byte> png, int width, int height) =>
+        Validate(png, width, height, checkVisibility: false) is not null;
 
     /// <summary>Whether an 8-bit RGBA, non-interlaced PNG has any non-transparent pixel, or null for any other image.</summary>
-    public static bool? HasVisiblePixels(byte[] png, int width, int height)
+    public static bool? HasVisiblePixels(ReadOnlyMemory<byte> png, int width, int height) =>
+        Validate(png, width, height, checkVisibility: true);
+
+    private static bool? Validate(ReadOnlyMemory<byte> png, int width, int height, bool checkVisibility)
     {
-        if (Header(png) is not { BitDepth: 8, ColorType: 6 } || Inflate(png, width, height) is not { } data)
+        if (Header(png.Span) is not { Interlace: 0 } header || header.Width != width || header.Height != height
+            || BitsPerPixel(header) is not { } bits || checkVisibility && header is not { BitDepth: 8, ColorType: 6 })
             return null;
 
-        const int pixel = 4;
-        var stride = width * pixel;
-        var previous = new byte[stride];
-        var row = new byte[stride];
-        for (var y = 0; y < height; y++)
-        {
-            var start = y * (stride + 1);
-            var filter = data[start];
-            data.AsSpan(start + 1, stride).CopyTo(row);
-            for (var x = 0; x < stride; x++)
-            {
-                int left = x >= pixel ? row[x - pixel] : 0, up = previous[x], corner = x >= pixel ? previous[x - pixel] : 0;
-                row[x] = (byte)(row[x] + filter switch
-                {
-                    1 => left,
-                    2 => up,
-                    3 => (left + up) / 2,
-                    4 => Paeth(left, up, corner),
-                    _ => 0,
-                });
-            }
-            for (var x = pixel - 1; x < stride; x += pixel)
-                if (row[x] != 0) return true;
-            (previous, row) = (row, previous);
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// The filtered scanlines of a structurally complete PNG: every chunk in bounds, image data present, an end chunk,
-    /// and exactly one scanline per row with a valid filter. Null for anything else.
-    /// </summary>
-    private static byte[]? Inflate(byte[] png, int width, int height)
-    {
-        if (Header(png) is not { Interlace: 0 } header || header.Width != width || header.Height != height
-            || BitsPerPixel(header) is not { } bits)
-            return null;
-
-        using var data = new MemoryStream();
-        var ended = false;
-        for (var offset = Signature.Length; offset + 12 <= png.Length && !ended;)
-        {
-            var length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(offset));
-            if (length < 0 || length > png.Length - offset - 12) return null;
-            var type = png.AsSpan(offset + 4, 4);
-            if (type.SequenceEqual("IDAT"u8)) data.Write(png, offset + 8, length);
-            ended = type.SequenceEqual("IEND"u8);
-            offset += 12 + length;
-        }
-        if (!ended || data.Length == 0) return null;
+        var chunks = png[Signature.Length..];
+        if (!HasCompleteChunks(chunks)) return null;
 
         var stride = (width * bits + 7) / 8;
-        var rows = new byte[height * (stride + 1)];
-        data.Position = 0;
+        var pool = ArrayPool<byte>.Shared;
+        var previous = pool.Rent(stride + 1);
+        byte[]? current = null;
         try
         {
+            current = pool.Rent(stride + 1);
+            previous.AsSpan(1, stride).Clear();
+            using var data = new IdatStream(chunks);
             using var inflate = new ZLibStream(data, CompressionMode.Decompress);
-            inflate.ReadExactly(rows);
-            if (inflate.ReadByte() != -1) return null;
+            var visible = false;
+            for (var y = 0; y < height; y++)
+            {
+                inflate.ReadExactly(current.AsSpan(0, stride + 1));
+                var filter = current[0];
+                if (filter > 4) return null;
+                if (checkVisibility && !visible)
+                {
+                    visible = UnfilterAndCheckAlpha(filter, current.AsSpan(1, stride), previous.AsSpan(1, stride));
+                    (previous, current) = (current, previous);
+                }
+            }
+            return inflate.ReadByte() == -1 ? visible : null;
         }
         catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
         {
             return null;
         }
+        finally
+        {
+            if (current is not null) pool.Return(current);
+            pool.Return(previous);
+        }
+    }
 
-        for (var y = 0; y < height; y++)
-            if (rows[y * (stride + 1)] > 4) return null;
-        return rows;
+    private static bool UnfilterAndCheckAlpha(byte filter, Span<byte> row, ReadOnlySpan<byte> previous)
+    {
+        const int pixel = 4;
+        for (var x = 0; x < row.Length; x++)
+        {
+            int left = x >= pixel ? row[x - pixel] : 0, up = previous[x], corner = x >= pixel ? previous[x - pixel] : 0;
+            row[x] = (byte)(row[x] + filter switch
+            {
+                1 => left,
+                2 => up,
+                3 => (left + up) / 2,
+                4 => Paeth(left, up, corner),
+                _ => 0,
+            });
+        }
+
+        for (var x = pixel - 1; x < row.Length; x += pixel)
+            if (row[x] != 0) return true;
+        return false;
+    }
+
+    // ZLibStream can finish before it reads the last PNG chunk; check chunk framing separately.
+    private static bool HasCompleteChunks(ReadOnlyMemory<byte> chunks)
+    {
+        var hasData = false;
+        while (TryReadChunk(ref chunks, out var type, out var data))
+        {
+            if (type.SequenceEqual("IEND"u8)) return hasData;
+            hasData |= type.SequenceEqual("IDAT"u8) && !data.IsEmpty;
+        }
+        return false;
+    }
+
+    private static bool TryReadChunk(ref ReadOnlyMemory<byte> chunks, out ReadOnlySpan<byte> type,
+        out ReadOnlyMemory<byte> data)
+    {
+        type = default;
+        data = default;
+        if (chunks.Length < 12) return false;
+        var length = BinaryPrimitives.ReadInt32BigEndian(chunks.Span);
+        if (length < 0 || length > chunks.Length - 12) return false;
+        type = chunks.Span.Slice(4, 4);
+        data = chunks.Slice(8, length);
+        chunks = chunks[(12 + length)..];
+        return true;
+    }
+
+    private sealed class IdatStream(ReadOnlyMemory<byte> chunks) : Stream
+    {
+        private ReadOnlyMemory<byte> _data;
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (buffer.IsEmpty) return 0;
+            while (_data.IsEmpty)
+            {
+                if (!TryReadChunk(ref chunks, out var type, out var data) || type.SequenceEqual("IEND"u8))
+                {
+                    chunks = default;
+                    return 0;
+                }
+                if (type.SequenceEqual("IDAT"u8)) _data = data;
+            }
+
+            var count = Math.Min(buffer.Length, _data.Length);
+            _data.Span[..count].CopyTo(buffer);
+            _data = _data[count..];
+            return count;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private static int? BitsPerPixel(PngHeader header) => (header.ColorType, header.BitDepth) switch

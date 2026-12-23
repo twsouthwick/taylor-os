@@ -165,6 +165,35 @@ public sealed class GraphCalendarProviderTests
     }
 
     [Theory]
+    [InlineData(true, "$.value[*].start", 2)]
+    [InlineData(false, "$.value", 3)]
+    public async Task AnUnreadableCalendarViewPageFailsTheWholeRead(bool invalidFirstPage, string path, int expectedRequests)
+    {
+        const string continuation = "https://graph.microsoft.com/v1.0/me/calendars/cal/calendarView?$skiptoken=page2";
+        const string validEvent = """
+            {"id":"event","isAllDay":false,"isCancelled":false,
+             "start":{"dateTime":"2026-03-09T10:00:00","timeZone":"UTC"},
+             "end":{"dateTime":"2026-03-09T11:00:00","timeZone":"UTC"}}
+            """;
+        const string invalidEvent = """{"id":"event","isAllDay":false,"isCancelled":false}""";
+        var firstEvent = invalidFirstPage ? invalidEvent : validEvent;
+        var requests = 0;
+        using var transport = new StubTransport(request => ++requests switch
+        {
+            1 => """{"value":[{"id":"cal","name":"Personal"}]}""",
+            2 => $$"""{"value":[{{firstEvent}}],"@odata.nextLink":"{{continuation}}"}""",
+            3 when request.RequestUri!.AbsoluteUri == continuation => """{"value":{}}""",
+            _ => throw new InvalidOperationException("Unexpected provider request.")
+        });
+
+        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(transport));
+
+        Assert.Equal("events", error.Stage);
+        Assert.Equal(path, error.JsonPath);
+        Assert.Equal(expectedRequests, requests);
+    }
+
+    [Theory]
     [InlineData("A+b=", "/v1.0/me/calendars/A+b=/calendarView")]
     [InlineData("A+b=", "/v1.0/me/calendars/A%2bb%3d/calendarView")]
     [InlineData("A+b=", "/v1.0/me/calendars%28%27A%2bb%3d%27%29/calendarView")]

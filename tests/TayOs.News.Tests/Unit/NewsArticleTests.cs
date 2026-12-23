@@ -128,6 +128,44 @@ public sealed class NewsArticleTests
             result.SummaryInput(null));
     }
 
+    [Fact]
+    public async Task CleansWhitespaceAcrossInlineNodesAndOmitsOversizedLinkOnlyBlocks()
+    {
+        var longLink = new string('x', ArticleReader.MaxTextLength + 1);
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(
+            $"<article><p>{Body}</p><p> \t<a>{longLink}</a>&nbsp;</p>"
+            + "<p>&nbsp; <a>Field</a><span>work</span>\t<em>&nbsp;</em> resumed\n <a>today</a>.\t</p></article>"));
+
+        var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
+
+        Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
+        Assert.Equal($"{Body}\n\nFieldwork resumed today.", result.Article?.Text);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task CountsCleanedTextAndBlockSeparatorsTowardStorageLimit(int excess)
+    {
+        var secondBlock = new string('x', ArticleReader.MaxTextLength - Body.Length - 2 + excess);
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(
+            $"<article><p>{Body}</p><p> <strong>{secondBlock}</strong>&nbsp; </p></article>"));
+
+        var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
+
+        if (excess == 0)
+        {
+            Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
+            Assert.Equal($"{Body}\n\n{secondBlock}", result.Article?.Text);
+        }
+        else
+        {
+            Assert.Equal(ArticleAvailability.FeedExcerptOnly, result.Availability);
+            Assert.Contains("exceeds the storage limit", result.Reason);
+            Assert.Null(result.Article);
+        }
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("<!-- </div> -->")]

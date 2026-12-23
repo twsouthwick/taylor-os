@@ -182,8 +182,10 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
     private static string? ReadBlocks(IElement root, CancellationToken ct)
     {
         var text = new StringBuilder();
-        var block = new StringBuilder();
+        var blockStart = 0;
         var hasProse = false;
+        var pendingSpace = false;
+        var blockTooLong = false;
         var nodes = new Stack<(INode? Node, bool InLink)>();
         nodes.Push((root, false));
         while (nodes.TryPop(out var item))
@@ -192,8 +194,9 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
             var (node, inLink) = item;
             if (node is IText part)
             {
-                block.Append(part.Data);
-                hasProse |= !inLink && !string.IsNullOrWhiteSpace(part.Data);
+                var data = part.Data;
+                hasProse |= !inLink && !string.IsNullOrWhiteSpace(data);
+                AppendPart(data);
             }
             else if (node is IElement element && element.LocalName != "h1")
             {
@@ -218,25 +221,55 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         }
         return Flush() ? text.ToString() : null;
 
+        void AppendPart(string data)
+        {
+            if (blockTooLong)
+            {
+                return;
+            }
+            foreach (var ch in data)
+            {
+                var startsBlock = text.Length == blockStart;
+                if (ch == '\0' || char.IsWhiteSpace(ch))
+                {
+                    pendingSpace = !startsBlock;
+                    continue;
+                }
+
+                var separatorLength = startsBlock ? (blockStart == 0 ? 0 : 2) : (pendingSpace ? 1 : 0);
+                if (text.Length + separatorLength + 1 > MaxTextLength)
+                {
+                    blockTooLong = true;
+                    return;
+                }
+                if (separatorLength == 2)
+                {
+                    text.Append("\n\n");
+                }
+                else if (separatorLength == 1)
+                {
+                    text.Append(' ');
+                }
+                text.Append(ch);
+                pendingSpace = false;
+            }
+        }
+
         bool Flush()
         {
-            // Omit link-only blocks such as related-story links, but keep links embedded in prose.
-            var content = hasProse ? Clean(block.ToString()) : "";
-            hasProse = false;
-            block.Clear();
-            if (content.Length == 0)
+            // Roll back link-only blocks, even if they would have exceeded the limit.
+            if (!hasProse)
             {
-                return true;
+                text.Length = blockStart;
             }
-            if (text.Length != 0)
-            {
-                text.Append("\n\n");
-            }
-            if (text.Length + content.Length > MaxTextLength)
+            else if (blockTooLong)
             {
                 return false;
             }
-            text.Append(content);
+            blockStart = text.Length;
+            hasProse = false;
+            pendingSpace = false;
+            blockTooLong = false;
             return true;
         }
     }
