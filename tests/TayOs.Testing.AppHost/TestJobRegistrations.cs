@@ -19,12 +19,12 @@ internal static class TestJobRegistrations
         Rule(MailJobKinds.DigestMessages) with { Lane = ":messages", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
         Rule(NewsJobKinds.DigestNews) with
         {
-            Lane = ":news", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None, RecordCopilotSessions = false,
+            Lane = ":news", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None,
             ConnectionNotUsedMessage = "The News digest does not use a mailbox connection."
         },
         Rule(TodayPaperJobKinds.CurateTodayPaper) with
         {
-            Lane = ":today-paper", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None, RecordCopilotSessions = false
+            Lane = ":today-paper", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None
         },
         Rule(NewsJobKinds.RefreshNews) with
         {

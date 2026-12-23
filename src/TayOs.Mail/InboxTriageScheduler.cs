@@ -155,7 +155,7 @@ internal static class InboxSyncRegistration
             // is acknowledged as the connection's active one.
             services.AddJob<DashboardJobPayload, SyncInboxJobHandler>(MailJobKinds.SyncInbox, replaySafe: true,
                 coalescing: JobCoalescing.SameKindAndConnection);
-            // Automatic triage keeps its result, not the prompts or message text its Copilot sessions saw.
+            // The triage consent promises that prompts aren't saved, so its Copilot sessions aren't journaled.
             services.AddJob<JobPayload<Guid>, InboxTriageJob>(MailJobKinds.TriageInbox, replaySafe: true,
                 coalescing: JobCoalescing.SameKindAndConnection, recordCopilotSessions: false,
                 readPayload: json => JobPayload<Guid>.Read(json, "InboxTriageConsentId"));
