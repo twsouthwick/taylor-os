@@ -46,7 +46,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
                     PreferUtc(config.Headers);
                 }, ct)
                 : calendarList.WithUrl(next).GetAsync(config => PreferUtc(config.Headers), ct),
-            page => page.Value);
+            page => page.Value, static calendar => calendar);
 
         var startDateTime = from.ToString("O", CultureInfo.InvariantCulture);
         var endDateTime = until.ToString("O", CultureInfo.InvariantCulture);
@@ -66,8 +66,8 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
             var events = await ReadPagesAsync(graph, Events, view.ToGetRequestInformation(Bounded).URI,
                 next => next is null ? view.GetAsync(Bounded, ct)
                     : view.WithUrl(next).GetAsync(config => PreferUtc(config.Headers), ct),
-                page => page.Value);
-            result.Add(new(id, name, events.Select(ParseEvent).ToArray()));
+                page => page.Value, ParseEvent);
+            result.Add(new(id, name, events.ToArray()));
         }
         return result.ToArray();
     }
@@ -80,11 +80,11 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
 
     // Follows @odata.nextLink only to the first request's Graph endpoint, once per link. Any unreadable page fails the
     // whole read so a partial list is never returned.
-    private static async Task<List<TItem>> ReadPagesAsync<TPage, TItem>(GraphSdkSession graph, string stage, Uri first,
-        Func<string?, Task<TPage?>> getPage, Func<TPage, List<TItem>?> items)
+    private static async Task<List<TResult>> ReadPagesAsync<TPage, TItem, TResult>(GraphSdkSession graph, string stage, Uri first,
+        Func<string?, Task<TPage?>> getPage, Func<TPage, List<TItem>?> items, Func<TItem, TResult> map)
         where TPage : BaseCollectionPaginationCountResponse
     {
-        var results = new List<TItem>();
+        var results = new List<TResult>();
         var path = GraphSdkSession.CalendarPagingPath(first.AbsolutePath);
         var visited = new HashSet<string>(StringComparer.Ordinal) { path + first.Query };
         string? next = null;
@@ -108,18 +108,20 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
             {
                 throw new CalendarPayloadException(stage, NextLinkPath);
             }
-            results.AddRange(items(page) ?? []);
             next = page.OdataNextLink;
-            if (next is null)
+            if (next is not null)
             {
-                continue;
+                var valid = Uri.TryCreate(next, UriKind.Absolute, out var uri) && GraphSdkSession.IsCalendarPagingEndpoint(uri);
+                var samePath = valid && GraphSdkSession.CalendarPagingPath(uri!.AbsolutePath) == path;
+                if (!samePath || !visited.Add(path + uri!.Query))
+                {
+                    throw new CalendarPayloadException(stage, NextLinkPath,
+                        GraphSdkSession.DescribeContinuation(next, first, repeated: samePath));
+                }
             }
-            var valid = Uri.TryCreate(next, UriKind.Absolute, out var uri) && GraphSdkSession.IsCalendarPagingEndpoint(uri);
-            var samePath = valid && GraphSdkSession.CalendarPagingPath(uri!.AbsolutePath) == path;
-            if (!samePath || !visited.Add(path + uri!.Query))
+            foreach (var item in items(page) ?? [])
             {
-                throw new CalendarPayloadException(stage, NextLinkPath,
-                    GraphSdkSession.DescribeContinuation(next, first, repeated: samePath));
+                results.Add(map(item));
             }
         } while (next is not null);
         return results;
