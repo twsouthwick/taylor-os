@@ -8,18 +8,7 @@ on:
       - global.json
       - nuget.config
       - Directory.Build.*
-      - src/os-web/**
-      - src/TayOs.Core/**
-      - src/TayOs.Data/**
-      - src/TayOs.Google/**
-      - src/TayOs.Microsoft/**
-      - src/TayOs.Panes/**
-      - src/TayOs.News.Rss/**
-      - src/TayOs.Calendar/**
-      - src/TayOs.Mail/**
-      - src/TayOs.ServiceDefaults/**
-      - src/TayOs.Today/**
-      - src/TayOs.Weather*/**
+      - 'src/**'
       - .github/workflows/container.yml
   push:
     branches: [main]
