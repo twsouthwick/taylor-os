@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace TayOs.News;
@@ -138,6 +137,7 @@ internal sealed class DigestNewsJobHandler(IChatClient chat, INewsGroupedDigestS
         var articles = input.ToDictionary(article => article.Id, StringComparer.Ordinal);
         var covered = new HashSet<string>(StringComparer.Ordinal);
         var developments = new List<NewsDevelopment>();
+        using var hasher = new NewsContentHasher();
         foreach (var development in proposed)
         {
             if (development?.Statements is not { Length: > 0 and <= MaxStatements } statements
@@ -178,7 +178,7 @@ internal sealed class DigestNewsJobHandler(IChatClient chat, INewsGroupedDigestS
             var sources = input.Where(article => cited.Contains(article.Id)).ToArray();
             developments.Add(new(validated, sources.Select(article => new NewsDigestSource(article.Id, article.Url,
                 article.Content.Publisher, article.Content.ExcerptOnly,
-                Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(article.Content))), article.CoverageUtc)).ToArray(),
+                hasher.ComputeHash(article.Content), article.CoverageUtc)).ToArray(),
                 conflicting, sources.Select(article => article.Content.Publisher).Distinct(StringComparer.Ordinal).Count(),
                 sources.Max(article => article.CoverageUtc)));
         }
