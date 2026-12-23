@@ -87,9 +87,9 @@ public static class TayOsBuilderExtensions
             return tayOs;
         }
 
-        public ITayOsBuilder AddAccountAccessArea(ConnectedAccountAccess access)
+        public ITayOsBuilder AddAccountAccessArea(ConnectedAccountAccess access, string label)
         {
-            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.RegisterAccessArea(access));
+            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.RegisterAccessArea(access, label));
             return tayOs;
         }
 

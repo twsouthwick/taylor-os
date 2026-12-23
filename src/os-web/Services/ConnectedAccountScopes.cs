@@ -15,6 +15,11 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
     public ConnectedAccountAccess Supported(string provider) =>
         Areas(provider).Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
 
+    public bool SupportsArea(string provider, ConnectedAccountAccess access) =>
+        _requests.Any(request => request.Provider == provider && request.Access == access);
+
+    public string? AreaLabel(ConnectedAccountAccess access) => options.Value.AccessAreaLabel(access);
+
     public bool Allows(AccountGrant grant, Type feature) =>
         _requests.Any(request => request.Provider == grant.Provider && grant.Access.HasFlag(request.Access)
             && request.Features.Contains(feature));

@@ -1087,7 +1087,7 @@ Provider extensions compose at three levels:
    doesn't register services on read. Inside the extension, use `AddAccountProvider<T>` with the kind
    and configuration reader, `AddAccountScopes` to register each read or write area's scopes and the features that use them, and
    `AddProviderHttpClient` to have the host apply its outbound read policy to a named client. Modules
-   register additional single-bit areas with `AddAccountAccessArea`; keep their persisted values stable
+   register additional labeled single-bit areas with `AddAccountAccessArea`; keep their persisted values stable
    and distinct. Providers with a special returned-scope format register an `AddAccountScopeNormalizer`
    callback. The host only counts grants inside the current selection.
    Feed providers use `AddFeedProvider` and can register their own database model plugins.

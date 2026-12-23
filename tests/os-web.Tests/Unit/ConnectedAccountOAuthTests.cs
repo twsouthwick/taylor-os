@@ -175,7 +175,7 @@ public sealed class ConnectedAccountOAuthTests
         var builder = Host.CreateApplicationBuilder();
         builder.TayOs.AddAccountScopes("custom", extra, ["read"], typeof(IInboxChangesFeature))
             .AddAccountScopes("other", extra, ["read"], typeof(IInboxChangesFeature))
-            .AddAccountAccessArea(extra)
+            .AddAccountAccessArea(extra, "Read contacts")
             .AddAccountScopeNormalizer("custom", scope => scope == "urn:custom:read" ? "read" : scope);
         using var services = builder.Services.BuildServiceProvider();
         var options = services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>();
@@ -183,11 +183,39 @@ public sealed class ConnectedAccountOAuthTests
         using var response = System.Text.Json.JsonDocument.Parse("""{"scope":"urn:custom:read"}""");
 
         Assert.Equal(extra, scopes.Supported("custom"));
+        Assert.Equal("Read contacts", scopes.AreaLabel(extra));
         Assert.Equal(extra, scopes.Granted(response.RootElement, "custom", extra));
         Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "other", extra));
         Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "custom", ConnectedAccountAccess.MailRead));
         Assert.Throws<ArgumentException>(() => options.Value.Add("custom", unregistered, ["read"], [typeof(IInboxChangesFeature)]));
-        Assert.Throws<ArgumentException>(() => options.Value.RegisterAccessArea(extra | ConnectedAccountAccess.MailRead));
+        Assert.Throws<ArgumentException>(() => options.Value.RegisterAccessArea(extra | ConnectedAccountAccess.MailRead, "Invalid"));
+    }
+
+    [Fact]
+    public async Task OAuthAcceptsRegisteredAreaButRejectsUnknownAndCombinedFormValues()
+    {
+        const ConnectedAccountAccess extra = (ConnectedAccountAccess)16;
+        const string path = "/auth/accounts/google/connect";
+        var store = new OwnerStores();
+        await using var test = await ConnectedAccountTestHost.StartAsync(store, new FakeTimeProvider(), configure: builder => builder
+            .AddAccountAccessArea(extra, "Read contacts")
+            .AddAccountScopes("google", extra, ["test.contacts"], typeof(IInboxChangesFeature)));
+        var ownerId = Guid.NewGuid();
+        using var owner = await test.SignInAsync(ownerId);
+        using var unknown = await owner.PostAsync(path, access: (ConnectedAccountAccess)32);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        using var combined = await owner.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent(
+            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("access", "17")]));
+        Assert.Equal(HttpStatusCode.BadRequest, combined.StatusCode);
+
+        var mailbox = test.Provider.Seed(ownerId, "provider-subject", "contact@example.test");
+        store[ownerId].SaveGrantAsync("google", null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
+            extra).Returns(new ConnectedAccountSave("connected", Saved));
+        var start = await test.BeginAsync(owner, path, extra, ["openid", "profile", "email", "test.contacts"]);
+        Assert.Equal("/?accounts=connected", await owner.CallbackAsync(test.Authorize(start, mailbox, "contacts",
+            scope: "openid test.contacts https://www.googleapis.com/auth/gmail.readonly")));
+        await store[ownerId].Received(1).SaveGrantAsync("google", null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
+            Arg.Any<CancellationToken>(), extra);
     }
 
     [Fact]
