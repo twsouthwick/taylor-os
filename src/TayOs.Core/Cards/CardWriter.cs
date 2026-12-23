@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace TayOs.Cards;
@@ -33,7 +34,7 @@ public static class CardWriter
         if (buffer.Length > CardParser.MaxJsonBytes)
             throw new ArgumentException($"The card's JSON exceeds {CardParser.MaxJsonBytes} bytes.", nameof(card));
 
-        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+        return Encoding.UTF8.GetString(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
     }
 
     private static void WriteElements(Utf8JsonWriter writer, string name, IEnumerable<CardElement> elements)
