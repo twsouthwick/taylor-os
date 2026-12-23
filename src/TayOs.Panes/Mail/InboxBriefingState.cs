@@ -116,7 +116,7 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
         var job = await jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Prepare Inbox briefing cleanup",
             Kind: MailJobKinds.PrepareBriefingCleanup, ConnectionAlias: alias)
         {
-            BriefingCleanup = new(briefing.JobId, briefing.Revision, scope, deleteFyi)
+            Input = new BriefingCleanupRequest(briefing.JobId, briefing.Revision, scope, deleteFyi)
         }, ct);
         ct.ThrowIfCancellationRequested();
         _previewId = job.Id;

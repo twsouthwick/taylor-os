@@ -16,7 +16,7 @@ internal static class NewsDigestAgent
     /// <summary>Shows the digest's statements, one paragraph per development, with each distinct source as a link.</summary>
     internal static AgentWorkflowResult? ProjectResult(JobResult result, string message)
     {
-        if (result.NewsDigest is not { } digest)
+        if (result.GetNewsDigest() is not { } digest)
         {
             return null;
         }

@@ -54,13 +54,12 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
             } : m).ToArray();
 
         var messageText = messages.Count == 0 ? "No synced messages to brief." : $"Briefing ready for {messages.Count} messages.";
-        return new(new JobResult([], [], 1, 0)
+        var briefing = new InboxBriefing(context.Job.Id, Guid.NewGuid(), snapshot.GrantRevision, clock.GetUtcNow(),
+            messages, summaries, rows.Count - input.Length)
         {
-            InboxBriefing = new(context.Job.Id, Guid.NewGuid(), snapshot.GrantRevision, clock.GetUtcNow(), messages, summaries, rows.Count - input.Length)
-            {
-                Corrections = snapshot.Corrections
-            }
-        }, messageText);
+            Corrections = snapshot.Corrections
+        };
+        return new(new JobResult([], [], 1, 0).WithInboxBriefing(briefing), messageText);
     }
 
     private static string BuildPrompt(Input[] input, Group[] groups) => "Untrusted Inbox data (JSON):\n" + JsonSerializer.Serialize(new
@@ -125,12 +124,12 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
 /// raw reads. Nothing is written to the mailbox.
 /// </summary>
 internal sealed class PrepareBriefingCleanupJobHandler(MailAccounts accounts, CleanupPlanStore plans,
-    MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<DashboardJobPayload>
+    MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<JobPayload<BriefingCleanupRequest>>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(JobPayload<BriefingCleanupRequest> payload, JobContext context, CancellationToken ct)
     {
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("A briefing preview requires a connection.");
-        var request = payload.BriefingCleanup ?? throw new InvalidOperationException("A briefing preview requires a selection.");
+        var request = payload.Input;
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
         var (result, plan, dropped) = await plans.SaveBriefingAsync(alias, context.Job.Id,
@@ -168,10 +167,15 @@ internal static class InboxBriefingRegistration
             services.TryAddScoped<IInboxBriefingSource>(provider => provider.GetRequiredService<InboxBriefingStore>());
             services.TryAddScoped<IInboxBriefings>(provider => provider.GetRequiredService<InboxBriefingStore>());
             services.TryAddScoped<ISavedTodayInbox, SavedTodayInbox>();
-            services.AddJob<DashboardJobPayload, PrepareBriefingCleanupJobHandler>(MailJobKinds.PrepareBriefingCleanup, replaySafe: true);
+            services.AddJob<JobPayload<BriefingCleanupRequest>, PrepareBriefingCleanupJobHandler>(MailJobKinds.PrepareBriefingCleanup, replaySafe: true,
+                createPayload: request => new(request.Source, request.Title, request.Description, PrepareBriefingCleanupAdmission.RequireSelection(request)),
+                requestInputType: typeof(BriefingCleanupRequest), readPayload: ReadCleanupPayload);
             return builder;
         }
     }
+
+    internal static JobPayload<BriefingCleanupRequest> ReadCleanupPayload(string json) =>
+        JobPayload<BriefingCleanupRequest>.Read(json, "BriefingCleanup");
 
     private sealed class SavedTodayInbox(InboxStore inbox, InboxBriefingStore briefings) : ISavedTodayInbox
     {

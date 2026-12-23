@@ -46,7 +46,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
             [new("shared", outlookMessage.ContentVersion, outlookMessage.Sender, outlookMessage.Subject, BriefingSection.NeedsYou,
                 BriefingSection.NeedsYou, "A deadline is approaching.", "You need to approve the change.", [], false)], [], 0);
         Assert.True(await test.System.GetRequiredService<IJobLeaseStore>().FinishAsync(digestJob, WorkItemStatus.Completed, "Done.", null,
-            new JobResult([], [], 1, 0) { InboxBriefing = briefing }, TimeSpan.Zero, default));
+            new JobResult([], [], 1, 0).WithSection("InboxBriefing", briefing), TimeSpan.Zero, default));
         test.Provider.SetFailure(test.Mailbox(test.OwnerId, gmail), AccountProviderFailure.Transient);
         await Assert.ThrowsAnyAsync<JobFailureException>(() => test.SyncAsync(test.OwnerId, gmail));
         test.Provider.SetFailure(test.Mailbox(test.OwnerId, gmail), null);

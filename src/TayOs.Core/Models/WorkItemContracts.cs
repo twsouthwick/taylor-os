@@ -138,9 +138,9 @@ public sealed record TabWorkRequest(
     /// </summary>
     public DateTimeOffset? ScheduledDueBeforeUtc { get; init; }
 
-    public CalendarChangeRequest? CalendarChange { get; init; }
-    public CleanupChatTurn? CleanupChat { get; init; }
-    public BriefingCleanupRequest? BriefingCleanup { get; init; }
+    /// <summary>Typed input for the requested kind; only the payload built by its job registration is saved.</summary>
+    [JsonIgnore]
+    public object? Input { get; init; }
 }
 
 // A dashboard projection of a persisted Job; it is not stored itself.

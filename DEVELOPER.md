@@ -237,8 +237,10 @@ To add a job:
    `NewsJobKinds` do. A kind is an open, case-sensitive name of at most 32 ASCII letters, digits,
    `.`, `-` or `_`, stored as text, so a module needs no Core or schema change for a new kind.
    Reuse the public `DashboardJobPayload` if it carries the inputs you need. Otherwise pass
-   `createPayload` to build your own payload from the request on the server; only the value it
-   returns is saved. Progress shows the payload's `Source` and `Title`, or the kind's name, unless
+   `createPayload` to validate and build your own typed payload from the request on the server;
+   only the value it returns is saved. For typed pane input, put it in `TabWorkRequest.Input` and
+   declare its `requestInputType` on the registration. For a changed saved shape, pass a
+   module-owned `readPayload` fallback. Progress shows the payload's `Source` and `Title`, or the kind's name, unless
    the registration sets fixed `labels`.
 2. Register it with `AddJob<TPayload, THandler>(kind, ...)` on `ITayOsBuilder` or
    `IServiceCollection`, in the feature's `Add…`. The registration also tells the queue how to
@@ -254,6 +256,9 @@ To add a job:
 4. The queue checks that a named connection belongs to the owner. Kinds with extra request rules
    register an `IJobAdmissionPolicy`. A module that schedules its own requests sets
    `TabWorkRequest.ScheduledDueBeforeUtc` to the slot's due time, as the News refresh scheduler does.
+5. Save module output with `JobResult.WithSection` under a stable module-owned name. Read it with
+   `GetSection` in the owning module, including any fallback for older saved results. Other modules
+   and panes use the owner's read API rather than decoding the result themselves.
 
 See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue contract and
 [Copilot job handlers](src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.

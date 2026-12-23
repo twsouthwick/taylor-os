@@ -249,7 +249,7 @@ public sealed class MailCleanupState(MailPaneSession session)
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
                 $"Ask Copilot to clean up {mailbox.DisplayName}", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: mailbox.Alias)
             {
-                CleanupChat = new CleanupChatTurn(text, history)
+                Input = new CleanupChatTurn(text, history)
             }, session.Lifetime);
             turns.Add(new MailCleanupChatTurn(job.Id, text));
             _drafts[mailbox.Alias] = string.Empty;
