@@ -86,6 +86,9 @@ public interface IAccountProvider
 {
     AccountProviderKind Kind { get; }
 
+    /// <summary>Read-only account feature metadata for saved data, available even after disconnecting.</summary>
+    IFeatureCollection Metadata => ReadOnlyFeatureCollection.Empty;
+
     /// <summary>Adds the features this provider implements that <paramref name="binding"/> allows.</summary>
     void BindFeatures(AccountBinding binding, IFeatureCollection features);
 }
@@ -141,6 +144,8 @@ public sealed class AccountProviderException(AccountProviderFailure failure) : E
 public abstract class AccountProviderBase : IAccountProvider
 {
     public abstract AccountProviderKind Kind { get; }
+
+    public virtual IFeatureCollection Metadata => ReadOnlyFeatureCollection.Empty;
 
     public abstract void BindFeatures(AccountBinding binding, IFeatureCollection features);
 

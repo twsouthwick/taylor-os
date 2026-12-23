@@ -101,7 +101,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.TryAddSingleton(TestAccountProviders.Settings(name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
         foreach (var provider in new[] { ConnectedAccountSettings.Google, ConnectedAccountSettings.Graph, "fake" })
         {
-            services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider));
+            services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider, provider));
         }
         services.AddHttpClient();
         var migrations = new ServiceCollection();

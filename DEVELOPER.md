@@ -116,6 +116,11 @@ a module's provider contracts live in Core with the module's other contracts, as
 does. Modules and providers don't declare `InternalsVisibleTo`, including to tests. Each assembly's public
 surface is its `ITayOsBuilder` extension class, its options and reviewed read APIs; everything else is internal.
 
+Account providers supply Mail's thread source and cleanup destination metadata through `IAccountProvider.Metadata`.
+Read this metadata by the saved provider key so disconnected accounts and historical plans can still render without tokens.
+Metadata is not a write capability; the connected account's move feature and the grant and approval checks still gate every write.
+Keep existing destination IDs stable because saved previews and their approval digests include them.
+
 The host declares no feature code: no job handlers, schedulers, stores, entities, model plugins or
 providers. `os-web/Services` holds only host concerns: sign-in, OAuth (including connected-account
 resolution and delegated tokens), the current user, owner sessions, the shared cache, outbound HTTP

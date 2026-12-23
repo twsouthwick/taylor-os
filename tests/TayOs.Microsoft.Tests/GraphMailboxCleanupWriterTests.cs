@@ -10,15 +10,25 @@ public sealed class GraphMailboxCleanupWriterTests
 {
     // The Graph SDK names the move action's parameter as Graph's metadata does (DestinationId); Graph matches it case-insensitively.
     [Theory]
-    [InlineData(OutlookCleanupDestination.Archive,
+    [InlineData(MailSuggestion.Archive, "archive", "Move to Archive",
         "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"DestinationId\":\"archive\"}")]
-    [InlineData(OutlookCleanupDestination.DeletedItems,
+    [InlineData(MailSuggestion.Delete, "deleteditems", "Move to Deleted Items",
         "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"DestinationId\":\"deleteditems\"}")]
-    public async Task EachDestinationIsASingleRecoverablePost(string destination, string url, string body)
+    public async Task EachPublishedDestinationIsASingleRecoverablePost(MailSuggestion suggestion, string id, string label,
+        string url, string body)
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
+        using var client = new HttpClient(transport);
+        using var host = MicrosoftTestServices.CreateBuilder().Build();
+        var provider = host.Services.GetRequiredKeyedService<IAccountProvider>(ConnectedAccountProviders.Graph);
+        Assert.Equal("Outlook", provider.Metadata.Get<MailThreadSource>()?.Kind.Label);
+        var cleanup = Assert.IsType<MailCleanupFeature>(provider.Metadata.Get<MailCleanupFeature>());
+        var destination = Assert.IsType<MailCleanupDestination>(cleanup.Destination(suggestion));
+        Assert.Equal((id, label, MailCleanupCacheEffect.RemoveSource), (destination.Id, destination.Label, destination.CacheEffect));
+        Assert.Empty(transport.Requests);
 
-        Assert.Equal(CleanupWriteResult.Moved, await MoveAsync(transport, "synthetic-token", "id/1", destination));
+        var move = MicrosoftTestServices.Bind<IMailMoveFeature>(host.Services, client, "synthetic-token");
+        Assert.Equal(CleanupWriteResult.Moved, await move.MoveAsync("id/1", destination.Id, (_, _) => Task.FromResult(true), default));
 
         var (method, uri, auth, content) = transport.Requests[^1];
         Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (method, uri, auth, content));

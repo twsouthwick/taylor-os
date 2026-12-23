@@ -85,6 +85,7 @@ internal sealed partial class CleanupPlanStore
             })
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var nearKept = await CleanupEligibility.NearKeptAsync(db, plan, ids, ct);
+        var cleanup = platform.AccountMetadata<MailCleanupFeature>(plan.Provider);
 
         List<CleanupApplyItem> eligible = [];
         var skipped = 0;
@@ -92,17 +93,18 @@ internal sealed partial class CleanupPlanStore
         {
             current.TryGetValue(item.ProviderMessageId, out var message);
             var reason = !briefingCurrent ? "The Inbox briefing changed after confirmation."
-                : message is null ? CleanupEligibility.IneligibleReason(plan, item, null)
+                : message is null ? CleanupEligibility.IneligibleReason(plan, item, null, cleanup)
                 : CleanupEligibility.IneligibleReason(plan, item, new(message.ContentVersion, message.HandledAtUtc, message.Category, message.Suggestion, message.Kept,
-                    nearKept.Contains(item.ProviderMessageId), message.Stale, message.FolderId));
-            if (reason is null)
+                    nearKept.Contains(item.ProviderMessageId), message.Stale, message.FolderId), cleanup);
+            if (reason is null && cleanup?.FindDestination(item.DestinationId) is { } destination)
             {
-                eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey, item.UnsubscribeSelected, item.SourceFolderId));
+                eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey, item.UnsubscribeSelected,
+                    item.SourceFolderId, destination.CacheEffect));
             }
             else
             {
                 item.Outcome = CleanupItemOutcome.Skipped;
-                item.OutcomeReason = reason;
+                item.OutcomeReason = reason ?? "The destination isn't allowed.";
                 if (item.UnsubscribeSelected)
                 {
                     item.UnsubscribeOutcome = CleanupUnsubscribeOutcome.Skipped;
@@ -178,7 +180,8 @@ internal sealed partial class CleanupPlanStore
             current = current with { NearKept = true };
         }
         var reason = (plan.Source != CleanupPlanSource.Briefing || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, platform, plan.Id, ct))
-            ? CleanupEligibility.IneligibleReason(plan, item, current) : "The Inbox briefing changed after confirmation.";
+            ? CleanupEligibility.IneligibleReason(plan, item, current, platform.AccountMetadata<MailCleanupFeature>(plan.Provider))
+            : "The Inbox briefing changed after confirmation.";
         if (unsubscribe)
         {
             // The move that follows records the item's own outcome; this only decides the request.
@@ -210,9 +213,10 @@ internal sealed partial class CleanupPlanStore
     /// Records a provider write's outcome and removes its old local membership on success. Outcomes are recorded
     /// even after cancellation, because the provider already acted.
     /// </summary>
-    public async Task RecordOutcomeAsync(Guid planId, string messageId, CleanupItemOutcome outcome, string? reason,
+    public async Task RecordOutcomeAsync(Guid planId, CleanupApplyItem applied, CleanupItemOutcome outcome, string? reason,
         CancellationToken ct)
     {
+        var messageId = applied.MessageId;
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
@@ -229,12 +233,13 @@ internal sealed partial class CleanupPlanStore
                 && m.FolderId == item.SourceFolderId && m.ContentVersion == item.ContentVersion, ct);
             if (row is not null)
             {
-                if (item.SourceFolderId is not null || item.DestinationId == GmailCleanupDestination.Trash)
+                if (applied.ChangesFolderMembership)
                 {
+                    var removeAll = applied.CacheEffect == MailCleanupCacheEffect.RemoveAll;
                     await db.MailFolderMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId
-                        && (m.FolderId == item.SourceFolderId || item.DestinationId == GmailCleanupDestination.Trash)).ExecuteDeleteAsync(ct);
+                        && (m.FolderId == item.SourceFolderId || removeAll)).ExecuteDeleteAsync(ct);
                 }
-                if (item.DestinationId == GmailCleanupDestination.Archive
+                if (applied.CacheEffect == MailCleanupCacheEffect.RemoveSourceAndKeepOtherMemberships
                     && (await WatchedMailIndex.ReadAsync(db, plan.MailboxAlias, [messageId], ct))[messageId].FirstOrDefault() is { } remaining)
                 {
                     InboxMessageMerge.ChangeFolder(row, remaining.Message.FolderId, remaining.Name);

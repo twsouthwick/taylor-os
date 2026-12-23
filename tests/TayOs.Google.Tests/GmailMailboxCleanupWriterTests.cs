@@ -9,15 +9,26 @@ namespace TayOs.Google.Tests;
 public sealed class GmailMailboxCleanupWriterTests
 {
     [Theory]
-    [InlineData(GmailCleanupDestination.Archive,
+    [InlineData(MailSuggestion.Archive, "remove-label:INBOX", "Archive (remove Inbox label)",
+        MailCleanupCacheEffect.RemoveSourceAndKeepOtherMemberships,
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1/modify", "{\"removeLabelIds\":[\"INBOX\"]}")]
-    [InlineData(GmailCleanupDestination.Trash,
+    [InlineData(MailSuggestion.Delete, "TRASH", "Move to Trash", MailCleanupCacheEffect.RemoveAll,
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1/trash", "")]
-    public async Task EachDestinationIsASingleRecoverablePost(string destination, string url, string body)
+    public async Task EachPublishedDestinationIsASingleRecoverablePost(MailSuggestion suggestion, string id, string label,
+        MailCleanupCacheEffect cacheEffect, string url, string body)
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
+        using var client = new HttpClient(transport);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var provider = host.Services.GetRequiredKeyedService<IAccountProvider>(ConnectedAccountProviders.Google);
+        Assert.Equal("Gmail", provider.Metadata.Get<MailThreadSource>()?.Kind.Label);
+        var cleanup = Assert.IsType<MailCleanupFeature>(provider.Metadata.Get<MailCleanupFeature>());
+        var destination = Assert.IsType<MailCleanupDestination>(cleanup.Destination(suggestion));
+        Assert.Equal((id, label, cacheEffect), (destination.Id, destination.Label, destination.CacheEffect));
+        Assert.Empty(transport.Requests);
 
-        Assert.Equal(CleanupWriteResult.Moved, await MoveAsync(transport, "id/1", destination));
+        var move = GoogleTestServices.Bind<IMailMoveFeature>(host.Services, client, "synthetic-token");
+        Assert.Equal(CleanupWriteResult.Moved, await move.MoveAsync("id/1", destination.Id, (_, _) => Task.FromResult(true), default));
 
         var (method, uri, auth, content) = transport.Requests[^1];
         Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (method, uri, auth, content));

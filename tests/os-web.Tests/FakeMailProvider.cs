@@ -365,9 +365,31 @@ internal sealed class FakeMailProvider
 }
 
 /// <summary>Binds the fake mailbox provider's accounts. The host runs the connect flow against <see cref="FakeMailProvider.OAuthEndpoints"/>.</summary>
-internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountProvider
+internal sealed class FakeAccountProvider(FakeMailProvider provider, string providerId) : IAccountProvider
 {
     public AccountProviderKind Kind { get; } = new("fake", "Fake");
+
+    public IFeatureCollection Metadata { get; } = new ReadOnlyFeatureCollection(new FeatureCollection
+    {
+        [typeof(MailThreadSource)] = new MailThreadSource(providerId switch
+        {
+            ConnectedAccountSettings.Google => new MessageSourceKind("Gmail"),
+            ConnectedAccountSettings.Graph => new MessageSourceKind("Outlook"),
+            _ => new("Synthetic mail"),
+        }),
+        [typeof(MailCleanupFeature)] = providerId switch
+        {
+            ConnectedAccountSettings.Google => new MailCleanupFeature(
+                new(GmailCleanupDestination.Archive, "Archive (remove Inbox label)", MailCleanupCacheEffect.RemoveSourceAndKeepOtherMemberships, "Remove label"),
+                new(GmailCleanupDestination.Trash, "Move to Trash", MailCleanupCacheEffect.RemoveAll), ExcludedFolderId: "SENT"),
+            ConnectedAccountSettings.Graph => new MailCleanupFeature(
+                new(OutlookCleanupDestination.Archive, "Move to Archive", MailCleanupCacheEffect.RemoveSource),
+                new(OutlookCleanupDestination.DeletedItems, "Move to Deleted Items", MailCleanupCacheEffect.RemoveSource)),
+            _ => new MailCleanupFeature(
+                new("file-away", "File away", MailCleanupCacheEffect.RemoveSource),
+                new("recoverable-bin", "Move to recoverable bin", MailCleanupCacheEffect.RemoveAll)),
+        },
+    });
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features) => provider.BindMailFeatures(binding, features);
 }

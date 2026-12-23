@@ -179,7 +179,7 @@ internal sealed partial class CleanupPlanStore
         }
         var reason = (plan.Source != CleanupPlanSource.Briefing
             || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, platform, plan.Id, ct))
-            ? CleanupEligibility.IneligibleReason(plan, item, current)
+            ? CleanupEligibility.IneligibleReason(plan, item, current, platform.AccountMetadata<MailCleanupFeature>(plan.Provider))
             : "The Inbox briefing changed after confirmation.";
         var endpoint = reason is null
             ? ReadUnsubscribeEndpoint(db.RequiredOwnerId, plan.MailboxAlias, item)
