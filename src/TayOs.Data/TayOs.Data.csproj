@@ -7,13 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
-    <PackageReference Include="Pgvector.EntityFrameworkCore" Version="0.3.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
     <Using Include="Microsoft.Extensions.Configuration" />
@@ -21,6 +15,7 @@
     <Using Include="Microsoft.Extensions.Hosting" />
     <Using Include="Microsoft.Extensions.Logging" />
     <InternalsVisibleTo Include="TayOs" />
+    <InternalsVisibleTo Include="TayOs.Data.Postgres" />
     <InternalsVisibleTo Include="TayOs.Data.Tests" />
     <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
     <InternalsVisibleTo Include="TayOs.Testing.AppHost" />

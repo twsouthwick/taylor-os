@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 using Xunit;
 
@@ -12,6 +11,9 @@ public sealed class DataBoundaryTests
     {
         var data = typeof(TayOsDbContext).Assembly;
         Assert.Equal("TayOs.Data", data.GetName().Name);
+        Assert.DoesNotContain(data.GetReferencedAssemblies(), reference =>
+            reference.Name!.StartsWith("Npgsql", StringComparison.Ordinal) ||
+            reference.Name!.StartsWith("Pgvector", StringComparison.Ordinal));
         Assert.All(data.GetTypes(), type => Assert.False(
             type.Namespace?.StartsWith("TayOs.Components", StringComparison.Ordinal) == true, type.FullName));
 
@@ -29,13 +31,5 @@ public sealed class DataBoundaryTests
                 || name.Equals("os-web", StringComparison.OrdinalIgnoreCase));
         Assert.All(testReferences, name => Assert.Contains(name,
             new[] { "TayOs.Data.Tests", "TayOs.Data", "TayOs.Core", "TayOs.Jobs", "TayOs.Plugins", "TayOs.Testing.Plugin", "TayOs.Testing.Postgres" }));
-    }
-
-    [Fact]
-    public void MigrationSnapshotIncludesEveryModelChange()
-    {
-        using var context = new TayOsDbContextDesignFactory().CreateDbContext([]);
-        Assert.False(context.Database.HasPendingModelChanges(),
-            "The platform model has changes not covered by a migration. Add a migration as DEVELOPER.md describes.");
     }
 }

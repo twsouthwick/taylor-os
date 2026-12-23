@@ -25,7 +25,7 @@ public sealed class DatabaseRetentionTests
     {
         FailWith(() => new NpgsqlException("Connection lost.", new IOException("Connection reset.")));
         using var services = Services();
-        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger);
+        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger, new TransientDatabaseFailureDetector());
 
         await retention.StartAsync(default);
         Assert.True(await _attempts.WaitAsync(Wait));
@@ -47,7 +47,7 @@ public sealed class DatabaseRetentionTests
     {
         FailWith(() => new InvalidOperationException("Synthetic schema failure."));
         using var services = Services();
-        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger);
+        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger, new TransientDatabaseFailureDetector());
 
         await retention.StartAsync(default);
 
@@ -65,7 +65,7 @@ public sealed class DatabaseRetentionTests
         using var services = Services(services => services
             .AddScoped(sp => Policy(sp, failing))
             .AddScoped(sp => Policy(sp, pruned)));
-        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger);
+        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger, new TransientDatabaseFailureDetector());
 
         await retention.PruneAsync(default);
 

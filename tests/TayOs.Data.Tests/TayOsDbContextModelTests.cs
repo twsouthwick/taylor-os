@@ -76,7 +76,7 @@ public sealed class TayOsDbContextModelTests
     private static TayOsDbContext CreateContext(Guid ownerId)
     {
         var options = new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql("Host=127.0.0.1;Database=taylordb", npgsql => npgsql.UseVector())
+            .UseNpgsql("Host=127.0.0.1;Database=taylordb")
             .Options;
         var context = new TayOsDbContext(options);
         context.SetOwner(ownerId);

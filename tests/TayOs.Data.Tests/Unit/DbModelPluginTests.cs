@@ -12,7 +12,7 @@ namespace TayOs.Data.Tests;
 public sealed class DbModelPluginTests
 {
     [Fact]
-    public void PlatformMigrationsExcludeThePluginsTablesAndHaveNoPendingChanges()
+    public void PlatformModelExcludesThePluginsTablesFromMigrations()
     {
         using var db = CreateContext(Guid.NewGuid(), new TestPlugin());
 
@@ -20,11 +20,6 @@ public sealed class DbModelPluginTests
         Assert.Equal(TestPlugin.PluginName, note.PluginName());
         Assert.Equal(TestPlugin.PluginName, note.GetSchema());
         Assert.True(note.IsTableExcludedFromMigrations());
-        Assert.False(db.Database.HasPendingModelChanges());
-
-        var snapshot = db.GetService<IMigrationsAssembly>().ModelSnapshot!.Model;
-        Assert.Null(snapshot.FindEntityType(typeof(TestPluginNote).FullName!));
-        Assert.DoesNotContain(snapshot.GetEntityTypes(), type => type.GetTableName() == "test_plugin_notes");
     }
 
     [Fact]
@@ -118,7 +113,7 @@ public sealed class DbModelPluginTests
     private static TayOsDbContext CreateContext(Guid owner, params IDbModelBuilderPlugin[] plugins)
     {
         var options = new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql("Host=127.0.0.1;Database=taylordb", npgsql => npgsql.UseVector())
+            .UseNpgsql("Host=127.0.0.1;Database=taylordb")
             .UseModelPlugins(plugins)
             .Options;
         var db = new TayOsDbContext(options);

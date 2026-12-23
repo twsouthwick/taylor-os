@@ -227,7 +227,8 @@ internal static class ConnectedAccountOAuth
 
 internal sealed class ConnectedAccountOAuthHandler(
     IOptionsMonitor<OAuthOptions> options, ILoggerFactory logger, UrlEncoder encoder,
-    ConnectedAccountSettings settings, ConnectedAccountScopes scopes, IServiceScopeFactory serviceScopes, OwnerSessions sessions)
+    ConnectedAccountSettings settings, ConnectedAccountScopes scopes, IServiceScopeFactory serviceScopes, OwnerSessions sessions,
+    ITransientFailureDetector transientFailures)
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
     // The verified owner of this callback. Remote handlers run before the request's user scope is bound.
@@ -279,7 +280,7 @@ internal sealed class ConnectedAccountOAuthHandler(
         {
             return Reject($"provider reported {ex.Failure}");
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) || PersistenceAccessException.IsWriteConflict(ex))
+        catch (Exception ex) when (transientFailures.IsTransient(ex) || PersistenceAccessException.IsWriteConflict(ex))
         {
             return Reject("account store temporarily unavailable");
         }

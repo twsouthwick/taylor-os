@@ -18,7 +18,7 @@ internal sealed class PreparedMailboxOperationConfiguration : IEntityTypeConfigu
         entity.Property(o => o.Folder).HasMaxLength(256).IsRequired();
         entity.Property(o => o.Summary).HasMaxLength(1024).IsRequired();
         entity.Property(o => o.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
-        entity.Property<uint>("xmin").IsRowVersion();
+        entity.WithRowVersion();
         entity.HasIndex(o => new { o.OwnerId, o.ExpiresAtUtc });
         entity.HasIndex(o => o.ExpiresAtUtc);
         entity.HasOne<AccountConnection>()

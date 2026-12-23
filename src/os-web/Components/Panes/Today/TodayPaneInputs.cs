@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
@@ -21,7 +20,7 @@ internal static class TodayPaneInputs
     }
 
     private sealed class TodayPaneInbox(IMailInbox store, IInboxBriefings briefings, ILogger<TodayPaneInbox> logger,
-        ConnectedAccountSettings accounts) : ITodayPaneInbox
+        ConnectedAccountSettings accounts, ITransientFailureDetector transientFailures) : ITodayPaneInbox
     {
         public async Task<PaneInboxToday> GetTodayAsync(CancellationToken ct)
         {
@@ -44,7 +43,7 @@ internal static class TodayPaneInputs
                         }
                     }
                 }
-                catch (Exception ex) when (ex is InvalidOperationException || TransientDatabaseFailure.IsTransient(ex))
+                catch (Exception ex) when (ex is InvalidOperationException || transientFailures.IsTransient(ex))
                 {
                     logger.LogWarning("Could not load optional Today briefing details ({FailureType}).", ex.GetType().Name);
                 }

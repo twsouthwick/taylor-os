@@ -68,7 +68,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
             builder.Services.AddLogging().AddSingleton(database.CreateContextFactory());
             builder.TayOs.AddJobs().AddDbModelPlugin<CopilotSessionModel>();
             builder.Services.RemoveAll<IHostedService>();
-            builder.Services.AddDatabaseMigrator();
+            builder.Services.AddPostgresDatabaseMigrator();
             await using var services = builder.Services.BuildServiceProvider();
             await services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
             return database;
@@ -83,7 +83,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
     internal static async Task ApplyMigrationsAsync(IDbContextFactory<TayOsDbContext> factory, IServiceCollection? registrations = null)
     {
         registrations ??= new ServiceCollection();
-        registrations.AddLogging().AddSingleton(factory).AddDatabaseMigrator();
+        registrations.AddLogging().AddSingleton(factory).AddPostgresDatabaseMigrator();
         await using var services = registrations.BuildServiceProvider();
         await ActivatorUtilities.CreateInstance<DatabaseMigrator>(services).StartingAsync(default);
     }
@@ -115,7 +115,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
     private sealed class TestDbContextFactory(DbContextOptions<TayOsDbContext> options)
         : IDbContextFactory<TayOsDbContext>
     {
-        public TayOsDbContext CreateDbContext() => new(options);
+        public TayOsDbContext CreateDbContext() => new(options, PostgresPlatformOperations.Instance);
 
         public Task<TayOsDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
         {

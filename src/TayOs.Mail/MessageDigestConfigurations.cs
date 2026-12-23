@@ -19,7 +19,7 @@ internal sealed class MessageDigestThreadConfiguration : IEntityTypeConfiguratio
     {
         entity.ToTable("message_digest_threads");
         entity.HasKey(t => new { t.OwnerId, t.ThreadKey });
-        entity.Property(t => t.ThreadKey).HasMaxLength(256).UseCollation("C");
+        entity.Property(t => t.ThreadKey).HasMaxLength(256).AsOrdinal();
         entity.Property(t => t.ConnectionAlias).HasMaxLength(64);
         entity.Property(t => t.ContentHash).HasMaxLength(64);
         entity.Property(t => t.Model).HasMaxLength(256);
@@ -35,8 +35,8 @@ internal sealed class MessageActionItemConfiguration : IEntityTypeConfiguration<
     {
         entity.ToTable("message_action_items");
         entity.HasKey(i => new { i.OwnerId, i.ItemKey });
-        entity.Property(i => i.ItemKey).HasMaxLength(64).UseCollation("C");
-        entity.Property(i => i.ThreadKey).HasMaxLength(256).UseCollation("C");
+        entity.Property(i => i.ItemKey).HasMaxLength(64).AsOrdinal();
+        entity.Property(i => i.ThreadKey).HasMaxLength(256).AsOrdinal();
         entity.Property(i => i.AskedOf).HasMaxLength(16);
         entity.HasOne<MessageDigestThreadRecord>().WithMany().HasForeignKey(i => new { i.OwnerId, i.ThreadKey })
             .OnDelete(DeleteBehavior.Cascade);
@@ -49,7 +49,7 @@ internal sealed class MessageActionItemStateConfiguration : IEntityTypeConfigura
     {
         entity.ToTable("message_action_item_states");
         entity.HasKey(s => new { s.OwnerId, s.ItemKey });
-        entity.Property(s => s.ItemKey).HasMaxLength(64).UseCollation("C");
+        entity.Property(s => s.ItemKey).HasMaxLength(64).AsOrdinal();
         entity.Property(s => s.State).HasMaxLength(16);
     }
 }

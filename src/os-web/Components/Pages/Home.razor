@@ -13,6 +13,7 @@
 @inject ILogger<Home> Logger
 @inject PaneViewManager PaneViews
 @inject PaneNotifications Notifications
+@inject ITransientFailureDetector TransientFailures
 
 @if (_jobs.Owner is null)
 {
@@ -68,7 +69,7 @@
         }
     }
 
-    protected override void OnInitialized() => _jobs = new(Orchestrator, OwnerChanges, Logger);
+    protected override void OnInitialized() => _jobs = new(Orchestrator, OwnerChanges, Logger, TransientFailures);
 
     protected override async Task OnParametersSetAsync()
     {
@@ -137,7 +138,7 @@
         {
             return null;
         }
-        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (TransientFailures.IsTransient(exception))
         {
             Logger.LogWarning("Could not load job logs ({ExceptionType}).", exception.GetType().Name);
             return null;
@@ -171,7 +172,7 @@
         catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
         {
         }
-        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (TransientFailures.IsTransient(exception))
         {
             Logger.LogWarning(exception, "Could not confirm dashboard job action.");
             if (!owner.Token.IsCancellationRequested)

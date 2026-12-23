@@ -5,7 +5,7 @@ using TayOs.Plugins;
 
 namespace TayOs.Services;
 
-internal sealed class PostgresConnectedAccountState : IConnectedAccountState
+internal sealed class EfConnectedAccountState : IConnectedAccountState
 {
     public IQueryable<ConnectedAccountState> Query(TayOsDbContextBase db)
     {
@@ -42,7 +42,7 @@ internal static class ConnectedAccountStateRegistration
     {
         internal ITayOsBuilder AddConnectedAccountState()
         {
-            builder.Builder.Services.TryAddSingleton<IConnectedAccountState, PostgresConnectedAccountState>();
+            builder.Builder.Services.TryAddSingleton<IConnectedAccountState, EfConnectedAccountState>();
             return builder;
         }
     }

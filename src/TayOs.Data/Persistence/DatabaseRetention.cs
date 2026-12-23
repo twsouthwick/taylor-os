@@ -3,7 +3,8 @@ using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal sealed class DatabaseRetention(IServiceScopeFactory scopes, TimeProvider time, ILogger<DatabaseRetention> logger)
+internal sealed class DatabaseRetention(IServiceScopeFactory scopes, TimeProvider time, ILogger<DatabaseRetention> logger,
+    ITransientFailureDetector transientFailures)
     : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromHours(1);
@@ -37,7 +38,7 @@ internal sealed class DatabaseRetention(IServiceScopeFactory scopes, TimeProvide
             {
                 await prune();
             }
-            catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
+            catch (Exception exception) when (transientFailures.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
             {
                 logFailure(exception);
             }

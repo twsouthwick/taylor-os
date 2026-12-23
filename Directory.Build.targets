@@ -11,12 +11,13 @@
     - Module: one feature area, TayOs.<Area>.
     - Provider: one source for a module or for connected accounts, TayOs.<Area>.<Source> or TayOs.<Vendor>.
     - Shared: Core, the Plugins SDK, the pane library and the Aspire projects, which check their own references.
-    Platform services, modules and providers reference only TayOs.Core, TayOs.Plugins and their allowlisted packages.
+    Platform services, modules and providers reference only TayOs.Core, TayOs.Plugins and their allowlisted packages,
+    except that the PostgreSQL provider also references the provider-neutral TayOs.Data.
     Add a new project to one of these lists and give it a package allowlist.
   -->
   <PropertyGroup>
     <TayOsHostProjects>os-web</TayOsHostProjects>
-    <TayOsPlatformProjects>TayOs.Jobs;TayOs.AI;TayOs.Data</TayOsPlatformProjects>
+    <TayOsPlatformProjects>TayOs.Jobs;TayOs.AI;TayOs.Data;TayOs.Data.Postgres</TayOsPlatformProjects>
     <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.News;TayOs.Today;TayOs.Weather</TayOsModuleProjects>
     <TayOsProviderProjects>TayOs.Google;TayOs.Microsoft;TayOs.News.Rss;TayOs.Weather.Noaa;TayOs.Weather.OpenMeteo</TayOsProviderProjects>
     <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
@@ -37,7 +38,8 @@
   <PropertyGroup>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Jobs'">Microsoft.EntityFrameworkCore.Relational</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.AI'">Microsoft.Agents.AI;Microsoft.Copilot.SDK;Microsoft.Extensions.AI</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data'">Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.EntityFrameworkCore.Relational;Pgvector.EntityFrameworkCore</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data'">Microsoft.EntityFrameworkCore.Relational</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data.Postgres'">Npgsql.EntityFrameworkCore.PostgreSQL;Pgvector.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Design</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Agents'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Features;Microsoft.Extensions.Options.ConfigurationExtensions</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'">Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient;AngleSharp</TayOsAllowedPackages>
@@ -57,16 +59,22 @@
            Text="$(MSBuildProjectName) has no assembly layer. Add it to a TayOs*Projects list in Directory.Build.targets; see DEVELOPER.md#assembly-layering." />
     <ItemGroup>
       <_TayOsImplementationReference Include="@(ProjectReference->'%(Filename)')"
-                                     Condition="$(_TayOsImplementationProjects.Contains(';%(Filename);'))" />
+                                     Condition="$(_TayOsImplementationProjects.Contains(';%(Filename);'))
+                                       And !('$(MSBuildProjectName)' == 'TayOs.Data.Postgres' And '%(Filename)' == 'TayOs.Data')" />
     </ItemGroup>
     <Error Condition="'$(TayOsLayer)' != 'Host' And '@(_TayOsImplementationReference)' != ''"
            Text="Only the os-web host may reference platform services, modules and providers. $(MSBuildProjectName) references @(_TayOsImplementationReference); use the TayOs.Core contracts instead." />
   </Target>
 
+  <Target Name="CheckPostgresProviderProjectReference" BeforeTargets="PrepareForBuild" Condition="'$(MSBuildProjectName)' != 'os-web'">
+    <Error Condition="'%(ProjectReference.Filename)' == 'TayOs.Data.Postgres'"
+           Text="Only os-web may reference the TayOs.Data.Postgres project directly." />
+  </Target>
+
   <Target Name="CheckPostgresReferences" BeforeTargets="CollectPackageReferences;PrepareForBuild"
-          Condition="('$(_TayOsIsSource)' == 'true' And '$(MSBuildProjectName)' != 'TayOs.Data') Or '$(MSBuildProjectName)' == 'TayOs.Testing.Plugin'">
+          Condition="('$(_TayOsIsSource)' == 'true' And '$(MSBuildProjectName)' != 'TayOs.Data.Postgres') Or '$(MSBuildProjectName)' == 'TayOs.Testing.Plugin'">
     <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(PackageReference.Identity)', '(?i)^(Npgsql|Pgvector)'))"
-           Text="$(MSBuildProjectName) may not reference %(PackageReference.Identity). PostgreSQL and pgvector belong in TayOs.Data." />
+           Text="$(MSBuildProjectName) may not reference %(PackageReference.Identity). PostgreSQL and pgvector belong in TayOs.Data.Postgres." />
   </Target>
 
   <Target Name="CheckImplementationReferences" BeforeTargets="PrepareForBuild" DependsOnTargets="CheckPostgresReferences"
@@ -74,12 +82,14 @@
     <ItemGroup>
       <_TayOsAllowedProjects Include="$([MSBuild]::NormalizePath('$(_TayOsSourceDirectory)', 'TayOs.Core', 'TayOs.Core.csproj'))" />
       <_TayOsAllowedProjects Include="$([MSBuild]::NormalizePath('$(_TayOsSourceDirectory)', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))" />
+      <_TayOsAllowedProjects Condition="'$(MSBuildProjectName)' == 'TayOs.Data.Postgres'"
+                             Include="$([MSBuild]::NormalizePath('$(_TayOsSourceDirectory)', 'TayOs.Data', 'TayOs.Data.csproj'))" />
       <_TayOsDisallowedProjects Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_TayOsAllowedProjects)" />
       <_TayOsDisallowedPackages Include="@(PackageReference)" Exclude="$(TayOsAllowedPackages)" />
       <_TayOsDisallowedFrameworks Include="@(FrameworkReference)" Exclude="$(TayOsAllowedFrameworks)" />
     </ItemGroup>
     <Error Condition="'@(_TayOsDisallowedProjects)' != ''"
-           Text="$(MSBuildProjectName) may reference only the TayOs.Core and TayOs.Plugins projects, not @(_TayOsDisallowedProjects)." />
+           Text="$(MSBuildProjectName) may not reference @(_TayOsDisallowedProjects); see the project allowlist in Directory.Build.targets." />
     <Error Condition="'@(_TayOsDisallowedPackages)' != ''"
            Text="$(MSBuildProjectName) has a package outside its allowlist in Directory.Build.targets: @(_TayOsDisallowedPackages)." />
     <Error Condition="'@(Reference)' != '' Or '@(_TayOsDisallowedFrameworks)' != ''"

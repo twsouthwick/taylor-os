@@ -9,7 +9,7 @@ internal sealed class MessageEmbeddingConfiguration : IEntityTypeConfiguration<M
         entity.ToTable("message_embeddings");
         entity.HasKey(e => new { e.OwnerId, e.MailboxAlias, e.ProviderMessageId });
         entity.Property(e => e.MailboxAlias).HasMaxLength(64);
-        entity.Property(e => e.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+        entity.Property(e => e.ProviderMessageId).HasMaxLength(512).AsOrdinal();
         entity.Property(e => e.Model).HasMaxLength(256).IsRequired();
         entity.Property(e => e.Vector).AsVector().IsRequired();
         entity.HasOne<InboxMessageRecord>().WithOne()
@@ -25,8 +25,8 @@ internal sealed class InboxKeepVectorConfiguration : IEntityTypeConfiguration<In
         entity.ToTable("inbox_keep_vectors");
         entity.HasKey(k => new { k.OwnerId, k.MailboxAlias, k.SenderKey, k.ProviderMessageId });
         entity.Property(k => k.MailboxAlias).HasMaxLength(64);
-        entity.Property(k => k.SenderKey).HasMaxLength(256).UseCollation("C");
-        entity.Property(k => k.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+        entity.Property(k => k.SenderKey).HasMaxLength(256).AsOrdinal();
+        entity.Property(k => k.ProviderMessageId).HasMaxLength(512).AsOrdinal();
         entity.Property(k => k.Model).HasMaxLength(256).IsRequired();
         entity.Property(k => k.Vector).AsVector().IsRequired();
         entity.HasOne<InboxSenderPreference>().WithMany()

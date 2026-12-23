@@ -3,6 +3,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Data;
+using TayOs.Services;
 
 namespace TayOs.Tests.Infrastructure;
 
@@ -11,6 +13,7 @@ internal static class DashboardTestSetup
     public static BunitJSModuleInterop AddDashboardShell(this BunitContext ui, bool narrow = false, bool collapsed = false)
     {
         ui.Services.TryAddSingleton(TimeProvider.System);
+        ui.Services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddPaneNotifications();
         ui.SetupCardPreferences();
         var module = ui.JSInterop.SetupModule("./dashboard-navigation.js");

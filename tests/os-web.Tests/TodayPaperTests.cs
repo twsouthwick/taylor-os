@@ -51,6 +51,7 @@ public sealed class TodayPaperTests
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
@@ -182,6 +183,7 @@ public sealed class TodayPaperTests
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
@@ -226,6 +228,7 @@ public sealed class TodayPaperTests
         var clock = new FakeTimeProvider(Now);
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes).AddSingleton<TimeProvider>(clock);
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
@@ -258,6 +261,7 @@ public sealed class TodayPaperTests
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(schedule).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
@@ -312,6 +316,7 @@ public sealed class TodayPaperTests
         var clock = new FakeTimeProvider(Now);
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(schedule).AddSingleton(changes)
             .AddSingleton<TimeProvider>(clock);
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));

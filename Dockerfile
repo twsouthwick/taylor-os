@@ -10,6 +10,7 @@ COPY src/TayOs.Agents/TayOs.Agents.csproj src/TayOs.Agents/
 COPY src/TayOs.Calendar/TayOs.Calendar.csproj src/TayOs.Calendar/
 COPY src/TayOs.Core/TayOs.Core.csproj src/TayOs.Core/
 COPY src/TayOs.Data/TayOs.Data.csproj src/TayOs.Data/
+COPY src/TayOs.Data.Postgres/TayOs.Data.Postgres.csproj src/TayOs.Data.Postgres/
 COPY src/TayOs.Google/TayOs.Google.csproj src/TayOs.Google/
 COPY src/TayOs.Jobs/TayOs.Jobs.csproj src/TayOs.Jobs/
 COPY src/TayOs.Mail/TayOs.Mail.csproj src/TayOs.Mail/
@@ -30,6 +31,7 @@ COPY src/TayOs.Agents/ src/TayOs.Agents/
 COPY src/TayOs.Calendar/ src/TayOs.Calendar/
 COPY src/TayOs.Core/ src/TayOs.Core/
 COPY src/TayOs.Data/ src/TayOs.Data/
+COPY src/TayOs.Data.Postgres/ src/TayOs.Data.Postgres/
 COPY src/TayOs.Google/ src/TayOs.Google/
 COPY src/TayOs.Jobs/ src/TayOs.Jobs/
 COPY src/TayOs.Mail/ src/TayOs.Mail/

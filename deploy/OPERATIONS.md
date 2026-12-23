@@ -257,7 +257,7 @@ Before pulling or starting a new image, choose the path for your database:
 - **Fresh install:** follow [Set up](../README.md#set-up). Start with an empty database; no reset is needed.
 
 If you're unsure which baseline an existing database uses, check its EF migration history for
-the [new platform migration](../src/TayOs.Data/Persistence/Migrations/20261223013508_InitialCreate.cs),
+the [new platform migration](../src/TayOs.Data.Postgres/Persistence/Migrations/20261223013508_InitialCreate.cs),
 `20261223013508_InitialCreate`, before dropping anything.
 
 At startup, before it serves requests or starts background work, Taylor OS applies EF Core
@@ -311,7 +311,7 @@ For every change to the schema:
 
   ```powershell
   dotnet tool restore
-  dotnet ef migrations script --project src/TayOs.Data --startup-project src/TayOs.Data --context TayOsDbContext
+  dotnet ef migrations script --project src/TayOs.Data.Postgres --startup-project src/TayOs.Data.Postgres --context TayOsDbContext
   ```
 
   For a plugin, use `--startup-project src/os-web` and select its migrations context, for example

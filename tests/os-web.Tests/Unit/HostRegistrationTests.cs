@@ -171,7 +171,8 @@ public sealed class HostRegistrationTests
     [Fact]
     public void PaneFailuresRecognizeUnwrappedDatabaseErrors()
     {
-        using var services = new ServiceCollection().AddSharedPaneInputs().BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
+            .AddSharedPaneInputs().BuildServiceProvider();
         var failures = services.GetRequiredService<IPaneFailures>();
 
         Assert.True(failures.IsSavedDataUnavailable(new DbUpdateException("Synthetic database write failure.")));

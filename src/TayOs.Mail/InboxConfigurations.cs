@@ -26,7 +26,7 @@ internal sealed class InboxSyncStateConfiguration : IEntityTypeConfiguration<Inb
         entity.Property(s => s.MailboxAlias).HasMaxLength(64);
         entity.Property(s => s.Status).HasConversion<string>().HasMaxLength(32);
         entity.Property(s => s.LastError).HasMaxLength(256);
-        entity.Property<uint>("xmin").IsRowVersion();
+        entity.WithRowVersion();
         entity.HasOne<AccountConnection>().WithMany().HasForeignKey(s => new { s.OwnerId, s.MailboxAlias })
             .OnDelete(DeleteBehavior.Cascade);
     }
@@ -41,14 +41,14 @@ internal sealed class InboxMessageConfiguration : IEntityTypeConfiguration<Inbox
         entity.ToTable("inbox_messages");
         entity.HasKey(m => new { m.OwnerId, m.MailboxAlias, m.ProviderMessageId });
         entity.Property(m => m.MailboxAlias).HasMaxLength(64);
-        entity.Property(m => m.ProviderMessageId).HasMaxLength(512).UseCollation("C");
-        entity.Property(m => m.FolderId).HasMaxLength(512).UseCollation("C");
+        entity.Property(m => m.ProviderMessageId).HasMaxLength(512).AsOrdinal();
+        entity.Property(m => m.FolderId).HasMaxLength(512).AsOrdinal();
         entity.Property(m => m.FolderName).HasMaxLength(256);
         entity.HasQueryFilter(VisibleMembership, m => !m.PendingFolderHandoff);
         entity.Property(m => m.Sender).HasMaxLength(256);
-        entity.Property(m => m.SenderKey).HasMaxLength(256).UseCollation("C");
+        entity.Property(m => m.SenderKey).HasMaxLength(256).AsOrdinal();
         entity.Property(m => m.Subject).HasMaxLength(512);
-        entity.Property(m => m.ConversationId).HasMaxLength(512).UseCollation("C");
+        entity.Property(m => m.ConversationId).HasMaxLength(512).AsOrdinal();
         entity.Property(m => m.Attention).HasConversion<string>().HasMaxLength(32);
         entity.Property(m => m.Suggestion).HasConversion<string>().HasMaxLength(32);
         entity.HasIndex(m => new { m.OwnerId, m.ReceivedAtUtc });
@@ -65,7 +65,7 @@ internal sealed class InboxSenderPreferenceConfiguration : IEntityTypeConfigurat
         entity.ToTable("inbox_sender_preferences");
         entity.HasKey(p => new { p.OwnerId, p.MailboxAlias, p.SenderKey });
         entity.Property(p => p.MailboxAlias).HasMaxLength(64);
-        entity.Property(p => p.SenderKey).HasMaxLength(256).UseCollation("C");
+        entity.Property(p => p.SenderKey).HasMaxLength(256).AsOrdinal();
         entity.HasOne<AccountConnection>().WithMany().HasForeignKey(p => new { p.OwnerId, p.MailboxAlias })
             .OnDelete(DeleteBehavior.Cascade);
     }

@@ -14,9 +14,9 @@ internal static class SharedPaneInputs
         return services.AddConnectedAccountAccessGaps();
     }
 
-    private sealed class PaneFailures : IPaneFailures
+    private sealed class PaneFailures(ITransientFailureDetector transientFailures) : IPaneFailures
     {
-        public bool IsTransient(Exception exception) => TransientDatabaseFailure.IsTransient(exception);
+        public bool IsTransient(Exception exception) => transientFailures.IsTransient(exception);
         public bool IsSavedDataUnavailable(Exception exception) => exception is PersistenceAccessException
             || PersistenceAccessException.IsDatabaseAccessFailure(exception);
     }

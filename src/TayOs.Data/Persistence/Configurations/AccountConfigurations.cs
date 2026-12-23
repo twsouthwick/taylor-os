@@ -14,7 +14,7 @@ internal sealed class AccountConnectionConfiguration : IEntityTypeConfiguration<
         entity.Property(a => a.Alias).HasMaxLength(64);
         entity.Property(a => a.Provider).HasMaxLength(32).IsRequired();
         entity.Property(a => a.DisplayName).HasMaxLength(256);
-        entity.Property<uint>("xmin").IsRowVersion();
+        entity.WithRowVersion();
         entity.HasOne<OwnerRecord>()
             .WithMany()
             .HasForeignKey(a => a.OwnerId)
@@ -29,7 +29,7 @@ internal sealed class ConnectedAccountConfiguration : IEntityTypeConfiguration<C
         entity.ToTable("connected_accounts");
         entity.HasKey(a => new { a.OwnerId, a.Provider, a.ProviderAccountId });
         entity.Property(a => a.Provider).HasMaxLength(32);
-        entity.Property(a => a.ProviderAccountId).HasMaxLength(255).UseCollation("C");
+        entity.Property(a => a.ProviderAccountId).HasMaxLength(255).AsOrdinal();
         entity.Property(a => a.ConnectionId).HasMaxLength(64);
         entity.Property(a => a.ProtectedTokens).IsRequired();
         entity.HasOne(a => a.Mailbox).WithOne()

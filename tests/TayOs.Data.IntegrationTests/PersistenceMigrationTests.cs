@@ -180,7 +180,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             services.AddLogging();
             services.AddSingleton(dbFactory);
             services.AddSingleton<IDatabaseMigration>(contribution);
-            services.AddDatabaseMigrator();
+            services.AddPostgresDatabaseMigrator();
             return services.BuildServiceProvider();
         }
 

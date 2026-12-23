@@ -1,12 +1,12 @@
 using Microsoft.Extensions.Primitives;
-using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 
 namespace TayOs.Components.Pages;
 
 internal sealed class DashboardJobWatcher(
-    IAgentOrchestratorService orchestrator, IOwnerChanges changes, ILogger logger) : IAsyncDisposable
+    IAgentOrchestratorService orchestrator, IOwnerChanges changes, ILogger logger,
+    ITransientFailureDetector transientFailures) : IAsyncDisposable
 {
     private readonly List<Task> _watches = [];
     private Task<bool> _initialRead = Task.FromResult(true);
@@ -134,7 +134,7 @@ internal sealed class DashboardJobWatcher(
         {
             logger.LogDebug(exception, "Discarding a failed read for an obsolete dashboard snapshot.");
         }
-        catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (transientFailures.IsTransient(exception))
         {
             logger.LogWarning(exception, "Could not load dashboard jobs.");
             Error = "Job status is temporarily unavailable.";

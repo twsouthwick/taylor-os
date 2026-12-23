@@ -102,7 +102,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         Assert.Equal(HttpStatusCode.OK, (await alice.GetAsync(web, cancellation)).StatusCode);
 
         var options = new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql(await app.GetConnectionStringAsync("taylordb", cancellation), npgsql => npgsql.UseVector()).Options;
+            .UseTaylorOsPostgres(await app.GetConnectionStringAsync("taylordb", cancellation)).Options;
         await using var db = new TayOsDbContext(options);
         var users = db.AppUsers.IgnoreQueryFilters().AsNoTracking();
         var aliceUser = await users.SingleAsync(cancellation);

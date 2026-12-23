@@ -1,6 +1,4 @@
 using System.Reflection;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using TayOs.Agents;
 using TayOs.Ai;
 using TayOs.Data;
@@ -138,18 +136,12 @@ public sealed partial class ProviderBoundaryTests
 
         yield return Scan(typeof(JobsModule).Assembly, null);
         yield return Scan(typeof(AiRegistration).Assembly, null);
-        yield return Scan(typeof(TayOsDbContext).Assembly, null, type => !IsMigration(Outermost(type)));
+        yield return Scan(typeof(TayOsDbContext).Assembly, null);
         yield return Scan(typeof(ITayOsBuilder).Assembly, null);
         yield return Scan(typeof(DashboardHost).Assembly, null, type => Outermost(type).Namespace == "TayOs.Services");
         yield return Scan(typeof(AgentsModule).Assembly, "Agents");
         yield return Scan(typeof(TodayModule).Assembly, "Today");
     }
-
-    // Data owns every module's migrations, their snapshots and the per-module migration contexts that build them.
-    private static bool IsMigration(Type type) =>
-        type.Namespace?.StartsWith("TayOs.Persistence.Migrations", StringComparison.Ordinal) == true
-        || typeof(Migration).IsAssignableFrom(type) || typeof(ModelSnapshot).IsAssignableFrom(type)
-        || type.Name == "PostgresPluginMigrations" || type.BaseType?.Name == "PluginMigrationsDbContext";
 
     private static IReadOnlyList<OwnershipViolation> FindOwnershipViolations(IEnumerable<OwnershipScan> scans)
     {
