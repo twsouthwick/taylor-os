@@ -14,12 +14,6 @@ public abstract class PluginMigrationsDbContext : DbContext
 {
     private readonly IDbModelBuilderPlugin _plugin;
 
-    protected PluginMigrationsDbContext(DbContextOptions options)
-        : this(options, ((IDbContextOptions)options).FindExtension<DbModelPluginsExtension>()?.Plugins.Single()
-            ?? throw new InvalidOperationException("A plugin's migrations context needs a model plugin."))
-    {
-    }
-
     protected PluginMigrationsDbContext(DbContextOptions options, IDbModelBuilderPlugin plugin) : base(options) =>
         _plugin = plugin;
 

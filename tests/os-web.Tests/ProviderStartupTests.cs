@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -43,6 +44,25 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 {
     private const string TestScheme = "ProviderStartup";
     private const string OwnerHeader = "X-Test-Owner";
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task DashboardPluginMigrationsShareEfServicesWithoutSharingModels()
+    {
+        await using var app = DashboardHost.Build(NewBuilder("Host=unused;Database=unused;Username=unused"));
+        using var scope = app.Services.CreateScope();
+        var migrations = scope.ServiceProvider.GetServices<IDatabaseMigration>().ToArray();
+        var modelSources = new HashSet<IModelSource>(ReferenceEqualityComparer.Instance);
+        foreach (var migration in migrations)
+        {
+            await using var context = await migration.CreateContextAsync(default);
+            modelSources.Add(context.GetService<IModelSource>());
+            Assert.Equal([migration.Name], context.Model.GetEntityTypes().Select(entity => entity.PluginName())
+                .OfType<string>().Distinct());
+        }
+
+        Assert.Single(modelSources);
+    }
 
     [PostgresTheory]
     [InlineData(false)]
