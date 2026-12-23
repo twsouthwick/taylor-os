@@ -2,12 +2,31 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Data;
 
 internal static class PostgresPersistence
 {
+    extension(ITayOsBuilder tayOs)
+    {
+        internal ITayOsBuilder AddPostgres()
+        {
+            var builder = tayOs.Builder;
+            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(PostgresMarker)))
+            {
+                return tayOs;
+            }
+
+            builder.Services.TryAddSingleton<PostgresMarker>();
+            builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
+            builder.Services.AddDatabaseHealthCheck();
+            builder.Services.AddDatabaseRetention();
+            return tayOs.AddSystemDbContextFactory();
+        }
+    }
+
     internal static DbContextOptionsBuilder UseTaylorOsPostgres(this DbContextOptionsBuilder options, string? connectionString) =>
         options.UseNpgsql(connectionString, npgsql => npgsql.UseVector())
             .ReplaceService<IModelCustomizer, PostgresModelCustomizer>();
@@ -26,7 +45,7 @@ internal static class PostgresPersistence
             .UseTaylorOsPostgres(configuration.GetConnectionString("taylordb"))
             .UseModelPlugins(services.GetServices<IDbModelBuilderPlugin>()));
         services.RemoveAll<TayOsDbContext>(); // AddDbContextFactory also registers the context itself as scoped.
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
+        services.TryAddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresModuleServices();
         services.AddPostgresDataProtection(configuration, isDevelopment);
         services.AddDatabaseMigrator();
@@ -39,6 +58,8 @@ internal static class PostgresPersistence
         services.TryAddSingleton<IDatabaseTextQueries, PostgresTextQueries>();
         services.TryAddSingleton<IDatabaseVectorQueries, PostgresVectorQueries>();
     }
+
+    private sealed class PostgresMarker;
 }
 
 /// <summary>An owner-scoped context inside a transaction that holds the owner's row lock until it commits or is disposed.</summary>

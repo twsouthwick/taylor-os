@@ -14,7 +14,7 @@ internal sealed class JobConfiguration : IEntityTypeConfiguration<Job>
         entity.HasKey(j => j.Id);
         entity.HasAlternateKey(j => new { j.OwnerId, j.Id });
         entity.Property(j => j.OwnerId).IsConcurrencyToken();
-        entity.Property(j => j.Sequence).UseIdentityAlwaysColumn();
+        entity.Property(j => j.Sequence).AsIdentityAlways();
         entity.Property(j => j.Kind).HasConversion(kind => kind.Name, name => new JobKind(name)).HasMaxLength(JobKind.MaxLength);
         entity.Property(j => j.Status).HasConversion<string>().HasMaxLength(32);
         entity.Property(j => j.Lane).HasMaxLength(64);

@@ -24,12 +24,6 @@ internal sealed class CopilotSessionModel : IDbModelBuilderPlugin
     }
 }
 
-internal sealed class CopilotSessionModelDesignFactory : PluginMigrationsDesignFactory<CopilotSessionModel>
-{
-    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
-        options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
-}
-
 internal static class CopilotSessionModelRegistration
 {
     extension(TayOsDbContextBase db)

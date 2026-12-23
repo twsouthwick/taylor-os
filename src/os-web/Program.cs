@@ -26,6 +26,7 @@ internal static class DashboardHost
         builder.AddConnectedAccounts();
 
         builder.TayOs.AddPlatform()
+            .AddPostgres()
             .AddMicrosoft()
             .AddGoogle()
             .AddRss()

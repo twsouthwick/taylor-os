@@ -78,6 +78,7 @@ public sealed class AgentRunDeadlineTests
         public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(1);
         private readonly IAgentRunStore _store = Substitute.For<IAgentRunStore>();
         private readonly IOptionsMonitor<AgentRunOptions> _options = Substitute.For<IOptionsMonitor<AgentRunOptions>>();
+        private readonly ITransientFailureDetector _failures = Substitute.For<ITransientFailureDetector>();
         public IJobLeaseStore Leases { get; } = Substitute.For<IJobLeaseStore>();
         public IAgentFactory Agents { get; } = Substitute.For<IAgentFactory>();
         public StalledAccess Tool { get; } = new();
@@ -105,9 +106,9 @@ public sealed class AgentRunDeadlineTests
             _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true, RunTimeout = Deadline });
         }
 
-        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool),
+        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool, _failures),
             new CopilotChatClient(Agents, Options.Create(new CopilotOptions { RunTimeout = Deadline }), Time, user), _options, Time,
-            new(_services), new AgentWorkflows([]));
+            new(_services), new AgentWorkflows([]), _failures);
 
         public void Dispose() => _services.Dispose();
     }

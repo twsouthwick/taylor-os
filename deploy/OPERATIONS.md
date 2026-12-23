@@ -267,8 +267,11 @@ For every change to the schema:
 
   ```powershell
   dotnet tool restore
-  dotnet ef migrations script --project src/TayOs.Data --startup-project src/TayOs.Data
+  dotnet ef migrations script --project src/TayOs.Data --startup-project src/TayOs.Data --context TayOsDbContext
   ```
+
+  For a plugin, use `--startup-project src/os-web` and select its migrations context, for example
+  `--context MailMigrationsDbContext`.
 
   Look for dropped or rewritten columns, table rewrites and long locks on large tables, and data
   moves that need the key ring. Protected payloads can only be written by the app, not in SQL

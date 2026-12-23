@@ -167,13 +167,20 @@ internal sealed class PlatformDatabaseMigration(IDbContextFactory<TayOsDbContext
 }
 
 /// <summary>Gives plugin migrations contexts the platform's PostgreSQL connection.</summary>
-internal sealed class PostgresDatabaseProvider(IDbContextFactory<TayOsDbContext> contexts) : IDatabaseProvider
+internal sealed class PostgresDatabaseProvider(IDbContextFactory<TayOsDbContext> contexts, IServiceProvider services) : IDatabaseProvider
 {
     public void Configure(DbContextOptionsBuilder options)
     {
         using var db = contexts.CreateDbContext();
         // The configured string keeps its credentials; an opened connection's string doesn't.
         options.UseTaylorOsPostgres(RelationalOptionsExtension.Extract(db.GetService<IDbContextOptions>()).ConnectionString);
+    }
+
+    public DbContext CreatePluginMigrationsContext<TPlugin>(TPlugin plugin) where TPlugin : IDbModelBuilderPlugin, new()
+    {
+        var factory = services.GetKeyedService<Func<DbContext>>(plugin.Name)
+            ?? throw new InvalidOperationException($"No PostgreSQL migrations context is registered for '{plugin.Name}'.");
+        return factory();
     }
 }
 
@@ -234,6 +241,7 @@ internal static class DatabaseMigratorRegistration
         services.TryAddSingleton<IDatabaseMigrationLock, PostgresDatabaseMigrationLock>();
         services.TryAddScoped<IPlatformDatabaseMigration, PlatformDatabaseMigration>();
         services.TryAddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
+        services.AddPostgresPluginMigrations();
         if (!services.Any(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(DatabaseMigrator)))
         {
             services.Insert(0, ServiceDescriptor.Singleton<IHostedService, DatabaseMigrator>());

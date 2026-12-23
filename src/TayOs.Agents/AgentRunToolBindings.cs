@@ -12,7 +12,8 @@ internal sealed record AgentRunAuthorization(Guid OwnerId, AgentSourceApproval[]
         && Sources is not null && Sources.Select(source => source?.Selection).SequenceEqual(selections);
 }
 
-internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUser user, IAgentSourceAccess access)
+internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUser user, IAgentSourceAccess access,
+    ITransientFailureDetector failures)
 {
     internal sealed record Binding(AgentToolRegistration Tool, AgentSourceApproval Approval, AgentToolResource Resource);
 
@@ -20,7 +21,7 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
         services.GetKeyedServices<AgentToolRegistration>(KeyedService.AnyKey).OrderBy(tool => tool.Id, StringComparer.Ordinal).ToArray();
 
     public AgentRunToolSession OpenSession(AgentRunAuthorization authorization, Action requireInference, CancellationToken ct) =>
-        new(services, this, authorization, requireInference, ct);
+        new(services, this, authorization, requireInference, ct, failures);
 
     public async Task ValidateSelectionAsync(AgentRunToolSelection selection, CancellationToken ct) =>
         _ = await BindAsync(user.User.Id, selection, ct);
@@ -99,7 +100,7 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
         {
             return await tool.ResolveNamedScopeAsync(services, owner, key, ct).WaitAsync(ct);
         }
-        catch (Exception exception) when (!ct.IsCancellationRequested && !TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (!ct.IsCancellationRequested && !failures.IsTransient(exception))
         {
             throw new JobFailedException("agent_target_unavailable", "A selected tool could not check access to its source.");
         }
@@ -113,7 +114,7 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
 }
 
 internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToolBindings bindings,
-    AgentRunAuthorization authorization, Action requireInference, CancellationToken runToken)
+    AgentRunAuthorization authorization, Action requireInference, CancellationToken runToken, ITransientFailureDetector failures)
 {
     internal const int MaxResultBytes = 16 * 1024;
     private const int MaxArgumentsBytes = 4 * 1024;
@@ -218,7 +219,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             JobFailureException failure = exception switch
             {
                 TransientJobException { ErrorCode: "agent_run_database" } => AgentRunJobHandler.AccessUnavailable(),
-                _ when TransientDatabaseFailure.IsTransient(exception) => AgentRunJobHandler.AccessUnavailable(),
+                _ when failures.IsTransient(exception) => AgentRunJobHandler.AccessUnavailable(),
                 JobFailedException { ErrorCode: "agent_target_access" } => AgentRunToolBindings.AccessChanged(),
                 JobFailedException { ErrorCode: "agent_run_not_authorized" } => AgentRunToolBindings.NotAuthorized(),
                 JobFailedException { ErrorCode: "agent_inference_disabled" } => AgentRunJobHandler.InferenceDisabled(),

@@ -184,8 +184,8 @@ public sealed class ProviderBoundaryTests
             // Connected-account OAuth and delegated tokens.
             "ConnectedAccountOAuth.cs", "ConnectedAccountResolver.cs", "ConnectedAccountScopes.cs", "ConnectedAccountSettings.cs",
             "ConnectedAccountAccessGaps.cs", "DelegatedAccessTokens.cs", "DelegatedTokenRefresher.cs",
-            // Shared cache, outbound HTTP policy, origins, the health check and composition.
-            "SharedCache.cs", "ProviderHttpPolicy.cs", "DashboardOrigins.cs", "TaylorOsDatabaseHealthCheck.cs", "PlatformRegistration.cs",
+            // Shared cache, outbound HTTP policy, origins and composition.
+            "SharedCache.cs", "ProviderHttpPolicy.cs", "DashboardOrigins.cs", "PlatformRegistration.cs",
         ];
         var services = Path.Combine(SourceRoot().FullName, "src", "os-web", "Services");
         Assert.Equal(hostConcerns.Order(StringComparer.Ordinal),
@@ -243,13 +243,12 @@ public sealed class ProviderBoundaryTests
     [Fact]
     public async Task RegisteredMigrationsMatchTheirModelsAndPluginEntitiesStayOutOfPlatformSets()
     {
-        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
             .AddMail().AddCalendar().AddWeather().AddToday().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
-        builder.Services.AddLogging().AddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
-        builder.Services.AddDbContextFactory<TayOsDbContext>((services, options) => options
-            .UseTaylorOsPostgres("Host=127.0.0.1;Database=unused")
-            .UseModelPlugins(services.GetServices<IDbModelBuilderPlugin>()));
+        builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
+        builder.Services.AddLogging();
+        builder.TayOs.AddPostgres();
         await using var services = builder.Services.BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
         await using var platform = await services.GetRequiredService<IDbContextFactory<TayOsDbContext>>().CreateDbContextAsync();
@@ -270,7 +269,10 @@ public sealed class ProviderBoundaryTests
         {
             await using var context = await migration.CreateContextAsync(default);
             var assembly = context.GetService<IMigrationsAssembly>();
-            Assert.Equal(modelPlugins[migration.Name].GetType().Assembly, assembly.Assembly);
+            Assert.Equal(typeof(TayOsDbContext).Assembly, assembly.Assembly);
+            var options = RelationalOptionsExtension.Extract(context.GetService<IDbContextOptions>());
+            Assert.Equal($"__ef_migrations_{migration.Name}", options.MigrationsHistoryTableName);
+            Assert.Equal(modelPlugins[migration.Name].Schema, options.MigrationsHistoryTableSchema);
             Assert.False(context.Database.HasPendingModelChanges(), $"Add a migration in {assembly.Assembly.GetName().Name}.");
             var baseline = assembly.Migrations.First();
             Assert.EndsWith("_InitialCreate", baseline.Key, StringComparison.Ordinal);
@@ -304,18 +306,18 @@ public sealed class ProviderBoundaryTests
     }
 
     [Fact]
-    public void MigrationsAndSnapshotsLiveInTheAssemblyThatOwnsTheirContext()
+    public void AllProductionMigrationsAndSnapshotsLiveInData()
     {
-        var assemblies = Platform.Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly))
+        var data = typeof(TayOsDbContext).Assembly;
+        var assemblies = Platform.Concat(PlatformSurfaces.Keys).Distinct()
+            .Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly))
             .Append(typeof(DashboardHost).Assembly).Append(typeof(ServiceDefaultsExtensions).Assembly);
         foreach (var type in assemblies.SelectMany(assembly => assembly.GetTypes())
             .Where(type => !type.IsAbstract && (type.IsSubclassOf(typeof(Migration)) || type.IsSubclassOf(typeof(ModelSnapshot)))))
         {
             var context = Assert.IsType<DbContextAttribute>(type.GetCustomAttribute<DbContextAttribute>()).ContextType;
-            if (context.IsGenericType && context.GetGenericTypeDefinition() == typeof(PluginMigrationsDbContext<>))
-                Assert.Equal(context.GenericTypeArguments[0].Assembly, type.Assembly);
-            else
-                Assert.Equal((typeof(TayOsDbContext), typeof(TayOsDbContext).Assembly), (context, type.Assembly));
+            Assert.Equal(data, type.Assembly);
+            Assert.Equal(data, context.Assembly);
         }
     }
 

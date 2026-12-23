@@ -60,12 +60,6 @@ internal sealed class RssFeedStateCleanup : IDbFeedStateCleanup
     }
 }
 
-internal sealed class RssFeedStateDesignFactory : PluginMigrationsDesignFactory<RssFeedStateModel>
-{
-    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
-        options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
-}
-
 internal sealed record RssFeedStateUpdate(Guid OwnerId, Guid SourceId, FeedSourceKind Kind, Guid CredentialRevision,
     FeedValidators Validators, string DocumentHash) : IDbFeedStateUpdate
 {

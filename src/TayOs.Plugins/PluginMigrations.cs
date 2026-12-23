@@ -8,35 +8,30 @@ namespace TayOs.Data;
 /// <summary>
 /// The migrations-only context for one <see cref="IDbModelBuilderPlugin"/>. Its model is only the plugin's entities, with any
 /// platform tables they reference mapped but excluded. It keeps its history in <c>__ef_migrations_&lt;name&gt;</c> in the
-/// plugin's schema and takes its migrations from the plugin's assembly.
+/// plugin's schema. The host chooses the provider and migrations assembly through the context options.
 /// </summary>
-public class PluginMigrationsDbContext<TPlugin> : DbContext
-    where TPlugin : IDbModelBuilderPlugin, new()
+public abstract class PluginMigrationsDbContext : DbContext
 {
-    private static readonly TPlugin Plugin = new();
+    private readonly IDbModelBuilderPlugin _plugin;
 
-    public PluginMigrationsDbContext(DbContextOptions<PluginMigrationsDbContext<TPlugin>> options)
-        : base(options)
-    {
-    }
+    protected PluginMigrationsDbContext(DbContextOptions options, IDbModelBuilderPlugin plugin) : base(options) =>
+        _plugin = plugin;
 
-    /// <summary>The plugin's migration history table.</summary>
-    public static string HistoryTable => $"__ef_migrations_{Plugin.Name}";
+    private protected static string HistoryTableName(IDbModelBuilderPlugin plugin) => $"__ef_migrations_{plugin.Name}";
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         var relational = optionsBuilder.Options.Extensions.OfType<RelationalOptionsExtension>().SingleOrDefault()
             ?? throw new InvalidOperationException("A plugin's migrations context needs a relational database provider.");
         ((IDbContextOptionsBuilderInfrastructure)optionsBuilder).AddOrUpdateExtension(relational
-            .WithMigrationsHistoryTableName(HistoryTable)
-            .WithMigrationsHistoryTableSchema(Plugin.Schema)
-            .WithMigrationsAssembly(typeof(TPlugin).Assembly.GetName().Name));
+            .WithMigrationsHistoryTableName(HistoryTableName(_plugin))
+            .WithMigrationsHistoryTableSchema(_plugin.Schema));
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         PlatformTables.MapForPluginMigrations(modelBuilder);
-        DbModelPlugins.Apply(modelBuilder, [Plugin], () =>
+        DbModelPlugins.Apply(modelBuilder, [_plugin], () =>
         {
             var platform = new ModelBuilder(ConventionSet.CreateConventionSet(this));
             PlatformTables.MapForPluginMigrations(platform);
@@ -52,8 +47,30 @@ public class PluginMigrationsDbContext<TPlugin> : DbContext
 }
 
 /// <summary>
-/// The design-time factory for a plugin's migrations, so <c>dotnet ef migrations add</c> works on the plugin project. The
-/// plugin supplies the database provider; adding migrations doesn't connect, so a placeholder connection string is enough.
+/// A migrations context for a plugin whose type is available to the factory. Configure the provider and migrations
+/// assembly in the options when the migrations do not live with this context.
+/// </summary>
+public class PluginMigrationsDbContext<TPlugin> : PluginMigrationsDbContext
+    where TPlugin : IDbModelBuilderPlugin, new()
+{
+    private static readonly TPlugin Plugin = new();
+
+    public PluginMigrationsDbContext(DbContextOptions<PluginMigrationsDbContext<TPlugin>> options) : this(options, Plugin)
+    {
+    }
+
+    internal PluginMigrationsDbContext(DbContextOptions<PluginMigrationsDbContext<TPlugin>> options, TPlugin plugin)
+        : base(options, plugin)
+    {
+    }
+
+    /// <summary>The plugin's migration history table.</summary>
+    public static string HistoryTable => HistoryTableName(Plugin);
+}
+
+/// <summary>
+/// A design-time factory for a plugin's migrations. The host supplies the provider and migrations assembly
+/// in <see cref="ConfigureProvider"/>. Adding migrations does not require a database connection.
 /// </summary>
 public abstract class PluginMigrationsDesignFactory<TPlugin> : IDesignTimeDbContextFactory<PluginMigrationsDbContext<TPlugin>>
     where TPlugin : IDbModelBuilderPlugin, new()
@@ -70,7 +87,7 @@ public abstract class PluginMigrationsDesignFactory<TPlugin> : IDesignTimeDbCont
 
 /// <summary>Supplies one plugin's migrations context using the platform's database provider.</summary>
 internal sealed class PluginDatabaseMigration<TPlugin>(IDatabaseProvider provider)
-    : IDatabaseMigration, IDbContextFactory<PluginMigrationsDbContext<TPlugin>>
+    : IDatabaseMigration
     where TPlugin : IDbModelBuilderPlugin, new()
 {
     private readonly TPlugin _plugin = new();
@@ -82,13 +99,6 @@ internal sealed class PluginDatabaseMigration<TPlugin>(IDatabaseProvider provide
     public ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult<DbContext>(CreateDbContext());
-    }
-
-    public PluginMigrationsDbContext<TPlugin> CreateDbContext()
-    {
-        var options = new DbContextOptionsBuilder<PluginMigrationsDbContext<TPlugin>>();
-        provider.Configure(options);
-        return new PluginMigrationsDbContext<TPlugin>(options.Options);
+        return ValueTask.FromResult(provider.CreatePluginMigrationsContext(_plugin));
     }
 }

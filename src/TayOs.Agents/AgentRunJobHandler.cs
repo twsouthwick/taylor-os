@@ -19,7 +19,7 @@ internal sealed class AgentRunOptions
 
 internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindings tools,
     IChatClient chat, IOptionsMonitor<AgentRunOptions> options, TimeProvider time,
-    BuiltInAgentCatalog definitions, AgentWorkflows workflows)
+    BuiltInAgentCatalog definitions, AgentWorkflows workflows, ITransientFailureDetector failures)
     : IJobHandler<AgentRunPayload>
 {
     private const string AgentName = "tayos-run-agent";
@@ -46,7 +46,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         {
             throw new TransientJobException("Copilot didn't respond in time.", "copilot_timeout");
         }
-        catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (failures.IsTransient(exception))
         {
             throw AccessUnavailable();
         }
@@ -171,7 +171,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
             {
                 current = await tools.BindApprovedAsync(approval, token);
             }
-            catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception))
+            catch (Exception exception) when (failures.IsTransient(exception))
             {
                 throw AccessUnavailable();
             }

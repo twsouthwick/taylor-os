@@ -43,9 +43,3 @@ public static class TestPluginSets
         public DbSet<TestPluginNote> TestPluginNotes => db.Set<TestPluginNote>();
     }
 }
-
-public sealed class TestPluginDesignFactory : PluginMigrationsDesignFactory<TestPlugin>
-{
-    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
-        options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
-}
