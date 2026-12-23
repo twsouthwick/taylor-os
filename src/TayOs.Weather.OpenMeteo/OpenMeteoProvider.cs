@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using TayOs.Plugins;
+using TayOs.Services.Weather;
 
 namespace TayOs.Weather.OpenMeteo;
 
@@ -14,6 +15,9 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
 {
     internal const string GeocodingClient = "weather-geocoding";
     internal const string ForecastClient = "weather-forecast";
+
+    public WeatherCredit Credit { get; } = new("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0",
+        "https://creativecommons.org/licenses/by/4.0/");
 
     public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct) =>
         FetchAsync<GeocodingReply, IReadOnlyList<WeatherLocation>>(GeocodingClient,

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using TayOs.Calendar;
 using TayOs.Mail;
+using TayOs.Services.Weather;
 
 namespace TayOs.Today;
 
@@ -13,11 +14,12 @@ internal sealed record PaperStoryRef(PaperSectionKind Section, int Index);
 
 /// <summary>
 /// A curated edition as saved in its job result: the saved, attributed stories that were selected, in order, with any
-/// nominated full emails, and Copilot's validated choices. The display is rebuilt from this snapshot only.
+/// nominated full emails, the forecast it was curated with, and Copilot's validated choices. The display is rebuilt from
+/// this snapshot only.
 /// </summary>
 internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string ZoneId, string? ZoneNotice,
     PaperSection<PaperAppointment> Agenda, PaperSection<PaperMailStory> Mail, PaperSection<PaperNewsStory> News,
-    PaperStoryRef? Lead, PaperCuration Curation)
+    PaperStoryRef? Lead, PaperCuration Curation, PaperSection<DailyWeather>? Weather = null)
 {
     internal const string SectionName = "todayPaper";
 
@@ -32,7 +34,8 @@ internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string Zone
         };
         return new(PreparedAt, CalendarAgenda.FindZone(ZoneId) ?? TimeZoneInfo.Utc, ZoneNotice, Agenda, Mail, News, lead)
         {
-            Curation = Curation
+            Curation = Curation,
+            Weather = Weather ?? new([], []),
         };
     }
 }
@@ -136,7 +139,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         await RecheckSourcesAsync(candidates.Values, ct);
         var snapshot = new TodayPaperSnapshot(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, edition.Agenda,
             new(mail, edition.Mail.Notices), new(news, edition.News.Notices), lead,
-            new(clock.GetUtcNow(), selection.Standfirst, selection.Layout));
+            new(clock.GetUtcNow(), selection.Standfirst, selection.Layout), edition.Weather);
         context.Log.LogInformation("Curated {Selected} of {Candidates} saved stories with {FullText} full emails.",
             selection.Stories.Count, candidates.Count, nominated);
         return new(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot),

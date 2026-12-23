@@ -10,7 +10,19 @@
             <span>@Edition.Date.ToString("D")</span>
             <span>@(Desk ? "Desk Edition" : "Front Page")</span>
             <span>Prepared @Time.Format(Edition.PreparedAt, "t") · @Edition.Zone.Id</span>
+            @if (PaperPrint.Weather(Edition) is { } weather)
+            {
+                <span class="print-weather">@weather</span>
+            }
         </p>
+        @if (PaperPrint.WeatherCredit(Edition) is { } credit)
+        {
+            <p class="print-note print-weather-credit">Weather data by @credit.Source (@PaperPrint.PrintedLink(credit.SourceUrl)) · @credit.Licence (@PaperPrint.PrintedLink(credit.LicenceUrl))</p>
+        }
+        @foreach (var weatherNotice in PaperPrint.WeatherNotices(Edition))
+        {
+            <p class="print-source-note">@weatherNotice.Text</p>
+        }
         @if (Edition.ZoneNotice is { } notice)
         {
             <p class="print-source-note">@notice</p>
