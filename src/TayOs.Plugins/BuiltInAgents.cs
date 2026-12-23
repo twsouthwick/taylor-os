@@ -5,7 +5,12 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace TayOs.Plugins;
 
-public sealed record BuiltInAgentTool(string Id, bool Required);
+public sealed record BuiltInAgentTool(string Id, bool Required)
+{
+    /// <summary>Picker label when an optional tool is not installed. This is not part of the definition fingerprint.</summary>
+    [JsonIgnore]
+    public string? UnavailableLabel { get; init; }
+}
 
 /// <summary>A shared, read-only definition. Publish a new version when its behavior changes.</summary>
 public sealed record BuiltInAgentDefinition(string Id, string Version, string Title, string Description,

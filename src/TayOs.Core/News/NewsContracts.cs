@@ -83,24 +83,3 @@ public interface INewsPublisherSettings
     /// <returns>False when it was already removed.</returns>
     Task<bool> RemoveAsync(string publisherId, CancellationToken ct);
 }
-
-/// <summary>A public feed an agent may read, as the owner sees it in the source picker.</summary>
-public sealed record NewsAgentFeed(Guid Id, string Title);
-
-/// <summary>A saved story from a public feed. Its fields are untrusted publisher data.</summary>
-public sealed record NewsAgentExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp, string? Url);
-
-/// <summary>
-/// The current owner's feeds agents may read: active feeds that need neither sign-in nor a feed credential. Stories that
-/// came from a private feed are never returned.
-/// </summary>
-public interface INewsAgentFeeds
-{
-    /// <summary>The readable feeds that have refreshed at least once, to offer as agent sources.</summary>
-    Task<IReadOnlyList<NewsAgentFeed>> ListAsync(CancellationToken ct);
-
-    /// <summary>The feed's access revision, or null when agents may not read it.</summary>
-    Task<Guid?> ReadRevisionAsync(Guid feed, CancellationToken ct);
-
-    Task<IReadOnlyList<NewsAgentExcerpt>> ReadExcerptsAsync(Guid feed, int limit, CancellationToken ct);
-}
