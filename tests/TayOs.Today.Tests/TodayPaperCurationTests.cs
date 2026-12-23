@@ -5,6 +5,7 @@ using NSubstitute;
 using TayOs.Calendar;
 using TayOs.Mail;
 using TayOs.Services.News;
+using TayOs.Services.Weather;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -72,10 +73,39 @@ public sealed class TodayPaperCurationTests
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Calendar is disabled."), Assert.Single(empty.Agenda.Notices));
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Mail is disabled."), Assert.Single(empty.Mail.Notices));
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "News is disabled."), Assert.Single(empty.News.Notices));
+        Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Weather is disabled."), Assert.Single(empty.Weather.Notices));
         Assert.Null(empty.Lead);
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "Calendar access is missing for Mail only."),
             Assert.Single(agenda.Agenda.Notices));
         Assert.Equal(PaperSourceState.Disabled, Assert.Single(agenda.Mail.Notices).State);
+    }
+
+    [Fact]
+    public async Task WeatherIsTheDefaultPlacesForecastForTheDeviceDayAndAFailedForecastLeavesANotice()
+    {
+        var daily = Substitute.For<IDailyWeather>();
+        daily.ReadAsync(new DateOnly(2026, 12, 21), default).Returns(Forecast);
+        var noPlace = Substitute.For<IDailyWeather>();
+        var failing = Substitute.For<IDailyWeather>();
+        failing.ReadAsync(default, default).ReturnsForAnyArgs<DailyWeather?>(_ => throw new DailyWeatherUnavailableException());
+
+        async Task<TodayPaperEdition> ReadWith(IDailyWeather weather)
+        {
+            await using var services = new ServiceCollection().AddSingleton(weather).BuildServiceProvider();
+            return await Source(services, Substitute.For<IJobStateStore>()).ReadAsync(Pacific, null, default);
+        }
+
+        var forecast = await ReadWith(daily);
+        var missing = await ReadWith(noPlace);
+        var failed = await ReadWith(failing);
+
+        Assert.Same(Forecast, Assert.Single(forecast.Weather.Items));
+        Assert.Empty(forecast.Weather.Notices);
+        Assert.Null(forecast.Lead);
+        Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "No default weather place is saved."), Assert.Single(missing.Weather.Notices));
+        Assert.Empty(failed.Weather.Items);
+        Assert.Equal(new PaperSourceNotice(PaperSourceState.Failed, "The weather forecast could not be loaded."), Assert.Single(failed.Weather.Notices));
+        Assert.Equal(PaperSourceState.Disabled, Assert.Single(failed.Mail.Notices).State);
     }
 
     [Fact]
@@ -118,7 +148,7 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public async Task CurationLoadsOnlyCurrentNominatedMessagesAndSavesARebuildableSnapshot()
     {
-        var edition = CurationEdition(out var proofs, out var invoice);
+        var edition = CurationEdition(out var proofs, out var invoice) with { Weather = new([Forecast], []) };
         var curation = new CurationHost(edition, """
             {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due before the handoff.","standfirstIds":["m1"],
              "stories":[{"id":"m1","priority":1,"fullText":true},{"id":"m2","priority":2,"fullText":true}]}
@@ -144,6 +174,7 @@ public sealed class TodayPaperCurationTests
         Assert.Empty(curated.News.Items);
         Assert.Single(curated.Agenda.Items);
         Assert.Equal(edition.Agenda.Items[0].Event.Start, curated.Agenda.Items[0].Event.Start);
+        Assert.Equal(Forecast, Assert.Single(curated.Weather.Items));
         await curation.Bodies.DidNotReceive().ReadBodyAsync(invoice.Facts.MessageId, Arg.Any<ProviderRequestCheck>(), Arg.Any<CancellationToken>());
         var (prompt, options) = Assert.Single(curation.Chat.Sent);
         Assert.Equal(true, options.AdditionalProperties![AiChatOptions.DiscardSessionFiles]);
@@ -197,6 +228,9 @@ public sealed class TodayPaperCurationTests
         Assert.Equal("today_paper_access_changed", failure.ErrorCode);
         Assert.Empty(curation.Chat.Sent);
     }
+
+    private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5),
+        new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"));
 
     private static TodayPaperSource Source(IServiceProvider services, IJobStateStore jobs)
     {

@@ -1,3 +1,5 @@
+using System.Globalization;
+using TayOs.Services.Weather;
 using TayOs.Today;
 
 namespace TayOs.Components.Panes.Today;
@@ -24,6 +26,38 @@ public sealed record PaperPrintFit(string State, IReadOnlyList<string> Dropped, 
 /// </summary>
 public static class PaperPrint
 {
+    /// <summary>The masthead's forecast, such as "Seattle · High 12°C · Low 6°C · 40% chance of precipitation", or null without one.</summary>
+    public static string? Weather(TodayPaperEdition edition)
+    {
+        if (edition.Weather.Items is not [var day, ..])
+            return null;
+
+        var unit = day.Fahrenheit ? "°F" : "°C";
+        var parts = new List<string> { day.Place };
+        if (day.High is { } high) parts.Add($"High {Whole(high)}{unit}");
+        if (day.Low is { } low) parts.Add($"Low {Whole(low)}{unit}");
+        if (day.PrecipitationChance is { } chance) parts.Add($"{Whole(chance)}% chance of precipitation");
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>The forecast provider's required credit, printed wherever its forecast is.</summary>
+    public static WeatherCredit? WeatherCredit(TodayPaperEdition edition) =>
+        edition.Weather.Items is [var day, ..] ? day.Credit : null;
+
+    /// <summary>A credit link as it prints on paper, without its scheme, such as "open-meteo.com".</summary>
+    public static string PrintedLink(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        ? (uri.Host + uri.AbsolutePath).TrimEnd('/')
+        : url;
+
+    /// <summary>
+    /// Why the masthead has no forecast, when one was expected. A Weather module that isn't added or an owner without a
+    /// default place leaves the masthead quiet.
+    /// </summary>
+    public static IEnumerable<PaperSourceNotice> WeatherNotices(TodayPaperEdition edition) =>
+        edition.Weather.Notices.Where(notice => notice.State is PaperSourceState.Failed or PaperSourceState.Stale);
+
+    private static string Whole(double value) => Math.Round(value).ToString("0", CultureInfo.InvariantCulture);
+
     public static string Id(TodayPaperEdition edition, PaperStory story) => story switch
     {
         PaperMailStory mail when IndexOf(edition.Mail.Items, mail) is >= 0 and var i => $"mail-{i}",

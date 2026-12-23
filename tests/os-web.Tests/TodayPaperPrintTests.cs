@@ -13,6 +13,7 @@ using TayOs.Components.Layout;
 using TayOs.Components.Panes.Today;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.Weather;
 using TayOs.Today;
 using UglyToad.PdfPig;
 using Xunit;
@@ -78,6 +79,9 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         Assert.DoesNotContain(Squash("Sign out"), all);
         Assert.DoesNotContain(Squash("Legal print preview"), all);
         Assert.DoesNotContain(Squash("Curate with Copilot"), all);
+        Assert.Equal(Squash(PaperPrint.Weather(edition)!), Assert.Single(await PrintedAsync(page, sheet, ".print-weather")));
+        Assert.Equal(Squash("Weather data by Open-Meteo.com (open-meteo.com) · CC BY 4.0 (creativecommons.org/licenses/by/4.0)"),
+            Assert.Single(await PrintedAsync(page, sheet, ".print-weather-credit")));
 
         // Required content is checked block by block against the words the PDF actually printed inside each block.
         if (edition.Lead is PaperMailStory lead)
@@ -293,7 +297,9 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     private static TodayPaperEdition Sample(string sample, PaperLayout layout)
     {
         var curation = new PaperCuration(Now, "Proofs are due before the 9 AM handoff, and the studio closes early today.", layout);
-        return sample switch
+        var forecast = new DailyWeather("Home", DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, Pacific).DateTime), 54, 41, 40, true, Now,
+            new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"));
+        return (sample switch
         {
             "sparse" => new(Now, Pacific, null,
                 new([Appointment("Dentist", Now.AddHours(1))], []),
@@ -306,7 +312,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
             "busy" => Typical(curation, 12, 8, 5, body: Body(6)),
             "oversized" => Typical(curation, 8, 5, 4, body: Body(400) + $"\n{OversizedEnd}"),
             _ => throw new ArgumentOutOfRangeException(nameof(sample))
-        };
+        }) with { Weather = new([forecast], []) };
     }
 
     private static TodayPaperEdition Typical(PaperCuration curation, int events, int mail, int news, string body)

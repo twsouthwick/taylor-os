@@ -1,5 +1,6 @@
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.Weather;
 
 namespace TayOs.Today;
 
@@ -11,6 +12,9 @@ public sealed record TodayPaperEdition(DateTimeOffset PreparedAt, TimeZoneInfo Z
 
     /// <summary>Copilot's validated editorial choices, or null for the edition built straight from saved sources.</summary>
     public PaperCuration? Curation { get; init; }
+
+    /// <summary>The day's forecast at the owner's default place, shown in the masthead. It is never a story.</summary>
+    public PaperSection<DailyWeather> Weather { get; init; } = new([], []);
 }
 
 public enum PaperLayout { FrontPage, DeskEdition }

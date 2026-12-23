@@ -1,8 +1,13 @@
+using TayOs.Services.Weather;
+
 namespace TayOs.Weather;
 
 /// <summary>Place search and forecasts. Implemented by a forecast provider such as <c>TayOs.Weather.OpenMeteo</c>.</summary>
 public interface IWeatherProvider
 {
+    /// <summary>The attribution the provider's terms require wherever its forecast is shown.</summary>
+    WeatherCredit Credit { get; }
+
     Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
     Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct);
 }
