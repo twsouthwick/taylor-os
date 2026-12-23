@@ -157,6 +157,52 @@ Projects are named `TayOs.<Area>[.<Provider>]`:
 - A provider that serves several modules through a connected account is named for its vendor:
   `TayOs.<Vendor>`, such as `TayOs.Microsoft` (Outlook mail and calendar) or `TayOs.Google`.
 
+#### Module and provider ownership
+
+Owners contribute their behavior; shared code doesn't name modules or providers. Shared code is the
+platform services (`TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`), `TayOs.Plugins`, Core's shared models, the
+host, and the modules that combine other modules' output (`TayOs.Agents`, `TayOs.Today`). The project
+references already keep it from calling a module; this rule keeps it from knowing about one.
+
+When shared code needs module- or vendor-specific behavior, add an extension point to `TayOs.Plugins`,
+such as a registration option, a keyed service or a contributor interface, and have the owner register its
+behavior in its own `Add<Area>()`. Module data travels in named result sections and typed payloads, not in
+new properties on shared types. Vendor knowledge stays in the vendor's provider, behind account features.
+Adding or removing a module or provider then changes only that project and its `Add<Area>()` call.
+
+Warning signs in shared code:
+
+- A `switch`, `if` chain or list that names specific modules, providers, vendors, job kinds, tool IDs or pane IDs.
+- Decoding another module's results or payloads, or a property on a shared type that only one module fills.
+- Another area's labels, help text or prompt wording.
+- Provider IDs such as `"graph"` or `"google"` outside their providers.
+
+Good examples:
+
+- Account features: `GoogleAccountProvider.BindFeatures` binds Gmail's implementations of the Mail
+  feature contracts, so Mail asks the connected account for `IInboxChangesFeature` without knowing the
+  vendor. See [connected accounts and features](#connected-accounts-and-features).
+- Retention: `DatabaseRetention` prunes the platform's data, then runs every registered `IRetentionPolicy`.
+  Mail registers its own policy instead of Data deleting Mail rows.
+- Today controls: each pane descriptor returns its own `IPaneView.TodayControls`, and Today composes them
+  without referencing other panes.
+- Agent tools: a module calls `AddAgentTool` in its `Add<Area>()` and Agents discovers the keyed
+  `AgentToolRegistration`. See [agent tools](#agent-tools).
+
+`ProviderBoundaryTests.SharedCodeDoesNotNameModulesOrVendors` enforces the rule as a ratchet. It reads
+signatures and resolved IL in `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data` (except migrations, snapshots and the
+per-module migration contexts), `TayOs.Plugins`, the host's `TayOs.Services` types, `TayOs.Agents` and
+`TayOs.Today`. It reports each use of another module's Core namespaces and types, each inlined copy of a
+module's Core constant, and the literals `"graph"` and `"google"`, with the source type and member and the
+target. The module areas are listed in `ModuleAreas`.
+
+Today's violations are listed in `KnownOwnershipViolations`, one `#<issue> <source type> -> <target type, constant or literal>`
+line each, grouped by the sub-issue of [#502](https://github.com/twsouthwick/taylor-os/issues/502) that removes them. The PR that delivers each of those issues
+removes its own lines: the test fails when a listed violation no longer occurs, as well as on a new one.
+Don't add lines for new code; add the extension point instead. A narrow Core contract that a scanned project
+genuinely shares, such as Today reading `IDailyWeather`, goes in `SharedModuleContracts` with its reason,
+and only after review.
+
 ### Application workflows
 
 `os-web` composes the platform services (`TayOs.Data`, `TayOs.Jobs`, `TayOs.AI`), `TayOs.Panes`, the providers and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Weather`, `TayOs.Today`, `TayOs.Agents`).
