@@ -1,24 +1,20 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using TayOs.Components.Panes.News;
-using TayOs.Data;
+using TayOs.Calendar;
 using TayOs.Mail;
-using TayOs.Models;
-using TayOs.Services;
 using TayOs.Services.News;
-using static TayOs.Components.Panes.Today.PaperSourceState;
+using static TayOs.Today.PaperSourceState;
 
-namespace TayOs.Components.Panes.Today;
+namespace TayOs.Today;
 
-internal interface ITodayPaperSource
+/// <summary>
+/// Builds the edition from the owner's saved sources. Each source is read through the Core contract its module registers,
+/// and a section is shown as disabled when that module isn't installed.
+/// </summary>
+internal sealed class TodayPaperSource(IServiceProvider services, ITayOsUser user, IJobStateStore jobs,
+    TodayPaperFailures failures, TimeProvider clock, ILogger<TodayPaperSource> logger) : ITodayPaperSource
 {
-    Task<TodayPaperEdition> ReadAsync(TimeZoneInfo zone, string? zoneNotice, CancellationToken ct);
-}
+    /// <summary>The most Needs you messages the edition carries, as many as Today's Needs you list shows.</summary>
+    internal const int MaxMailStories = 6;
 
-internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatures features, ITayOsUser user,
-    IJobStateStore jobs, IPaneFailures failures,
-    TimeProvider clock, ILogger<TodayPaperSource> logger) : ITodayPaperSource
-{
     public async Task<TodayPaperEdition> ReadAsync(TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
@@ -39,12 +35,11 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
 
     private async Task<PaperSection<PaperAppointment>> ReadAgendaAsync(DateTimeOffset now, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (!features.Calendar)
+        if (services.GetService<ICalendarAgenda>() is not { } calendars)
             return Section<PaperAppointment>(Disabled, "Calendar is disabled.");
 
-        var calendars = services.GetRequiredService<ICalendarPaneSource>();
         var accounts = await calendars.ReadAsync(ct);
-        var denied = await calendars.ReadMissingReadAccessAsync(ct);
+        var denied = await TodayPaperSources.ReadMissingCalendarAccessAsync(services, ct);
         var notes = denied.Select(account => new PaperSourceNotice(Missing, $"Calendar access is missing for {account.DisplayName}.")).ToList();
         if (accounts.Length == 0 && notes.Count == 0)
             notes.Add(new(Missing, "No calendar accounts are connected."));
@@ -86,10 +81,9 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
 
     private async Task<PaperSection<PaperMailStory>> ReadMailAsync(DateTimeOffset now, CancellationToken ct)
     {
-        if (!features.Mail)
+        if (services.GetService<ISavedTodayInbox>() is not { } saved)
             return Section<PaperMailStory>(Disabled, "Mail is disabled.");
 
-        var saved = services.GetRequiredService<ISavedTodayInbox>();
         var inbox = await saved.ReadNeedsYouAsync(ct);
         var notes = new List<PaperSourceNotice>();
         if (inbox.Mailboxes.Count == 0)
@@ -108,7 +102,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
 
         var mailboxes = inbox.Mailboxes.Where(mailbox => mailbox.CanReadMail).ToDictionary(mailbox => mailbox.Alias, StringComparer.Ordinal);
         var messages = inbox.NeedsYou.Messages.Where(message => mailboxes.ContainsKey(message.MailboxAlias))
-            .Take(PaneInboxToday.DisplayLimit).ToArray();
+            .Take(MaxMailStories).ToArray();
         var byMailbox = new Dictionary<string, (IMessageLinkFeature? Link, Dictionary<(string, int), BriefingMessage> Summaries)>(StringComparer.Ordinal);
         foreach (var alias in messages.Select(message => message.MailboxAlias).Distinct(StringComparer.Ordinal))
         {
@@ -117,7 +111,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
             {
                 link = (await user.Accounts.GetAsync(alias, ct))?.MessageLink;
             }
-            catch (Exception ex) when (IsUnavailable(ex))
+            catch (Exception ex) when (failures.IsUnavailable(ex))
             {
                 LogUnavailable("original email links", ex);
                 notes.Add(new(Failed, $"Original links for {mailboxes[alias].DisplayName} could not be loaded."));
@@ -137,7 +131,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
                         .ToDictionary(message => (message.Id, message.ContentVersion));
                 }
             }
-            catch (Exception ex) when (IsUnavailable(ex))
+            catch (Exception ex) when (failures.IsUnavailable(ex))
             {
                 LogUnavailable("Inbox briefing", ex);
                 notes.Add(new(Failed, $"The saved briefing for {mailboxes[alias].DisplayName} could not be read."));
@@ -155,10 +149,10 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
 
     private async Task<PaperSection<PaperNewsStory>> ReadNewsAsync(DateTimeOffset now, CancellationToken ct)
     {
-        if (!features.News)
+        if (services.GetService<INewsGroupedDigestReader>() is not { } reader)
             return Section<PaperNewsStory>(Disabled, "News is disabled.");
 
-        var digest = await services.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(ct);
+        var digest = await reader.ReadLatestAsync(ct);
         var notes = new List<PaperSourceNotice>();
         var terminal = await ReadJobStatusesAsync(NewsJobKinds.DigestNews, "News digest", notes, ct);
         if (LatestUnsuccessful(terminal))
@@ -183,7 +177,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
         {
             return await jobs.ReadLatestTerminalStatusesAsync(kind, ct);
         }
-        catch (Exception ex) when (IsUnavailable(ex))
+        catch (Exception ex) when (failures.IsUnavailable(ex))
         {
             LogUnavailable($"{source} status", ex);
             notes.Add(new(Failed, $"{source} status could not be loaded."));
@@ -197,15 +191,12 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
         {
             return await read();
         }
-        catch (Exception ex) when (IsUnavailable(ex))
+        catch (Exception ex) when (failures.IsUnavailable(ex))
         {
             LogUnavailable(source, ex);
             return Section<T>(Failed, $"Saved {source} data could not be loaded.");
         }
     }
-
-    private bool IsUnavailable(Exception ex) => ex is InvalidOperationException
-        || failures.IsTransient(ex) || failures.IsSavedDataUnavailable(ex);
 
     private void LogUnavailable(string source, Exception ex) =>
         logger.LogWarning("The Today Paper could not read {Source} ({FailureType}).", source, ex.GetType().Name);
@@ -215,18 +206,35 @@ internal sealed class TodayPaperSource(IServiceProvider services, TodayPaneFeatu
             && job.Status is WorkItemStatus.Failed or WorkItemStatus.Reconnect or WorkItemStatus.Cancelled);
 
     private static PaperSection<T> Section<T>(PaperSourceState state, string text) => new([], [new(state, text)]);
-
 }
 
-internal static class TodayPaperRegistration
+internal static class TodayPaperSources
 {
-    internal static IServiceCollection AddTodayPaper(this IServiceCollection services)
+    /// <summary>The owner's accounts that could, but don't, grant calendar read access. Empty when the host can't tell.</summary>
+    internal static async Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingCalendarAccessAsync(IServiceProvider services,
+        CancellationToken ct) => services.GetService<IConnectedAccountAccessGaps>() is { } gaps
+        ? await gaps.ReadMissingAsync(ConnectedAccountAccess.CalendarRead, ct)
+        : [];
+}
+
+/// <summary>Recognizes failures that leave a saved source unavailable, so the edition shows a notice instead of failing.</summary>
+internal sealed class TodayPaperFailures(ITransientFailureDetector transient)
+{
+    public bool IsTransient(Exception ex) => transient.IsTransient(ex);
+
+    public bool IsUnavailable(Exception ex) => ex is InvalidOperationException or PersistenceAccessException
+        || transient.IsTransient(ex) || PersistenceAccessException.IsDatabaseAccessFailure(ex);
+}
+
+internal static class TodayPaperSourceRegistration
+{
+    extension(ITayOsBuilder builder)
     {
-        services.TryAddScoped<ITodayPaperSource, TodayPaperSource>();
-        services.TryAddScoped<ITodayPaperCurations, TodayPaperCurations>();
-        services.AddTodayPaperSchedule();
-        return services.AddJob<TodayPaperCurationPayload, TodayPaperCurationJobHandler>(TodayPaperJobKinds.CurateTodayPaper,
-            replaySafe: true, lane: ":today-paper", coalescing: JobCoalescing.SameKind, connection: JobConnection.None,
-            createPayload: request => new(CalendarAgenda.FindZone(request.Detail ?? "")?.Id ?? TimeZoneInfo.Utc.Id));
+        internal ITayOsBuilder AddTodayPaperSource()
+        {
+            builder.Builder.Services.TryAddSingleton<TodayPaperFailures>();
+            builder.Builder.Services.TryAddScoped<ITodayPaperSource, TodayPaperSource>();
+            return builder;
+        }
     }
 }

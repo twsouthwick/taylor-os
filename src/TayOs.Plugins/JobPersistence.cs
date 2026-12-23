@@ -127,12 +127,6 @@ public interface IJobLifecycleStore
     Task PruneAsync(TayOsDbContextBase db, DateTimeOffset jobCutoff, CancellationToken ct);
 }
 
-/// <summary>Finds owners whose enabled daily Today Paper schedule is due.</summary>
-public interface ITodayPaperScheduleOwners
-{
-    Task<IReadOnlyList<Guid>> ListDueTodayPaperOwnersAsync(DateTimeOffset now, CancellationToken ct);
-}
-
 /// <summary>Recognizes temporary failures from the active database provider.</summary>
 public interface ITransientFailureDetector
 {

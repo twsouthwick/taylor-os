@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.Agents.Migrations;
 
 [DbContext(typeof(PluginMigrationsDbContext<AgentsModel>))]
-[Migration("20261223001800_InitialCreate")]
-partial class _20261223001800_InitialCreate
+[Migration("20261223004437_InitialCreate")]
+partial class _20261223004437_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)

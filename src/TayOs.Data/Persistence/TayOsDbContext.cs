@@ -39,7 +39,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
 
 
-    internal DbSet<TodayPaperSchedule> TodayPaperSchedules => Set<TodayPaperSchedule>();
 
 
 
@@ -78,8 +77,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new AccountConnectionConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectedAccountConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());
-
-        modelBuilder.ApplyConfiguration(new TodayPaperScheduleConfiguration());
 
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
     }

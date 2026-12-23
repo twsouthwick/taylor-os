@@ -3,47 +3,37 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
-namespace TayOs.Persistence.Migrations;
+namespace TayOs.Agents.Migrations;
 
 /// <inheritdoc />
-public partial class _20261223001751_MoveAgentsToModule : Migration
+public partial class _20261223004437_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        // Private agents and agent schedules move to TayOs.Agents without copying their data.
-        migrationBuilder.DropTable(
-            name: "agent_schedules");
+        migrationBuilder.EnsureSchema(
+            name: "agents");
 
-        migrationBuilder.DropTable(
-            name: "private_agent_revisions");
-
-        migrationBuilder.DropTable(
-            name: "private_agent_definitions");
-    }
-
-    /// <inheritdoc />
-    protected override void Down(MigrationBuilder migrationBuilder)
-    {
         migrationBuilder.CreateTable(
             name: "agent_schedules",
+            schema: "agents",
             columns: table => new
             {
                 OwnerId = table.Column<Guid>(type: "uuid", nullable: false),
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
+                Revision = table.Column<int>(type: "integer", nullable: false),
                 AgentId = table.Column<string>(type: "character varying(160)", maxLength: 160, nullable: false),
                 AgentVersion = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: true),
                 CronExpression = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: false),
+                TimeZoneId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
                 Enabled = table.Column<bool>(type: "boolean", nullable: false),
-                LastDispatchedDueUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                LastDueUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                LastError = table.Column<string>(type: "character varying(400)", maxLength: 400, nullable: true),
-                LastErrorCode = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
-                LastJobId = table.Column<Guid>(type: "uuid", nullable: true),
-                NextDueUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 ProtectedConfiguration = table.Column<string>(type: "text", nullable: false),
-                Revision = table.Column<int>(type: "integer", nullable: false),
-                TimeZoneId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false)
+                NextDueUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                LastDueUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                LastDispatchedDueUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                LastJobId = table.Column<Guid>(type: "uuid", nullable: true),
+                LastErrorCode = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
+                LastError = table.Column<string>(type: "character varying(400)", maxLength: 400, nullable: true)
             },
             constraints: table =>
             {
@@ -58,12 +48,13 @@ public partial class _20261223001751_MoveAgentsToModule : Migration
 
         migrationBuilder.CreateTable(
             name: "private_agent_definitions",
+            schema: "agents",
             columns: table => new
             {
                 OwnerId = table.Column<Guid>(type: "uuid", nullable: false),
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
-                Archived = table.Column<bool>(type: "boolean", nullable: false),
-                CurrentRevision = table.Column<int>(type: "integer", nullable: false)
+                CurrentRevision = table.Column<int>(type: "integer", nullable: false),
+                Archived = table.Column<bool>(type: "boolean", nullable: false)
             },
             constraints: table =>
             {
@@ -78,6 +69,7 @@ public partial class _20261223001751_MoveAgentsToModule : Migration
 
         migrationBuilder.CreateTable(
             name: "private_agent_revisions",
+            schema: "agents",
             columns: table => new
             {
                 OwnerId = table.Column<Guid>(type: "uuid", nullable: false),
@@ -91,6 +83,7 @@ public partial class _20261223001751_MoveAgentsToModule : Migration
                 table.ForeignKey(
                     name: "FK_private_agent_revisions_private_agent_definitions_OwnerId_D~",
                     columns: x => new { x.OwnerId, x.DefinitionId },
+                    principalSchema: "agents",
                     principalTable: "private_agent_definitions",
                     principalColumns: new[] { "OwnerId", "Id" },
                     onDelete: ReferentialAction.Cascade);
@@ -98,18 +91,37 @@ public partial class _20261223001751_MoveAgentsToModule : Migration
 
         migrationBuilder.CreateIndex(
             name: "IX_agent_schedules_Enabled_NextDueUtc",
+            schema: "agents",
             table: "agent_schedules",
             columns: new[] { "Enabled", "NextDueUtc" });
 
         migrationBuilder.CreateIndex(
             name: "IX_agent_schedules_Id",
+            schema: "agents",
             table: "agent_schedules",
             column: "Id",
             unique: true);
 
         migrationBuilder.CreateIndex(
             name: "IX_agent_schedules_OwnerId_AgentId",
+            schema: "agents",
             table: "agent_schedules",
             columns: new[] { "OwnerId", "AgentId" });
+    }
+
+    /// <inheritdoc />
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropTable(
+            name: "agent_schedules",
+            schema: "agents");
+
+        migrationBuilder.DropTable(
+            name: "private_agent_revisions",
+            schema: "agents");
+
+        migrationBuilder.DropTable(
+            name: "private_agent_definitions",
+            schema: "agents");
     }
 }

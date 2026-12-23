@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223001751_MoveAgentsToModule";
+    public override string LastMigrationId => "20261223004427_MoveAgentsToModule";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -184,38 +184,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("owners");
             });
 
-        modelBuilder.Entity("TayOs.Data.TodayPaperSchedule", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<bool>("Enabled")
-                    .HasColumnType("boolean");
-
-                b.Property<DateOnly?>("LastEditionDate")
-                    .HasColumnType("date");
-
-                b.Property<TimeOnly>("LocalTime")
-                    .HasColumnType("time without time zone");
-
-                b.Property<DateTimeOffset?>("NextDueUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("TimeZoneId")
-                    .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<DateTimeOffset>("UpdatedAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.HasKey("OwnerId");
-
-                b.HasIndex("Enabled", "NextDueUtc");
-
-                b.ToTable("today_paper_schedules");
-            });
-
         modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
@@ -246,15 +214,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("TayOs.Data.TodayPaperSchedule", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

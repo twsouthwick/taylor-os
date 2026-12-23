@@ -29,6 +29,7 @@
     <InternalsVisibleTo Include="os-web.Tests" />
     <InternalsVisibleTo Include="TayOs.Agents.Tests" />
     <InternalsVisibleTo Include="TayOs.News.Tests" />
+    <InternalsVisibleTo Include="TayOs.Today.Tests" />
     <InternalsVisibleTo Include="TayOs.AI.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
     <Using Include="TayOs.Accounts" />

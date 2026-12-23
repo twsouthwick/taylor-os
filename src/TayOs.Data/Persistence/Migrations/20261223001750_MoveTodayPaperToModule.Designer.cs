@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261223001751_MoveAgentsToModule")]
-partial class _20261223001751_MoveAgentsToModule
+[Migration("20261223001750_MoveTodayPaperToModule")]
+partial class _20261223001750_MoveTodayPaperToModule
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -58,6 +58,75 @@ partial class _20261223001751_MoveAgentsToModule
                 b.HasKey("OwnerId", "Alias");
 
                 b.ToTable("account_connections");
+            });
+
+        modelBuilder.Entity("TayOs.Data.AgentSchedule", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("AgentId")
+                    .IsRequired()
+                    .HasMaxLength(160)
+                    .HasColumnType("character varying(160)");
+
+                b.Property<string>("AgentVersion")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)");
+
+                b.Property<string>("CronExpression")
+                    .IsRequired()
+                    .HasMaxLength(120)
+                    .HasColumnType("character varying(120)");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("boolean");
+
+                b.Property<DateTimeOffset?>("LastDispatchedDueUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("LastDueUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(400)
+                    .HasColumnType("character varying(400)");
+
+                b.Property<string>("LastErrorCode")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<Guid?>("LastJobId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("NextDueUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ProtectedConfiguration")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<int>("Revision")
+                    .HasColumnType("integer");
+
+                b.Property<string>("TimeZoneId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.HasIndex("Id")
+                    .IsUnique();
+
+                b.HasIndex("Enabled", "NextDueUtc");
+
+                b.HasIndex("OwnerId", "AgentId");
+
+                b.ToTable("agent_schedules");
             });
 
         modelBuilder.Entity("TayOs.Data.AppUser", b =>
@@ -182,39 +251,55 @@ partial class _20261223001751_MoveAgentsToModule
                 b.ToTable("owners");
             });
 
-        modelBuilder.Entity("TayOs.Data.TodayPaperSchedule", b =>
+        modelBuilder.Entity("TayOs.Data.PrivateAgentDefinition", b =>
             {
                 b.Property<Guid>("OwnerId")
                     .HasColumnType("uuid");
 
-                b.Property<bool>("Enabled")
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<bool>("Archived")
                     .HasColumnType("boolean");
 
-                b.Property<DateOnly?>("LastEditionDate")
-                    .HasColumnType("date");
+                b.Property<int>("CurrentRevision")
+                    .HasColumnType("integer");
 
-                b.Property<TimeOnly>("LocalTime")
-                    .HasColumnType("time without time zone");
+                b.HasKey("OwnerId", "Id");
 
-                b.Property<DateTimeOffset?>("NextDueUtc")
-                    .HasColumnType("timestamp with time zone");
+                b.ToTable("private_agent_definitions");
+            });
 
-                b.Property<string>("TimeZoneId")
+        modelBuilder.Entity("TayOs.Data.PrivateAgentRevision", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("DefinitionId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Version")
+                    .HasColumnType("integer");
+
+                b.Property<string>("ProtectedConfiguration")
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
-                b.Property<DateTimeOffset>("UpdatedAtUtc")
-                    .HasColumnType("timestamp with time zone");
+                b.HasKey("OwnerId", "DefinitionId", "Version");
 
-                b.HasKey("OwnerId");
-
-                b.HasIndex("Enabled", "NextDueUtc");
-
-                b.ToTable("today_paper_schedules");
+                b.ToTable("private_agent_revisions");
             });
 
         modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.AgentSchedule", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
@@ -252,11 +337,20 @@ partial class _20261223001751_MoveAgentsToModule
                     .IsRequired();
             });
 
-        modelBuilder.Entity("TayOs.Data.TodayPaperSchedule", b =>
+        modelBuilder.Entity("TayOs.Data.PrivateAgentDefinition", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.PrivateAgentRevision", b =>
+            {
+                b.HasOne("TayOs.Data.PrivateAgentDefinition", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "DefinitionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

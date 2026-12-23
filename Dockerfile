@@ -19,6 +19,7 @@ COPY src/TayOs.News.Rss/TayOs.News.Rss.csproj src/TayOs.News.Rss/
 COPY src/TayOs.Panes/TayOs.Panes.csproj src/TayOs.Panes/
 COPY src/TayOs.Plugins/TayOs.Plugins.csproj src/TayOs.Plugins/
 COPY src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj src/TayOs.ServiceDefaults/
+COPY src/TayOs.Today/TayOs.Today.csproj src/TayOs.Today/
 COPY src/TayOs.Weather/TayOs.Weather.csproj src/TayOs.Weather/
 COPY src/TayOs.Weather.Noaa/TayOs.Weather.Noaa.csproj src/TayOs.Weather.Noaa/
 COPY src/TayOs.Weather.OpenMeteo/TayOs.Weather.OpenMeteo.csproj src/TayOs.Weather.OpenMeteo/
@@ -38,6 +39,7 @@ COPY src/TayOs.News.Rss/ src/TayOs.News.Rss/
 COPY src/TayOs.Panes/ src/TayOs.Panes/
 COPY src/TayOs.Plugins/ src/TayOs.Plugins/
 COPY src/TayOs.ServiceDefaults/ src/TayOs.ServiceDefaults/
+COPY src/TayOs.Today/ src/TayOs.Today/
 COPY src/TayOs.Weather/ src/TayOs.Weather/
 COPY src/TayOs.Weather.Noaa/ src/TayOs.Weather.Noaa/
 COPY src/TayOs.Weather.OpenMeteo/ src/TayOs.Weather.OpenMeteo/

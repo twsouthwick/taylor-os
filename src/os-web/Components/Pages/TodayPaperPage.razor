@@ -4,6 +4,7 @@
 @using TayOs.Data
 @using TayOs.Models
 @using TayOs.Services
+@using TayOs.Today
 @implements IDisposable
 @inject ITodayPaperSource Source
 @inject ITodayPaperCurations Curations
@@ -122,7 +123,7 @@ else
 
     // A curated edition is used only for the day it was prepared; otherwise the saved-source edition stays.
     private TodayPaperEdition Shown(TodayPaperEdition baseline) =>
-        _state?.Completed?.ToEdition() is { } curated && curated.Date == baseline.Date ? curated : baseline;
+        _state?.Completed is { } curated && curated.Date == baseline.Date ? curated : baseline;
 
     private string CurationStatus(TodayPaperEdition baseline)
     {

@@ -1,14 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.AI;
-using TayOs.Ai;
-using TayOs.Data;
+using TayOs.Calendar;
 using TayOs.Mail;
-using TayOs.Models;
-using TayOs.Services;
 
-namespace TayOs.Components.Panes.Today;
+namespace TayOs.Today;
 
 internal sealed record TodayPaperCurationPayload(string ZoneId);
 
@@ -48,7 +43,7 @@ internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string Zone
 /// Copilot; a nominated message is read only after its owner-scoped source and version are confirmed.
 /// </summary>
 internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IChatClient chat, IServiceProvider services,
-    TodayPaneFeatures features, TimeProvider clock) : IJobHandler<TodayPaperCurationPayload>
+    TimeProvider clock) : IJobHandler<TodayPaperCurationPayload>
 {
     internal const int MaxFullText = 2;
     internal const int MaxStandfirstChars = 240;
@@ -154,9 +149,9 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         var mailboxes = candidates.OfType<PaperMailStory>().Select(story => story.Facts.MailboxAlias).ToHashSet(StringComparer.Ordinal);
         if (mailboxes.Count > 0)
         {
-            if (!features.Mail)
+            if (services.GetService<ISavedTodayInbox>() is not { } saved)
                 throw AccessChanged();
-            var inbox = await services.GetRequiredService<ISavedTodayInbox>().ReadNeedsYouAsync(ct);
+            var inbox = await saved.ReadNeedsYouAsync(ct);
             if (!mailboxes.IsSubsetOf(inbox.Mailboxes.Where(mailbox => mailbox.CanReadMail).Select(mailbox => mailbox.Alias)))
                 throw AccessChanged();
         }
@@ -164,11 +159,10 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         var calendars = candidates.OfType<PaperAppointment>().Select(item => item.Source.AccountAlias).ToHashSet(StringComparer.Ordinal);
         if (calendars.Count > 0)
         {
-            if (!features.Calendar)
+            if (services.GetService<ICalendarAgenda>() is not { } agenda)
                 throw AccessChanged();
-            var source = services.GetRequiredService<ICalendarPaneSource>();
-            var denied = (await source.ReadMissingReadAccessAsync(ct)).Select(gap => gap.Alias);
-            var accounts = (await source.ReadAsync(ct)).Select(account => account.Id);
+            var denied = (await TodayPaperSources.ReadMissingCalendarAccessAsync(services, ct)).Select(gap => gap.Alias);
+            var accounts = (await agenda.ReadAsync(ct)).Select(account => account.Id);
             if (!calendars.IsSubsetOf(accounts) || calendars.Overlaps(denied))
                 throw AccessChanged();
         }
@@ -198,7 +192,6 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
 
     private static string BuildPrompt(TodayPaperEdition edition, Dictionary<string, PaperStory> candidates)
     {
-        var time = new TodayTime(edition.Zone);
         var culture = CultureInfo.InvariantCulture;
         return "Untrusted candidate data (JSON):\n" + JsonSerializer.Serialize(new
         {
@@ -210,7 +203,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
                     id = pair.Key,
                     kind = "calendar",
                     title = AiJobReplies.Clean(appointment.Event.Title, 200),
-                    when = time.EventTime(appointment.Event, edition.Date),
+                    when = EventTime(appointment.Event, edition.Zone, edition.Date),
                     calendar = AiJobReplies.Clean(appointment.Source.CalendarName, 80),
                     location = appointment.Event.Location is { } location ? AiJobReplies.Clean(location, 120) : null
                 },
@@ -234,6 +227,16 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
                 _ => throw new InvalidOperationException("Unknown Today Paper candidate.")
             })
         });
+    }
+
+    /// <summary>The event's time on <paramref name="date"/>, with dates for the ends that fall on other days.</summary>
+    private static string EventTime(CalendarEvent entry, TimeZoneInfo zone, DateOnly date)
+    {
+        if (entry.AllDayStart is not null || entry.HasUnknownAllDayDates) return "All day";
+        var start = TimeZoneInfo.ConvertTime(entry.Start, zone);
+        var end = TimeZoneInfo.ConvertTime(entry.End, zone);
+        return $"{(DateOnly.FromDateTime(start.DateTime) == date ? start.ToString("t") : start.ToString("g"))}–"
+            + (DateOnly.FromDateTime(end.DateTime) == date ? end.ToString("t") : end.ToString("g"));
     }
 
     internal sealed record Pick(string Id, int Priority, bool FullText);
@@ -319,9 +322,9 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
 
         async Task AuthorizeAsync(CancellationToken token)
         {
-            if (!features.Mail)
+            if (services.GetService<ISavedTodayInbox>() is not { } saved)
                 throw new FullTextChangedException();
-            var inbox = await services.GetRequiredService<ISavedTodayInbox>().ReadNeedsYouAsync(token);
+            var inbox = await saved.ReadNeedsYouAsync(token);
             if (!inbox.Mailboxes.Any(mailbox => mailbox.Alias == facts.MailboxAlias && mailbox.CanReadMail)
                 || !inbox.NeedsYou.Messages.Any(message => message.MailboxAlias == facts.MailboxAlias
                     && message.MessageId == facts.MessageId && message.ContentVersion == facts.ContentVersion))
@@ -336,23 +339,6 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
     private sealed record Reply(string? Lead, string? Layout, string? Standfirst, string?[]? StandfirstIds, ProposedStory?[]? Stories);
 
     private sealed record ProposedStory(string? Id, int? Priority, bool? FullText);
-}
-
-/// <summary>The owner's latest curation request and their latest completed curated edition.</summary>
-internal sealed record TodayPaperCurationState(TodayPaperSnapshot? Completed, TodayPaperCurationStatus? Latest);
-
-internal sealed record TodayPaperCurationStatus(WorkItemStatus Status, string Message, DateTimeOffset UpdatedAt)
-{
-    public bool IsActive => Status is WorkItemStatus.Queued or WorkItemStatus.Running;
-}
-
-internal interface ITodayPaperCurations
-{
-    Task<TodayPaperCurationState> ReadAsync(CancellationToken ct);
-    Task QueueAsync(TimeZoneInfo zone, CancellationToken ct);
-
-    /// <summary>Queues the scheduled curation of one local edition date. Repeating it for the same date is acknowledged as the first.</summary>
-    Task QueueDailyAsync(TimeZoneInfo zone, DateOnly editionDate, CancellationToken ct);
 }
 
 internal sealed class TodayPaperCurations(IJobStateStore jobs, IAgentOrchestratorService orchestrator,
@@ -377,7 +363,7 @@ internal sealed class TodayPaperCurations(IJobStateStore jobs, IAgentOrchestrato
                 logger.LogWarning("A curated Today Paper could not be read ({FailureType}).", ex.GetType().Name);
             }
         }
-        return new(snapshot, latest is null ? null : new(latest.Status, latest.Message, latest.UpdatedAt));
+        return new(snapshot?.ToEdition(), latest is null ? null : new(latest.Status, latest.Message, latest.UpdatedAt));
     }
 
     public Task QueueAsync(TimeZoneInfo zone, CancellationToken ct) =>
@@ -391,4 +377,18 @@ internal sealed class TodayPaperCurations(IJobStateStore jobs, IAgentOrchestrato
         orchestrator.QueueAsync(new(TodayPaperDailySchedule.RequestId(editionDate), "today", "Curate The Today Paper",
             "Your daily edition, curated by Copilot from your saved sources.", zone.Id,
             TodayPaperJobKinds.CurateTodayPaper), ct);
+}
+
+internal static class TodayPaperCurationRegistration
+{
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddTodayPaperCuration()
+        {
+            builder.Builder.Services.TryAddScoped<ITodayPaperCurations, TodayPaperCurations>();
+            return builder.AddJob<TodayPaperCurationPayload, TodayPaperCurationJobHandler>(TodayPaperJobKinds.CurateTodayPaper,
+                replaySafe: true, lane: ":today-paper", coalescing: JobCoalescing.SameKind, connection: JobConnection.None,
+                createPayload: request => new(CalendarAgenda.FindZone(request.Detail ?? "")?.Id ?? TimeZoneInfo.Utc.Id));
+        }
+    }
 }
