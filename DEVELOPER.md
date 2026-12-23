@@ -935,8 +935,9 @@ reads a mail table.
 grouped digest in the `news` schema, with its own `news.__ef_migrations_news` history. The platform reaches News only through generic
 hooks: job registrations and the `RefreshNews` admission policy, which saves the owner's active
 feeds and lists in the job payload, and the `AgentWorkflow` registration through which host agent
-runs admit and run the News digest. News also registers the `tayos.news` read tool and its feed scope.
-Feed providers keep their own state: News calls each registered
+runs admit and run the News digest. Its `ResultProjector` maps the saved `NewsDigest` to the text and links agent run
+history shows, so `TayOs.Agents` never decodes it; workflows without a projector use the standard summary.
+News also registers the `tayos.news` read tool and its feed scope. Feed providers keep their own state: News calls each registered
 `IDbFeedStateCleanup` in the transaction that removes a feed or list, so `TayOs.News.Rss` needs no
 foreign key to a News table.
 

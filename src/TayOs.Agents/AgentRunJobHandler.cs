@@ -34,13 +34,13 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         AgentWorkflowStep step, CancellationToken ct) => RunWithDeadlineAsync(snapshotId, context, (workflow, step), ct);
 
     private async Task<JobOutcome> RunWithDeadlineAsync(Guid snapshotId, JobContext context,
-        (AgentWorkflow Workflow, AgentWorkflowStep Step)? digest, CancellationToken ct)
+        (AgentWorkflow Workflow, AgentWorkflowStep Step)? workflow, CancellationToken ct)
     {
         using var deadline = new CancellationTokenSource(options.CurrentValue.RunTimeout, time);
         using var run = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
-            return await ExecuteAsync(snapshotId, context, digest, run.Token);
+            return await ExecuteAsync(snapshotId, context, workflow, run.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         {
@@ -53,7 +53,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
     }
 
     private async Task<JobOutcome> ExecuteAsync(Guid snapshotId, JobContext context,
-        (AgentWorkflow Workflow, AgentWorkflowStep Step)? digest, CancellationToken ct)
+        (AgentWorkflow Workflow, AgentWorkflowStep Step)? workflow, CancellationToken ct)
     {
         if (context.Job.ConnectionAlias is not null)
         {
@@ -71,12 +71,12 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         }
         var definition = saved.Input.Definition;
         definitions.Validate(definition);
-        var workflow = workflows.Find(definition);
-        if (digest is { } expected
-            ? workflow != expected.Workflow || saved.Input.Trigger != AgentRunTrigger.EntryPoint
-            : workflow is not null)
+        var found = workflows.Find(definition);
+        if (workflow is { } expected
+            ? found != expected.Workflow || saved.Input.Trigger != AgentRunTrigger.EntryPoint
+            : found is not null)
         {
-            throw (digest?.Workflow ?? workflow)!.EntryPointRequired();
+            throw (workflow?.Workflow ?? found)!.EntryPointRequired();
         }
         var approval = saved.Input.Authorization ?? throw AgentRunToolBindings.NotAuthorized();
         if (!approval.Matches(definition.Tools) || approval.OwnerId != context.User.Id)
@@ -84,9 +84,9 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
             throw AgentRunToolBindings.AccessChanged();
         }
         var bound = await tools.BindApprovedAsync(approval, ct);
-        if (digest is not null)
+        if (workflow is not null)
         {
-            return await digest.Value.Step(definition.Instructions, context, RecheckAsync, ct);
+            return await workflow.Value.Step(definition.Instructions, context, RecheckAsync, ct);
         }
         var toolSession = tools.OpenSession(approval, () => RequireInference(saved.Input), ct);
         var isBriefing = DailyBriefing.Matches(definition);

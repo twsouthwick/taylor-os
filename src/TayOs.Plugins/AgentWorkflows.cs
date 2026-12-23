@@ -19,7 +19,25 @@ public sealed record AgentWorkflow(BuiltInAgentDefinition Definition, JobKind Ki
 
     /// <summary>The failure for a run that didn't start from the module's entry point.</summary>
     public JobFailedException EntryPointRequired() => new(EntryPointErrorCode, EntryPointMessage);
+
+    /// <summary>
+    /// Maps a completed run's saved job result to what agent run history shows. Without one, history reads the standard
+    /// agent run summary and sections.
+    /// </summary>
+    public AgentWorkflowResultProjector? ResultProjector { get; init; }
 }
+
+/// <summary>The text, source links and source statuses agent run history shows for a workflow run.</summary>
+public sealed record AgentWorkflowResult(string Text, IReadOnlyList<AgentRunSource> Sources)
+{
+    public IReadOnlyList<string> SourceStatuses { get; init; } = [];
+}
+
+/// <summary>
+/// Projects a workflow job's saved <paramref name="result"/> and final <paramref name="message"/> to its run result, or
+/// returns <see langword="null"/> when the result can't be read.
+/// </summary>
+public delegate AgentWorkflowResult? AgentWorkflowResultProjector(JobResult result, string message);
 
 /// <summary>Runs the workflow's own step. <paramref name="authorize"/> rechecks the run's approval and must run before any send.</summary>
 public delegate Task<JobOutcome> AgentWorkflowStep(string instructions, JobContext context, Func<CancellationToken, Task> authorize,
