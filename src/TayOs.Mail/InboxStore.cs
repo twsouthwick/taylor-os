@@ -77,8 +77,12 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
         var state = await GetOrAddStateAsync(db, alias, ct);
         await WatchedMailIndex.RemoveExcludedAsync(db, cache, alias, batch.RemovedFromAllFolders, ct);
         var upsertIds = batch.Upserts.Select(m => m.Id).ToArray();
-        var existing = await db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias
-                && ((m.FolderId == null && !m.PendingFolderHandoff) || upsertIds.Contains(m.ProviderMessageId)))
+        var removedIds = batch.Removed;
+        var messages = db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias);
+        var existing = await (batch.IsFullSnapshot
+                ? messages.Where(m => (m.FolderId == null && !m.PendingFolderHandoff) || upsertIds.Contains(m.ProviderMessageId))
+                : messages.Where(m => (m.FolderId == null && !m.PendingFolderHandoff && removedIds.Contains(m.ProviderMessageId))
+                    || upsertIds.Contains(m.ProviderMessageId)))
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var triage = await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias
             && s.GrantRevision == fence.GrantRevision, ct);

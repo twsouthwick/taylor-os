@@ -128,8 +128,14 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
 
         var now = time.GetUtcNow();
         await WatchedMailIndex.RemoveExcludedAsync(db, cache, alias, batch.RemovedFromAllFolders, ct);
-        var existing = await db.MailFolderMessages.Where(m => m.MailboxAlias == alias && m.FolderId == folderId)
-            .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
+        var upsertIds = batch.Upserts.Select(u => u.Message.Id).ToHashSet(StringComparer.Ordinal);
+        var removedIds = batch.Removed.ToHashSet(StringComparer.Ordinal);
+        var messages = db.MailFolderMessages.Where(m => m.MailboxAlias == alias && m.FolderId == folderId);
+        if (!batch.IsFullSnapshot)
+        {
+            messages = messages.Where(m => upsertIds.Contains(m.ProviderMessageId) || removedIds.Contains(m.ProviderMessageId));
+        }
+        var existing = await messages.ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         int added = 0, updated = 0, removed = 0, moved = 0;
         foreach (var upsert in batch.Upserts)
         {
@@ -152,9 +158,8 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
             }
         }
 
-        var upsertIds = batch.Upserts.Select(u => u.Message.Id).Distinct(StringComparer.Ordinal).ToArray();
-        var affected = upsertIds.ToHashSet(StringComparer.Ordinal);
-        if (upsertIds.Length > 0)
+        var affected = new HashSet<string>(upsertIds, StringComparer.Ordinal);
+        if (upsertIds.Count > 0)
         {
             var folders = batch.Upserts.GroupBy(u => u.Message.Id, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.Last().FolderIds.ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
@@ -168,11 +173,9 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
             }
         }
 
-        var keep = batch.IsFullSnapshot ? upsertIds.ToHashSet(StringComparer.Ordinal) : null;
-        var removedIds = batch.Removed.ToHashSet(StringComparer.Ordinal);
         foreach (var (id, row) in existing)
         {
-            if (db.Entry(row).State != EntityState.Added && (removedIds.Contains(id) || (keep is not null && !keep.Contains(id))))
+            if (db.Entry(row).State != EntityState.Added && (removedIds.Contains(id) || (batch.IsFullSnapshot && !upsertIds.Contains(id))))
             {
                 db.MailFolderMessages.Remove(row);
                 affected.Add(id);

@@ -1,6 +1,7 @@
 using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -80,7 +81,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
             .AddSystemDbContextFactory().AddJobStateStore().AddConnectedAccountState();
         await using (var model = services.BuildServiceProvider())
         {
-            Factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>(), Faults);
+            Factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>(), [Faults, .. model.GetServices<IInterceptor>()]);
         }
 
         services.AddSingleton(Factory);

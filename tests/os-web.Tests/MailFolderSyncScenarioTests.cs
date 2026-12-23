@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Mail;
 using TayOs.Data;
@@ -155,6 +156,48 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.DoesNotContain("Preview of", await Column(db, $"""SELECT "Preview" AS "Value" FROM mail.folder_messages WHERE "ProviderMessageId" = 'r1'"""));
         Assert.DoesNotContain("seq:", await Column(db, $"""SELECT "Cursor" AS "Value" FROM mail.watched_folders WHERE "FolderId" = 'archive'"""));
         Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [PostgresFact]
+    public async Task InboxAndFolderDeltasLeaveUnmentionedSavedMessagesUnreadAndUnchanged()
+    {
+        var reads = new MailMessageReads();
+        await using var test = await CreateAsync(postgres, services => services.AddSingleton<IInterceptor>(reads));
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
+        folders.Add("archive", Message("folder-keep", "Keep in archive"), Message("folder-update", "Old folder subject"));
+        await test.SeedAsync(test.OwnerId, alias, Message("inbox-keep", "Keep in Inbox"), Message("inbox-update", "Old Inbox subject"));
+
+        await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId);
+        async Task<(string Inbox, string Folder)> SavedRowsAsync() => (
+            await Column(db, $"""SELECT to_jsonb(m)::text AS "Value" FROM mail.inbox_messages m WHERE "ProviderMessageId" = 'inbox-keep'"""),
+            await Column(db, $"""SELECT to_jsonb(m)::text AS "Value" FROM mail.folder_messages m WHERE "ProviderMessageId" = 'folder-keep'"""));
+        var before = await SavedRowsAsync();
+        reads.Ids.Clear();
+
+        test.Provider.Deliver(mailbox, Message("inbox-update", "New Inbox subject"));
+        folders.Add("archive", Message("folder-update", "New folder subject"));
+        await test.SyncAsync(test.OwnerId, alias);
+
+        Assert.Equal(["folder-update", "inbox-update"], reads.Ids.Order(StringComparer.Ordinal));
+        Assert.Equal(before, await SavedRowsAsync());
+    }
+
+    private sealed class MailMessageReads : IMaterializationInterceptor
+    {
+        public HashSet<string> Ids { get; } = new(StringComparer.Ordinal);
+
+        public object InitializedInstance(MaterializationInterceptionData materializationData, object entity)
+        {
+            if (materializationData.EntityType.GetTableName() is "inbox_messages" or "folder_messages")
+            {
+                Ids.Add(materializationData.GetPropertyValue<string>("ProviderMessageId"));
+            }
+            return entity;
+        }
     }
 
     [PostgresFact]
