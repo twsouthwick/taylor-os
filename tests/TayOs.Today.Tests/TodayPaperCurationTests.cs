@@ -229,7 +229,8 @@ public sealed class TodayPaperCurationTests
         Assert.Empty(curation.Chat.Sent);
     }
 
-    private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5));
+    private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5),
+        new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"));
 
     private static TodayPaperSource Source(IServiceProvider services, IJobStateStore jobs)
     {

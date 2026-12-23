@@ -29,7 +29,7 @@ internal sealed class DailyWeatherReader(IWeatherPlaces places, IServiceProvider
         var day = report.Forecast?.Days.FirstOrDefault(day => day.Date == date) ?? throw new DailyWeatherUnavailableException();
         var fahrenheit = await places.ReadUnitAsync(ct) == TemperatureUnit.Fahrenheit;
         return new(place.Label ?? place.Location.City, date, InUnit(day.High, fahrenheit), InUnit(day.Low, fahrenheit),
-            day.PrecipitationChance, fahrenheit, report.RetrievedAt);
+            day.PrecipitationChance, fahrenheit, report.RetrievedAt, provider.Credit);
     }
 
     private static double? InUnit(double? celsius, bool fahrenheit) => fahrenheit ? celsius * 9 / 5 + 32 : celsius;

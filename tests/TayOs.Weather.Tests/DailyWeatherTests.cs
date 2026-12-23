@@ -11,6 +11,8 @@ public sealed class DailyWeatherTests
 {
     private static readonly DateOnly Day = new(2026, 12, 21);
     private static readonly DateTimeOffset Retrieved = new(2026, 12, 21, 14, 0, 0, TimeSpan.Zero);
+    private static readonly WeatherCredit Credit = new("Example Weather", "https://weather.example.com/", "CC BY 4.0",
+        "https://creativecommons.org/licenses/by/4.0/");
     private static readonly WeatherLocation Seattle = new(1, "Seattle", "Washington", "United States", 47.6, -122.3);
 
     [Fact]
@@ -23,7 +25,7 @@ public sealed class DailyWeatherTests
 
         var weather = await Daily(places, provider).ReadAsync(Day, default);
 
-        Assert.Equal(new DailyWeather("Home", Day, 50, 41, 40, true, Retrieved), weather);
+        Assert.Equal(new DailyWeather("Home", Day, 50, 41, 40, true, Retrieved, Credit), weather);
         Assert.Equal((Seattle.Latitude, Seattle.Longitude), provider.Requested);
     }
 
@@ -67,6 +69,8 @@ public sealed class DailyWeatherTests
     /// <summary>Returns <paramref name="report"/>, or reports the provider unavailable when it is null.</summary>
     private sealed class FakeProvider(WeatherReport? report) : IWeatherProvider
     {
+        public WeatherCredit Credit => DailyWeatherTests.Credit;
+
         public (double, double)? Requested { get; private set; }
 
         public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct) => throw new NotSupportedException();

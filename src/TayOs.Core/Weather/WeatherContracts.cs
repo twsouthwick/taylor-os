@@ -2,11 +2,17 @@ namespace TayOs.Services.Weather;
 
 /// <summary>
 /// The forecast for one date at the owner's default weather place. Temperatures are already in the owner's unit:
-/// Fahrenheit when <paramref name="Fahrenheit"/> is set, otherwise Celsius. <paramref name="PrecipitationChance"/> is a
-/// percentage.
+/// Fahrenheit when <paramref name="Fahrenheit"/> is set, otherwise Celsius. <paramref name="PrecipitationChance"/> is the
+/// percentage chance of any precipitation. Show <paramref name="Credit"/> wherever the forecast appears.
 /// </summary>
 public sealed record DailyWeather(string Place, DateOnly Date, double? High, double? Low, double? PrecipitationChance,
-    bool Fahrenheit, DateTimeOffset RetrievedAt);
+    bool Fahrenheit, DateTimeOffset RetrievedAt, WeatherCredit Credit);
+
+/// <summary>
+/// The attribution a forecast provider's terms require: "Weather data by <paramref name="Source"/>" linked to
+/// <paramref name="SourceUrl"/>, and its <paramref name="Licence"/> linked to <paramref name="LicenceUrl"/>.
+/// </summary>
+public sealed record WeatherCredit(string Source, string SourceUrl, string Licence, string LicenceUrl);
 
 /// <summary>The current user's daily forecast, registered by the Weather module.</summary>
 public interface IDailyWeather

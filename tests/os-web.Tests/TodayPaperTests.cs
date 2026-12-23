@@ -106,16 +106,22 @@ public sealed class TodayPaperTests
     public async Task TheMastheadShowsTheForecastOnScreenAndInPrintAndOnlyAFailedForecastIsExplained()
     {
         var empty = new TodayPaperEdition(Now, Pacific, null, new([], []), new([], []), new([], []), null);
-        var forecast = empty with { Weather = new([new("Home", new(2026, 12, 21), 54.4, 40.6, 40, true, Now)], []) };
+        var forecast = empty with { Weather = new([new("Home", new(2026, 12, 21), 54.4, 40.6, 40, true, Now,
+            new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"))], []) };
         var quiet = empty with { Weather = new([], [new(PaperSourceState.Missing, "No default weather place is saved.")]) };
         var failed = empty with { Weather = new([], [new(PaperSourceState.Failed, "The weather forecast could not be loaded.")]) };
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
 
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, forecast));
-        const string line = "Home · High 54°F · Low 41°F · 40% chance of rain";
+        const string line = "Home · High 54°F · Low 41°F · 40% chance of precipitation";
         Assert.Equal(line, paper.Find(".paper-edition-line .paper-weather").TextContent);
         Assert.Equal(line, paper.Find(".print-edition-line .print-weather").TextContent);
+        Assert.Equal(["https://open-meteo.com/", "https://creativecommons.org/licenses/by/4.0/"],
+            paper.FindAll(".paper-masthead .paper-weather-credit a").Select(link => link.GetAttribute("href")));
+        Assert.Equal("Weather data by Open-Meteo.com", paper.Find(".paper-weather-credit a").TextContent);
+        Assert.Equal("Weather data by Open-Meteo.com (open-meteo.com) · CC BY 4.0 (creativecommons.org/licenses/by/4.0)",
+            paper.Find(".print-masthead .print-weather-credit").TextContent);
 
         var missing = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, quiet));
         Assert.Empty(missing.FindAll(".paper-weather, .print-weather"));
