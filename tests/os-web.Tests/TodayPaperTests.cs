@@ -14,6 +14,7 @@ using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services.News;
 using TayOs.Services;
+using TayOs.Services.Weather;
 using TayOs.Tests.Fakes;
 using TayOs.Today;
 using Xunit;
@@ -99,6 +100,30 @@ public sealed class TodayPaperTests
         Assert.Contains("Mail is disabled.", paper.Markup);
         Assert.Contains("Saved News data could not be loaded.", paper.Markup);
         Assert.DoesNotContain("No saved stories match", paper.Markup);
+    }
+
+    [Fact]
+    public async Task TheMastheadShowsTheForecastOnScreenAndInPrintAndOnlyAFailedForecastIsExplained()
+    {
+        var empty = new TodayPaperEdition(Now, Pacific, null, new([], []), new([], []), new([], []), null);
+        var forecast = empty with { Weather = new([new("Home", new(2026, 12, 21), 54.4, 40.6, 40, true, Now)], []) };
+        var quiet = empty with { Weather = new([], [new(PaperSourceState.Missing, "No default weather place is saved.")]) };
+        var failed = empty with { Weather = new([], [new(PaperSourceState.Failed, "The weather forecast could not be loaded.")]) };
+        await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
+
+        var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, forecast));
+        const string line = "Home · High 54°F · Low 41°F · 40% chance of rain";
+        Assert.Equal(line, paper.Find(".paper-edition-line .paper-weather").TextContent);
+        Assert.Equal(line, paper.Find(".print-edition-line .print-weather").TextContent);
+
+        var missing = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, quiet));
+        Assert.Empty(missing.FindAll(".paper-weather, .print-weather"));
+        Assert.DoesNotContain("weather", missing.Markup, StringComparison.OrdinalIgnoreCase);
+
+        var unavailable = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, failed));
+        Assert.Equal("The weather forecast could not be loaded.", unavailable.Find(".paper-masthead .paper-zone-note").TextContent);
+        Assert.Equal("The weather forecast could not be loaded.", unavailable.Find(".print-masthead .print-source-note").TextContent);
     }
 
     [Fact]

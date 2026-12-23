@@ -1,13 +1,15 @@
 using TayOs.Calendar;
 using TayOs.Mail;
 using TayOs.Services.News;
+using TayOs.Services.Weather;
 using static TayOs.Today.PaperSourceState;
 
 namespace TayOs.Today;
 
 /// <summary>
 /// Builds the edition from the owner's saved sources. Each source is read through the Core contract its module registers,
-/// and a section is shown as disabled when that module isn't installed.
+/// and a section is shown as disabled when that module isn't installed. Weather is the one live read: the forecast
+/// provider's latest report for the edition date.
 /// </summary>
 internal sealed class TodayPaperSource(IServiceProvider services, ITayOsUser user, IJobStateStore jobs,
     TodayPaperFailures failures, TimeProvider clock, ILogger<TodayPaperSource> logger) : ITodayPaperSource
@@ -21,7 +23,8 @@ internal sealed class TodayPaperSource(IServiceProvider services, ITayOsUser use
         var agenda = ReadSectionAsync("Calendar", () => ReadAgendaAsync(now, zone, ct));
         var mail = ReadSectionAsync("Inbox", () => ReadMailAsync(now, ct));
         var digest = ReadSectionAsync("News", () => ReadNewsAsync(now, ct));
-        await Task.WhenAll(agenda, mail, digest);
+        var weather = ReadWeatherAsync(DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime), ct);
+        await Task.WhenAll(agenda, mail, digest, weather);
         var calendarSection = await agenda;
         var mailSection = await mail;
         var newsSection = await digest;
@@ -30,7 +33,25 @@ internal sealed class TodayPaperSource(IServiceProvider services, ITayOsUser use
             ?? (PaperStory?)newsSection.Items.FirstOrDefault()
             ?? calendarSection.Items.FirstOrDefault(item => item.Event.End > now)
             ?? calendarSection.Items.FirstOrDefault();
-        return new(now, zone, zoneNotice, calendarSection, mailSection, newsSection, lead);
+        return new(now, zone, zoneNotice, calendarSection, mailSection, newsSection, lead) { Weather = await weather };
+    }
+
+    private async Task<PaperSection<DailyWeather>> ReadWeatherAsync(DateOnly date, CancellationToken ct)
+    {
+        if (services.GetService<IDailyWeather>() is not { } daily)
+            return Section<DailyWeather>(Disabled, "Weather is disabled.");
+
+        try
+        {
+            return await daily.ReadAsync(date, ct) is { } forecast
+                ? new([forecast], [])
+                : Section<DailyWeather>(Missing, "No default weather place is saved.");
+        }
+        catch (Exception ex) when (ex is DailyWeatherUnavailableException || failures.IsUnavailable(ex))
+        {
+            LogUnavailable("Weather", ex);
+            return Section<DailyWeather>(Failed, "The weather forecast could not be loaded.");
+        }
     }
 
     private async Task<PaperSection<PaperAppointment>> ReadAgendaAsync(DateTimeOffset now, TimeZoneInfo zone, CancellationToken ct)

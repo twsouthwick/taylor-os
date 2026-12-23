@@ -68,7 +68,15 @@
                 <time datetime="@Edition.Date.ToString("yyyy-MM-dd")">@Edition.Date.ToString("D")</time>
                 <span>@(_desk ? "Desk Edition" : "Front Page")</span>
                 <span>Prepared <time datetime="@Edition.PreparedAt.ToString("O")">@Time.Format(Edition.PreparedAt, "t")</time> · @Edition.Zone.Id</span>
+                @if (PaperPrint.Weather(Edition) is { } weather)
+                {
+                    <span class="paper-weather">@weather</span>
+                }
             </div>
+            @foreach (var weatherNotice in PaperPrint.WeatherNotices(Edition))
+            {
+                <p class="paper-zone-note">@weatherNotice.Text</p>
+            }
             @if (Edition.ZoneNotice is { } notice)
             {
                 <p class="paper-zone-note">@notice</p>
