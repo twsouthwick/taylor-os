@@ -13,20 +13,14 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
     public Task<AgentSchedulesPage> LoadAsync(CancellationToken ct) => ShowErrorsAsync(async () =>
     {
         var catalog = tools.Catalog().ToDictionary(tool => tool.Id, StringComparer.Ordinal);
-        var available = new Dictionary<Type, BuiltInSourceOption[]>();
+        var available = new Dictionary<Type, IReadOnlyList<BuiltInSourceOption>>();
         var agents = new List<ScheduleAgentChoice>();
         foreach (var definition in builtIns.Definitions.Where(definition => workflows.Find(definition.Id) is null))
         {
             var sources = new List<BuiltInSourceChoice>();
             foreach (var requirement in definition.Tools)
             {
-                var tool = catalog[requirement.Id];
-                if (!available.TryGetValue(tool.ResourceType, out var options))
-                {
-                    available[tool.ResourceType] = options = [.. (await choices.AvailableAsync(tool.ResourceType, ct)).Select(option => option.View)];
-                }
-                sources.Add(new(tool.Id, AgentSourceChoices.Label(tool), tool.Description, requirement.Required, options,
-                    options.All(option => option.Disabled) && !tool.HasNamedScope ? AgentSourceChoices.Missing(tool.ResourceType) : null, tool.HasNamedScope));
+                sources.Add(await choices.DescribeAsync(requirement, catalog.GetValueOrDefault(requirement.Id), available, ct));
             }
             agents.Add(new(BuiltInKey(definition.Id, definition.Version), $"{definition.Title} (version {definition.Version})", sources));
         }
@@ -50,7 +44,7 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             var upcoming = cron is null ? [] : cron.Upcoming(schedule.Enabled && schedule.NextDueUtc is { } next ? next.AddTicks(-1) : now,
                 UpcomingCount).Select(CronSchedule.Format).ToArray();
             cards.Add(new(new(schedule.Id, schedule.Revision, key, schedule.CronExpression, schedule.TimeZoneId,
-                    schedule.Sources.ToDictionary(source => source.Id, source => AgentSourceChoices.Value(source.Target))),
+                    schedule.Sources.ToDictionary(source => source.Id, source => AgentTargetValues.Value(source.Target))),
                 titles.GetValueOrDefault(key) ?? "Unavailable agent", schedule.Enabled, upcoming,
                 schedule.LastDispatchedDueUtc is { } last && cron is not null ? CronSchedule.Format(cron.ToLocal(last)) : null,
                 schedule.LastJobId, schedule.LastError));
@@ -88,7 +82,8 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
                 {
                     throw Invalid("Choose only sources listed for this agent version.");
                 }
-                selected.Add(new(toolId, await choices.ResolveAsync(catalog[toolId], value, ct)));
+                var tool = catalog.GetValueOrDefault(toolId) ?? throw AgentRunToolBindings.ToolUnavailable();
+                selected.Add(new(toolId, await choices.ResolveAsync(tool, value, ct)));
             }
             sources = [.. selected];
             builtIns.Snapshot(agentId, version, sources);

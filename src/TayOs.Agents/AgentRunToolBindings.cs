@@ -15,7 +15,8 @@ internal sealed record AgentRunAuthorization(Guid OwnerId, AgentSourceApproval[]
 internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUser user, IAgentSourceAccess access,
     ITransientFailureDetector failures)
 {
-    internal sealed record Binding(AgentToolRegistration Tool, AgentSourceApproval Approval, AgentToolResource Resource);
+    internal sealed record Binding(AgentToolRegistration Tool, AgentSourceApproval Approval, AgentToolResource Resource,
+        AgentToolScopeProvider Scope);
 
     public IReadOnlyList<AgentToolRegistration> Catalog() =>
         services.GetKeyedServices<AgentToolRegistration>(KeyedService.AnyKey).OrderBy(tool => tool.Id, StringComparer.Ordinal).ToArray();
@@ -67,47 +68,32 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
         var matches = services.GetKeyedServices<AgentToolRegistration>(selection.Id).Take(2).ToArray();
         if (matches is not [var tool])
         {
-            throw new JobFailedException("agent_tool_not_configured",
-                "A selected tool is missing or registered more than once. Check the agent's configured tools.");
+            throw ToolUnavailable();
         }
 
-        AgentToolResource? resource = selection.Target switch
-        {
-            AgentOwnerTarget => new AgentOwnerResource(),
-            AgentAccountTarget account => new AgentAccountResource(account.Alias),
-            AgentCalendarTarget calendar => new AgentCalendarResource(calendar.AccountAlias, calendar.CalendarId),
-            AgentFeedTarget feed => new AgentFeedResource(feed.FeedId),
-            _ => null
-        };
-        if (selection.Target is AgentNamedTarget named && tool.HasNamedScope)
-        {
-            var grant = await ResolveNamedAsync(tool, owner, named.Key, ct);
-            return grant is not null && grant.Resource.GetType() == tool.ResourceType
-                ? new(tool, new(selection, new(grant.Revision)), grant.Resource) : throw AccessChanged();
-        }
-        if (resource is null || resource.GetType() != tool.ResourceType
-            || await access.ReadRevisionAsync(selection.Target, ct).WaitAsync(ct) is not { } revision)
+        if (services.GetKeyedService<AgentToolScopeProvider>(tool.ResourceType) is not { } scope)
         {
             throw AccessChanged();
         }
-        return new(tool, new(selection, revision), resource);
-    }
 
-    private async Task<AgentToolResourceGrant<AgentToolResource>?> ResolveNamedAsync(AgentToolRegistration tool,
-        Guid owner, string key, CancellationToken ct)
-    {
+        AgentToolResourceGrant<AgentToolResource>? grant;
         try
         {
-            return await tool.ResolveNamedScopeAsync(services, owner, key, ct).WaitAsync(ct);
+            grant = await access.ReadRevisionAsync(scope, owner, selection.Target, ct).WaitAsync(ct);
         }
-        catch (Exception exception) when (!ct.IsCancellationRequested && !failures.IsTransient(exception))
+        catch (Exception exception) when (scope.IsNamed && !ct.IsCancellationRequested && !failures.IsTransient(exception))
         {
             throw new JobFailedException("agent_target_unavailable", "A selected tool could not check access to its source.");
         }
+        return grant is not null
+            ? new(tool, new(selection, new(grant.Revision, grant.SelectionRevision)), grant.Resource, scope) : throw AccessChanged();
     }
 
     internal static JobFailedException AccessChanged() => new("agent_target_access",
         "The agent no longer has access to a selected source. Check the source and its permissions, then start a new run.");
+
+    internal static JobFailedException ToolUnavailable() => new("agent_tool_not_configured",
+        "A selected tool is missing or registered more than once. Check the agent's configured tools.");
 
     internal static JobFailedException NotAuthorized() => new("agent_run_not_authorized",
         "This run's source approval is missing or doesn't match the agent. Start a new run.");
@@ -146,17 +132,11 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     internal async ValueTask<AgentReadItem[]> ReadBriefingAsync(AgentRunToolBindings.Binding selected, CancellationToken ct) =>
         await ReadCheckedAsync(selected, async token =>
         {
-            RecentItemsArguments args = new();
-            var items = (selected.Tool.Id, selected.Resource) switch
+            var items = await selected.Tool.ReadBriefingAsync(services, authorization.OwnerId, selected.Resource, token).WaitAsync(token);
+            if (items is null || items.Any(item => item?.Excerpt is null))
             {
-                (AgentReadToolRegistration.Mail, AgentAccountResource mail) =>
-                    await services.GetRequiredService<ReadAgentMail>().ReadItemsAsync(mail, args, true, token).WaitAsync(token),
-                (AgentReadToolRegistration.News, AgentFeedResource feed) =>
-                    await services.GetRequiredService<ReadAgentNews>().ReadItemsAsync(feed, args, token).WaitAsync(token),
-                (AgentReadToolRegistration.Calendar, AgentCalendarResource calendar) =>
-                    await services.GetRequiredService<ReadAgentCalendar>().ReadItemsAsync(calendar, args, token).WaitAsync(token),
-                _ => throw AgentRunToolBindings.AccessChanged()
-            };
+                throw new AgentToolContractException("A briefing source returned invalid excerpts.");
+            }
             var excerpts = new AgentExcerpts([.. items.Select(item => item.Excerpt)]);
             if (!AgentExcerpts.Valid(excerpts))
             {
@@ -220,7 +200,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             {
                 TransientJobException { ErrorCode: "agent_run_database" } => AgentRunJobHandler.AccessUnavailable(),
                 _ when failures.IsTransient(exception) => AgentRunJobHandler.AccessUnavailable(),
-                JobFailedException { ErrorCode: "agent_target_access" } => AgentRunToolBindings.AccessChanged(),
+                AgentToolAccessException or JobFailedException { ErrorCode: "agent_target_access" } => AgentRunToolBindings.AccessChanged(),
                 JobFailedException { ErrorCode: "agent_run_not_authorized" } => AgentRunToolBindings.NotAuthorized(),
                 JobFailedException { ErrorCode: "agent_inference_disabled" } => AgentRunJobHandler.InferenceDisabled(),
                 JobFailedException { ErrorCode: "agent_target_unavailable" } => new JobFailedException("agent_target_unavailable",

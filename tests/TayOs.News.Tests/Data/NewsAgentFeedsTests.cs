@@ -1,4 +1,5 @@
 using TayOs.Tests.Infrastructure;
+using TayOs.Plugins;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -27,11 +28,12 @@ public sealed class NewsAgentFeedsTests(PostgresFixture postgres)
 
         var ownerStore = new NewsSubscriptionStore(new UserDbContextFactory(TestUsers.User(owner), factory));
         var otherStore = new NewsSubscriptionStore(new UserDbContextFactory(TestUsers.User(other), factory));
-        INewsAgentFeeds agents = ownerStore;
-        var item = Assert.Single(await agents.ReadExcerptsAsync(selected.Id, 1, default));
-        Assert.Equal(("public", "public excerpt", timestamp), (item.Key, item.Excerpt, item.Timestamp));
-        Assert.Equal(["older", "public"], (await agents.ReadExcerptsAsync(selected.Id, 10, default)).Select(entry => entry.Key).Order());
-        Assert.Empty(await agents.ListAsync(default));
+        var tool = new ReadAgentNews(ownerStore);
+        var context = new AgentToolContext<AgentFeedResource>(owner, new(selected.Id));
+        var item = Assert.Single((await tool.ReadAsync(context, new(1), default)).UntrustedSourceItems);
+        Assert.Equal(("public", "public excerpt", timestamp), (item.Reference, item.Excerpt, item.Timestamp));
+        Assert.Equal(["older", "public"], (await tool.ReadAsync(context, new(10), default)).UntrustedSourceItems.Select(entry => entry.Reference).Order());
+        Assert.Empty(await new NewsAgentScope(ownerStore, TestUsers.Features(owner)).ListAsync(default));
         Assert.Null(await otherStore.ReadModelFeedRevisionAsync(selected.Id, default));
         Assert.Empty(await otherStore.ReadModelFeedExcerptsAsync(selected.Id, 10, default));
         var beforePause = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);

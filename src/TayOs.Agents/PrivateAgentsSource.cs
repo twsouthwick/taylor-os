@@ -17,11 +17,11 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
         {
             if (!options.TryGetValue(tool.ResourceType, out var available))
             {
-                options.Add(tool.ResourceType, available = [.. (await choices.AvailableAsync(tool.ResourceType, ct))
-                    .Select(option => option.View)]);
+                options.Add(tool.ResourceType, available = await choices.AvailableAsync(tool.ResourceType, ct));
             }
-            toolChoices.Add(new(tool.Id, AgentSourceChoices.Label(tool), tool.Description, Scope(tool), available, tool.HasNamedScope,
-                available.All(option => option.Disabled) && !tool.HasNamedScope ? AgentSourceChoices.Missing(tool.ResourceType) : null));
+            var scope = choices.Scope(tool);
+            toolChoices.Add(new(tool.Id, AgentSourceChoices.Label(tool, scope), tool.Description, scope?.ScopeLabel ?? tool.ResourceType.Name,
+                available, scope?.IsNamed == true, AgentSourceChoices.Missing(scope, available)));
         }
 
         var byId = toolChoices.ToDictionary(tool => tool.Id, StringComparer.Ordinal);
@@ -42,7 +42,7 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             }
             cards.Add(new(new(agent.Id, agent.Revision, agent.Configuration.Title, agent.Configuration.Instructions,
                 [.. agent.Configuration.Tools.Select(tool => new PrivateAgentToolDraft(tool.Id, tool.Required,
-                    tool.Target is { } selected ? AgentSourceChoices.Value(selected) : null))])
+                    tool.Target is { } selected ? AgentTargetValues.Value(selected) : null))])
             {
                 CardOutput = agent.Configuration.CardOutput
             }, agent.Archived, unavailable));
@@ -54,8 +54,9 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
     {
         ct.ThrowIfCancellationRequested();
         var definition = builtIns.Get(copy.Id, copy.Version);
+        var installed = tools.Catalog().Select(tool => tool.Id).ToHashSet(StringComparer.Ordinal);
         return Task.FromResult(new PrivateAgentDraft(null, null, definition.Title, definition.Instructions,
-            [.. definition.Tools.Select(tool => new PrivateAgentToolDraft(tool.Id, tool.Required,
+            [.. definition.Tools.Where(tool => installed.Contains(tool.Id)).Select(tool => new PrivateAgentToolDraft(tool.Id, tool.Required,
                 copy.Sources.GetValueOrDefault(tool.Id)))])
         {
             CardOutput = definition.CardOutput
@@ -92,9 +93,10 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
                 throw Invalid("A selected tool is no longer installed. Remove it before saving.");
             }
             AgentRunTarget? target = null;
+            var scope = choices.Scope(tool);
             if (!string.IsNullOrEmpty(selected.Source))
             {
-                if (tool.HasNamedScope && selected.Source.Contains("://", StringComparison.Ordinal))
+                if (scope?.IsNamed == true && selected.Source.Contains("://", StringComparison.Ordinal))
                 {
                     throw Invalid("Enter a plugin source key, not an endpoint.");
                 }
@@ -107,7 +109,7 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             }
             else if (selected.Required)
             {
-                throw Invalid($"Choose a source for {AgentSourceChoices.Label(tool)} or make the tool optional.");
+                throw Invalid($"Choose a source for {AgentSourceChoices.Label(tool, scope)} or make the tool optional.");
             }
             configuration.Add(new(tool.Id, selected.Required, target));
         }
@@ -143,7 +145,7 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
 
     private async Task<bool> AvailableAsync(PrivateAgentToolChoice tool, AgentRunTarget target, CancellationToken ct)
     {
-        if (!tool.IsNamed && !tool.Options.Any(option => option.Value == AgentSourceChoices.Value(target)))
+        if (!tool.IsNamed && !tool.Options.Any(option => option.Value == AgentTargetValues.Value(target)))
         {
             return false;
         }
@@ -157,12 +159,6 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             return false;
         }
     }
-
-    private static string Scope(AgentToolRegistration tool) => tool.ResourceType == typeof(AgentAccountResource)
-        ? "Connected mailbox account" : tool.ResourceType == typeof(AgentCalendarResource)
-            ? "Included calendar" : tool.ResourceType == typeof(AgentFeedResource)
-                ? "Public feed" : tool.ResourceType == typeof(AgentOwnerResource)
-                    ? "My Taylor OS data" : $"Plugin source: {tool.ResourceType.Name}";
 
     private static JobFailedException Invalid(string message) => new("agent_definition_invalid", message);
 

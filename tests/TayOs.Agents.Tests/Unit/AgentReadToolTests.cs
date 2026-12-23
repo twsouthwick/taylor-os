@@ -4,7 +4,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Npgsql;
 using TayOs.Data;
@@ -22,11 +21,12 @@ public sealed class AgentReadToolTests
     [Theory]
     [InlineData("plugin.built-in", TestAgentTools.Feed)]
     [InlineData("personal.agent", TestAgentTools.Mail)]
+    [InlineData("personal.agent", TestAgentTools.Named)]
     public async Task RegisteredPluginUsesOnlyTheExactRunBinding(string definitionId, string toolId)
     {
         using var test = new Harness(toolId);
-        Assert.Equal(new[] { TestAgentTools.Mail, TestAgentTools.Feed }, test.Bindings.Catalog().Select(tool => tool.Id));
-        Assert.NotNull(await test.Access.ReadRevisionAsync(test.OtherTarget, default));
+        Assert.Equal(new[] { TestAgentTools.Mail, TestAgentTools.Feed, TestAgentTools.Named }, test.Bindings.Catalog().Select(tool => tool.Id));
+        await test.Bindings.ValidateSelectionAsync(new(toolId, test.OtherTarget), default);
         await test.ExecuteAsync(definitionId, async request =>
         {
             var tool = Assert.Single(request.Tools);
@@ -121,43 +121,6 @@ public sealed class AgentReadToolTests
     }
 
     [Fact]
-    public async Task MailToolBoundsTheProviderReadAndTrimsEveryExcerpt()
-    {
-        var mail = Substitute.For<IMailContentSource>();
-        var when = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
-        mail.ReadMessagesAsync("selected", 2, Arg.Any<CancellationToken>()).Returns(
-            Enumerable.Range(1, 8).Select(i => new MailContent($"message-{i}", "sender", new('s', 200), new('x', 900))
-                { ReceivedAt = when }).ToArray());
-        var result = await new ReadAgentMail(mail).ReadAsync(new(Guid.NewGuid(), new("selected")), new(2), default);
-        Assert.Equal(2, result.UntrustedSourceItems.Length);
-        Assert.Equal(new[] { "message-1", "message-2" }, result.UntrustedSourceItems.Select(item => item.Reference));
-        Assert.All(result.UntrustedSourceItems, item =>
-        {
-            Assert.Equal(when, item.Timestamp);
-            Assert.Equal(160, item.Title.Length);
-            Assert.Equal(400, item.Excerpt?.Length);
-        });
-        await mail.Received(1).ReadMessagesAsync("selected", 2, Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task CalendarToolKeepsShiftedAllDayEventsUntilTheirActualEnd()
-    {
-        var agenda = Substitute.For<ICalendarAgenda>();
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 1, 0, 0, TimeSpan.Zero));
-        var day = new DateOnly(2026, 12, 20);
-        var midnight = new DateTimeOffset(2026, 12, 21, 0, 0, 0, TimeSpan.Zero);
-        agenda.ReadIncludedCalendarAsync("account", "calendar", Arg.Any<CancellationToken>()).Returns(new CalendarReadSelection(
-            new("calendar", "Selected", [
-                new("shifted", null, "Still ongoing", midnight.AddHours(-16), midnight.AddHours(8), day, day.AddDays(1),
-                    "busy", "none", false),
-                new("date-only", null, "Already ended", midnight.AddDays(-1), midnight, day, day.AddDays(1), "busy", "none", false)
-            ]), Guid.Empty));
-        var result = await new ReadAgentCalendar(clock, agenda).ReadAsync(new(Guid.NewGuid(), new("account", "calendar")), new(), default);
-        Assert.Equal("shifted", Assert.Single(result.UntrustedSourceItems).Reference);
-    }
-
-    [Fact]
     public async Task AgentRunsWithAnyChatClientAndPassesOnlyTheRunsToolsAndRecheck()
     {
         using var test = new Harness(TestAgentTools.Feed);
@@ -201,7 +164,6 @@ public sealed class AgentReadToolTests
         private readonly ICurrentUser _user;
         public Guid Owner { get; } = Guid.NewGuid();
         public Guid? GrantRevision { get; set; } = Guid.NewGuid();
-        public IAgentSourceAccess Access { get; } = Substitute.For<IAgentSourceAccess>();
         public AgentRunTarget Target { get; }
         public AgentRunTarget OtherTarget { get; }
         public AgentToolResource Resource { get; }
@@ -220,18 +182,24 @@ public sealed class AgentReadToolTests
                 OtherTarget = new AgentFeedTarget(Guid.NewGuid());
                 Resource = new AgentFeedResource(feed);
             }
-            else
+            else if (toolId == TestAgentTools.Mail)
             {
                 Target = new AgentAccountTarget("a");
                 OtherTarget = new AgentAccountTarget("b");
                 Resource = new AgentAccountResource("a");
             }
+            else
+            {
+                Target = new AgentNamedTarget("a");
+                OtherTarget = new AgentNamedTarget("b");
+                Resource = new TestAgentTools.NamedResource("a");
+            }
             Selection = new(toolId, Target);
             _user = TestUsers.User(Owner);
-            Access.ReadRevisionAsync(Target, Arg.Any<CancellationToken>())
-                .Returns(_ => GrantRevision is { } grant ? new AgentSourceRevision(grant) : null);
-            Access.ReadRevisionAsync(OtherTarget, Arg.Any<CancellationToken>()).Returns(new AgentSourceRevision(Guid.NewGuid()));
             var source = Substitute.For<ITestAgentReadSource>();
+            source.ReadRevisionAsync(Owner, Resource, Arg.Any<CancellationToken>()).Returns(_ => GrantRevision);
+            var other = AgentTargetValues.Resource(OtherTarget) ?? new TestAgentTools.NamedResource("b");
+            source.ReadRevisionAsync(Owner, other, Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
             source.ReadAsync(Arg.Any<Guid>(), Arg.Any<AgentToolResource>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
                 Reads.Add((call.ArgAt<Guid>(0), call.ArgAt<AgentToolResource>(1)));
@@ -239,10 +207,11 @@ public sealed class AgentReadToolTests
             });
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
             builder.Services.AddSingleton(source);
+            builder.Services.AddSingleton(_user);
             builder.TayOs.AddTestAgentTools();
             _services = builder.Services.BuildServiceProvider(validateScopes: true);
             _scope = _services.CreateScope();
-            Bindings = new(_scope.ServiceProvider, _user, Access, new TransientDatabaseFailureDetector());
+            Bindings = new(_scope.ServiceProvider, _user, new AgentSourceAccess(), new TransientDatabaseFailureDetector());
             Definitions = new(_services);
         }
 

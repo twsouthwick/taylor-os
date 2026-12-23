@@ -144,8 +144,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         // Only the worker's lease-fenced finish publishes a result; no attempt checkpoints model output.
         await RecheckAsync(ct);
         var sources = briefing is not null ? briefing.SelectMany(section => section.Sources).Distinct().ToArray()
-            : bound.Select(binding => binding.Approval.Selection.Target)
-                .Where(toolSession.WasRead).Select(Describe).Distinct().ToArray();
+            : bound.Where(binding => toolSession.WasRead(binding.Approval.Selection.Target)).Select(Describe).Distinct().ToArray();
         var result = new JobResult([new TabSummary(context.Job.Id.ToString(), "Agent result", output, Source: "agents")], [], 1, 0);
         if (cardResult is not null)
         {
@@ -207,14 +206,6 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
     internal static TransientJobException AccessUnavailable() =>
         new("Taylor OS couldn't read the agent configuration or current access.", "agent_run_database");
 
-    private static AgentRunSource Describe(AgentRunTarget target) =>
-        new(AiJobReplies.Clean(target switch
-        {
-            AgentAccountTarget account => $"Account: {account.Alias}",
-            AgentCalendarTarget calendar => $"Calendar on {calendar.AccountAlias}",
-            AgentFeedTarget feed => $"Feed: {feed.FeedId}",
-            AgentOwnerTarget => "Owner data",
-            AgentNamedTarget => "Selected plugin source",
-            _ => throw new InvalidOperationException("Unknown agent run target.")
-        }, 160));
+    private static AgentRunSource Describe(AgentRunToolBindings.Binding binding) =>
+        new(AiJobReplies.Clean(binding.Scope.DescribeResource(binding.Resource), 160));
 }

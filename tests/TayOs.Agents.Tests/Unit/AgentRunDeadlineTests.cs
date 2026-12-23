@@ -90,9 +90,11 @@ public sealed class AgentRunDeadlineTests
         public Harness()
         {
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+            var owner = TestUsers.Identity(Guid.NewGuid());
+            builder.Services.AddSingleton<ICurrentUser>(TestUsers.User(owner.Id));
+            builder.Services.AddSingleton(Substitute.For<ITestAgentReadSource>());
             builder.TayOs.AddTestAgentTools();
             _services = builder.Services.BuildServiceProvider();
-            var owner = TestUsers.Identity(Guid.NewGuid());
             var selection = new AgentRunToolSelection(TestAgentTools.Feed, new AgentFeedTarget(Guid.NewGuid()));
             var input = new AgentRunInput(Guid.NewGuid(), new("test.agent", "v1", "Read the selected feed.",
                 [selection]), AgentRunTrigger.Manual, true, new(owner.Id, [new(selection, new(Guid.NewGuid()))]));
@@ -116,11 +118,10 @@ public sealed class AgentRunDeadlineTests
     private sealed class StalledAccess : IAgentSourceAccess
     {
         public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource<AgentSourceRevision?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<AgentToolResourceGrant<AgentToolResource>?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<Guid?> ReadCalendarGrantAsync(string alias, CancellationToken ct) => throw new NotSupportedException();
-
-        public Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct)
+        public Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, Guid owner,
+            AgentRunTarget target, CancellationToken ct)
         {
             Started.SetResult(ct);
             return Result.Task;
