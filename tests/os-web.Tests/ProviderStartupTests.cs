@@ -29,6 +29,7 @@ using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
+using TayOs.Today;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -78,7 +79,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             case ConnectedAccountProviders.Graph: tayOs.AddMicrosoft(); break;
             case "rss": tayOs.AddRss(); break;
         }
-        tayOs.AddNews().AddCalendar().AddMail();
+        tayOs.AddNews().AddCalendar().AddMail().AddToday();
         await using var app = builder.Build();
         app.UseDashboard();
         app.MapDashboard();
@@ -143,7 +144,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         builder.AddServiceDefaults();
         builder.AddDashboard(includeMail: mail, includeCalendar: calendar, includeNews: news);
         builder.AddConnectedAccounts();
-        var tayOs = builder.TayOs.AddPlatform();
+        var tayOs = builder.TayOs.AddPlatform().AddToday();
         if (news)
             tayOs.AddNews();
         if (provider)
@@ -177,9 +178,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(mail, panes.Contains("messages"));
         Assert.Equal(calendar, panes.Contains("calendar"));
         Assert.Equal(news, panes.Contains("news"));
-        var paper = await services.GetRequiredService<TayOs.Components.Panes.Today.ITodayPaperSource>()
-            .ReadAsync(TimeZoneInfo.Utc, null, ct);
-        Assert.Equal(news, !paper.News.Notices.Contains(new(TayOs.Components.Panes.Today.PaperSourceState.Disabled, "News is disabled.")));
+        // The Today Paper reads each installed module through its Core contract and shows the others as disabled.
+        var paper = await services.GetRequiredService<ITodayPaperSource>().ReadAsync(TimeZoneInfo.Utc, null, ct);
+        Assert.Equal(news, !paper.News.Notices.Contains(new(PaperSourceState.Disabled, "News is disabled.")));
+        Assert.Equal(mail, !paper.Mail.Notices.Contains(new(PaperSourceState.Disabled, "Mail is disabled.")));
+        Assert.Equal(calendar, !paper.Agenda.Notices.Contains(new(PaperSourceState.Disabled, "Calendar is disabled.")));
         Assert.Equal("today", panes[0]);
         Assert.Contains("workstreams", panes);
 
@@ -187,7 +190,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         // verifies the startup migrator brings the platform up first, without any other migration runner.
         await using var system = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var migrations = system.ServiceProvider.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
-        Assert.Equal(new[] { (Enabled: true, Name: "ai"), (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar") }
+        Assert.Equal(new[] { (Enabled: true, Name: "ai"), (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar"), (Enabled: true, Name: "today") }
             .Where(module => module.Enabled).Select(module => module.Name).Order(), migrations.Keys.Order());
         foreach (var migration in migrations.Values)
         {

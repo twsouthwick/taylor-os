@@ -1,0 +1,295 @@
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using TayOs.Calendar;
+using TayOs.Mail;
+using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class TodayPaperCurationTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 22, 1, 30, 0, TimeSpan.Zero);
+    private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+
+    [Fact]
+    public async Task SavedSourcesUseTheDeviceDayAndVersionMatchedSummariesEvenWhenNewsIsUnavailable()
+    {
+        var calendar = Substitute.For<ICalendarAgenda>();
+        calendar.ReadAsync(default).Returns(
+            [new("office", "Office", new(Now.AddDays(-2), Now.AddDays(2),
+                [new("work", "Work", [Event("Today in Pacific", Now.AddHours(-1)), Event("Tomorrow in Pacific", Now.AddHours(10))]),
+                    new("excluded", "Excluded", [Event("Not selected", Now)])]), ["excluded"], Now.AddMinutes(-16))]);
+
+        var inbox = Substitute.For<ISavedTodayInbox>();
+        var current = new InboxMessageView("office", "approve", "Sam", "Proof approval", Now, false, null,
+            MailCategory.Reply, null, null) { ContentVersion = 2 };
+        var stale = current with { MessageId = "stale", Subject = "Changed thread" };
+        var updated = current with { MessageId = "updated", Subject = "Updated thread", ContentVersion = 3 };
+        inbox.ReadNeedsYouAsync(default).Returns(new InboxToday(
+            [new("office", "test", "Office", InboxSyncStatus.Succeeded, Now, Now, null)],
+            new(InboxGroup.NeedsYou, 3, [current, stale, updated])));
+        inbox.ReadBriefingAsync("office", default).Returns(new InboxBriefing(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now,
+            [Briefing(current, "Current summary"), Briefing(stale, "Stale summary") with { Stale = true },
+                Briefing(updated, "Wrong version") with { ContentVersion = 2 }], [], 0));
+
+        var reader = Substitute.For<INewsGroupedDigestReader>();
+        reader.ReadLatestAsync(default).Returns(Task.FromException<NewsGroupedDigest?>(new PersistenceAccessException(new IOException())));
+        var jobs = Substitute.For<IJobStateStore>();
+        jobs.ReadLatestTerminalStatusesAsync(CalendarJobKinds.SyncCalendar, default).Returns([new("office", WorkItemStatus.Failed)]);
+        await using var services = new ServiceCollection().AddSingleton(calendar).AddSingleton(inbox).AddSingleton(reader)
+            .AddSingleton(Substitute.For<INewsPreferenceSettings>()).BuildServiceProvider();
+
+        var edition = await Source(services, jobs).ReadAsync(Pacific, null, default);
+
+        Assert.Equal("Today in Pacific", Assert.Single(edition.Agenda.Items).Event.Title);
+        Assert.Contains(edition.Agenda.Notices, notice => notice.State == PaperSourceState.Stale);
+        Assert.Contains(edition.Agenda.Notices, notice => notice.State == PaperSourceState.Failed);
+        Assert.Equal(["Current summary", null, null], edition.Mail.Items.Select(story => story.SavedSummary));
+        Assert.Same(edition.Mail.Items[0], edition.Lead);
+        Assert.Contains(edition.Mail.Notices, notice => notice.State == PaperSourceState.Stale);
+        Assert.Equal(PaperSourceState.Failed, Assert.Single(edition.News.Notices).State);
+    }
+
+    [Fact]
+    public async Task SourcesFromModulesThatArentInstalledAreDisabledAndCalendarAccessGapsComeFromTheHost()
+    {
+        var calendar = Substitute.For<ICalendarAgenda>();
+        calendar.ReadAsync(default).Returns([]);
+        var gaps = Substitute.For<IConnectedAccountAccessGaps>();
+        gaps.ReadMissingAsync(ConnectedAccountAccess.CalendarRead, default)
+            .Returns([new ConnectedAccountAccessGap("mail-only", "Mail only", ConnectedAccountAccess.CalendarRead)]);
+        await using var none = new ServiceCollection().BuildServiceProvider();
+        await using var calendarOnly = new ServiceCollection().AddSingleton(calendar).AddSingleton(gaps).BuildServiceProvider();
+
+        var empty = await Source(none, Substitute.For<IJobStateStore>()).ReadAsync(Pacific, null, default);
+        var agenda = await Source(calendarOnly, Substitute.For<IJobStateStore>()).ReadAsync(Pacific, null, default);
+
+        Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Calendar is disabled."), Assert.Single(empty.Agenda.Notices));
+        Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Mail is disabled."), Assert.Single(empty.Mail.Notices));
+        Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "News is disabled."), Assert.Single(empty.News.Notices));
+        Assert.Null(empty.Lead);
+        Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "Calendar access is missing for Mail only."),
+            Assert.Single(agenda.Agenda.Notices));
+        Assert.Equal(PaperSourceState.Disabled, Assert.Single(agenda.Mail.Notices).State);
+    }
+
+    [Fact]
+    public void CurationOrdersPicksByPriorityAndKeepsOnlyKnownReferences()
+    {
+        var candidates = TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _));
+
+        var selection = TodayPaperCurationJobHandler.Validate("""
+            {"lead":"m1","layout":"deskEdition","standfirst":"Proofs are due before the 9 AM handoff.",
+             "standfirstIds":["m1","e1"],
+             "stories":[{"id":"n1","priority":3,"fullText":false},{"id":"m1","priority":1,"fullText":true},
+                        {"id":"e1","priority":2,"fullText":false}]}
+            """, candidates);
+
+        Assert.Equal(["m1", "e1", "n1"], selection.Stories.Select(pick => pick.Id));
+        Assert.Equal(PaperLayout.DeskEdition, selection.Layout);
+        Assert.Equal("m1", selection.Lead);
+        Assert.True(selection.Stories[0].FullText);
+    }
+
+    [Theory]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m9","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"office:other-owner","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"n1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"n1","layout":"frontPage","standfirst":"Hours change.","standfirstIds":["n1"],"stories":[{"id":"n1","priority":1,"fullText":true}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":1,"fullText":false},{"id":"m1","priority":2,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"See https://evil.example.com now.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["n1"],"stories":[{"id":"m1","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"tabloid","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":1,"fullText":false}]}""")]
+    [InlineData("""{"lead":"m1","layout":"frontPage","standfirst":"Due today.","standfirstIds":["m1"],"stories":[{"id":"m1","priority":4,"fullText":false}]}""")]
+    [InlineData("""<p>Proofs</p>""")]
+    public void CurationRejectsInvalidUnknownAndForeignReferences(string reply)
+    {
+        var candidates = TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _));
+
+        var failure = Assert.Throws<JobFailedException>(() => TodayPaperCurationJobHandler.Validate(reply, candidates));
+        Assert.Equal("invalid_ai_output", failure.ErrorCode);
+    }
+
+    [Fact]
+    public async Task CurationLoadsOnlyCurrentNominatedMessagesAndSavesARebuildableSnapshot()
+    {
+        var edition = CurationEdition(out var proofs, out var invoice);
+        var curation = new CurationHost(edition, """
+            {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due before the handoff.","standfirstIds":["m1"],
+             "stories":[{"id":"m1","priority":1,"fullText":true},{"id":"m2","priority":2,"fullText":true}]}
+            """, current: [proofs]);
+        curation.Bodies.ReadBodyAsync("proofs", Arg.Any<ProviderRequestCheck>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                await call.Arg<ProviderRequestCheck>()(default);
+                return new ConversationMessage("proofs", Now, "sam@example.com", "Review the proofs", "Line one\n<b>Line two</b>\n");
+            });
+
+        var outcome = await curation.RunAsync();
+
+        var json = System.Text.Json.JsonSerializer.Serialize(outcome.Result);
+        var saved = System.Text.Json.JsonSerializer.Deserialize<JobResult>(json)!.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)!;
+        var curated = saved.ToEdition();
+        Assert.Equal(Pacific.Id, curated.Zone.Id);
+        Assert.Equal(PaperLayout.FrontPage, curated.Curation!.Layout);
+        Assert.Equal(["Review the proofs", "Invoice"], curated.Mail.Items.Select(story => story.Facts.Subject));
+        Assert.Same(curated.Mail.Items[0], curated.Lead);
+        Assert.Equal(new PaperFullText(PaperFullTextState.Loaded, "Line one\n<b>Line two</b>"), curated.Mail.Items[0].FullText);
+        Assert.Equal(PaperFullTextState.Unavailable, curated.Mail.Items[1].FullText!.State);
+        Assert.Empty(curated.News.Items);
+        Assert.Single(curated.Agenda.Items);
+        Assert.Equal(edition.Agenda.Items[0].Event.Start, curated.Agenda.Items[0].Event.Start);
+        await curation.Bodies.DidNotReceive().ReadBodyAsync(invoice.Facts.MessageId, Arg.Any<ProviderRequestCheck>(), Arg.Any<CancellationToken>());
+        var (prompt, options) = Assert.Single(curation.Chat.Sent);
+        Assert.Equal(true, options.AdditionalProperties![AiChatOptions.DiscardSessionFiles]);
+        Assert.DoesNotContain("Line one", prompt);
+        Assert.Contains("Confirm the proofs", prompt);
+    }
+
+    [Fact]
+    public async Task CurationLabelsProviderFailuresAndFailsVisiblyOnInvalidModelOutput()
+    {
+        var edition = CurationEdition(out var proofs, out _);
+        var curation = new CurationHost(edition, """
+            {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due.","standfirstIds":["m1"],
+             "stories":[{"id":"m1","priority":1,"fullText":true}]}
+            """, current: [proofs]);
+        curation.Bodies.ReadBodyAsync(default!, default!, default).ReturnsForAnyArgs<ConversationMessage>(
+            _ => throw new AccountProviderException(AccountProviderFailure.Incomplete));
+
+        var outcome = await curation.RunAsync();
+        var story = Assert.Single(outcome.Result.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)!.Mail.Items);
+        Assert.Equal(new PaperFullText(PaperFullTextState.Unavailable, "The mail provider couldn't return the full message."), story.FullText);
+
+        var invalid = new CurationHost(edition, """{"lead":"x","layout":"frontPage","standfirst":"","standfirstIds":[],"stories":[]}""", [proofs]);
+        var failure = await Assert.ThrowsAsync<JobFailedException>(invalid.RunAsync);
+        Assert.Equal("invalid_ai_output", failure.ErrorCode);
+    }
+
+    [Fact]
+    public async Task CurationSendsNothingWhenMailboxAccessIsRevokedBeforeDispatch()
+    {
+        var edition = CurationEdition(out var proofs, out _);
+        var curation = new CurationHost(edition, "{}", current: [proofs]);
+        var readable = await curation.Inbox.ReadNeedsYouAsync(default);
+        curation.Inbox.ReadNeedsYouAsync(Arg.Any<CancellationToken>()).Returns(readable,
+            readable with { Mailboxes = [readable.Mailboxes[0] with { CanReadMail = false }] });
+
+        var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
+
+        Assert.Equal("today_paper_access_changed", failure.ErrorCode);
+        Assert.Empty(curation.Chat.Sent);
+    }
+
+    [Fact]
+    public async Task CurationFailsWhenTheMailModuleIsntInstalledForMailCandidates()
+    {
+        var edition = CurationEdition(out _, out _);
+        var curation = new CurationHost(edition, "{}", current: [], mail: false);
+
+        var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
+
+        Assert.Equal("today_paper_access_changed", failure.ErrorCode);
+        Assert.Empty(curation.Chat.Sent);
+    }
+
+    private static TodayPaperSource Source(IServiceProvider services, IJobStateStore jobs)
+    {
+        var features = new FeatureCollection();
+        features.Set(Substitute.For<IUserAccounts>());
+        var user = Substitute.For<ITayOsUser>();
+        user.Features.Returns(features);
+        return new(services, user, jobs, new TodayPaperFailures(new TransientDatabaseFailureDetector()), new FakeTimeProvider(Now),
+            NullLogger<TodayPaperSource>.Instance);
+    }
+
+    private static TodayPaperEdition CurationEdition(out PaperMailStory proofs, out PaperMailStory invoice)
+    {
+        proofs = new PaperMailStory(new("office", "Office", "proofs", 2, "Sam Rivera", "Review the proofs", Now.AddHours(-3),
+            "https://mail.example.com/proofs"), "Confirm the proofs before the print run.");
+        invoice = new PaperMailStory(new("office", "Office", "invoice", 1, "Billing", "Invoice", Now.AddHours(-4), null), null);
+        var appointment = new PaperAppointment(new("office", "work", "Work"), Event("Handoff", Now.AddHours(1)));
+        var news = new PaperNewsStory([new("The library will pilot later hours.", ["article"])],
+            [new("article", "https://ledger.example.com/library", "Civic Ledger", false, "hash", Now)], false);
+        return new(Now, Pacific, null, new([appointment], []), new([proofs, invoice], []), new([news], []), proofs);
+    }
+
+    private static CalendarEvent Event(string title, DateTimeOffset start) =>
+        new(title, null, title, start, start.AddMinutes(45), null, null, "busy", "accepted", false);
+
+    private static BriefingMessage Briefing(InboxMessageView message, string summary) => new(message.MessageId, message.ContentVersion,
+        message.Sender, message.Subject, BriefingSection.NeedsYou, BriefingSection.NeedsYou, summary, "", [], false);
+
+    private sealed class CurationHost
+    {
+        private readonly TodayPaperCurationJobHandler _handler;
+        private readonly ITayOsUser _user;
+        private readonly Guid _owner = Guid.NewGuid();
+
+        public CurationHost(TodayPaperEdition edition, string reply, PaperMailStory[] current, bool mail = true)
+        {
+            var source = Substitute.For<ITodayPaperSource>();
+            source.ReadAsync(Arg.Any<TimeZoneInfo>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(edition);
+            Chat = new RecordingChatClient(reply);
+            Inbox.ReadNeedsYouAsync(Arg.Any<CancellationToken>()).Returns(new InboxToday(
+                [new("office", "test", "Office", InboxSyncStatus.Succeeded, Now, Now, null)],
+                new(InboxGroup.NeedsYou, current.Length, current.Select(story => new InboxMessageView(story.Facts.MailboxAlias,
+                    story.Facts.MessageId, story.Facts.Sender, story.Facts.Subject, story.Facts.ReceivedAt, false, null,
+                    MailCategory.Reply, null, null) { ContentVersion = story.Facts.ContentVersion }).ToArray())));
+            var calendar = Substitute.For<ICalendarAgenda>();
+            calendar.ReadAsync(Arg.Any<CancellationToken>()).Returns([new("office", "Office", null, [], Now)]);
+            var accountFeatures = new FeatureCollection();
+            accountFeatures.Set(Bodies);
+            var account = Substitute.For<IConnectedAccount>();
+            account.Features.Returns(accountFeatures);
+            var accounts = Substitute.For<IUserAccounts>();
+            accounts.GetAsync("office", Arg.Any<CancellationToken>()).Returns(account);
+            var userFeatures = new FeatureCollection();
+            userFeatures.Set(accounts);
+            _user = Substitute.For<ITayOsUser>();
+            _user.Id.Returns(_owner);
+            _user.Features.Returns(userFeatures);
+            var services = new ServiceCollection().AddSingleton(calendar);
+            if (mail)
+                services.AddSingleton(Inbox);
+            _handler = new(source, Chat, services.BuildServiceProvider(), new FakeTimeProvider(Now));
+        }
+
+        public ISavedTodayInbox Inbox { get; } = Substitute.For<ISavedTodayInbox>();
+        public IMessageBodyFeature Bodies { get; } = Substitute.For<IMessageBodyFeature>();
+        public RecordingChatClient Chat { get; }
+
+        public Task<JobOutcome> RunAsync() => _handler.RunAsync(new(Pacific.Id),
+            TestUsers.Execution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = _owner, Kind = TodayPaperJobKinds.CurateTodayPaper },
+                leases: null!, user: _user, connection: JobConnection.None), default);
+    }
+
+    /// <summary>Runs the dispatch check as the Copilot client does, then records what would leave Taylor OS.</summary>
+    private sealed class RecordingChatClient(string reply) : IChatClient
+    {
+        public List<(string Prompt, ChatOptions Options)> Sent { get; } = [];
+
+        public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (options?.AdditionalProperties?.TryGetValue(AiChatOptions.BeforeDispatch, out var check) == true)
+                await ((Func<CancellationToken, Task>)check!)(cancellationToken);
+            Sent.Add((string.Join("\n", messages.Select(message => message.Text)), options!));
+            return new(new ChatMessage(ChatRole.Assistant, reply));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+}

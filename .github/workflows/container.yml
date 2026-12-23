@@ -18,6 +18,7 @@ on:
       - src/TayOs.Calendar/**
       - src/TayOs.Mail/**
       - src/TayOs.ServiceDefaults/**
+      - src/TayOs.Today/**
       - src/TayOs.Weather*/**
       - .github/workflows/container.yml
   push:

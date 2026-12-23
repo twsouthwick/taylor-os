@@ -4,13 +4,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Components.Panes.Today;
-using TayOs.Data;
-using TayOs.Models;
-using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
-using static TayOs.Tests.Infrastructure.QueueTestServices;
+using static TayOs.Tests.Infrastructure.TodayTestServices;
 
 namespace TayOs.Tests;
 
@@ -68,7 +64,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         var registrations = new ServiceCollection();
         AddQueueServices(registrations, factory);
         registrations.AddSingleton<TimeProvider>(clock);
-        registrations.AddTodayPaper();
+        AddToday(registrations);
         await using var model = registrations.BuildServiceProvider();
         factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
         registrations.RemoveAll<IDbContextFactory<TayOsDbContext>>();
@@ -91,7 +87,8 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         var saved = await schedule.SaveAsync(true, new(6, 0), Pacific.Id, default);
         Assert.Equal(new DateTimeOffset(2026, 3, 7, 14, 0, 0, TimeSpan.Zero), saved.NextDueUtc);
 
-        TodayPaperScheduler Scheduler() => new(services.GetRequiredService<IOwnerScopeFactory>(), clock, NullLogger<TodayPaperScheduler>.Instance);
+        TodayPaperScheduler Scheduler() => new(services.GetRequiredService<IOwnerScopeFactory>(),
+            services.GetRequiredService<TodayPaperFailures>(), clock, NullLogger<TodayPaperScheduler>.Instance);
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
         Task<List<Job>> Jobs() => db.Jobs.AsNoTracking().OrderBy(job => job.Sequence).ToListAsync();
         Task Finish() => db.Jobs.ExecuteUpdateAsync(setters => setters.SetProperty(job => job.Status, WorkItemStatus.Completed));
@@ -168,7 +165,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         var registrations = new ServiceCollection();
         AddQueueServices(registrations, factory);
         registrations.AddSingleton<TimeProvider>(clock);
-        registrations.AddTodayPaper();
+        AddToday(registrations);
         await using var model = registrations.BuildServiceProvider();
         factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
         registrations.RemoveAll<IDbContextFactory<TayOsDbContext>>();
@@ -196,7 +193,8 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
 
         // Tokyo's Dec 23 run still happens; the Dec 22 edition doesn't satisfy it.
         clock.SetUtcNow(new DateTimeOffset(2026, 12, 23, 7, 5, 0, TimeSpan.Zero));
-        await new TodayPaperScheduler(services.GetRequiredService<IOwnerScopeFactory>(), clock, NullLogger<TodayPaperScheduler>.Instance).RunDueAsync(default);
+        await new TodayPaperScheduler(services.GetRequiredService<IOwnerScopeFactory>(), services.GetRequiredService<TodayPaperFailures>(),
+            clock, NullLogger<TodayPaperScheduler>.Instance).RunDueAsync(default);
         var scheduled = await db.Jobs.AsNoTracking().OrderBy(job => job.Sequence).Select(job => job.IdempotencyKey).ToListAsync();
         Assert.Equal(["request:manual", "request:today-paper-daily:2026-12-23"], scheduled);
     }

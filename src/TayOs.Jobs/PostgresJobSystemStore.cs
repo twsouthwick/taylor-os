@@ -40,7 +40,7 @@ internal interface IAccountSyncScheduleStore
 internal sealed partial class PostgresJobSystemStore(ISystemDbContextFactory contexts, IOptions<JobRunnerOptions> options,
     IOwnerChangePublisher changes, JobSignals signals, ProtectedJobData cache, IEnumerable<IJobWriteReceiptPolicy>? receiptPolicies = null,
     IEnumerable<IJobCompletionObserver>? completionObservers = null, IEnumerable<IJobAttemptObserver>? attemptObservers = null)
-    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, ITodayPaperScheduleOwners
+    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly HashSet<JobKind> _receiptKinds = (receiptPolicies ?? []).Select(policy => policy.Kind).ToHashSet();
@@ -144,17 +144,6 @@ internal sealed partial class PostgresJobSystemStore(ISystemDbContextFactory con
             .Select(a => new { a.OwnerId, a.Alias }).ToListAsync(ct);
         return due.Select(a => (a.OwnerId, a.Alias)).ToList();
     }
-
-    public async Task<IReadOnlyList<Guid>> ListDueTodayPaperOwnersAsync(DateTimeOffset now, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        // Only owner IDs cross scopes; each owner's schedule is reread and queued in that owner's scope.
-        var owners = await db.Database.SqlQuery<Guid>($"""
-            SELECT DISTINCT "OwnerId" AS "Value" FROM today_paper_schedules
-            WHERE "Enabled" AND "NextDueUtc" <= {now}
-            """).ToListAsync(ct);
-        return owners;
-    }
 }
 
 internal static class PostgresJobSystemStoreExtensions
@@ -167,7 +156,6 @@ internal static class PostgresJobSystemStoreExtensions
             services.TryAddScoped<IJobClaimStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             services.TryAddScoped<IAccountSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
-            services.TryAddScoped<ITodayPaperScheduleOwners>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
             return services;
         }
     }
