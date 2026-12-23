@@ -176,3 +176,6 @@ public interface IOwnerScopeFactory
 
     ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId);
 }
+
+/// <summary>The current owner no longer exists, for example because they were removed while work was in flight.</summary>
+public sealed class OwnerMissingException() : InvalidOperationException("The owner no longer exists.");

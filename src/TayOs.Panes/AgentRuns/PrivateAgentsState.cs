@@ -4,7 +4,7 @@ using TayOs.Components.Panes.Layout;
 namespace TayOs.Components.Panes.AgentRuns;
 
 /// <summary>The owner's private agents, the selected agent and the unsaved draft, which survive view changes and reloads.</summary>
-internal sealed class PrivateAgentsState(IPrivateAgentsPaneSource agents, IPaneFailures failures, ILogger logger,
+internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures failures, ILogger logger,
     Func<Guid, Task> onStarted, CancellationToken lifetime)
 {
     private int _loadVersion;
@@ -46,7 +46,7 @@ internal sealed class PrivateAgentsState(IPrivateAgentsPaneSource agents, IPaneF
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
         }
-        catch (PrivateAgentPaneException error)
+        catch (PrivateAgentException error)
         {
             if (version == _loadVersion) LoadError = error.Message;
         }
@@ -148,7 +148,7 @@ internal sealed class PrivateAgentsState(IPrivateAgentsPaneSource agents, IPaneF
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
         }
-        catch (PrivateAgentPaneException error)
+        catch (PrivateAgentException error)
         {
             NoticeKind = PaneStateKind.Error;
             Notice = error.Message;

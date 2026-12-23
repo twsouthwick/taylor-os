@@ -25,7 +25,7 @@ public sealed record AgentWorkflow(BuiltInAgentDefinition Definition, JobKind Ki
 public delegate Task<JobOutcome> AgentWorkflowStep(string instructions, JobContext context, Func<CancellationToken, Task> authorize,
     CancellationToken ct);
 
-/// <summary>The host's agent runs, which admit and run module agent workflows.</summary>
+/// <summary>Agent runs (`TayOs.Agents`), which admit and run module agent workflows.</summary>
 public interface IAgentWorkflowRuns
 {
     /// <summary>Admits an entry-point request for <paramref name="workflow"/>. The decision's payload is what the job receives.</summary>

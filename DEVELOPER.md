@@ -26,6 +26,7 @@ For self-hosting, see [README.md](README.md).
 | Path | What it is |
 |---|---|
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache. |
+| `src/TayOs.Agents` | Agent runs: the run job and its admission, read tools, tool bindings and source access, the built-in catalog and Daily Briefing, private agents, cron schedules, card output and the `agents` schema. Only references Core, `TayOs.Plugins` and its own packages (`Microsoft.Extensions.AI` for the model); registers through `builder.TayOs.AddAgents()` and exposes only the Core agent contracts in `TayOs.Services.Agents`. It reads mail, calendar and news only through Core interfaces (`IMailContentSource`, `ICalendarAgenda`, `INewsAgentFeeds`) that those modules register, so any of them can be left out. Only the host references it. |
 | `src/TayOs.AI` | Copilot and AI services: the Copilot SDK adapter, the `IChatClient` and `IEmbeddingGenerator` registrations, and Copilot session journaling with its `ai` schema and migrations. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddAI()`. Only the host references it; modules depend on `Microsoft.Extensions.AI` abstractions instead. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
 | `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox tools and the `mail` schema. Only references Core, `TayOs.Plugins` and the packages it needs (such as Pgvector); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
@@ -43,7 +44,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in `TayOs.Jobs`. |
 | `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.AI`'s owner-scoped `ICopilotSessionReader`. |
-| `src/TayOs.Panes/AgentRuns` | The Agent runs pane opens to owner-scoped run history and results. Its navigation separates built-in agents, private definitions and cron schedules, preserving open drafts when switching between views. |
+| `src/TayOs.Panes/AgentRuns` | The Agent runs pane opens to owner-scoped run history and results. Its navigation separates built-in agents, private definitions and cron schedules, preserving open drafts when switching between views. It reads and acts through the Core agent contracts (`IAgentRunHistory`, `IBuiltInAgents`, `IPrivateAgents`, `IAgentSchedules`), which `TayOs.Agents` implements. |
 | `src/TayOs.Panes/Accounts` | The Accounts pane (components, descriptor and scoped styles) in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. When calendar is enabled, each account with saved calendars lists them with checkboxes that change the owner-scoped calendar selection through `ICalendarPaneSource`; this is the only place to choose calendars. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. |
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
 
@@ -59,6 +60,7 @@ The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread coun
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail and calendar adapter tests using fake HTTP responses. No real accounts or host. |
+| `tests/TayOs.Agents.Tests` | Agent runs module tests: admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.News.Tests` | News module tests: fetching and the SSRF policy, robots handling, refresh, OPML, subscriptions, publishers, the digest agent and the news stores, plus the News pane against the module's real inputs. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, plus the weather HTTP client policy. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
 | `tests/TayOs.News.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
@@ -91,7 +93,7 @@ The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread coun
 
 ### Application workflows
 
-`os-web` composes `TayOs.Data`, `TayOs.AI`, `TayOs.Panes` and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`).
+`os-web` composes `TayOs.Data`, `TayOs.AI`, `TayOs.Panes` and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Agents`).
 Each of them points inward to `TayOs.Core` and `TayOs.Plugins`, not to the host or to each other.
 The Aspire AppHost owns runtime resources and supplies their configuration to `os-web`.
 
@@ -181,7 +183,13 @@ See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue con
 
 ### On-demand agent runs
 
-The host's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable
+Agent runs live in `TayOs.Agents`, registered with `builder.TayOs.AddAgents()`. The dashboard reaches them only through the
+Core contracts in `TayOs.Services.Agents`; a module's entry point starts its agent workflow through
+`IAgentWorkflowEntryPoints` (the News digest's host adapter does). Source access fences account sources on the grant
+revision from the host's `IConnectedAccountRevisions`, and reads mail, calendar and news through the Core interfaces their
+modules register. Without one of those modules, its source has no options and runs report it as unavailable.
+
+The module's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable
 request ID, definition revision, instructions and typed tool targets. Each start is limited to the sources
 selected for it; there is no separate owner opt-in.
 Manual starts, scheduler slots and other entry points use this same path; it does not itself schedule work
@@ -196,7 +204,7 @@ publishes the final result only through its lease- and cancellation-checked fini
 
 The handler binds only selected tool IDs and their exact typed job targets in the claimed owner's scope.
 Each selection binds one tool to one resource. Model arguments have no authority to choose an owner,
-account, calendar or feed. The host checks the owner and current grants before dispatch, before
+account, calendar or feed. Agent runs check the owner and current grants before dispatch, before
 each tool retrieval and again before disclosing a result. Reconnecting an account, pausing a feed or excluding a calendar
 invalidates prior approvals for that source even after access is restored.
 No tool is implicitly available.
@@ -290,7 +298,7 @@ Vixie cron. A local time skipped when clocks move forward doesn't run, and a rep
 its first instant.
 
 A new or edited schedule is saved paused. Enabling it captures the current definition snapshot and
-`AgentRunService.AuthorizeAsync` approval, encrypted with the `agent_schedules` row. Every edit, pause,
+`AgentRunService.AuthorizeAsync` approval, encrypted with the `agents.agent_schedules` row. Every edit, pause,
 enable, archive or failure changes the row's revision under the owner lock that queue admission also takes.
 
 `AgentScheduleScheduler` lists due schedule IDs across owners every 30 seconds and calls
@@ -824,6 +832,10 @@ module names its tables with the `mail.` schema. The platform reaches mail only 
 hooks: job registrations (lanes, coalescing and admission policies), `IAccountReconnectObserver`
 for a replaced grant, `IJobCompletionObserver` and `IAccountFeaturePolicy`; no platform query
 reads a mail table.
+
+`TayOs.Agents` owns private agent definitions and revisions and agent schedules in the `agents` schema, with its own
+`agents.__ef_migrations_agents` history. The platform migration `MoveAgentsToModule` drops the old platform tables without
+copying their data, so owners recreate private agents and schedules. Runs themselves are jobs and stay in `jobs.jobs`.
 
 `TayOs.News` owns subscriptions, entries, OPML lists, publishers, credentials, preferences and the
 grouped digest in the `news` schema, with its own `news.__ef_migrations_news` history. The platform

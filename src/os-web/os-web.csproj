@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TayOs.AI\TayOs.AI.csproj" />
+    <ProjectReference Include="..\TayOs.Agents\TayOs.Agents.csproj" />
     <ProjectReference Include="..\TayOs.Calendar\TayOs.Calendar.csproj" />
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />

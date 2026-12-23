@@ -4,7 +4,7 @@ using TayOs.Components.Panes.Layout;
 namespace TayOs.Components.Panes.AgentRuns;
 
 /// <summary>Run history and the selected run, owned by <see cref="AgentRunsTab"/> so they survive view changes and reloads.</summary>
-internal sealed class AgentRunHistoryState(IAgentRunsPaneSource runs, IPaneFailures failures, ILogger logger, CancellationToken lifetime)
+internal sealed class AgentRunHistoryState(IAgentRunHistory runs, IPaneFailures failures, ILogger logger, CancellationToken lifetime)
 {
     private int _listVersion;
     private int _detailVersion;

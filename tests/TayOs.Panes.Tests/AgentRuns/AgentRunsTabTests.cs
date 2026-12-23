@@ -20,7 +20,7 @@ public sealed class AgentRunsTabTests
     public async Task StartsInHistoryAndOnlyShowsTheSelectedViewsControls()
     {
         var owner = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunsPaneSource>();
+        var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
         await using var ui = CreateContext(history, owner, out _);
         var tab = Render(ui, owner);
@@ -56,7 +56,7 @@ public sealed class AgentRunsTabTests
             new AgentRunSource("Credential-bearing link", "https://user:secret@example.test/"),
             new AgentRunSource("Relative link", "/account/delete")
         };
-        var source = Substitute.For<IAgentRunsPaneSource>();
+        var source = Substitute.For<IAgentRunHistory>();
         source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([latest], 50));
         source.ListAsync(50, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
         source.ReadAsync(latest.Id, Arg.Any<CancellationToken>()).Returns(
@@ -98,7 +98,7 @@ public sealed class AgentRunsTabTests
         var latest = Run(WorkItemStatus.Completed);
         var card = Card.Create().Text("**Summary**", heading: true).Facts(new Fact("Unread", "3")).Build(fallbackText: "Unread: 3");
         var sources = new[] { new AgentRunSource("Example", "https://example.test/article") };
-        var source = Substitute.For<IAgentRunsPaneSource>();
+        var source = Substitute.For<IAgentRunHistory>();
         source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([latest], null));
         source.ReadAsync(latest.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(latest,
             new("v2", Now, "Unread: 3", sources) { Card = card, SourceStatuses = ["Mail: read"] },
@@ -129,7 +129,7 @@ public sealed class AgentRunsTabTests
         var owner = Guid.NewGuid();
         var current = Run(WorkItemStatus.Queued) with { StartedAt = null, CompletedAt = null };
         var id = current.Id;
-        var source = Substitute.For<IAgentRunsPaneSource>();
+        var source = Substitute.For<IAgentRunHistory>();
         source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(_ => new AgentRunPage([current], null));
         var failRefresh = false;
         source.ReadAsync(id, Arg.Any<CancellationToken>()).Returns(_ => failRefresh
@@ -180,7 +180,7 @@ public sealed class AgentRunsTabTests
         var current = Run(WorkItemStatus.Completed);
         var list = new TaskCompletionSource<AgentRunPage>();
         var detail = new TaskCompletionSource<AgentRunDetail?>();
-        var source = Substitute.For<IAgentRunsPaneSource>();
+        var source = Substitute.For<IAgentRunHistory>();
         source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(list.Task, Task.FromResult(new AgentRunPage([current], null)));
         source.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(detail.Task, Task.FromResult<AgentRunDetail?>(null));
         await using var ui = CreateContext(source, owner, out _);
@@ -203,10 +203,10 @@ public sealed class AgentRunsTabTests
     {
         var owner = Guid.NewGuid();
         var current = Run(WorkItemStatus.Queued);
-        var history = Substitute.For<IAgentRunsPaneSource>();
+        var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([current], null));
         history.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(current, null, null));
-        var catalog = Substitute.For<IBuiltInAgentsPaneSource>();
+        var catalog = Substitute.For<IBuiltInAgents>();
         catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
             [new("test.brief", "1", "Daily Briefing", "Summarize sources.",
                 [new("test.mail", "Mail", "Read mail.", false, [], "Connect and sync a mailbox in Mail."),
@@ -243,10 +243,10 @@ public sealed class AgentRunsTabTests
     {
         var owner = Guid.NewGuid();
         var current = Run(WorkItemStatus.Completed);
-        var history = Substitute.For<IAgentRunsPaneSource>();
+        var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([current], null));
         history.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(current, null, null));
-        var catalog = Substitute.For<IBuiltInAgentsPaneSource>();
+        var catalog = Substitute.For<IBuiltInAgents>();
         catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
             [new("test.brief", "1", "Daily Briefing", "Summarize sources.",
                 [new("test.feed", "News", "Read news.", true, [new("feed-1", "Selected feed")])], 1)], null));
@@ -333,13 +333,13 @@ public sealed class AgentRunsTabTests
     public async Task CopiesBuiltInSourceSelectionsAndAllowsEditingThePrivateDraft()
     {
         var owner = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunsPaneSource>();
+        var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        var catalog = Substitute.For<IBuiltInAgentsPaneSource>();
+        var catalog = Substitute.For<IBuiltInAgents>();
         catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
             [new("plugin.brief", "1", "Brief", "Summarize sources.",
                 [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")])], 1)], null));
-        var agents = Substitute.For<IPrivateAgentsPaneSource>();
+        var agents = Substitute.For<IPrivateAgents>();
         IReadOnlyList<BuiltInSourceOption> options = [new("feed-1", "Selected feed")];
         agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([],
             [new("plugin.feed", "Feed reader", "Read feed.", "Public feed",
@@ -389,11 +389,11 @@ public sealed class AgentRunsTabTests
     {
         var owner = Guid.NewGuid();
         var id = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunsPaneSource>();
+        var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
         var draft = new PrivateAgentDraft(id, 2, "Personal summary", "Summarize.", [new("plugin.feed", true, "feed-1")]);
         var card = new PrivateAgentCard(draft, false, ["plugin.feed"]);
-        var agents = Substitute.For<IPrivateAgentsPaneSource>();
+        var agents = Substitute.For<IPrivateAgents>();
         agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([card],
             [new("plugin.feed", "Feed reader", "Read feed.", "Public feed", [], false, "Refresh News.")], null));
         agents.ArchiveAsync(id, 2, Arg.Any<CancellationToken>()).Returns(_ =>
@@ -422,11 +422,11 @@ public sealed class AgentRunsTabTests
         var owner = Guid.NewGuid();
         var run = Run(WorkItemStatus.Queued);
         var definition = new PrivateAgentDraft(Guid.NewGuid(), 2, "Personal summary", "Summarize.", []);
-        var history = Substitute.For<IAgentRunsPaneSource>();
+        var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([run], 50));
         history.ListAsync(50, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
         history.ReadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(run, null, null));
-        var agents = Substitute.For<IPrivateAgentsPaneSource>();
+        var agents = Substitute.For<IPrivateAgents>();
         agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([new(definition, false, [])], [], null));
         agents.StartAsync(definition.Id!.Value, 2, true, Arg.Any<CancellationToken>()).Returns(run.Id);
         await using var ui = CreateContext(history, owner, out _, agents: agents);
@@ -450,14 +450,14 @@ public sealed class AgentRunsTabTests
     {
         var owner = Guid.NewGuid();
         var current = Run(WorkItemStatus.Queued);
-        var history = Substitute.For<IAgentRunsPaneSource>();
+        var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([current], null));
         history.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(current, null, null));
         var id = Guid.NewGuid();
         var draft = new AgentScheduleDraft(id, 3, "private:agent", "0 9 * * 1-5", "America/Los_Angeles", new Dictionary<string, string>());
         var card = new AgentScheduleCard(draft, "Morning summary", false, ["Mon 2026-12-21 09:00 (UTC-08:00)", "Tue 2026-12-22 09:00 (UTC-08:00)"],
             "Fri 2026-12-18 09:00 (UTC-08:00)", current.Id, "Paused because hosted inference approval changed.");
-        var schedules = Substitute.For<IAgentSchedulesPaneSource>();
+        var schedules = Substitute.For<IAgentSchedules>();
         schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new AgentSchedulesPage([card],
             [new("private:agent", "Morning summary", [])], ["America/Los_Angeles", "UTC"], null));
         schedules.EnableAsync(id, 3, true, Arg.Any<CancellationToken>()).Returns(_ =>
@@ -504,8 +504,8 @@ public sealed class AgentRunsTabTests
         AngleSharp.Dom.IElement Button(string text) => section().QuerySelectorAll("button").Single(button => button.TextContent.Trim() == text);
     }
 
-    private static BunitContext CreateContext(IAgentRunsPaneSource source, Guid owner, out FakeOwnerChanges changes,
-        IBuiltInAgentsPaneSource? catalog = null, IPrivateAgentsPaneSource? agents = null, IAgentSchedulesPaneSource? schedules = null)
+    private static BunitContext CreateContext(IAgentRunHistory source, Guid owner, out FakeOwnerChanges changes,
+        IBuiltInAgents? catalog = null, IPrivateAgents? agents = null, IAgentSchedules? schedules = null)
     {
         var ui = new BunitContext();
         changes = new FakeOwnerChanges(owner);
@@ -513,19 +513,19 @@ public sealed class AgentRunsTabTests
         ui.Services.AddSingleton(source);
         if (catalog is null)
         {
-            catalog = Substitute.For<IBuiltInAgentsPaneSource>();
+            catalog = Substitute.For<IBuiltInAgents>();
             catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage([], null));
         }
         ui.Services.AddSingleton(catalog);
         if (agents is null)
         {
-            agents = Substitute.For<IPrivateAgentsPaneSource>();
+            agents = Substitute.For<IPrivateAgents>();
             agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
         }
         ui.Services.AddSingleton(agents);
         if (schedules is null)
         {
-            schedules = Substitute.For<IAgentSchedulesPaneSource>();
+            schedules = Substitute.For<IAgentSchedules>();
             schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
         }
         ui.Services.AddSingleton(schedules);

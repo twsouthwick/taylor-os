@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Jobs;
-using TayOs.Services.AgentRuns;
 
 namespace TayOs.Services;
 
@@ -34,8 +33,7 @@ internal static class PlatformRegistration
             services.AddOwnerChanges();
             services.AddHtmlToText();
             services.AddConnectedAccountResolver();
-            tayOs.AddSystemDbContextFactory().AddAI().AddConnectedAccountState().AddJobs().AddAgentRuns()
-                .AddAgentReadTools().AddDailyBriefing();
+            tayOs.AddSystemDbContextFactory().AddAI().AddConnectedAccountState().AddJobs();
             services.AddDatabaseRetention();
             return tayOs.AddUserFeatures();
         }
