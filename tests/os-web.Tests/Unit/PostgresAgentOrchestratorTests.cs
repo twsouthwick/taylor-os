@@ -17,7 +17,7 @@ public sealed class PostgresAgentOrchestratorTests
     private readonly Guid _owner = Guid.NewGuid();
     private readonly FakeTimeProvider _time = new();
 
-    private PostgresAgentOrchestrator Orchestrator => new(_queue,
+    private AgentOrchestrator Orchestrator => new(_queue,
         [JobRegistration.For<DashboardJobPayload>(MailJobKinds.ApplyCleanupPlan, replaySafe: true)]);
 
     [Fact]
@@ -39,7 +39,7 @@ public sealed class PostgresAgentOrchestratorTests
         {
             Assert.Equal(unreadable.Id.ToString(), broken.Id);
             Assert.Equal(50, broken.PercentComplete);
-            Assert.Equal("Saved partial progress. " + PostgresAgentOrchestrator.UnreadableResultMessage, broken.Message);
+            Assert.Equal("Saved partial progress. " + AgentOrchestrator.UnreadableResultMessage, broken.Message);
             Assert.Empty(broken.Summaries);
             Assert.Null(broken.ResultCardJson);
         }, completed =>

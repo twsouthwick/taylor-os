@@ -32,6 +32,18 @@ public abstract class TayOsDbContextBase : DbContext
     public virtual Task LockOwnerAsync(CancellationToken ct) =>
         throw new NotSupportedException("This database context does not provide owner locks.");
 
+    /// <summary>Provider-specific operations that fence job attempts and use the database clock.</summary>
+    public virtual IJobDatabaseOperations JobOperations =>
+        throw new NotSupportedException("This database context does not provide job operations.");
+
+    /// <summary>Provider-specific row locks for owner-scoped entities.</summary>
+    public virtual IOwnedRowLockStore RowLocks =>
+        throw new NotSupportedException("This database context does not provide row locks.");
+
+    /// <summary>Provider-specific operations that coordinate Copilot session writes.</summary>
+    public virtual ICopilotSessionDatabaseOperations CopilotSessionOperations =>
+        throw new NotSupportedException("This database context does not provide Copilot session operations.");
+
     /// <summary>Binds a new context to an owner. A context cannot be rebound to a different owner.</summary>
     protected void BindOwner(Guid ownerId)
     {

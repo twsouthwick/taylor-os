@@ -1,4 +1,5 @@
 using TayOs.Models;
+using TayOs.Services;
 
 namespace TayOs.Jobs;
 
@@ -22,4 +23,5 @@ internal sealed record JobSnapshot
     public Guid? LeaseToken { get; init; }
     public bool CancelRequested { get; init; }
 
+    internal JobLease Lease => new(OwnerId, Id, LeaseToken);
 }

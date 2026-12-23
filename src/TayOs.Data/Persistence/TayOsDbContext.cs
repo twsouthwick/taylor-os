@@ -55,6 +55,12 @@ internal sealed class TayOsDbContext : TayOsDbContextBase
 
     public override Task LockOwnerAsync(CancellationToken ct) => LockUserAsync(ct);
 
+    public override IJobDatabaseOperations JobOperations => PostgresJobOperations.Instance;
+
+    public override IOwnedRowLockStore RowLocks => PostgresOwnedRowLockStore.Instance;
+
+    public override ICopilotSessionDatabaseOperations CopilotSessionOperations => PostgresCopilotSessionOperations.Instance;
+
     private IQueryable<Guid> UserLockQuery()
     {
         if (CurrentOwnerId is not Guid ownerId || Database.CurrentTransaction is null)

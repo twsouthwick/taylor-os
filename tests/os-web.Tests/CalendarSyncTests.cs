@@ -46,13 +46,13 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
         ConnectedAccountStore connections(Guid owner)
         {
-            var jobStore = new PostgresJobStateStore(contexts.For(owner), cache);
+            var jobStore = new JobStateStore(contexts.For(owner), cache);
             return new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes, jobStore);
         }
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
         var system = new CurrentUserScope();
         system.MarkSystem();
-        var systemJobs = new PostgresJobSystemStore(new SystemDbContextFactory(system, factory), options, changes, signals, cache);
+        var systemJobs = new JobSystemStore(new SystemDbContextFactory(system, factory), options, changes, signals, cache);
         services.AddLogging();
         services.AddSingleton(changes);
         services.AddOwnerChanges();
@@ -62,9 +62,9 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(signals);
         services.AddSingleton(cache);
-        services.AddScoped<PostgresJobQueue>();
-        services.AddScoped<IJobQueue>(sp => sp.GetRequiredService<PostgresJobQueue>());
-        services.AddScoped<PostgresAgentOrchestrator>();
+        services.AddScoped<JobQueue>();
+        services.AddScoped<IJobQueue>(sp => sp.GetRequiredService<JobQueue>());
+        services.AddScoped<AgentOrchestrator>();
         services.AddScoped<IConnectedAccountStore>(sp => new ConnectedAccountStore(sp.GetRequiredService<IUserDbContextFactory>(),
             sp.GetRequiredService<ICurrentUser>(), protection, clock, changes,
             sp.GetRequiredService<IJobLifecycleStore>()));
@@ -274,7 +274,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
                 a => a.Provider == providerName && a.DisplayName == subject).Id;
         }
 
-        PostgresAgentOrchestrator JobsFor(Guid id) => provider.For<PostgresAgentOrchestrator>(id);
+        AgentOrchestrator JobsFor(Guid id) => provider.For<AgentOrchestrator>(id);
 
         Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: alias));
 

@@ -187,7 +187,7 @@ public sealed class HostRegistrationTests
         await using var app = DashboardHost.Build(NewBuilder());
         var registrations = app.Services.GetServices<JobRegistration>().ToArray();
 
-        // The queue tests construct PostgresJobQueue with these rules, so they must match what the host registers.
+        // The queue tests construct JobQueue with these rules, so they must match what the host registers.
         Assert.Equal(registrations.Length, registrations.Select(r => r.Kind).Distinct().Count());
         foreach (var expected in TestJobRegistrations.Platform)
         {
