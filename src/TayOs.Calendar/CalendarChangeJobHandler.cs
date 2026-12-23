@@ -308,18 +308,31 @@ internal static class CalendarChangeJobRegistration
                 connection: JobConnection.Required, createPayload: request => new(request.Source, request.Title, request.Description)
                 {
                     CalendarChange = request.CalendarChange
-                });
+                }, progress: Progress);
             builder.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.ApplyCalendarChanges,
                 idempotencyKey: request => request.PreviewJobId is { } id ? $"calendar-confirm:{id:N}" : null,
                 connection: JobConnection.Required, createPayload: request => new(request.Source, request.Title, request.Description)
                 {
                     CalendarPreviewId = request.PreviewJobId
-                });
+                }, progress: Progress);
             var services = builder.Builder.Services;
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarPreviewAdmission>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarApplyAdmission>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobWriteReceiptPolicy, CalendarWriteReceipts>());
             return builder;
         }
+    }
+
+    // A preview shows when it expires, and an apply job names the preview it confirms.
+    private static WorkItemProgress Progress(WorkItemProgress progress, string payload, JobResult? result)
+    {
+        using var document = JsonDocument.Parse(payload);
+        return progress with
+        {
+            CalendarPreviewExpires = result?.GetSection<CalendarPreviewInfo>(CalendarJobs.PreviewExpiresSection)?.Expires,
+            ConfirmedCalendarPreviewId = document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty(nameof(DashboardJobPayload.CalendarPreviewId), out var preview)
+                && preview.ValueKind == JsonValueKind.String ? preview.GetGuid() : null
+        };
     }
 }

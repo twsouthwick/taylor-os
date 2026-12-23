@@ -121,9 +121,9 @@ internal sealed class JobWorker(
             var backoff = TimeSpan.Zero;
             var requireCancellation = false;
             var services = systemScope.ServiceProvider;
-            // These jobs retain their result, not their instructions, tool inputs or retrieved source text.
-            using var sessions = job.Kind.IsAnyOf(MailJobKinds.TriageInbox, new JobKind("RunAgent"), NewsJobKinds.DigestNews,
-                TodayPaperJobKinds.CurateTodayPaper) || copilotSessions is null
+            // A kind's registration says whether its Copilot sessions are recorded.
+            using var sessions = copilotSessions is null
+                || (_handlers.TryGetValue(job.Kind, out var recorded) && !recorded.RecordCopilotSessions)
                 ? null : copilotSessions.Begin(job.OwnerId, job.Id, job.Attempts);
 
             try

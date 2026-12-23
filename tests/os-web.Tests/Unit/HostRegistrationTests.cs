@@ -188,7 +188,10 @@ public sealed class HostRegistrationTests
         foreach (var expected in TestJobRegistrations.Platform)
         {
             var registered = Assert.Single(registrations, r => r.Kind == expected.Kind);
-            Assert.Equal((expected.Lane, expected.Coalescing, expected.Connection), (registered.Lane, registered.Coalescing, registered.Connection));
+            Assert.Equal((expected.Lane, expected.Coalescing, expected.Connection, expected.Labels, expected.RecordCopilotSessions,
+                    expected.ConnectionNotUsedMessage),
+                (registered.Lane, registered.Coalescing, registered.Connection, registered.Labels, registered.RecordCopilotSessions,
+                    registered.ConnectionNotUsedMessage));
             var confirm = new TabWorkRequest("request", "mail", "Apply", Kind: expected.Kind, PreviewJobId: Guid.NewGuid());
             Assert.Equal(expected.IdempotencyKey?.Invoke(confirm), registered.IdempotencyKey?.Invoke(confirm));
         }
@@ -196,10 +199,13 @@ public sealed class HostRegistrationTests
         Assert.False(calendarApply.ReplaySafe);
         Assert.NotNull(calendarApply.IdempotencyKey);
         var agentRun = Assert.Single(registrations, r => r.Kind == new JobKind("RunAgent"));
-        Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None),
-            (agentRun.ReplaySafe, agentRun.Lane, agentRun.Connection, agentRun.Coalescing));
+        Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, false),
+            (agentRun.ReplaySafe, agentRun.Lane, agentRun.Connection, agentRun.Coalescing, agentRun.RecordCopilotSessions));
         Assert.All(registrations.Where(r => r != calendarApply && r != agentRun && !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
-            r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required), (r.Lane, r.Coalescing, r.IdempotencyKey, r.Connection)));
+            r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required, null, true),
+                (r.Lane, r.Coalescing, r.IdempotencyKey, r.Connection, r.Labels, r.RecordCopilotSessions)));
+        Assert.All(registrations.Where(r => !r.Kind.IsAnyOf(CalendarJobKinds.PreviewCalendarChanges, CalendarJobKinds.ApplyCalendarChanges)),
+            r => Assert.Null(r.Progress));
 
         Assert.Equal([(CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature)), (MailJobKinds.SyncInbox, typeof(IInboxChangesFeature))],
             app.Services.GetServices<AccountSyncSchedule>().Select(s => (s.Kind, s.Feature)).OrderBy(s => s.Kind.Name));
