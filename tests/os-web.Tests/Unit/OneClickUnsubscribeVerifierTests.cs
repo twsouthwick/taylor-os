@@ -26,6 +26,24 @@ public sealed class OneClickUnsubscribeVerifierTests
     }
 
     [Fact]
+    public async Task VerifiesOnlyTheSignedBytesInAnArraySlice()
+    {
+        var signed = Signed();
+        var prefix = "List-Unsubscribe: <https://outside.example.test/u>\r\n"u8;
+        var suffix = "\r\nNot part of the signed body\r\n"u8;
+        var framed = new byte[prefix.Length + signed.Length + suffix.Length];
+        prefix.CopyTo(framed);
+        signed.CopyTo(framed, prefix.Length);
+        suffix.CopyTo(framed.AsSpan(prefix.Length + signed.Length));
+
+        var result = await Verifier(new KeyRecords()).VerifyAsync(framed.AsMemory(prefix.Length, signed.Length), default);
+
+        Assert.Equal(OneClickUnsubscribeStatus.Available, result.Status);
+        Assert.Equal(Endpoint, result.Endpoint!.AbsoluteUri);
+        Assert.Equal(Domain, result.SigningDomain);
+    }
+
+    [Fact]
     public async Task SignatureThatOmitsThePostHeaderDoesNotCountAndNeedsNoKeyLookup()
     {
         var keys = new KeyRecords();

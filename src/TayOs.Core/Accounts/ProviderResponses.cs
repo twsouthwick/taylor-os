@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Text.Json;
 using TayOs.Accounts;
@@ -77,16 +78,24 @@ public static class BoundedContent
         }
         await using var stream = await content.ReadAsStreamAsync(ct);
         using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        const int chunkSize = 64 * 1024;
+        var chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
+        try
         {
-            if (buffer.Length + read > maxBytes)
+            int read;
+            while ((read = await stream.ReadAsync(chunk.AsMemory(0, chunkSize), ct)) > 0)
             {
-                return null;
+                if (buffer.Length + read > maxBytes)
+                {
+                    return null;
+                }
+                buffer.Write(chunk, 0, read);
             }
-            buffer.Write(chunk, 0, read);
+            return buffer.ToArray();
         }
-        return buffer.ToArray();
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk, clearArray: true);
+        }
     }
 }

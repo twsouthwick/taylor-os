@@ -90,7 +90,7 @@ internal sealed partial class OneClickUnsubscribeVerifier : IOneClickUnsubscribe
         MimeMessage message;
         try
         {
-            using var stream = new MemoryStream(raw.ToArray(), writable: false);
+            using var stream = RawMimeStream.Open(raw);
             message = await MimeMessage.LoadAsync(stream, ct);
         }
         catch (FormatException)
