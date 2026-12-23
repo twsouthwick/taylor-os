@@ -8,7 +8,25 @@ internal static class NewsDigestAgent
             "Group eligible saved articles across your public feeds. Start from News → Grouped digest.",
             DigestNewsJobHandler.Instructions, []),
         NewsJobKinds.DigestNews, NewsRefreshRequest.Source, "Refresh News digest",
-        "news_digest_entry_point", "Start this digest from News → Grouped digest.");
+        "news_digest_entry_point", "Start this digest from News → Grouped digest.")
+    {
+        ResultProjector = ProjectResult
+    };
+
+    /// <summary>Shows the digest's statements, one paragraph per development, with each distinct source as a link.</summary>
+    internal static AgentWorkflowResult? ProjectResult(JobResult result, string message)
+    {
+        if (result.NewsDigest is not { } digest)
+        {
+            return null;
+        }
+        var text = digest.Developments.Count == 0 ? message
+            : string.Join("\n\n", digest.Developments.Select(development => string.Join(" ",
+                development.Statements.Select(statement => statement.Text))));
+        var links = digest.Developments.SelectMany(development => development.Sources)
+            .Select(source => new AgentRunSource(source.Publisher, source.Url)).Distinct().ToArray();
+        return new(text, links);
+    }
 
     internal static JobFailedException AgentRunsUnavailable() => new("agent_runs_unavailable",
         "Agent runs aren't available on this Taylor OS server, so the News digest can't start.");

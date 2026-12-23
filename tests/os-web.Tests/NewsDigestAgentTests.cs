@@ -85,7 +85,8 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         var successful = (await history.ReadAsync(Guid.Parse(run.Id), default))!;
         Assert.Equal(("News digest", "1", "Dashboard", WorkItemStatus.Completed),
             (successful.Run.Definition, successful.Run.Revision, successful.Run.Trigger, successful.Run.Status));
-        Assert.Equal(new AgentRunSource("news.example.test", url), Assert.Single(successful.Result!.Sources));
+        Assert.Equal("Public excerpt.", successful.Result!.Text);
+        Assert.Equal(new AgentRunSource("news.example.test", url), Assert.Single(successful.Result.Sources));
         Assert.All(agent.Requests, request =>
         {
             Assert.Equal(owner, request.Owner);
