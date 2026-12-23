@@ -1,9 +1,6 @@
-using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using TayOs.Ai;
 
-namespace TayOs.Services;
+namespace TayOs.Ai;
 
 /// <summary>
 /// Gives modules the current owner's Copilot turns as an <see cref="IChatClient"/>. Each call is one short-lived Copilot

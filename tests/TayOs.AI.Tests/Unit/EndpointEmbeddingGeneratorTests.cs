@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using TayOs.Services;
+using TayOs.Ai;
 using TayOs.Tests.Fakes;
 using Xunit;
 

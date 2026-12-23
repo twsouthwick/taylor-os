@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TayOs.Ai</RootNamespace>
+    <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
+    <PluginsProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))</PluginsProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- Microsoft Agent Framework: the AIAgent seam each Copilot turn runs through (#79). -->
+    <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
+    <!-- Copilot SDK v2, pinned exactly to a stable release (#56). Taylor OS adapts it to AIAgent itself. -->
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="[2.0.15]" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.0.1" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <InternalsVisibleTo Include="TayOs.AI.Tests" />
+    <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
+    <InternalsVisibleTo Include="TayOs.Testing.AppHost" />
+    <InternalsVisibleTo Include="os-web.Tests" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Microsoft.EntityFrameworkCore" />
+    <Using Include="Microsoft.Extensions.AI" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.DependencyInjection.Extensions" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Using Include="TayOs.Data" />
+    <Using Include="TayOs.Models" />
+    <Using Include="TayOs.Plugins" />
+    <Using Include="TayOs.Services" />
+  </ItemGroup>
+  <Target Name="CheckAiReferences" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_DisallowedAiPackages Include="@(PackageReference)" Exclude="Microsoft.Agents.AI;Microsoft.Copilot.SDK;Microsoft.Extensions.AI;Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design" />
+      <_DisallowedAiFrameworks Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App;Microsoft.AspNetCore.App" />
+    </ItemGroup>
+    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)' and '%(ProjectReference.FullPath)' != '$(PluginsProject)'"
+           Text="TayOs.AI may only reference the TayOs.Core and TayOs.Plugins projects: %(ProjectReference.Identity)" />
+    <Error Condition="'@(_DisallowedAiPackages)' != '' Or '@(Reference)' != '' Or '@(_DisallowedAiFrameworks)' != ''"
+           Text="TayOs.AI may only use the Copilot SDK, Microsoft.Agents.AI, Microsoft.Extensions.AI, its EF Core packages and the .NET and ASP.NET Core shared frameworks." />
+  </Target>
+</Project>

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using TayOs.Data;
 using TayOs.Services;
+using TayOs.Ai;
 using Xunit;
 
 namespace TayOs.Data.Tests.Unit;

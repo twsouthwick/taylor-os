@@ -276,6 +276,9 @@ internal static class AgentRunRegistration
             }
             // Resolve the catalog at startup, after every plugin has registered its tools and definitions.
             services.AddOptions<AgentRunOptions>().BindConfiguration("AgentRuns")
+                .Configure<IConfiguration>((options, configuration) =>
+                    options.RunTimeout = configuration.GetValue("Copilot:RunTimeout", options.RunTimeout))
+                .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
                 .Validate<BuiltInAgentCatalog>((_, _) => true).ValidateOnStart();
             services.TryAddScoped<AgentRunService>();
             services.TryAddScoped<IAgentRunStore, AgentRunStore>();

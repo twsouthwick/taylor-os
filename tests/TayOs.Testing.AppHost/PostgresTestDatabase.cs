@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
+using TayOs.Ai;
 using TayOs.Data;
 using TayOs.Jobs;
 using TayOs.Plugins;
@@ -65,7 +66,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         {
             var builder = Host.CreateApplicationBuilder();
             builder.Services.AddLogging().AddSingleton(database.CreateContextFactory());
-            builder.TayOs.AddJobs();
+            builder.TayOs.AddJobs().AddDbModelPlugin<CopilotSessionModel>();
             builder.Services.RemoveAll<IHostedService>();
             builder.Services.AddDatabaseMigrator();
             await using var services = builder.Services.BuildServiceProvider();
@@ -92,7 +93,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
 
     public IDbContextFactory<TayOsDbContext> CreateContextFactory(IEnumerable<IDbModelBuilderPlugin> plugins, params IInterceptor[] interceptors)
     {
-        var modelPlugins = plugins.Prepend(new JobsModel()).DistinctBy(plugin => plugin.Name);
+        var modelPlugins = plugins.Prepend(new CopilotSessionModel()).Prepend(new JobsModel()).DistinctBy(plugin => plugin.Name);
         var builder = new DbContextOptionsBuilder<TayOsDbContext>()
             .UseNpgsql(ConnectionString, npgsql => npgsql.UseVector())
             .UseModelPlugins(modelPlugins);

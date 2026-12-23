@@ -1,17 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using TayOs.Data;
 
-namespace TayOs.Services;
+namespace TayOs.Ai;
 
 /// <summary>
 /// Removes credentials, tokens and authorization headers from text before it's stored. Anything it can't scan in time
 /// is replaced entirely.
 /// </summary>
-internal static partial class CopilotSessionRedaction
+public static partial class CopilotSessionRedaction
 {
-    internal const string Redacted = "[REDACTED]";
+    public const string Redacted = "[REDACTED]";
 
     private const string SecretKeys =
         @"access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|apikey|x-api-key|password|passwd|pwd|"

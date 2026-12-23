@@ -29,8 +29,8 @@ internal sealed record AgentExcerpts(AgentExcerpt[] UntrustedSourceItems)
     private const int MaxReference = 1024;
 
     internal static AgentExcerpt Item(string reference, string title, DateTimeOffset? timestamp, string? excerpt = null) =>
-        new(reference, CopilotReplies.Clean(title, MaxTitle), timestamp,
-            excerpt is null ? null : CopilotReplies.Clean(excerpt, MaxExcerpt));
+        new(reference, AiJobReplies.Clean(title, MaxTitle), timestamp,
+            excerpt is null ? null : AiJobReplies.Clean(excerpt, MaxExcerpt));
 
     internal static bool Valid(AgentExcerpts result) => result.UntrustedSourceItems.Length <= RecentItemsArguments.MaxItems
         && result.UntrustedSourceItems.All(item => item.Reference.Length is > 0 and <= MaxReference

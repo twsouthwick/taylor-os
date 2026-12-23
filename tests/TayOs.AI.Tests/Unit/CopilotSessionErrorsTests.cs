@@ -1,5 +1,6 @@
 using Microsoft.Copilot;
 using TayOs.Services;
+using TayOs.Ai;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -18,7 +19,7 @@ public sealed class CopilotSessionErrorsTests
     [InlineData("policy", null, CopilotFailure.Blocked)]
     [InlineData("context_limit", null, CopilotFailure.ContextLimit)]
     [InlineData("server", 500, CopilotFailure.Unavailable)]
-    public void ObservedSessionErrorsDecideTheFailure(string errorType, int? statusCode, CopilotFailure expected)
+    public void ObservedSessionErrorsDecideTheFailure(string errorType, int? statusCode, object expected)
     {
         var errors = new CopilotSessionErrors();
         errors.Observe(Error(errorType, statusCode));
@@ -26,7 +27,7 @@ public sealed class CopilotSessionErrorsTests
 
         var translated = Assert.IsType<CopilotServiceException>(errors.Translate(cause));
 
-        Assert.Equal(expected, translated.Failure);
+        Assert.Equal((CopilotFailure)expected, translated.Failure);
         Assert.Same(cause, translated.InnerException);
     }
 
@@ -44,11 +45,11 @@ public sealed class CopilotSessionErrorsTests
     [InlineData("Request session.create failed with message: Authentication failed: Failed to validate SDK token (401): GitHub returned: Bad credentials", CopilotFailure.Entitlement)]
     [InlineData("Request session.create failed with message: Authentication failed: Failed to validate SDK token (403)", CopilotFailure.Entitlement)]
     [InlineData("Request session.create failed with message: connection reset", CopilotFailure.Unavailable)]
-    public void ARuntimeTokenRejectionIsAnEntitlementFailure(string message, CopilotFailure expected)
+    public void ARuntimeTokenRejectionIsAnEntitlementFailure(string message, object expected)
     {
         var errors = new CopilotSessionErrors();
 
-        Assert.Equal(expected, Failure(errors, new RemoteRpcException(message, -32603, null, null!)));
+        Assert.Equal((CopilotFailure)expected, Failure(errors, new RemoteRpcException(message, -32603, null, null!)));
     }
 
     [Fact]

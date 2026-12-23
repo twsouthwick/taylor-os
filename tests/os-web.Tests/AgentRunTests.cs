@@ -642,9 +642,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.True(await worker.ClaimAndRunAsync(default));
         var retained = (await history.ReadAsync(completed, default))!;
         var clock = new FakeTimeProvider(retained.Run.CompletedAt!.Value.AddDays(30).AddSeconds(-1));
-        var jobStates = aliceScope.ServiceProvider.GetRequiredService<IJobStateStore>();
         var jobLifecycle = aliceScope.ServiceProvider.GetRequiredService<IJobLifecycleStore>();
-        var retention = new DatabaseRetentionStore(factory, clock, jobStates, jobLifecycle);
+        var retention = new DatabaseRetentionStore(factory, clock, jobLifecycle);
         await retention.PruneAsync(default);
         Assert.Equal("Synthetic result.", (await history.ReadAsync(completed, default))!.Result!.Text);
         Assert.Equal("Synthetic result.", (await history.ReadAsync(queued, default))!.LastSuccessful!.Text);
@@ -686,6 +685,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         services.AddSingleton(new ProtectedCache(protection));
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IAgentFactory>(agent);
+        services.AddCopilotChatClient();
         services.AddScoped<IAgentSourceAccess>(sp => new FeedAccess(sp.GetRequiredService<ICurrentUser>(), access));
         services.AddSingleton<ITestAgentReadSource>(access);
         services.AddTestNewsFeeds();

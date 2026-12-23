@@ -234,7 +234,8 @@ internal static class NewsAiReplies
     {
         try
         {
-            return await run();
+            // Ends the wait even if the chat client ignores cancellation, so the run deadline frees the News lane.
+            return await run().WaitAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

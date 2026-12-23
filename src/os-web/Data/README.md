@@ -333,8 +333,8 @@ The in-process signal only wakes the worker and owner-matched dashboard subscrib
 both can catch up by reading PostgreSQL.
 
 Handlers run in a new DI scope and should checkpoint completed steps along with their
-partial results. Copilot handlers get an `AIAgent` from `IAgentFactory` in that scope and
-pass the job cancellation token to agent calls ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
+partial results. Copilot handlers get an `IChatClient` in that scope and
+pass the job cancellation token to chat calls ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
 Check cancellation before each provider call. If recovery is safe,
 resume from the persisted checkpoint and use the stable `ExecutionId` plus step identity
 for downstream idempotency. A lease fences database updates, not remote calls. Only opt into replay for
@@ -586,11 +586,12 @@ Refresh is manual only.
 Classify (`ClassifyMessages`), summarize (`SummarizeMessages`), the Messages digest (`DigestMessages`) and
 [agentic cleanup](#agentic-cleanup) (`AgenticCleanupTurn`) run only as `IJobHandler`
 implementations inside the durable job worker; Razor components only queue jobs. Handlers
-depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session types
+depend on `Microsoft.Extensions.AI`'s `IChatClient`, never on Copilot SDK session types
 ([#79](https://github.com/twsouthwick/taylor-os/issues/79), [#53](https://github.com/twsouthwick/taylor-os/issues/53)).
 
-- **One factory.** `CopilotAgentFactory` (`IAgentFactory`, registered by `AddTayOsCopilotJobs()`)
-  is the only code that touches the Copilot SDK. It wraps Copilot SDK 2.0 (`Microsoft.Copilot.SDK`)
+- **One factory.** `CopilotAgentFactory` (the internal `IAgentFactory` in `TayOs.AI`, registered by
+  `builder.TayOs.AddAI()`) is the only code that touches the Copilot SDK. `CopilotChatClient` exposes it
+  to handlers as `IChatClient`. It wraps Copilot SDK 2.0 (`Microsoft.Copilot.SDK`)
   in Taylor OS's own `CopilotAgent : AIAgent`, because the Agent Framework Copilot adapter only
   targets the legacy 1.x package. One `CopilotClient` runs in empty mode (`CopilotClientMode.Empty`,
   `UseLoggedInUser = false`) with the native runtime loaded in-process, not a Copilot CLI child
@@ -706,13 +707,13 @@ write Redis or raw string keys directly.
 
 Copilot sessions run by jobs are stored in PostgreSQL ([#263](https://github.com/twsouthwick/taylor-os/issues/263)),
 except for automatic Inbox triage, which never journals its full-conversation prompts or replies.
-`JobWorker` begins an attempt around the handler run, and `AddTayOsCopilotSessions()` decorates the
-registered `IAgentFactory`, so sessions are captured at the `AIAgent` layer, never from Copilot SDK
-session types. Agents created outside a job aren't recorded.
+`JobWorker` begins an attempt around the handler run, and `TayOs.AI`'s `AddAI()` decorates its
+internal `IAgentFactory`, so sessions are captured at the `AIAgent` layer under every `IChatClient` call,
+never from Copilot SDK session types. Agents created outside a job aren't recorded.
 
-- **Tables.** `copilot_sessions` holds the owner, job, attempt, agent (the request name), model,
+- **Tables.** `TayOs.AI` owns both tables in the `ai` schema. `ai.copilot_sessions` holds the owner, job, attempt, agent (the request name), model,
   status (`Running`, `Completed`, `Failed`, `Cancelled`) and start and end times. The append-only
-  `copilot_session_events` table holds the session, a per-session sequence (its key with the session,
+  `ai.copilot_session_events` table holds the session, a per-session sequence (its key with the session,
   starting at 1), the event type, a timestamp and the payload.
 - **Ownership.** Background jobs use the owner from the job, never a `ClaimsPrincipal`. A composite
   foreign key ties each session to a job of the same owner and each event to a session of the same
@@ -730,15 +731,15 @@ session types. Agents created outside a job aren't recorded.
   are never written to logs or Activity; a failed write logs only the job ID and exception type.
 - **Lifecycle.** Events are written one at a time, each under a lock on its session row. If a write
   fails, or is refused because the session already ended, the run stops with `copilot_session_unsaved`
-  (retried when the database failure is transient) so a journal has no gaps. `PostgresJobQueue.FinishAsync`
-  ends the attempt's running sessions in the same statement that finalizes the job, from the job's
-  final status: `Completed`, `Cancelled`, or `Failed` for anything else, including an attempt that
+  (retried when the database failure is transient) so a journal has no gaps. The job store's `FinishAsync`
+  calls `TayOs.AI`'s `IJobAttemptObserver` in the transaction that finalizes the job, which ends the
+  attempt's running sessions from the job's final status: `Completed`, `Cancelled`, or `Failed` for anything else, including an attempt that
   will be retried. Ended sessions accept no more events.
-- **Connections.** Removing a connection deletes its jobs and their sessions, and also the owner's
-  sessions of jobs that aren't tied to one connection (such as the Messages digest), because their
-  prompts may contain that mailbox's mail.
+- **Connections.** Removing a connection deletes its jobs and, through the cascading foreign key, their
+  sessions. `TayOs.AI`'s `IAccountRemovalObserver` also deletes the owner's sessions of jobs that aren't
+  tied to one connection (such as the Messages digest), because their prompts may contain that mailbox's mail.
 - **Copilot sessions pane.** The dashboard's Copilot sessions pane ([#264](https://github.com/twsouthwick/taylor-os/issues/264))
-  reads these through `ICopilotSessionsPaneSource`, always with the signed-in owner, so another owner's
+  reads these through `ICopilotSessionsPaneSource` over `TayOs.AI`'s `ICopilotSessionReader`, always with the signed-in owner, so another owner's
   session reads as not found. It lists the 100 most recent sessions (active first), reads events in pages
   of 100 and polls an active session every 2 seconds until it ends. Event content is rendered only as
   encoded plain text, never as HTML or Markdown.
@@ -834,7 +835,7 @@ and backups for the entire database.
   sources, definition snapshot and saved approval encrypted. They remain until removed and are deleted with
   their owner. Removing a schedule doesn't delete the runs it started.
 - Copilot sessions and their events are deleted `CopilotSessions:Retention` (default 30 days) after
-  they ended. Hourly maintenance first ends sessions whose job attempt is no longer running, for
+  they ended, by `TayOs.AI`'s retention policy. Hourly maintenance first ends sessions whose job attempt is no longer running, for
   example after a restart: `Cancelled` when the job was cancelled, otherwise `Failed`. Sessions are
   also deleted with their job, so job retention caps how long they're kept, and with their owner.
 - Inbox data and suggestions remain while the local snapshot contains the message. An Inbox

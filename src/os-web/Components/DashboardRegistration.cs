@@ -68,7 +68,7 @@ internal static class DashboardRegistration
             app.MapStaticAssets();
             app.MapSignIn();
             app.MapConnectedAccounts();
-            app.MapCopilotSessionExport();
+            app.MapCopilotSessionExport(OwnerIdentity.Policy);
             app.MapRazorComponents<App>()
                 .AddInteractiveServerRenderMode(options =>
                     options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)

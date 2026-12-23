@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Services;
+using TayOs.Ai;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -116,27 +117,38 @@ public sealed class CopilotSessionExportTests
         Assert.Empty(store.SessionReads);
     }
 
+    private const string OwnerPolicy = "synthetic-owner";
+    private const string OwnerClaim = "synthetic_owner";
+
     private static async Task<WebApplication> StartAsync(FakeStore store)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
         builder.Services.AddTaylorOsExecutionScopes();
-        builder.Services.AddScoped<ICopilotSessionStore>(sp => store.For(sp.GetRequiredService<ICurrentUser>()));
+        builder.Services.AddScoped<ICopilotSessionReader>(sp => store.For(sp.GetRequiredService<ICurrentUser>()));
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
             options.Events.OnRedirectToLogin = context =>
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return Task.CompletedTask;
             });
-        builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
-            policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
+        builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerPolicy,
+            policy => policy.RequireAuthenticatedUser().RequireClaim(OwnerClaim));
         var app = builder.Build();
         app.UseAuthentication();
-        app.Use(HttpCurrentUser.BindAsync);
+        // Stands in for the host's current-user binding: the signed-in owner becomes the request's database owner.
+        app.Use(async (context, next) =>
+        {
+            if (Guid.TryParse(context.User.FindFirst(OwnerClaim)?.Value, out var owner))
+            {
+                context.RequestServices.GetRequiredService<CurrentUserScope>().BindDatabaseOwner(owner);
+            }
+            await next(context);
+        });
         app.UseAuthorization();
-        app.MapCopilotSessionExport();
+        app.MapCopilotSessionExport(OwnerPolicy);
         app.MapGet("/test/sign-in/{owner:guid}", (Guid owner, HttpContext context) => context.SignInAsync(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner.ToString())],
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerClaim, owner.ToString())],
                 CookieAuthenticationDefaults.AuthenticationScheme))));
         await app.StartAsync();
         return app;

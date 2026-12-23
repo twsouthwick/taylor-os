@@ -11,6 +11,7 @@ using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Ai;
 using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -168,6 +169,7 @@ public sealed class CopilotSessionRecordingTests
                 .AddSingleton<IAgentFactory>(new ScriptedFactory(this, failure))
                 .AddScoped<ICopilotSessionStore>(sp => Store.For(sp.GetRequiredService<ICurrentUser>()))
                 .AddSingleton(logger ?? NullLogger<CopilotSessionJournal>.Instance)
+                .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
                 .Configure<CopilotOptions>(options => options.Model = "synthetic-model");
             services.AddTayOsCopilotSessions();
             services.AddTaylorOsExecutionScopes();

@@ -11,7 +11,7 @@ internal static class PlatformRegistration
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
-        /// Registers time, user scopes, PostgreSQL and its migrator, the shared cache, Copilot, jobs, account binding and
+        /// Registers time, user scopes, PostgreSQL and its migrator, the shared cache, AI, jobs, account binding and
         /// user features.
         /// </summary>
         public ITayOsBuilder AddPlatform()
@@ -34,9 +34,7 @@ internal static class PlatformRegistration
             services.AddOwnerChanges();
             services.AddHtmlToText();
             services.AddConnectedAccountResolver();
-            services.AddCopilotAgents();
-            services.AddTayOsEmbeddings(builder.Configuration);
-            tayOs.AddSystemDbContextFactory().AddConnectedAccountState().AddJobs().AddAgentRuns()
+            tayOs.AddSystemDbContextFactory().AddAI().AddConnectedAccountState().AddJobs().AddAgentRuns()
                 .AddAgentReadTools().AddDailyBriefing();
             services.AddDatabaseRetention();
             return tayOs.AddUserFeatures();

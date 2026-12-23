@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using TayOs.Services;
+using TayOs.Ai;
 using Xunit;
 
 namespace TayOs.Tests;

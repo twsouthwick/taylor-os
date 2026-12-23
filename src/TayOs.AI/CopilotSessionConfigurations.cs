@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
-namespace TayOs.Data;
+namespace TayOs.Ai;
 
 internal sealed class CopilotSessionConfiguration : IEntityTypeConfiguration<CopilotSession>
 {
@@ -16,8 +16,8 @@ internal sealed class CopilotSessionConfiguration : IEntityTypeConfiguration<Cop
         entity.Property(s => s.Status).HasConversion<string>().HasMaxLength(16);
         entity.HasIndex(s => new { s.OwnerId, s.StartedAtUtc });
         entity.HasIndex(s => new { s.JobId, s.Attempt });
+        entity.HasIndex(s => new { s.OwnerId, s.JobId });
         entity.HasIndex(s => s.EndedAtUtc).HasFilter(""" "EndedAtUtc" IS NOT NULL """);
-        entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(s => s.OwnerId).OnDelete(DeleteBehavior.Cascade);
     }
 }
 

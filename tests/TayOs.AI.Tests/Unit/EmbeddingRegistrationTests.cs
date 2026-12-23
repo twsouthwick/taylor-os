@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TayOs.Services;
+using TayOs.Ai;
 using TayOs.Tests.Fakes;
 using Xunit;
 

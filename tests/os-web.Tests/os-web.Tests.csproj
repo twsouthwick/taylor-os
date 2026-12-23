@@ -30,7 +30,10 @@
     <ProjectReference Include="..\TayOs.Testing.Plugin\TayOs.Testing.Plugin.csproj" />
     <Compile Include="..\TayOs.Testing.AppHost\AppHostCollection.cs" Link="Infrastructure\AppHostCollection.cs" />
     <Compile Include="..\TayOs.Testing.AppHost\OwnerContexts.cs" Link="Infrastructure\OwnerContexts.cs" />
+    <Compile Include="..\TayOs.AI.Tests\Fakes\AgentFakes.cs" Link="Fakes\AgentFakes.cs" />
+    <Compile Include="..\TayOs.AI.Tests\Fakes\FakeEmbeddingEndpoint.cs" Link="Fakes\FakeEmbeddingEndpoint.cs" />
     <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Ai" />
     <Using Include="TayOs.Calendar" />
     <Using Include="TayOs.Feeds" />
     <Using Include="TayOs.Mail" />

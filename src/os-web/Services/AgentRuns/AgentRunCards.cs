@@ -36,7 +36,7 @@ internal static class AgentRunCards
           "items":{"type":"array","items":{"anyOf":[{{Text}},{{Facts}}]} } } }
         """;
 
-    internal static readonly JsonElement Schema = CopilotReplies.Schema($$"""
+    internal static readonly JsonElement Schema = AiJobReplies.Schema($$"""
         {"type":"object","additionalProperties":false,"required":["type","version","fallbackText","body"],"properties":{
           "type":{"type":"string","enum":["AdaptiveCard"]},"version":{"type":"string","enum":["1.5"]},
           "fallbackText":{"type":"string"},
@@ -55,15 +55,15 @@ internal static class AgentRunCards
     {
         if (reply.Length > MaxReplyLength)
         {
-            return (CopilotReplies.Clean(reply, maxTextLength), new(null));
+            return (AiJobReplies.Clean(reply, maxTextLength), new(null));
         }
         var json = Unfence(reply);
-        var fallbackText = CopilotReplies.Clean(ReadFallbackText(json) ?? "", maxTextLength);
+        var fallbackText = AiJobReplies.Clean(ReadFallbackText(json) ?? "", maxTextLength);
         if (Accept(json) is { } card)
         {
-            return (fallbackText.Length > 0 ? fallbackText : CopilotReplies.Clean(Flatten(card), maxTextLength), new(json));
+            return (fallbackText.Length > 0 ? fallbackText : AiJobReplies.Clean(Flatten(card), maxTextLength), new(json));
         }
-        return (fallbackText.Length > 0 ? fallbackText : CopilotReplies.Clean(reply, maxTextLength), new(null));
+        return (fallbackText.Length > 0 ? fallbackText : AiJobReplies.Clean(reply, maxTextLength), new(null));
     }
 
     /// <summary>

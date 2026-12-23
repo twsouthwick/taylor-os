@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Ai;
 using TayOs.Tests.Fakes;
 using Xunit;
 

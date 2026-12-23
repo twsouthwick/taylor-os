@@ -1,14 +1,12 @@
 using Microsoft.Agents.AI;
 using Microsoft.Copilot;
 using Microsoft.Copilot.Rpc;
-using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 // SDK 2.0 marks permission decisions, structured output and the extension switch as evaluation APIs. They are pinned with the exact SDK version and covered by tests.
 #pragma warning disable MCPSDK001
 
-namespace TayOs.Services;
+namespace TayOs.Ai;
 
 public sealed class CopilotOptions
 {
@@ -111,7 +109,7 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         }
     }
 
-    private async Task AbortQuietlyAsync(CopilotSession session)
+    private async Task AbortQuietlyAsync(Microsoft.Copilot.CopilotSession session)
     {
         try
         {
@@ -423,7 +421,7 @@ internal sealed class CopilotAgent(string name, CopilotTurnRunner runTurn, Copil
     private sealed class TurnSession : AgentSession;
 }
 
-public static class CopilotServiceCollectionExtensions
+internal static class CopilotServiceCollectionExtensions
 {
     internal const string GitHubTokenVariable = "COPILOT_GITHUB_TOKEN";
     /// <summary>
@@ -431,7 +429,7 @@ public static class CopilotServiceCollectionExtensions
     /// <c>COPILOT_GITHUB_TOKEN</c>; without it they fail with a "Copilot isn't configured" message. Test fakes registered
     /// earlier take precedence.
     /// </summary>
-    public static IServiceCollection AddTayOsCopilot(this IServiceCollection services)
+    internal static IServiceCollection AddTayOsCopilot(this IServiceCollection services)
     {
         if (services.Any(d => d.ServiceType == typeof(CopilotRegistration)))
         {

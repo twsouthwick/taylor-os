@@ -149,6 +149,27 @@ public interface IAccountReconnectObserver
 }
 
 /// <summary>
+/// Told before the platform removes an owner's account connection, inside the same owner transaction, so a module can
+/// delete state that may hold the connection's data but isn't tied to it by a foreign key. Register with
+/// <c>TryAddEnumerable</c>.
+/// </summary>
+public interface IAccountRemovalObserver
+{
+    Task OnRemovingAsync(TayOsDbContextBase db, string alias, CancellationToken ct);
+}
+
+/// <summary>
+/// Told when a job attempt finishes, in the same system transaction that records the job's final state, so a module can
+/// close state tied to that attempt. <c>status</c> is the state the job was saved in. Register with
+/// <c>TryAddEnumerable</c>.
+/// </summary>
+public interface IJobAttemptObserver
+{
+    Task OnAttemptFinishedAsync(TayOsDbContextBase db, Guid ownerId, Guid jobId, int attempt, WorkItemStatus status,
+        CancellationToken ct);
+}
+
+/// <summary>
 /// Told after the platform commits a completed job, so a module can wake its own schedulers. Runs on the worker; keep it
 /// short and don't throw. Register with <c>TryAddEnumerable</c>.
 /// </summary>

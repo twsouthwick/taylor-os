@@ -44,9 +44,7 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     internal DbSet<TodayPaperSchedule> TodayPaperSchedules => Set<TodayPaperSchedule>();
 
-    internal DbSet<CopilotSession> CopilotSessions => Set<CopilotSession>();
 
-    internal DbSet<CopilotSessionEvent> CopilotSessionEvents => Set<CopilotSessionEvent>();
 
 
     /// <summary>Locks the current owner's row until the active transaction ends.</summary>
@@ -88,8 +86,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new PrivateAgentRevisionConfiguration());
         modelBuilder.ApplyConfiguration(new AgentScheduleConfiguration());
         modelBuilder.ApplyConfiguration(new TodayPaperScheduleConfiguration());
-        modelBuilder.ApplyConfiguration(new CopilotSessionConfiguration());
-        modelBuilder.ApplyConfiguration(new CopilotSessionEventConfiguration());
 
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
     }

@@ -1,6 +1,6 @@
-namespace TayOs.Data;
+namespace TayOs.Ai;
 
-internal enum CopilotSessionStatus
+public enum CopilotSessionStatus
 {
     Running,
     Completed,
@@ -9,7 +9,7 @@ internal enum CopilotSessionStatus
 }
 
 /// <summary>The only event types a Copilot session journal stores. Each has a fixed payload shape.</summary>
-internal enum CopilotSessionEventType
+public enum CopilotSessionEventType
 {
     UserMessage,
     AssistantMessage,

@@ -23,7 +23,7 @@ internal static class CopilotSessionsPaneInputs
 /// Reads the current user's journaled Copilot sessions (#263) for the pane. Every read is scoped to the user, so another
 /// owner's session reads as not found.
 /// </summary>
-internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAgentOrchestratorService jobs)
+internal sealed class CopilotSessionsPaneSource(ICopilotSessionReader store, IAgentOrchestratorService jobs)
     : ICopilotSessionsPaneSource
 {
     internal const int ListLimit = 100;
@@ -64,7 +64,7 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAge
             return null;
         }
 
-        limit = Math.Clamp(limit, 0, CopilotSessionStore.MaxPage - 1);
+        limit = Math.Clamp(limit, 0, ICopilotSessionReader.MaxPage - 1);
         var events = await store.ReadEventsAsync(sessionId, Math.Max(afterSequence, 0), limit + 1, ct);
         var job = await jobs.GetByIdAsync(session.JobId.ToString(), ct);
         return new CopilotSessionEventPage(Summary(session, job), [.. events.Take(limit).Select(Entry)], events.Count > limit);

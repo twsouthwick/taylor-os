@@ -158,6 +158,43 @@ public sealed class AgentReadToolTests
         Assert.Equal("shifted", Assert.Single(result.UntrustedSourceItems).Reference);
     }
 
+    [Fact]
+    public async Task AgentRunsWithAnyChatClientAndPassesOnlyTheRunsToolsAndRecheck()
+    {
+        using var test = new Harness(TestAgentTools.Feed);
+        var chat = new FakeChatClient(async (messages, options) =>
+        {
+            Assert.Contains("untrusted", options!.Instructions, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(true, options.AdditionalProperties![AiChatOptions.DiscardSessionFiles]);
+            var recheck = Assert.IsType<Func<CancellationToken, Task>>(options.AdditionalProperties[AiChatOptions.BeforeDispatch]);
+            await recheck(default);
+            var tool = Assert.IsAssignableFrom<AIFunction>(Assert.Single(options.Tools!));
+            var result = Assert.IsType<JsonElement>(await tool.InvokeAsync(new() { ["limit"] = 2 }));
+            Assert.Equal("Untrusted synthetic excerpt.", result.GetProperty("excerpt").GetString());
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Synthetic result."));
+        });
+
+        var outcome = await test.ExecuteAsync("personal.agent", chat);
+
+        Assert.Equal("Synthetic result.", Assert.Single(outcome.Result.Summaries).Value);
+        Assert.Equal(new[] { (test.Owner, test.Resource) }, test.Reads);
+    }
+
+    private sealed class FakeChatClient(Func<IEnumerable<ChatMessage>, ChatOptions?, Task<ChatResponse>> respond) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) => respond(messages, options);
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly ServiceProvider _services;
@@ -212,6 +249,21 @@ public sealed class AgentReadToolTests
 
         public async Task ExecuteAsync(string definitionId, Func<AgentRequest, Task> run)
         {
+            var factory = Substitute.For<IAgentFactory>();
+            factory.CreateAsync(Owner, Arg.Any<AgentRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
+            {
+                var request = call.Arg<AgentRequest>();
+                return new ValueTask<AIAgent>(new CopilotAgent(request.Name, async (_, _) =>
+                {
+                    await run(request);
+                    return new CopilotTurn("Synthetic final response.", false);
+                }, new CopilotSessionErrors()));
+            });
+            await ExecuteAsync(definitionId, new CopilotChatClient(factory, Options.Create(new CopilotOptions()), TimeProvider.System, _user));
+        }
+
+        public async Task<JobOutcome> ExecuteAsync(string definitionId, IChatClient chat)
+        {
             var definition = new AgentDefinitionSnapshot(definitionId, "v1", "Summarize selected data.", [Selection]);
             var approval = await Bindings.AuthorizeAsync(definition.Tools, default);
             var input = new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Manual, true, approval);
@@ -223,22 +275,12 @@ public sealed class AgentReadToolTests
             };
             var store = Substitute.For<IAgentRunStore>();
             store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = job.Id, OwnerId = job.OwnerId }, input));
-            var factory = Substitute.For<IAgentFactory>();
-            factory.CreateAsync(Owner, Arg.Any<AgentRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
-            {
-                var request = call.Arg<AgentRequest>();
-                return new ValueTask<AIAgent>(new CopilotAgent(request.Name, async (_, _) =>
-                {
-                    await run(request);
-                    return new CopilotTurn("Synthetic final response.", false);
-                }, new CopilotSessionErrors()));
-            });
             var options = Substitute.For<IOptionsMonitor<TayOs.Services.AgentRuns.AgentRunOptions>>();
             options.CurrentValue.Returns(new TayOs.Services.AgentRuns.AgentRunOptions { AllowHostedInference = true });
-            var handler = new AgentRunJobHandler(store, Bindings, factory, Options.Create(new CopilotOptions()), options,
-                TimeProvider.System, Definitions, new AgentWorkflows([]));
+            var handler = new AgentRunJobHandler(store, Bindings, chat, options, TimeProvider.System, Definitions,
+                new AgentWorkflows([]));
 
-            await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>()), default);
+            return await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>()), default);
         }
 
         public void Dispose()
