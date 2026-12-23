@@ -265,11 +265,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(mail, panes.Contains("messages"));
         Assert.Equal(calendar, panes.Contains("calendar"));
         Assert.Equal(news, panes.Contains("news"));
-        // The Today Paper reads each installed module through its Core contract and shows the others as disabled.
+        // Only installed modules contribute; the paper's remaining layout slots show as disabled.
         var paper = await services.GetRequiredService<ITodayPaperSource>().ReadAsync(TimeZoneInfo.Utc, null, ct);
-        Assert.Equal(news, !paper.News.Notices.Contains(new(PaperSourceState.Disabled, "News is disabled.")));
-        Assert.Equal(mail, !paper.Mail.Notices.Contains(new(PaperSourceState.Disabled, "Mail is disabled.")));
-        Assert.Equal(calendar, !paper.Agenda.Notices.Contains(new(PaperSourceState.Disabled, "Calendar is disabled.")));
+        Assert.Equal(news, !paper.Reports.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
+        Assert.Equal(mail, !paper.Correspondence.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
+        Assert.Equal(calendar, !paper.Agenda.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
         Assert.Equal("today", panes[0]);
         Assert.Contains("workstreams", panes);
         Assert.Contains("agent-runs", panes);

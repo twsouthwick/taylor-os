@@ -519,6 +519,13 @@ require a provider change, and a module never assumes that a provider is configu
    owner ID. Register submit-action handlers with
    `builder.TayOs.AddCardActionHandler<T>()`; keep capability, grant and approval checks in the
    `ICardActionHandler`.
+6. To contribute a section to The Today Paper, implement `ITodayPaperContributor` and register it
+   with `builder.TayOs.AddTodayPaperContributor<T>()` from the owning module. Keep the section ID
+   stable: saved editions use it to locate the lead without loading the module. Supply the section's
+   order, notices and display stories separately from bounded model candidates. Recheck current
+   source access before the model call and before saving. If a candidate supports enrichment, the
+   owner authorizes the additional read; enriched text is never part of the model prompt. The masthead
+   weather strip is a display-only exception through `IDailyWeather`, not a curation source.
 
 ### Module primitives
 

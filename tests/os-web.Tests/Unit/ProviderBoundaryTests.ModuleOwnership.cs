@@ -39,7 +39,7 @@ public sealed partial class ProviderBoundaryTests
     private static readonly Dictionary<string, string> SharedModuleContracts = new(StringComparer.Ordinal)
     {
         ["TayOs.Today -> TayOs.Services.Weather.IDailyWeather"] =
-            "Today Paper's weather strip reads the Weather module's daily forecast; #507 decides whether Weather becomes a section contributor.",
+            "Today Paper's weather strip reads the Weather module's daily forecast as a masthead-only display, not a curated section.",
         ["TayOs.Today -> TayOs.Services.Weather.DailyWeather"] = "The forecast IDailyWeather returns, saved with each Today edition.",
         ["TayOs.Today -> TayOs.Services.Weather.DailyWeatherUnavailableException"] = "How IDailyWeather reports a missing forecast.",
         ["TayOs.Plugins -> TayOs.Models.AgentRunSource"] =
@@ -51,57 +51,6 @@ public sealed partial class ProviderBoundaryTests
     // occurs, and when shared code adds a violation that isn't listed. Don't add lines for new code.
     private static readonly string[] KnownOwnershipViolations =
     [
-        // #507: Today Paper sections come from registered module contributors.
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Calendar.ICalendarAgenda",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.ConversationMessage",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.IMessageBodyFeature",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.ISavedTodayInbox",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.InboxGroupPage",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.InboxMailboxView",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.InboxMessageView",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.InboxToday",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.ProviderRequestCheck",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Models.NewsDigestSource",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Models.NewsDigestStatement",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Models.NewsRefreshRequest.Source",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Services.CalendarAccount",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Services.CalendarAgenda",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Services.CalendarEvent",
-        "#507 TayOs.Today.TodayPaperCurationRegistration -> TayOs.Services.CalendarAgenda",
-        "#507 TayOs.Today.TodayPaperDailyAdmission -> TayOs.Services.CalendarAgenda",
-        "#507 TayOs.Today.TodayPaperDailyCuration -> TayOs.Services.CalendarAgenda",
-        "#507 TayOs.Today.TodayPaperScheduleStore -> TayOs.Services.CalendarAgenda",
-        "#507 TayOs.Today.TodayPaperSnapshot -> TayOs.Services.CalendarAgenda",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Calendar.CalendarJobKinds",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Calendar.ICalendarAgenda",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.IMessageLinkFeature",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.ISavedTodayInbox",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxGroupPage",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxMailboxView",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxMessageView",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxSyncStatus",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxToday",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.BriefingMessage",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.BriefingSection",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.InboxBriefing",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsDevelopment",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsDigestSource",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsDigestStatement",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsGroupedDigest",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsJobKinds",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsPreference",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsPreferences",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsRanking",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.RankedNewsDevelopment",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.AgendaDay",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarAccount",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarAgenda",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarEvent",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarSlot",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarSnapshot",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.News.INewsGroupedDigestReader",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.News.INewsPreferenceSettings",
-        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.ProviderCalendar",
     ];
 
     private static readonly int[] OwnershipStories = [503, 504, 505, 507, 508, 509, 510, 511];

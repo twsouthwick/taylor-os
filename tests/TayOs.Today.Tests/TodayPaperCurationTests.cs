@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.News;
+using TayOs.Papers;
 using TayOs.Calendar;
 using TayOs.Mail;
 using TayOs.Services.News;
@@ -42,18 +45,21 @@ public sealed class TodayPaperCurationTests
         reader.ReadLatestAsync(default).Returns(Task.FromException<NewsGroupedDigest?>(new PersistenceAccessException(new IOException())));
         var jobs = Substitute.For<IJobStateStore>();
         jobs.ReadLatestTerminalStatusesAsync(CalendarJobKinds.SyncCalendar, default).Returns([new("office", WorkItemStatus.Failed)]);
-        await using var services = new ServiceCollection().AddSingleton(calendar).AddSingleton(inbox).AddSingleton(reader)
-            .AddSingleton(Substitute.For<INewsPreferenceSettings>()).BuildServiceProvider();
+        var host = Host.CreateApplicationBuilder();
+        host.Services.AddSingleton(calendar).AddSingleton(inbox).AddSingleton(reader)
+            .AddSingleton(Substitute.For<INewsPreferenceSettings>());
+        host.TayOs.AddCalendar().AddMail().AddNews();
+        await using var services = BuildSourceServices(host, jobs);
 
-        var edition = await Source(services, jobs).ReadAsync(Pacific, null, default);
+        var edition = await Source(services).ReadAsync(Pacific, null, default);
 
         Assert.Equal("Today in Pacific", Assert.Single(edition.Agenda.Items).Event.Title);
         Assert.Contains(edition.Agenda.Notices, notice => notice.State == PaperSourceState.Stale);
         Assert.Contains(edition.Agenda.Notices, notice => notice.State == PaperSourceState.Failed);
-        Assert.Equal(["Current summary", null, null], edition.Mail.Items.Select(story => story.SavedSummary));
-        Assert.Same(edition.Mail.Items[0], edition.Lead);
-        Assert.Contains(edition.Mail.Notices, notice => notice.State == PaperSourceState.Stale);
-        Assert.Equal(PaperSourceState.Failed, Assert.Single(edition.News.Notices).State);
+        Assert.Equal(["Current summary", null, null], edition.Correspondence.Items.Select(story => story.SavedSummary));
+        Assert.Same(edition.Correspondence.Items[0], edition.Lead);
+        Assert.Contains(edition.Correspondence.Notices, notice => notice.State == PaperSourceState.Stale);
+        Assert.Equal(PaperSourceState.Failed, Assert.Single(edition.Reports.Notices).State);
     }
 
     [Fact]
@@ -65,19 +71,22 @@ public sealed class TodayPaperCurationTests
         gaps.ReadMissingAsync(ConnectedAccountAccess.CalendarRead, default)
             .Returns([new ConnectedAccountAccessGap("mail-only", "Mail only", ConnectedAccountAccess.CalendarRead)]);
         await using var none = new ServiceCollection().BuildServiceProvider();
-        await using var calendarOnly = new ServiceCollection().AddSingleton(calendar).AddSingleton(gaps).BuildServiceProvider();
+        var host = Host.CreateApplicationBuilder();
+        host.Services.AddSingleton(calendar).AddSingleton(gaps);
+        host.TayOs.AddCalendar();
+        await using var calendarOnly = BuildSourceServices(host);
 
-        var empty = await Source(none, Substitute.For<IJobStateStore>()).ReadAsync(Pacific, null, default);
-        var agenda = await Source(calendarOnly, Substitute.For<IJobStateStore>()).ReadAsync(Pacific, null, default);
+        var empty = await Source(none).ReadAsync(Pacific, null, default);
+        var agenda = await Source(calendarOnly).ReadAsync(Pacific, null, default);
 
-        Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Calendar is disabled."), Assert.Single(empty.Agenda.Notices));
-        Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Mail is disabled."), Assert.Single(empty.Mail.Notices));
-        Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "News is disabled."), Assert.Single(empty.News.Notices));
+        Assert.Equal(PaperSourceState.Disabled, Assert.Single(empty.Agenda.Notices).State);
+        Assert.Equal(PaperSourceState.Disabled, Assert.Single(empty.Correspondence.Notices).State);
+        Assert.Equal(PaperSourceState.Disabled, Assert.Single(empty.Reports.Notices).State);
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Weather is disabled."), Assert.Single(empty.Weather.Notices));
         Assert.Null(empty.Lead);
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "Calendar access is missing for Mail only."),
             Assert.Single(agenda.Agenda.Notices));
-        Assert.Equal(PaperSourceState.Disabled, Assert.Single(agenda.Mail.Notices).State);
+        Assert.Equal(PaperSourceState.Disabled, Assert.Single(agenda.Correspondence.Notices).State);
     }
 
     [Fact]
@@ -92,7 +101,7 @@ public sealed class TodayPaperCurationTests
         async Task<TodayPaperEdition> ReadWith(IDailyWeather weather)
         {
             await using var services = new ServiceCollection().AddSingleton(weather).BuildServiceProvider();
-            return await Source(services, Substitute.For<IJobStateStore>()).ReadAsync(Pacific, null, default);
+            return await Source(services).ReadAsync(Pacific, null, default);
         }
 
         var forecast = await ReadWith(daily);
@@ -105,13 +114,14 @@ public sealed class TodayPaperCurationTests
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "No default weather place is saved."), Assert.Single(missing.Weather.Notices));
         Assert.Empty(failed.Weather.Items);
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Failed, "The weather forecast could not be loaded."), Assert.Single(failed.Weather.Notices));
-        Assert.Equal(PaperSourceState.Disabled, Assert.Single(failed.Mail.Notices).State);
+        Assert.Equal(PaperSourceState.Disabled, Assert.Single(failed.Correspondence.Notices).State);
     }
 
     [Fact]
     public void CurationOrdersPicksByPriorityAndKeepsOnlyKnownReferences()
     {
-        var candidates = TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _));
+        using var services = CandidateServices();
+        var candidates = Candidates(services);
 
         var selection = TodayPaperCurationJobHandler.Validate("""
             {"lead":"m1","layout":"deskEdition","standfirst":"Proofs are due before the 9 AM handoff.",
@@ -139,10 +149,46 @@ public sealed class TodayPaperCurationTests
     [InlineData("""<p>Proofs</p>""")]
     public void CurationRejectsInvalidUnknownAndForeignReferences(string reply)
     {
-        var candidates = TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _));
+        using var services = CandidateServices();
+        var candidates = Candidates(services);
 
         var failure = Assert.Throws<JobFailedException>(() => TodayPaperCurationJobHandler.Validate(reply, candidates));
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(1, "Saved email")]
+    [InlineData(2, "Saved report")]
+    public void ReadsLegacyStoryShapesAndNumericLeadWithoutContributors(int section, string title)
+    {
+        var result = JsonSerializer.Deserialize<JobResult>($$$"""
+            {"todayPaper":{
+              "PreparedAt":"2026-12-22T01:30:00Z","ZoneId":"UTC","ZoneNotice":null,
+              "Agenda":{"Items":[],"Notices":[]},
+              "Mail":{"Items":[{
+                "Facts":{"MailboxAlias":"office","MailboxName":"Office","MessageId":"id","ContentVersion":2,
+                  "Sender":"Sam","Subject":"Saved email","ReceivedAt":"2026-12-21T20:00:00Z","WebLink":null},
+                "SavedSummary":"Saved summary","FullText":{"State":0,"Text":"Saved body"}}],"Notices":[]},
+              "News":{"Items":[{"Statements":[{"Text":"Saved report","ArticleIds":["article"]}],
+                "Sources":[{"Id":"article","Url":"https://example.com/report","Publisher":"Ledger","ExcerptOnly":true,
+                  "ContentHash":"hash","RetrievedAtUtc":"2026-12-21T20:00:00Z"}],"ConflictingReports":false}],"Notices":[]},
+              "Lead":{"Section":{{{section}}},"Index":0},
+              "Curation":{"CuratedAt":"2026-12-22T01:40:00Z","Standfirst":"Saved edition","Layout":1}
+            }}
+            """);
+
+        var edition = TodayPaperSnapshot.ReadEdition(result)!;
+        var correspondence = Assert.Single(edition.Correspondence.Items);
+        var report = Assert.Single(edition.Reports.Items);
+        Assert.Equal("Saved body", correspondence.FullText!.Text);
+        Assert.Equal("Ledger", Assert.Single(report.Sources).Publisher);
+        Assert.Equal(PaperLayout.DeskEdition, edition.Curation!.Layout);
+        Assert.Equal(title, edition.Lead switch
+        {
+            PaperCorrespondence story => story.Facts.Subject,
+            PaperReport story => Assert.Single(story.Statements).Text,
+            _ => null,
+        });
     }
 
     [Fact]
@@ -167,11 +213,11 @@ public sealed class TodayPaperCurationTests
         var curated = saved.ToEdition();
         Assert.Equal(Pacific.Id, curated.Zone.Id);
         Assert.Equal(PaperLayout.FrontPage, curated.Curation!.Layout);
-        Assert.Equal(["Review the proofs", "Invoice"], curated.Mail.Items.Select(story => story.Facts.Subject));
-        Assert.Same(curated.Mail.Items[0], curated.Lead);
-        Assert.Equal(new PaperFullText(PaperFullTextState.Loaded, "Line one\n<b>Line two</b>"), curated.Mail.Items[0].FullText);
-        Assert.Equal(PaperFullTextState.Unavailable, curated.Mail.Items[1].FullText!.State);
-        Assert.Empty(curated.News.Items);
+        Assert.Equal(["Review the proofs", "Invoice"], curated.Correspondence.Items.Select(story => story.Facts.Subject));
+        Assert.Same(curated.Correspondence.Items[0], curated.Lead);
+        Assert.Equal(new PaperFullText(PaperFullTextState.Loaded, "Line one\n<b>Line two</b>"), curated.Correspondence.Items[0].FullText);
+        Assert.Equal(PaperFullTextState.Unavailable, curated.Correspondence.Items[1].FullText!.State);
+        Assert.Empty(curated.Reports.Items);
         Assert.Single(curated.Agenda.Items);
         Assert.Equal(edition.Agenda.Items[0].Event.Start, curated.Agenda.Items[0].Event.Start);
         Assert.Equal(Forecast, Assert.Single(curated.Weather.Items));
@@ -194,7 +240,7 @@ public sealed class TodayPaperCurationTests
             _ => throw new AccountProviderException(AccountProviderFailure.Incomplete));
 
         var outcome = await curation.RunAsync();
-        var story = Assert.Single(outcome.Result.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)!.Mail.Items);
+        var story = Assert.Single(TodayPaperSnapshot.ReadEdition(outcome.Result)!.Correspondence.Items);
         Assert.Equal(new PaperFullText(PaperFullTextState.Unavailable, "The mail provider couldn't return the full message."), story.FullText);
 
         var invalid = new CurationHost(edition, """{"lead":"x","layout":"frontPage","standfirst":"","standfirstIds":[],"stories":[]}""", [proofs]);
@@ -229,28 +275,78 @@ public sealed class TodayPaperCurationTests
         Assert.Empty(curation.Chat.Sent);
     }
 
+    [Fact]
+    public async Task CurationRechecksRetainedStoriesEvenWhenTheirSectionSentNoCandidates()
+    {
+        var baseline = CurationEdition(out var proofs, out _);
+        var retained = new PaperArticle("Unnominated story", "This text is kept only in the edition.");
+        var descriptor = new PaperSectionDescriptor("retained-test", "Retained", 40, KeepAll: true);
+        var owner = Substitute.For<ITodayPaperContributor>();
+        owner.Section.Returns(descriptor);
+        owner.Candidates(Arg.Any<PaperSection<PaperStory>>(), Arg.Any<PaperReadContext>()).Returns([]);
+        owner.HasAccessAsync(Arg.Any<IReadOnlyList<PaperStory>>(), Arg.Any<CancellationToken>()).Returns(false);
+        var edition = baseline with { Sections = [.. baseline.Sections, new(descriptor, new([retained], []))] };
+        var curation = new CurationHost(edition, """
+            {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due.","standfirstIds":["m1"],
+             "stories":[{"id":"m1","priority":1,"fullText":false}]}
+            """, [proofs], extra: owner);
+
+        var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
+
+        Assert.Equal("today_paper_access_changed", failure.ErrorCode);
+        Assert.DoesNotContain(retained.Text, Assert.Single(curation.Chat.Sent).Prompt);
+        await owner.Received(1).HasAccessAsync(
+            Arg.Is<IReadOnlyList<PaperStory>>(stories => stories.Count == 1 && ReferenceEquals(stories[0], retained)),
+            Arg.Any<CancellationToken>());
+    }
+
     private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5),
         new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"));
 
-    private static TodayPaperSource Source(IServiceProvider services, IJobStateStore jobs)
+    private static TodayPaperSource Source(IServiceProvider services) =>
+        new(services, services.GetServices<ITodayPaperContributor>(), new TodayPaperFailures(new TransientDatabaseFailureDetector()),
+            new FakeTimeProvider(Now), NullLogger<TodayPaperSource>.Instance);
+
+    private static ServiceProvider BuildSourceServices(HostApplicationBuilder host, IJobStateStore? jobs = null)
     {
         var features = new FeatureCollection();
         features.Set(Substitute.For<IUserAccounts>());
         var user = Substitute.For<ITayOsUser>();
         user.Features.Returns(features);
-        return new(services, user, jobs, new TodayPaperFailures(new TransientDatabaseFailureDetector()), new FakeTimeProvider(Now),
-            NullLogger<TodayPaperSource>.Instance);
+        host.Services.TryAddSingleton(user);
+        host.Services.TryAddSingleton(jobs ?? Substitute.For<IJobStateStore>());
+        host.Services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+        return host.Services.BuildServiceProvider();
     }
 
-    private static TodayPaperEdition CurationEdition(out PaperMailStory proofs, out PaperMailStory invoice)
+    private static ServiceProvider CandidateServices()
     {
-        proofs = new PaperMailStory(new("office", "Office", "proofs", 2, "Sam Rivera", "Review the proofs", Now.AddHours(-3),
+        var host = Host.CreateApplicationBuilder();
+        host.Services.AddSingleton(Substitute.For<ICalendarAgenda>()).AddSingleton(Substitute.For<ISavedTodayInbox>())
+            .AddSingleton(Substitute.For<INewsGroupedDigestReader>()).AddSingleton(Substitute.For<INewsPreferenceSettings>());
+        host.TayOs.AddCalendar().AddMail().AddNews();
+        return BuildSourceServices(host);
+    }
+
+    private static Dictionary<string, PaperCandidate> Candidates(IServiceProvider services) =>
+        TodayPaperCurationJobHandler.Candidates(CurationEdition(out _, out _),
+                services.GetServices<ITodayPaperContributor>().ToDictionary(owner => owner.Section.Id, StringComparer.Ordinal))
+            .ToDictionary(pair => pair.Key, pair => pair.Value.Value, StringComparer.Ordinal);
+
+    private static TodayPaperEdition CurationEdition(out PaperCorrespondence proofs, out PaperCorrespondence invoice)
+    {
+        proofs = new PaperCorrespondence(new("office", "Office", "proofs", 2, "Sam Rivera", "Review the proofs", Now.AddHours(-3),
             "https://mail.example.com/proofs"), "Confirm the proofs before the print run.");
-        invoice = new PaperMailStory(new("office", "Office", "invoice", 1, "Billing", "Invoice", Now.AddHours(-4), null), null);
+        invoice = new PaperCorrespondence(new("office", "Office", "invoice", 1, "Billing", "Invoice", Now.AddHours(-4), null), null);
         var appointment = new PaperAppointment(new("office", "work", "Work"), Event("Handoff", Now.AddHours(1)));
-        var news = new PaperNewsStory([new("The library will pilot later hours.", ["article"])],
-            [new("article", "https://ledger.example.com/library", "Civic Ledger", false, "hash", Now)], false);
-        return new(Now, Pacific, null, new([appointment], []), new([proofs, invoice], []), new([news], []), proofs);
+        var news = new PaperReport([new("The library will pilot later hours.", ["article"])],
+            [new("article", "https://ledger.example.com/library", "Civic Ledger", false)], false);
+        return TodayPaperEdition.FromSections(Now, Pacific, null,
+            [
+                new(new("agenda", "Calendar", 10, PaperSectionPresentation.Schedule, KeepAll: true), new([appointment], [])),
+                new(new("mail", "Inbox", 20, PaperSectionPresentation.Correspondence), new([proofs, invoice], [])),
+                new(new("news", "News", 30, PaperSectionPresentation.Reports), new([news], [])),
+            ], proofs);
     }
 
     private static CalendarEvent Event(string title, DateTimeOffset start) =>
@@ -265,7 +361,8 @@ public sealed class TodayPaperCurationTests
         private readonly ITayOsUser _user;
         private readonly Guid _owner = Guid.NewGuid();
 
-        public CurationHost(TodayPaperEdition edition, string reply, PaperMailStory[] current, bool mail = true)
+        public CurationHost(TodayPaperEdition edition, string reply, PaperCorrespondence[] current, bool mail = true,
+            ITodayPaperContributor? extra = null)
         {
             var source = Substitute.For<ITodayPaperSource>();
             source.ReadAsync(Arg.Any<TimeZoneInfo>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(edition);
@@ -288,10 +385,18 @@ public sealed class TodayPaperCurationTests
             _user = Substitute.For<ITayOsUser>();
             _user.Id.Returns(_owner);
             _user.Features.Returns(userFeatures);
-            var services = new ServiceCollection().AddSingleton(calendar);
+            var host = Host.CreateApplicationBuilder();
+            host.Services.AddSingleton(calendar).AddSingleton(_user)
+                .AddSingleton(Substitute.For<INewsGroupedDigestReader>()).AddSingleton(Substitute.For<INewsPreferenceSettings>());
+            host.TayOs.AddCalendar().AddNews();
             if (mail)
-                services.AddSingleton(Inbox);
-            _handler = new(source, Chat, services.BuildServiceProvider(), new FakeTimeProvider(Now));
+            {
+                host.Services.AddSingleton(Inbox);
+                host.TayOs.AddMail();
+            }
+            if (extra is not null)
+                host.Services.AddSingleton(extra);
+            _handler = new(source, Chat, BuildSourceServices(host).GetServices<ITodayPaperContributor>(), new FakeTimeProvider(Now));
         }
 
         public ISavedTodayInbox Inbox { get; } = Substitute.For<ISavedTodayInbox>();
