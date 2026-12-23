@@ -20,7 +20,7 @@ internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToo
                 sources.Add(await choices.DescribeAsync(requirement, catalog.GetValueOrDefault(requirement.Id), availableByScope, ct));
             }
             cards.Add(new(definition.Id, definition.Version, definition.Title, definition.Description, sources,
-                definition.Id == DailyBriefing.Id && definition.Version == DailyBriefing.Version ? 1 : 0)
+                definition.MinimumSources)
             {
                 StartsOutsideCatalog = workflows.Find(definition.Id) is not null
             });

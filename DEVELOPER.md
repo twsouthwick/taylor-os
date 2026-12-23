@@ -395,17 +395,33 @@ from every trigger, including cron and explicit retry, but leaves queued runs an
 current grants for each run and read. Archiving also pauses the agent's schedules in the
 same owner-locked transaction instead of leaving them active to retry rejected starts.
 
-Daily Briefing reads up to five saved records each from the selected Inbox, public feed and included
-calendar. Select at least one source. Taylor OS supplies the source status and original links independently
-of the model response. An empty read is reported separately from an omitted source; revoked access stops
-the run instead of silently replacing the selected source.
-
 The **Agent runs** tab shows the status, timing, definition revision and trigger for each retained
 run. Selecting a failed or cancelled run shows the latest retained success for the same definition
 separately. Only successfully used, host-bound sources are attributed; labels and stable,
 credential-free links come from the tool binding, never the model. Cancellation uses the job queue's
 existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.
 See [retention and deletion](src/os-web/Data/README.md#retention-and-deletion).
+
+#### Pre-read mode
+
+A built-in definition can set `Mode = BuiltInAgentMode.PreRead` in its object initializer. Before the model turn,
+the run reads every selected source through its tool's briefing reader (the optional `readBriefing` argument of
+`AddAgentTool`), behind the same owner, resource and grant checks as tool calls. The prompt holds one section per
+tool, in definition order, labeled with the tool's display label: its scope provider's `ToolLabel`, else the
+definition tool's `UnavailableLabel`, else its ID. The model gets the excerpts as untrusted data and no tools.
+Taylor OS records a status for each section and the citation links from the briefing readers, independently of the
+model response. An empty read is reported separately from an omitted source; revoked access stops the run instead of
+silently replacing the selected source. When no section has records, the run returns "No records were available to
+summarize." without calling the model. The host rejects a pre-read definition at startup when one of its installed
+tools has no briefing reader, and pre-read runs ignore `CardOutput`.
+
+`MinimumSources` sets how many sources a run must select, and `FeaturedOrder` lists the definition first in
+**Agent runs → Built-in agents**, by ascending order. `Mode`, `MinimumSources` and `FeaturedOrder` aren't part of the
+definition fingerprint, so adding them kept existing fingerprints; still publish a new version to change them.
+
+Daily Briefing is a pre-read definition with a minimum of one source, featured first. It reads up to five saved
+records each from the selected Inbox, public feed and included calendar, using the `tayos.mail`, `tayos.news` and
+`tayos.calendar` briefing readers.
 
 #### Card output
 
@@ -424,7 +440,8 @@ If the reply is malformed, oversized, uses HTML, actions or only unsupported ele
 cleaned raw reply) as its text. The run detail shows that text with a short notice that the card couldn't be
 shown. The detail applies the same checks when it reads a saved card. A reply over four times the card size
 limit isn't parsed; the run saves a bounded excerpt of it. Definitions that don't opt in, and runs saved before card output, have no card
-section and show exactly as before. Daily Briefing ignores card output because it builds its own prompt.
+section and show exactly as before. [Pre-read](#pre-read-mode) definitions such as Daily Briefing ignore card output
+because they build their own prompt.
 
 #### Scheduled runs
 

@@ -221,6 +221,7 @@ public sealed class AgentRunsTabTests
         tab.Find("section[aria-label='Built-in agents'] select").Change("0");
         Assert.Contains("Connect and sync a mailbox", tab.Markup);
         Assert.Contains("News (required)", tab.Markup);
+        Assert.Contains("Choose at least one source. Unselected", tab.Markup);
         Assert.True(RunButton().HasAttribute("disabled"));
         tab.Find("input[type=checkbox]").Change(true);
         Assert.True(RunButton().HasAttribute("disabled"));
@@ -233,6 +234,34 @@ public sealed class AgentRunsTabTests
         Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
         tab.WaitForAssertion(() => Assert.Contains("Agent run queued.", tab.Markup));
         await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
+
+        AngleSharp.Dom.IElement RunButton() => tab.FindAll("section[aria-label='Built-in agents'] button")
+            .Single(button => button.TextContent.Trim() == "Run agent");
+    }
+
+    [Fact]
+    public async Task BuiltInLaunchShowsAndEnforcesTheDefinitionsMinimumSourceCount()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var catalog = Substitute.For<IBuiltInAgents>();
+        catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
+            [new("test.digest", "1", "Digest", "Summarize sources.",
+                [new("test.mail", "Mail", "Read mail.", false, [new("inbox", "Inbox")]),
+                    new("test.feed", "News", "Read news.", false, [new("feed-1", "Selected feed")])], 2)], null));
+        await using var ui = CreateContext(history, owner, out _, catalog);
+        var tab = Render(ui, owner);
+
+        Show(tab, "Built-in agents");
+        tab.Find("section[aria-label='Built-in agents'] select").Change("0");
+        Assert.Contains("Choose at least 2 sources. Unselected", tab.Markup);
+        tab.Find(".built-in-source:last-child select").Change("feed-1");
+        tab.Find("input[type=checkbox]").Change(true);
+        Assert.True(RunButton().HasAttribute("disabled"));
+        tab.FindAll(".built-in-source select")[0].Change("inbox");
+        tab.Find("input[type=checkbox]").Change(true);
+        Assert.False(RunButton().HasAttribute("disabled"));
 
         AngleSharp.Dom.IElement RunButton() => tab.FindAll("section[aria-label='Built-in agents'] button")
             .Single(button => button.TextContent.Trim() == "Run agent");

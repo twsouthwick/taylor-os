@@ -29,7 +29,7 @@
                 <legend>Sources for this run</legend>
                 @if (card.MinimumSources > 0)
                 {
-                    <p>Choose at least one source. Unselected sources won't be read.</p>
+                    <p>@(card.MinimumSources == 1 ? "Choose at least one source." : $"Choose at least {card.MinimumSources} sources.") Unselected sources won't be read.</p>
                 }
                 @foreach (var source in card.Sources)
                 {
