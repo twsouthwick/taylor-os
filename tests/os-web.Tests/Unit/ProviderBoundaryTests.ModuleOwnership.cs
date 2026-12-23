@@ -103,20 +103,6 @@ public sealed partial class ProviderBoundaryTests
         "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.News.INewsPreferenceSettings",
         "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.ProviderCalendar",
 
-        // #508: job registrations own their admission, labels and session policy.
-        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Calendar.CalendarJobs.PreviewExpiresSection",
-        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Calendar.CalendarPreviewInfo",
-        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Models.NewsJobKinds",
-        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Models.NewsRefreshRequest.Source",
-        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Models.NewsRefreshRequest.Title",
-        "#508 TayOs.Jobs.JobAdmission -> TayOs.Models.NewsJobKinds",
-        "#508 TayOs.Jobs.JobAdmission -> TayOs.Models.NewsRefreshRequest.Source",
-        "#508 TayOs.Jobs.JobAdmission -> TayOs.Models.NewsRefreshRequest.Title",
-        "#508 TayOs.Jobs.JobWorker -> TayOs.Mail.MailJobKinds",
-        "#508 TayOs.Jobs.JobWorker -> TayOs.Models.NewsJobKinds",
-        "#508 TayOs.Jobs.JobWorker -> TayOs.Models.TodayPaperJobKinds",
-        "#508 TayOs.Jobs.SyntheticDashboardJobHandler -> TayOs.Mail.MailJobKinds",
-
         // #511: module job data moves to named result sections and typed payloads.
         "#511 TayOs.Jobs.JobQueue -> TayOs.Models.BriefingCleanupRequest",
         "#511 TayOs.Jobs.JobQueue -> TayOs.Models.CleanupChatTurn",
