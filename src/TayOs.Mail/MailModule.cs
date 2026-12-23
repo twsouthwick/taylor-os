@@ -25,6 +25,7 @@ public static class MailModule
             .AddOneClickUnsubscribeVerification()
             .AddOneClickUnsubscribeSender()
             .AddMailAgentJobs()
+            .AddMailAgentTools()
             .AddMessageDigests()
             .AddMailEmbeddings()
             .AddMailboxOperations()

@@ -25,6 +25,21 @@ public sealed class BuiltInAgentTests
     }
 
     [Fact]
+    public void DailyBriefingKeepsItsFingerprintWhenAllOptionalToolsAreMissing()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.TayOs.AddDailyBriefing();
+        using var services = builder.Services.BuildServiceProvider();
+        var catalog = new BuiltInAgentCatalog(services);
+        var snapshot = catalog.Snapshot(DailyBriefing.Id, DailyBriefing.Version,
+            [new("tayos.mail", new AgentAccountTarget("inbox"))]);
+
+        Assert.Equal("3228A16F08EFE3A5B90C19935D4DE42810E33A31B457751762DC8ABF94133428", snapshot.BuiltInFingerprint);
+        Assert.Equal("agent_definition_sources",
+            Assert.Throws<JobFailedException>(() => catalog.Snapshot(DailyBriefing.Id, DailyBriefing.Version, [])).ErrorCode);
+    }
+
+    [Fact]
     public void CardOutputIsPartOfTheVersionedSnapshot()
     {
         var builder = Host.CreateApplicationBuilder();

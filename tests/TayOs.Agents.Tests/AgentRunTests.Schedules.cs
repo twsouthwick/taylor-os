@@ -23,7 +23,7 @@ public sealed partial class AgentRunTests
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         // Monday 2026-12-21 08:55 in Los Angeles.
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 16, 55, 0, TimeSpan.Zero));
-        var feed = TestNewsFeeds.Add(alice, "Synthetic feed");
+        var feed = Guid.NewGuid();
         var access = new ToolAccess(alice, new AgentFeedTarget(feed));
         var agent = new FakeAgent();
         var builtIn = new BuiltInAgentDefinition("test.scheduled", "1", "Scheduled read", "Synthetic agent.", "Read the feed.",
@@ -148,7 +148,7 @@ public sealed partial class AgentRunTests
         var factory = database.CreateAgentsContextFactory();
         var alice = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 16, 55, 0, TimeSpan.Zero));
-        var feed = TestNewsFeeds.Add(alice, "Synthetic feed");
+        var feed = Guid.NewGuid();
         var access = new ToolAccess(alice, new AgentFeedTarget(feed));
         var builtIn = new BuiltInAgentDefinition("test.scheduled", "1", "Scheduled read", "Synthetic agent.", "Read the feed.",
             [new(TestAgentTools.Feed, true)]);
@@ -212,7 +212,7 @@ public sealed partial class AgentRunTests
         var factory = database.CreateAgentsContextFactory();
         var alice = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 16, 55, 0, TimeSpan.Zero));
-        var feed = TestNewsFeeds.Add(alice, "Synthetic feed");
+        var feed = Guid.NewGuid();
         await using var services = BuildServices(factory, new FakeAgent(), new ToolAccess(alice, new AgentFeedTarget(feed)),
             configure: builder => builder.Services.AddSingleton<TimeProvider>(clock));
         await using var scope = services.CreateUserScope(alice);

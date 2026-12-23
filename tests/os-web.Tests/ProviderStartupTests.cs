@@ -28,6 +28,7 @@ using TayOs.Google;
 using TayOs.Models;
 using TayOs.News;
 using TayOs.News.Rss;
+using TayOs.Plugins;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
@@ -182,7 +183,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(provider == "rss", services.GetKeyedService<IFeedProvider>(FeedSourceKind.Feed.Id) is not null);
         // News starts and reads the owner's sources whether or not a feed provider is installed.
         Assert.Empty(await services.GetRequiredService<INewsSubscriptionStore>().ListAsync(ct));
-        Assert.Empty(await services.GetRequiredService<INewsAgentFeeds>().ListAsync(ct));
+        Assert.Empty(await services.GetRequiredKeyedService<AgentToolScopeProvider>(typeof(AgentFeedResource)).ListAsync(ct));
         Assert.Null(await services.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(ct));
 
         var jobs = services.GetRequiredService<IAgentOrchestratorService>();
