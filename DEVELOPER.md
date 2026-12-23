@@ -568,6 +568,49 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
 Modules that own tables add an `IDbModelBuilderPlugin`, as described in
 [database model plugins](#database-model-plugins).
 
+### Collections and memory
+
+Public and cross-assembly APIs use one rule for collections, so a caller can tell from the type
+whether a result is a snapshot, single-pass or streamed:
+
+| Callers need to… | Use |
+|---|---|
+| Enumerate once, synchronously | `IEnumerable<T>` |
+| Enumerate and read the count | `IReadOnlyCollection<T>` |
+| Index, revisit or rely on the order of a snapshot | `IReadOnlyList<T>` |
+| Add to or remove from the caller's collection | `ICollection<T>` |
+| Process items as a producer yields them | `IAsyncEnumerable<T>` |
+
+- Arrays and `List<T>` are fine as internal storage and as the instance behind a read-only
+  contract. Don't cast a returned read-only collection back to its concrete type to mutate it.
+- Return `IAsyncEnumerable<T>` only when the producer can yield incrementally (a paged provider
+  read or `AsAsyncEnumerable()` over a query) **and** the consumer doesn't buffer everything. When a
+  caller needs a full snapshot anyway, such as `CalendarSync`'s atomic write, stream internally and
+  return the list. Changing a return type alone isn't an improvement.
+- Don't add `ToArray()` or `ToList()` to an already materialized result or to pass a sequence that
+  is enumerated once.
+
+Reduce allocations in this order:
+
+1. **Don't buffer.** Read responses and files as streams under an explicit size cap. Keep paging
+   in SQL with `Take`, project only the columns a read needs, use `AsNoTracking()` for read-only
+   queries, and enumerate large reads with `AsAsyncEnumerable()` while building only the final
+   result (as `NewsGroupedDigestStore` does).
+2. **Don't copy.** Open a stream or decode text over the bytes you already hold. For
+   `ReadOnlyMemory<byte>`, use `MemoryMarshal.TryGetArray` to wrap the exact segment and copy only
+   when it isn't array-backed. Hash or measure serialized JSON by writing through a
+   `Utf8JsonWriter` instead of materializing a byte array or string.
+3. **Pool short-lived scratch storage only.** Rent from `ArrayPool<T>.Shared` and return in
+   `finally`, as `PublicHttpFetcher` does. Pass `clearArray: true` when the buffer may have held
+   private content: mail, tokens or provider payloads. Never pool data that is cached, returned to
+   a caller or stored, and avoid scratch buffers over 85 KB, which land on the large object heap.
+4. **Pool `StringBuilder` only on measured hot paths,** through an `ObjectPool<StringBuilder>`
+   with a retained-capacity limit.
+
+A memory change preserves behavior: size limits, validation failures, owner scoping,
+transactions, retry and failure semantics, hashes and persisted shapes. Add a focused test where
+one could regress.
+
 ## Dashboard panes
 
 The shell remembers the browser's compact pane list preference. On narrow screens, the same
