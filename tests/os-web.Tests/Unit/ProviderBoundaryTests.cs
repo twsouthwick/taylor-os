@@ -32,7 +32,7 @@ using Xunit;
 namespace TayOs.Tests.Unit;
 
 [Trait("Category", "Unit")]
-public sealed class ProviderBoundaryTests
+public sealed partial class ProviderBoundaryTests
 {
     private static readonly Type[] ProviderEntryPoints =
         [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions), typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
