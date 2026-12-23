@@ -34,7 +34,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
 
         var outcome = await RefreshAsync(test, alias);
 
-        var briefing = Assert.IsType<InboxBriefing>(outcome.Result.InboxBriefing);
+        var briefing = Assert.IsType<InboxBriefing>(outcome.Result.GetSection<InboxBriefing>("mail.inboxBriefing"));
         Assert.Equal([("approval-id", BriefingSection.NeedsYou), ("shipping-id", BriefingSection.Fyi), ("promo-id", BriefingSection.Junk)],
             briefing.Messages.Select(m => (m.Id, m.Section)));
         Assert.Equal("Review budget", Assert.Single(briefing.Messages[0].Actions).Text);
@@ -67,13 +67,13 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 2)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
         var briefings = test.Alice.GetRequiredService<IInboxBriefings>();
-        var first = (await RefreshAsync(test, alias)).Result.InboxBriefing!;
+        var first = await RefreshBriefingAsync(test, alias);
 
         Assert.True(await briefings.UpdateAsync(alias, first.Revision, current => current with
         {
             Messages = [.. current.Messages.Select(m => m.Id == "shipping-id" ? m with { Section = BriefingSection.NeedsYou } : m)]
         }, default));
-        var briefing = (await RefreshAsync(test, alias)).Result.InboxBriefing!;
+        var briefing = await RefreshBriefingAsync(test, alias);
 
         var promoted = briefing.Messages.Single(m => m.Id == "shipping-id");
         Assert.Equal(BriefingSection.NeedsYou, promoted.Section);
@@ -133,7 +133,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 2)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
         var briefings = test.Alice.GetRequiredService<IInboxBriefings>();
-        var briefing = (await RefreshAsync(test, alias)).Result.InboxBriefing!;
+        var briefing = await RefreshBriefingAsync(test, alias);
         Assert.Equal(("r1", BriefingSection.NeedsYou), (briefing.Messages[0].Id, briefing.Messages[0].Section));
         Assert.DoesNotContain(briefing.Messages, m => m.Id is "elsewhere" or "h1");
         Assert.Null(await test.Bob.GetRequiredService<IInboxBriefings>().ReadAsync(alias, default));
@@ -144,7 +144,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(prepare with { ConnectionAlias = other }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(prepare));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(
-            prepare with { BriefingCleanup = prepare.BriefingCleanup! with { Revision = Guid.NewGuid() } }));
+            prepare with { Input = Assert.IsType<BriefingCleanupRequest>(prepare.Input) with { Revision = Guid.NewGuid() } }));
         var plan = await PrepareAsync(test, alias, briefing, BriefingCleanupScope.All);
         Assert.Equal(3, plan.Included);
 
@@ -166,7 +166,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         Assert.Empty(test.Provider.AttemptedWrites);
 
         // A briefing preview bound to the account before a reconnect can't be confirmed after it.
-        var refreshed = (await RefreshAsync(test, alias)).Result.InboxBriefing!;
+        var refreshed = await RefreshBriefingAsync(test, alias);
         Assert.False(refreshed.Messages.Single(m => m.Id == "n1").CanMove);
         var stale = await PrepareAsync(test, alias, refreshed, BriefingCleanupScope.All);
         Assert.Equal(2, stale.Included);
@@ -191,7 +191,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 3)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
         var briefings = test.Alice.GetRequiredService<IInboxBriefings>();
-        var first = (await RefreshAsync(test, alias)).Result.InboxBriefing!;
+        var first = await RefreshBriefingAsync(test, alias);
 
         // Dismissing mail that needed the owner shows it as FYI that cleanup won't touch; undo restores it.
         var version = first.Messages.Single(m => m.Id == "a").ContentVersion;
@@ -208,7 +208,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
             Messages = [.. current.Messages.Select(m => m.Id == "a" ? m with { Section = BriefingSection.Handled } : m with { Keep = true })]
         }, default));
         Assert.Empty((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages);
-        var second = (await RefreshAsync(test, alias)).Result.InboxBriefing!;
+        var second = await RefreshBriefingAsync(test, alias);
         Assert.True(second.Corrections["b"].Keep);
         Assert.False(second.Messages.Single(m => m.Id == "b").CanMove);
         Assert.DoesNotContain(second.Messages, m => m.Id == "a" && m.Section != BriefingSection.Handled);
@@ -219,7 +219,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         test.Provider.Deliver(mailbox, InboxDatabaseTest.Message("b", "Delivery update") with { Preview = "Delivery update changed." });
         await test.SyncAsync(test.OwnerId, alias);
         await test.ClassifyAsync(test.OwnerId, alias, ("b", MailCategory.None, MailSuggestion.Archive));
-        var third = (await RefreshAsync(test, alias)).Result.InboxBriefing!;
+        var third = await RefreshBriefingAsync(test, alias);
         Assert.DoesNotContain("b", third.Corrections.Keys);
         Assert.True(third.Messages.Single(m => m.Id == "b").CanMove);
     }
@@ -244,10 +244,13 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         return await test.RunAsync(Guid.Parse(job.Id));
     }
 
+    private static async Task<InboxBriefing> RefreshBriefingAsync(InboxDatabaseTest test, string alias) =>
+        Assert.IsType<InboxBriefing>((await RefreshAsync(test, alias)).Result.GetSection<InboxBriefing>("mail.inboxBriefing"));
+
     private static TabWorkRequest Prepare(string alias, InboxBriefing briefing, BriefingCleanupScope scope) =>
         new(Guid.NewGuid().ToString("N"), "mail", "Prepare", Kind: MailJobKinds.PrepareBriefingCleanup, ConnectionAlias: alias)
         {
-            BriefingCleanup = new(briefing.JobId, briefing.Revision, scope, false)
+            Input = new BriefingCleanupRequest(briefing.JobId, briefing.Revision, scope, false)
         };
 
     private static async Task<CleanupPlanView> PrepareAsync(InboxDatabaseTest test, string alias, InboxBriefing briefing,

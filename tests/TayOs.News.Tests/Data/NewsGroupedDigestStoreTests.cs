@@ -11,8 +11,10 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
 {
-    [PostgresFact]
-    public async Task DigestPersistsForItsOwnerAndAFailedRefreshDoesNotReplaceIt()
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DigestPersistsForItsOwnerAndAFailedRefreshDoesNotReplaceIt(bool legacy)
     {
         await using var test = await JobTest.CreateAsync(postgres);
         var queue = test.Queue;
@@ -27,8 +29,9 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
                 false, 1, end.AddHours(-1))], false);
         var claim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(first.Id, claim.Id);
+        var result = new JobResult([], [], 1, 0);
         Assert.True(await systemJobs.FinishAsync(claim, WorkItemStatus.Completed, "Done.", null,
-            new JobResult([], [], 1, 0) { NewsDigest = digest }, TimeSpan.Zero, default));
+            legacy ? result.WithSection("NewsDigest", digest) : result.WithNewsDigest(digest), TimeSpan.Zero, default));
         await queue.EnqueueAsync(Request("second"), replaySafe: true, default);
         var second = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.True(await systemJobs.FinishAsync(second, WorkItemStatus.Failed, "Invalid citations.", "invalid_ai_output",

@@ -91,9 +91,26 @@ public sealed class JobRegistrationTests
     {
         var result = new JobResult([], [], 0, 0);
 
-        Assert.Throws<ArgumentException>(() => result.WithSection("InboxBriefing", Payload));
+        Assert.Throws<ArgumentException>(() => result.WithSection("Recommendations", Payload));
         Assert.Throws<ArgumentException>(() => result.WithSection("summaries", Payload));
         Assert.Equal(Payload, result.WithSection("Module", Payload).GetSection<DashboardJobPayload>("Module"));
+    }
+
+    [Theory]
+    [InlineData("""{"Source":"module","Title":"Review","OldValue":"selected"}""")]
+    [InlineData("""{"Source":"module","Title":"Review","Input":"selected","OldValue":"stale"}""")]
+    public async Task TheRegisteredReaderSuppliesTheTypedInputFromOldAndNewPayloads(string json)
+    {
+        var handler = Substitute.For<IJobHandler<JobPayload<string>>>();
+        using var provider = new ServiceCollection().AddSingleton(handler).AddSingleton(_execution.User)
+            .AddJob<JobPayload<string>, IJobHandler<JobPayload<string>>>(new("test.module"),
+                readPayload: json => JobPayload<string>.Read(json, "OldValue"))
+            .BuildServiceProvider();
+        var registration = Assert.Single(provider.GetServices<JobRegistration>());
+        var expected = new JobOutcome(new JobResult([], [], 1, 0), "Done.");
+        handler.RunAsync(new("module", "Review", null, "selected"), _execution, default).Returns(expected);
+
+        Assert.Same(expected, await registration.RunAsync(provider, json, _execution, default));
     }
 
     private sealed class ExplicitHandler(IJobHandler<DashboardJobPayload> handler) : IJobHandler<DashboardJobPayload>

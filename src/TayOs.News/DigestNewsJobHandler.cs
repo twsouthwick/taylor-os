@@ -73,7 +73,7 @@ internal sealed class DigestNewsJobHandler(IChatClient chat, INewsGroupedDigestS
         var digest = new NewsGroupedDigest(start, end,
             chat.GetService<ChatClientMetadata>()?.DefaultModelId is { Length: > 0 } model ? model : "copilot-default",
             PromptVersion, developments, candidates.Count > MaxArticles);
-        return new(new JobResult([], [], 1, 0) { NewsDigest = digest },
+        return new(new JobResult([], [], 1, 0).WithNewsDigest(digest),
             developments.Count == 0 ? "No eligible stories in the News digest window."
                 : $"Grouped {input.Length} articles into {developments.Count} developments.");
 

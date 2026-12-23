@@ -181,7 +181,7 @@ public sealed class DigestNewsJobHandlerTests
         using var internalFeeds = new InternalFeeds(new());
         var handler = new DigestNewsJobHandler(chat, store, internalFeeds, new FakeTimeProvider(Now), new TransientDatabaseFailureDetector());
         var output = await handler.RunAsync(DigestNewsJobHandler.Instructions, Context(), _ => Task.CompletedTask, default);
-        return Assert.IsType<NewsGroupedDigest>(output.Result.NewsDigest);
+        return Assert.IsType<NewsGroupedDigest>(output.Result.GetSection<NewsGroupedDigest>("news.digest"));
     }
 
     private static JobContext Context() => TestUsers.Execution(new JobSnapshot

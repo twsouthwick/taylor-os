@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Agents.AI;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
@@ -19,14 +20,32 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
 {
-    [PostgresFact]
-    public async Task ATurnGetsOnlyTheThreeReadOnlyToolsAndTheOwnersWordsAsInstructions()
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATurnGetsOnlyTheThreeReadOnlyToolsAndTheOwnersWordsAsInstructions(bool legacy)
     {
         await using var turn = await TurnHost.CreateAsync(postgres, _ => Task.FromResult("Nothing to clean up."));
         var (alias, _) = await turn.ConnectAsync();
         await turn.Instructions.SaveAsync(null, "Bank", "Never touch mail from my bank.", default);
 
-        var (outcome, _) = await turn.RunAsync(alias, new CleanupChatTurn("Archive newsletters.", ["Be careful."]));
+        var chat = new CleanupChatTurn("Archive newsletters.", ["Be careful."]);
+        var queued = await turn.Test.Orchestrator.QueueAsync(Turn(alias, chat));
+        var id = Guid.Parse(queued.Id);
+        var queue = turn.Test.Alice.GetRequiredService<IJobQueue>();
+        var saved = Assert.IsType<JobSnapshot>(await queue.GetAsync(id, default));
+        using var document = JsonDocument.Parse(saved.Payload);
+        Assert.Equal(["Description", "Input", "Source", "Title"],
+            document.RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(chat), document.RootElement.GetProperty("Input")));
+        if (legacy)
+        {
+            await using var db = turn.Test.Factory.CreateDbContext();
+            var payload = JsonSerializer.Serialize(new { Source = "mail", Title = "Ask Copilot", CleanupChat = chat });
+            Assert.Equal(1, await db.Database.ExecuteSqlAsync(
+                $"""UPDATE jobs.jobs SET "Payload" = CAST({payload} AS jsonb) WHERE "Id" = {id}"""));
+        }
+        var outcome = await turn.Test.RunAsync(id);
 
         var request = Assert.Single(turn.Factory.Requests);
         Assert.Equal(turn.Test.OwnerId, request.OwnerId);
@@ -271,16 +290,18 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
             Guid.NewGuid().ToString("N"), "mail", "Ask Copilot", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: alias)));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(
             Turn(alias, new CleanupChatTurn(new string('a', CleanupChatTurn.MaxMessageLength + 1)))));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(
+            Turn(alias, new CleanupChatTurn("List.")) with { MessageId = "n1", Thread = true }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest(
             Guid.NewGuid().ToString("N"), "mail", "Preview", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias)
-        { CleanupChat = new CleanupChatTurn("Archive.") }));
+        { Input = new CleanupChatTurn("Archive.") }));
         Assert.Single(turn.Factory.Requests);
     }
 
     private static TabWorkRequest Turn(string alias, CleanupChatTurn chat) =>
         new(Guid.NewGuid().ToString("N"), "mail", "Ask Copilot", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: alias)
         {
-            CleanupChat = chat
+            Input = chat
         };
 
     /// <summary>The per-turn id of each listed message, by subject.</summary>

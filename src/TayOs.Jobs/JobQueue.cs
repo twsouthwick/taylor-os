@@ -122,12 +122,13 @@ internal sealed partial class JobQueue(
         var alias = admission.ConnectionAlias;
         var key = registration?.IdempotencyKey?.Invoke(request) ?? JobAdmission.RequestKey(request.Id);
 
-        // A selected message, a cleanup chat or a briefing selection is only valid for a kind whose policy checks it.
-        if (policy is null && (request.MessageId is not null || request.CleanupChat is not null || request.BriefingCleanup is not null))
+        if (request.Input is { } input && registration?.RequestInputType?.IsInstanceOfType(input) != true)
         {
-            throw new InvalidOperationException(request.MessageId is not null
-                ? "Select a message from this owner's synced Inbox to summarize."
-                : "This kind of job doesn't take that request.");
+            throw new InvalidOperationException("This kind of job doesn't take that request.");
+        }
+        if (policy is null && request.MessageId is not null)
+        {
+            throw new InvalidOperationException("Select a message from this owner's synced Inbox to summarize.");
         }
 
         JobAdmission.RequireConnectionRules(request, alias, registration);
@@ -141,6 +142,8 @@ internal sealed partial class JobQueue(
         {
             throw new InvalidOperationException("Select a message to summarize its thread.");
         }
+
+        var payload = admission.Payload ?? registration?.CreatePayload(request);
 
         var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct);
         if (existing is not null)
@@ -169,27 +172,10 @@ internal sealed partial class JobQueue(
             return await AcknowledgeAsAsync(locked, key, active, ct);
         }
 
-        string payload;
-        if (admission.Payload is { } admittedPayload)
-        {
-            payload = admittedPayload;
-        }
-        else if (registration?.CreatePayload(request) is { } modulePayload)
-        {
-            payload = modulePayload;
-        }
-        else
-        {
-            payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description,
-                request.MessageId, request.Thread)
-            {
-                CleanupChat = request.CleanupChat,
-                BriefingCleanup = request.BriefingCleanup
-            });
-        }
-
         var job = NewJob(request.Kind, Lane(request.Kind, alias), alias, key, replaySafe,
-            payload, await db.JobOperations.ReadTimeAsync(db, ct), ownerId,
+            payload ?? JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description,
+                request.MessageId, request.Thread)),
+            await db.JobOperations.ReadTimeAsync(db, ct), ownerId,
             protectedInput: admission.ProtectedInput);
         if (policy is not null)
         {

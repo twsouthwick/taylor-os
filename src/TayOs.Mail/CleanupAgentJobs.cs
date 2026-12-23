@@ -351,12 +351,12 @@ internal sealed class CleanupAgentRunner(IChatClient agents, ICleanupAgentMail m
 /// never sees or chooses an unsubscribe address. Only a separately confirmed ApplyCleanupPlan job moves mail.
 /// </summary>
 internal sealed class AgenticCleanupTurnJobHandler(MailAccounts accounts, CleanupAgentRunner runner, CleanupPlanStore plans,
-    CleanupInstructionStore instructions, MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<DashboardJobPayload>
+    CleanupInstructionStore instructions, MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<JobPayload<CleanupChatTurn>>
 {
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
+    public async Task<JobOutcome> RunAsync(JobPayload<CleanupChatTurn> payload, JobContext context, CancellationToken ct)
     {
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Agentic cleanup requires a connection.");
-        var chat = payload.CleanupChat ?? throw new JobFailedException("invalid_request", "Ask Copilot how to clean up this mailbox.");
+        var chat = payload.Input;
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before cleaning up with Copilot.");
         if (!grant.CanMoveMail)
@@ -429,7 +429,7 @@ internal sealed class AgenticCleanupTurnJobHandler(MailAccounts accounts, Cleanu
         return reply.Length == 0 ? null : MailCards.TryCreate(card => facts.Count == 0 ? card.Text(reply) : card.Text(reply).Facts([.. facts]));
     }
 
-    private static JobOutcome PreviewOutcome(DashboardJobPayload payload, JobContext context, TabSummary reply, CleanupPlanView plan,
+    private static JobOutcome PreviewOutcome(JobPayload<CleanupChatTurn> payload, JobContext context, TabSummary reply, CleanupPlanView plan,
         int dropped, IReadOnlyList<TabSummary> activity)
     {
         var detail = plan.Included == 0
@@ -456,9 +456,21 @@ internal static class AgenticCleanupRegistration
             var services = builder.Builder.Services;
             services.TryAddScoped<ICleanupAgentMail, CleanupAgentStore>();
             services.TryAddScoped<CleanupAgentRunner>();
-            services.AddJob<DashboardJobPayload, AgenticCleanupTurnJobHandler>(MailJobKinds.AgenticCleanupTurn, replaySafe: true,
-                reconnect: JobReconnect.DeleteAll);
+            services.AddJob<JobPayload<CleanupChatTurn>, AgenticCleanupTurnJobHandler>(MailJobKinds.AgenticCleanupTurn, replaySafe: true,
+                createPayload: CreatePayload, reconnect: JobReconnect.DeleteAll, requestInputType: typeof(CleanupChatTurn),
+                readPayload: json => JobPayload<CleanupChatTurn>.Read(json, "CleanupChat"));
             return builder;
         }
+    }
+
+    private static JobPayload<CleanupChatTurn> CreatePayload(TabWorkRequest request)
+    {
+        MailAdmission.RequireNoMessageSelection(request);
+        if (request.Input is not CleanupChatTurn { IsValid: true } chat)
+        {
+            throw new InvalidOperationException(
+                $"Ask for cleanup in at most {CleanupChatTurn.MaxMessageLength} characters, with at most {CleanupChatTurn.MaxHistory} earlier requests.");
+        }
+        return new(request.Source, request.Title, request.Description, chat);
     }
 }
