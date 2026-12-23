@@ -25,7 +25,7 @@ public sealed class PostgresAgentOrchestratorTests
     {
         var unreadable = Job("Broken") with { Progress = 50, Message = "Saved partial progress." };
         var healthy = Job("Healthy") with { Status = WorkItemStatus.Completed };
-        _queue.ListAsync(default).Returns(new[] { unreadable, healthy });
+        SetListedJobs(unreadable, healthy);
         var result = new JobResult([new("sample", "Read", "Synthetic summary")], [], 1, 0) { CardJson = "{\"type\":\"AdaptiveCard\"}" };
         _queue.TryReadResult(healthy, out Arg.Any<JobResult?>()).Returns(call =>
         {
@@ -77,12 +77,16 @@ public sealed class PostgresAgentOrchestratorTests
             Kind = TestModuleJobHandler.Kind, Payload = JsonSerializer.Serialize(new TestModulePayload("module", "Module digest", "Note"))
         };
         var unlabeled = module with { Id = Guid.NewGuid(), Payload = """{"Count":1}""" };
-        _queue.ListAsync(default).Returns(new[] { module, unlabeled });
+        SetListedJobs(module, unlabeled);
 
         var listed = await Orchestrator.GetAllAsync();
 
         Assert.Equal([("module", "Module digest"), ("TestModule.Digest", "TestModule.Digest")], listed.Select(job => (job.Source, job.Title)));
     }
+
+    private void SetListedJobs(params JobSnapshot[] jobs) =>
+        _queue.ListAsync(Arg.Any<Func<JobSnapshot, WorkItemProgress>>(), default)
+            .Returns(call => jobs.Select(call.Arg<Func<JobSnapshot, WorkItemProgress>>()).ToList());
 
     private JobSnapshot Job(string title) => new()
     {

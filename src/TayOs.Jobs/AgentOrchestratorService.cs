@@ -28,10 +28,8 @@ internal sealed class AgentOrchestrator(
         return ToProgress(await queue.EnqueueAsync(request, handler.ReplaySafe, cancellationToken));
     }
 
-    public async Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default)
-    {
-        return (await queue.ListAsync(cancellationToken)).Select(ToProgress).ToList();
-    }
+    public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
+        queue.ListAsync(ToProgress, cancellationToken);
 
     public async Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default)
     {
