@@ -42,48 +42,106 @@ public sealed partial class ProviderBoundaryTests
             "Today Paper's weather strip reads the Weather module's daily forecast; #507 decides whether Weather becomes a section contributor.",
         ["TayOs.Today -> TayOs.Services.Weather.DailyWeather"] = "The forecast IDailyWeather returns, saved with each Today edition.",
         ["TayOs.Today -> TayOs.Services.Weather.DailyWeatherUnavailableException"] = "How IDailyWeather reports a missing forecast.",
+        ["TayOs.Plugins -> TayOs.Models.AgentRunSource"] =
+            "AgentWorkflowResult, the SDK's workflow result projection, returns run source links that any module's workflow fills.",
     };
 
-    // The ratchet: today's violations as "#<issue> <source type> -> <module or vendor ID>", grouped by the sub-issue of #502
+    // The ratchet: today's violations as "#<issue> <source type> -> <target type, constant or vendor ID>", grouped by the sub-issue of #502
     // that removes them. The PR that delivers each issue removes its own lines: the test fails when an entry no longer
     // occurs, and when shared code adds a violation that isn't listed. Don't add lines for new code.
     private static readonly string[] KnownOwnershipViolations =
     [
         // #503: modules register their own agent read tools and source scopes.
-        "#503 TayOs.Agents.AgentSourceAccess -> Calendar",
-        "#503 TayOs.Agents.AgentSourceAccess -> Mail",
-        "#503 TayOs.Agents.AgentSourceAccess -> News",
-        "#503 TayOs.Agents.AgentSourceChoices -> Calendar",
-        "#503 TayOs.Agents.AgentSourceChoices -> Mail",
-        "#503 TayOs.Agents.AgentSourceChoices -> News",
-        "#503 TayOs.Agents.ReadAgentCalendar -> Calendar",
-        "#503 TayOs.Agents.ReadAgentMail -> Mail",
-        "#503 TayOs.Agents.ReadAgentNews -> News",
-
-        // #504: agent workflows project their own run results.
-        "#504 TayOs.Agents.AgentRunHistory -> News",
+        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Calendar.CalendarReadSelection",
+        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Calendar.ICalendarAgenda",
+        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Calendar.ICalendarReadFeature",
+        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Mail.IInboxChangesFeature",
+        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Mail.IMailContentSource",
+        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Services.News.INewsAgentFeeds",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Calendar.ICalendarAgenda",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Mail.IInboxBriefings",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Mail.InboxMailboxView",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Mail.InboxSyncStatus",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.CalendarAccount",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.CalendarSnapshot",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.News.INewsAgentFeeds",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.News.NewsAgentFeed",
+        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.ProviderCalendar",
+        "#503 TayOs.Agents.ReadAgentCalendar -> TayOs.Calendar.CalendarReadSelection",
+        "#503 TayOs.Agents.ReadAgentCalendar -> TayOs.Calendar.ICalendarAgenda",
+        "#503 TayOs.Agents.ReadAgentCalendar -> TayOs.Services.CalendarEvent",
+        "#503 TayOs.Agents.ReadAgentCalendar -> TayOs.Services.ProviderCalendar",
+        "#503 TayOs.Agents.ReadAgentMail -> TayOs.Mail.IMailContentSource",
+        "#503 TayOs.Agents.ReadAgentMail -> TayOs.Mail.IMessageLinkFeature",
+        "#503 TayOs.Agents.ReadAgentMail -> TayOs.Mail.MailContent",
+        "#503 TayOs.Agents.ReadAgentNews -> TayOs.Services.News.INewsAgentFeeds",
+        "#503 TayOs.Agents.ReadAgentNews -> TayOs.Services.News.NewsAgentExcerpt",
 
         // #507: Today Paper sections come from registered module contributors.
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> Calendar",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> Mail",
-        "#507 TayOs.Today.TodayPaperCurationJobHandler -> News",
-        "#507 TayOs.Today.TodayPaperCurationRegistration -> Calendar",
-        "#507 TayOs.Today.TodayPaperDailyAdmission -> Calendar",
-        "#507 TayOs.Today.TodayPaperDailyCuration -> Calendar",
-        "#507 TayOs.Today.TodayPaperScheduleStore -> Calendar",
-        "#507 TayOs.Today.TodayPaperSnapshot -> Calendar",
-        "#507 TayOs.Today.TodayPaperSource -> Calendar",
-        "#507 TayOs.Today.TodayPaperSource -> Mail",
-        "#507 TayOs.Today.TodayPaperSource -> News",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Calendar.ICalendarAgenda",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.ConversationMessage",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.IMessageBodyFeature",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.ISavedTodayInbox",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.InboxGroupPage",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.InboxMailboxView",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.InboxMessageView",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.InboxToday",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.ProviderRequestCheck",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Models.NewsDigestSource",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Models.NewsDigestStatement",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Models.NewsRefreshRequest.Source",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Services.CalendarAccount",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Services.CalendarAgenda",
+        "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Services.CalendarEvent",
+        "#507 TayOs.Today.TodayPaperCurationRegistration -> TayOs.Services.CalendarAgenda",
+        "#507 TayOs.Today.TodayPaperDailyAdmission -> TayOs.Services.CalendarAgenda",
+        "#507 TayOs.Today.TodayPaperDailyCuration -> TayOs.Services.CalendarAgenda",
+        "#507 TayOs.Today.TodayPaperScheduleStore -> TayOs.Services.CalendarAgenda",
+        "#507 TayOs.Today.TodayPaperSnapshot -> TayOs.Services.CalendarAgenda",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Calendar.CalendarJobKinds",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Calendar.ICalendarAgenda",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.IMessageLinkFeature",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.ISavedTodayInbox",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxGroupPage",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxMailboxView",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxMessageView",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxSyncStatus",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Mail.InboxToday",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.BriefingMessage",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.BriefingSection",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.InboxBriefing",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsDevelopment",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsDigestSource",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsDigestStatement",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsGroupedDigest",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsJobKinds",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsPreference",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsPreferences",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.NewsRanking",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Models.RankedNewsDevelopment",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.AgendaDay",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarAccount",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarAgenda",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarEvent",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarSlot",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.CalendarSnapshot",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.News.INewsGroupedDigestReader",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.News.INewsPreferenceSettings",
+        "#507 TayOs.Today.TodayPaperSource -> TayOs.Services.ProviderCalendar",
 
         // #508: job registrations own their admission, labels and session policy.
-        "#508 TayOs.Jobs.AgentOrchestrator -> Calendar",
-        "#508 TayOs.Jobs.AgentOrchestrator -> News",
-        "#508 TayOs.Jobs.JobAdmission -> News",
-        "#508 TayOs.Jobs.JobWorker -> Mail",
-        "#508 TayOs.Jobs.JobWorker -> News",
-        "#508 TayOs.Jobs.JobWorker -> Today",
-        "#508 TayOs.Jobs.SyntheticDashboardJobHandler -> Mail",
+        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Calendar.CalendarJobs.PreviewExpiresSection",
+        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Calendar.CalendarPreviewInfo",
+        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Models.NewsJobKinds",
+        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Models.NewsRefreshRequest.Source",
+        "#508 TayOs.Jobs.AgentOrchestrator -> TayOs.Models.NewsRefreshRequest.Title",
+        "#508 TayOs.Jobs.JobAdmission -> TayOs.Models.NewsJobKinds",
+        "#508 TayOs.Jobs.JobAdmission -> TayOs.Models.NewsRefreshRequest.Source",
+        "#508 TayOs.Jobs.JobAdmission -> TayOs.Models.NewsRefreshRequest.Title",
+        "#508 TayOs.Jobs.JobWorker -> TayOs.Mail.MailJobKinds",
+        "#508 TayOs.Jobs.JobWorker -> TayOs.Models.NewsJobKinds",
+        "#508 TayOs.Jobs.JobWorker -> TayOs.Models.TodayPaperJobKinds",
+        "#508 TayOs.Jobs.SyntheticDashboardJobHandler -> TayOs.Mail.MailJobKinds",
 
         // #510: providers own account scopes.
         "#510 TayOs.Services.ConnectedAccountScopes -> \"graph\"",
@@ -91,11 +149,13 @@ public sealed partial class ProviderBoundaryTests
         "#510 TayOs.Services.ConnectedAccountSettings -> \"graph\"",
 
         // #511: module job data moves to named result sections and typed payloads.
-        "#511 TayOs.Jobs.JobQueue -> Mail",
-        "#511 TayOs.Services.DashboardJobPayload -> Calendar",
-        "#511 TayOs.Services.DashboardJobPayload -> Mail",
-        "#511 TayOs.Services.JobResult -> Mail",
-        "#511 TayOs.Services.JobResult -> News",
+        "#511 TayOs.Jobs.JobQueue -> TayOs.Models.BriefingCleanupRequest",
+        "#511 TayOs.Jobs.JobQueue -> TayOs.Models.CleanupChatTurn",
+        "#511 TayOs.Services.DashboardJobPayload -> TayOs.Models.BriefingCleanupRequest",
+        "#511 TayOs.Services.DashboardJobPayload -> TayOs.Models.CalendarChangeRequest",
+        "#511 TayOs.Services.DashboardJobPayload -> TayOs.Models.CleanupChatTurn",
+        "#511 TayOs.Services.JobResult -> TayOs.Models.InboxBriefing",
+        "#511 TayOs.Services.JobResult -> TayOs.Models.NewsGroupedDigest",
     ];
 
     private static readonly int[] OwnershipStories = [503, 504, 505, 507, 508, 509, 510, 511];
@@ -103,29 +163,7 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void SharedCodeDoesNotNameModulesOrVendors()
     {
-        var violations = FindOwnershipViolations(SharedOwnershipScan());
-        var known = KnownOwnershipViolations.Select(ParseKnownOwnershipViolation).ToArray();
-        Assert.Equal(known.Length, known.Select(entry => entry.Key).Distinct(StringComparer.Ordinal).Count());
-
-        var allowed = known.Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
-        var added = violations.Where(violation => !allowed.Contains(violation.Key)).Select(violation => violation.ToString()).ToArray();
-        var found = violations.Select(violation => violation.Key).ToHashSet(StringComparer.Ordinal);
-        var stale = known.Where(entry => !found.Contains(entry.Key)).Select(entry => entry.Line).ToArray();
-
-        var report = new List<string>();
-        if (added.Length > 0)
-        {
-            report.Add("Shared code must not name another module's Core contracts or constants, or a vendor ID. Add a TayOs.Plugins "
-                + "extension point that the owner registers in its Add<Area>() instead. See \"Module and provider ownership\" in "
-                + "DEVELOPER.md:");
-            report.AddRange(added);
-        }
-
-        if (stale.Length > 0)
-        {
-            report.Add("These module ownership allowlist entries no longer occur. Remove them from KnownOwnershipViolations:");
-            report.AddRange(stale);
-        }
+        var report = CompareWithAllowlist(FindOwnershipViolations(SharedOwnershipScan()), KnownOwnershipViolations);
 
         Assert.True(report.Count == 0, string.Join(Environment.NewLine, report));
     }
@@ -164,7 +202,28 @@ public sealed partial class ProviderBoundaryTests
             violations.Select(violation => violation.ToString()));
         Assert.Equal(["\"google\"", "\"graph\""],
             FindOwnershipViolations([new(typeof(ModuleOwnershipFixture).Assembly, "Mail", fixture)])
-                .Where(violation => violation.Target != "News").Select(violation => violation.Target));
+                .Where(violation => !violation.Detail.StartsWith("News:", StringComparison.Ordinal)).Select(violation => violation.Target));
+    }
+
+    [Fact]
+    public void AllowlistedTargetsDoNotAdmitNewTargetsInTheSameModule()
+    {
+        var fixture = typeof(ModuleOwnershipFixture).Assembly.GetTypes()
+            .Where(type => Outermost(type) == typeof(ModuleOwnershipFixture)).ToArray();
+        var violations = FindOwnershipViolations([new(typeof(ModuleOwnershipFixture).Assembly, null, fixture)]);
+        var source = typeof(ModuleOwnershipFixture).FullName;
+        string[] allowlist =
+        [
+            $"#509 {source} -> \"google\"",
+            $"#509 {source} -> \"graph\"",
+            $"#509 {source} -> {typeof(OutlookCleanupDestination).FullName}.DeletedItems",
+            $"#508 {source} -> {typeof(TayOs.Models.NewsJobKinds).FullName}",
+        ];
+
+        // CleanupPlanStatus is another Mail target from a source that already has an allowlisted Mail target.
+        var added = Assert.Single(CompareWithAllowlist(violations, allowlist).Skip(1));
+        Assert.StartsWith($"{source} -> Mail: {typeof(CleanupPlanStatus).FullName} (via ", added, StringComparison.Ordinal);
+        Assert.Empty(CompareWithAllowlist(violations, [.. allowlist, $"#509 {source} -> {typeof(CleanupPlanStatus).FullName}"]));
     }
 
     private sealed record OwnershipScan(Assembly Assembly, string? Area, Type[] Types);
@@ -220,7 +279,7 @@ public sealed partial class ProviderBoundaryTests
                     if (dependency.Target.Assembly == core && AreaOf(dependency.Target) is { } area && area != scan.Area
                         && !SharedModuleContracts.ContainsKey($"{assembly} -> {dependency.Target.FullName}"))
                     {
-                        found.Add((source, area, $"{area}: {dependency.Target.FullName}", dependency.Via));
+                        found.Add((source, dependency.Target.FullName!, $"{area}: {dependency.Target.FullName}", dependency.Via));
                     }
                 }
 
@@ -229,7 +288,7 @@ public sealed partial class ProviderBoundaryTests
                     if (VendorIds.FirstOrDefault(id => string.Equals(id, literal.Value, StringComparison.OrdinalIgnoreCase)) is { } vendor)
                         found.Add((source, $"\"{vendor}\"", $"\"{vendor}\"", literal.Via));
                     foreach (var constant in constants[literal.Value].Where(constant => constant.Area != scan.Area))
-                        found.Add((source, constant.Area, $"{constant.Area}: \"{constant.Value}\" ({constant.Name})", literal.Via));
+                        found.Add((source, constant.Name, $"{constant.Area}: \"{constant.Value}\" ({constant.Name})", literal.Via));
                 }
             }
         }
@@ -267,6 +326,36 @@ public sealed partial class ProviderBoundaryTests
         while (!type.IsGenericParameter && type.DeclaringType is { } outer)
             type = outer;
         return type;
+    }
+
+    // Each violation is keyed by its source type and concrete target, so an allowlisted entry doesn't admit a new target in
+    // the same module. Members aren't part of the key: compiler-generated names change with unrelated edits.
+    private static List<string> CompareWithAllowlist(IReadOnlyList<OwnershipViolation> violations, IEnumerable<string> allowlist)
+    {
+        var known = allowlist.Select(ParseKnownOwnershipViolation).ToArray();
+        Assert.Equal(known.Length, known.Select(entry => entry.Key).Distinct(StringComparer.Ordinal).Count());
+
+        var allowed = known.Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        var added = violations.Where(violation => !allowed.Contains(violation.Key)).Select(violation => violation.ToString()).ToArray();
+        var found = violations.Select(violation => violation.Key).ToHashSet(StringComparer.Ordinal);
+        var stale = known.Where(entry => !found.Contains(entry.Key)).Select(entry => entry.Line).ToArray();
+
+        var report = new List<string>();
+        if (added.Length > 0)
+        {
+            report.Add("Shared code must not name another module's Core contracts or constants, or a vendor ID. Add a TayOs.Plugins "
+                + "extension point that the owner registers in its Add<Area>() instead. See \"Module and provider ownership\" in "
+                + "DEVELOPER.md:");
+            report.AddRange(added);
+        }
+
+        if (stale.Length > 0)
+        {
+            report.Add("These module ownership allowlist entries no longer occur. Remove them from KnownOwnershipViolations:");
+            report.AddRange(stale);
+        }
+
+        return report;
     }
 
     private static (string Line, string Key) ParseKnownOwnershipViolation(string line)

@@ -190,7 +190,7 @@ per-module migration contexts), `TayOs.Plugins`, the host's `TayOs.Services` typ
 module's Core constant, and the literals `"graph"` and `"google"`, with the source type and member and the
 target. The module areas are listed in `ModuleAreas`.
 
-Today's violations are listed in `KnownOwnershipViolations`, one `#<issue> <source type> -> <module or literal>`
+Today's violations are listed in `KnownOwnershipViolations`, one `#<issue> <source type> -> <target type, constant or literal>`
 line each, grouped by the sub-issue of [#502](https://github.com/twsouthwick/taylor-os/issues/502) that removes them. The PR that delivers each of those issues
 removes its own lines: the test fails when a listed violation no longer occurs, as well as on a new one.
 Don't add lines for new code; add the extension point instead. A narrow Core contract that a scanned project
