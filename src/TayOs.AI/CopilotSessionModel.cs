@@ -56,10 +56,7 @@ internal sealed class CopilotSessionLifecycle(IJobStateStore jobs) : IJobAttempt
             _ => CopilotSessionStatus.Failed
         };
         // Database time, like the job's own finish, so session and job timestamps agree.
-        return db.Database.ExecuteSqlAsync($"""
-            UPDATE ai.copilot_sessions SET "Status" = {ended.ToString()}, "EndedAtUtc" = clock_timestamp()
-            WHERE "OwnerId" = {ownerId} AND "JobId" = {jobId} AND "Attempt" = {attempt} AND "Status" = 'Running'
-            """, ct);
+        return db.CopilotSessionOperations.EndAttemptAsync(db, ownerId, jobId, attempt, ended.ToString(), ct);
     }
 
     /// <summary>

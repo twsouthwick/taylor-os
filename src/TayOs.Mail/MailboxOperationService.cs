@@ -18,14 +18,12 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 
     private readonly IUserDbContextFactory _contexts;
-    private readonly ICurrentUser _currentUser;
     private readonly TimeProvider _time;
     private readonly MailPlatform _platform;
 
-    public MailboxOperationService(IUserDbContextFactory contexts, ICurrentUser currentUser, TimeProvider time, MailPlatform platform)
+    public MailboxOperationService(IUserDbContextFactory contexts, TimeProvider time, MailPlatform platform)
     {
         _contexts = contexts;
-        _currentUser = currentUser;
         _time = time;
         _platform = platform;
     }
@@ -117,16 +115,11 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
             return JsonSerializer.Serialize(new { message = "operationId is required." });
         }
 
-        var ownerId = _currentUser.User.Id;
         await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.LockUserAsync(cancellationToken);
         // Retention takes row locks when deleting expired approvals. Hold this row until the decision commits.
-        var record = await db.PreparedMailboxOperations.FromSql($"""
-            SELECT operation.*, operation.xmin FROM mail.prepared_mailbox_operations AS operation
-            WHERE operation."OwnerId" = {ownerId} AND operation."OperationId" = {operationId}
-            FOR UPDATE
-            """).SingleOrDefaultAsync(cancellationToken);
+        var record = await db.RowLocks.FindForUpdateAsync<PreparedMailboxOperationRecord, string>(db, operationId, cancellationToken);
         if (record is null || record.Status != PreparedOperationStatus.Prepared)
         {
             return JsonSerializer.Serialize(new { operationId, status = "not-found", message = "No prepared operation matches that ID; it may have expired or already executed." });

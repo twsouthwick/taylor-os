@@ -33,10 +33,10 @@ internal interface IJobQueue
 /// <summary>
 /// The durable, owner-scoped job queue. This file admits work: under the owner lock, enqueue and retry check the request
 /// (<see cref="JobAdmission"/> for rules that need no data), coalesce it with active work, and record an idempotency key
-/// or request alias so a replayed request returns the same job. <see cref="PostgresJobSystemStore"/> owns claims,
+/// or request alias so a replayed request returns the same job. <see cref="JobSystemStore"/> owns claims,
 /// lease operations and cross-owner scheduling reads.
 /// </summary>
-internal sealed partial class PostgresJobQueue(
+internal sealed partial class JobQueue(
     IUserDbContextFactory contexts,
     ICurrentUser currentUser,
     JobSignals signals,
@@ -189,7 +189,7 @@ internal sealed partial class PostgresJobQueue(
         }
 
         var job = NewJob(request.Kind, Lane(request.Kind, alias), alias, key, replaySafe,
-            payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct), ownerId,
+            payload, await db.JobOperations.ReadTimeAsync(db, ct), ownerId,
             protectedInput: admission.ProtectedInput);
         if (policy is not null)
         {
@@ -260,7 +260,7 @@ internal sealed partial class PostgresJobQueue(
         }
 
         var job = NewJob(original.Kind, Lane(original.Kind, original.ConnectionAlias), original.ConnectionAlias, key, original.ReplaySafe,
-            original.Payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct), locked.OwnerId,
+            original.Payload, await db.JobOperations.ReadTimeAsync(db, ct), locked.OwnerId,
             previousAttempt: original);
         job.Checkpoint = original.Checkpoint;
         job.Progress = original.Progress;
@@ -314,21 +314,13 @@ internal sealed partial class PostgresJobQueue(
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         var ownerId = currentUser.User.Id;
-        var updated = await db.Database.ExecuteSqlAsync($"""
-            UPDATE jobs.jobs
-            SET "CancelRequested" = true, "UpdatedAt" = clock_timestamp(),
-                "Status" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled' ELSE "Status" END,
-                "CompletedAt" = CASE WHEN "Status" = 'Queued' THEN clock_timestamp() ELSE NULL END,
-                "Error" = CASE WHEN "Status" = 'Queued' THEN NULL ELSE "Error" END,
-                "Message" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled.' ELSE 'Cancellation requested.' END
-            WHERE "OwnerId" = {ownerId} AND "Id" = {id} AND "Status" IN ('Queued', 'Running') AND NOT "CancelRequested"
-            """, ct);
-        if (updated != 0)
+        var updated = await db.JobOperations.CancelAsync(db, ownerId, id, ct);
+        if (updated)
         {
             signals.Worker.Pulse();
             changes.Publish(ownerId, ChangeTopic.Jobs);
         }
 
-        return updated != 0;
+        return updated;
     }
 }

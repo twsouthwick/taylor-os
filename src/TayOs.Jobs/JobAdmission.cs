@@ -4,7 +4,7 @@ namespace TayOs.Jobs;
 
 /// <summary>
 /// Queue admission rules that don't need the database: request shape, connection rules and idempotency keys. Each kind's
-/// lane, coalescing and confirmation key come from its <see cref="JobRegistration"/>. <see cref="PostgresJobQueue"/>
+/// lane, coalescing and confirmation key come from its <see cref="JobRegistration"/>. <see cref="JobQueue"/>
 /// applies them under the owner lock, next to the checks that read owner data (connection ownership, previews, briefings
 /// and Inbox messages).
 /// </summary>

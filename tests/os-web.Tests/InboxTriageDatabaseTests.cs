@@ -368,7 +368,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         private Guid Owner => test.OwnerId;
         public IInboxTriage Store => test.Alice.GetRequiredService<IInboxTriage>();
         public IInboxBriefings Briefs => test.Alice.GetRequiredService<IInboxBriefings>();
-        public PostgresJobQueue Queue => test.Alice.GetRequiredService<PostgresJobQueue>();
+        public JobQueue Queue => test.Alice.GetRequiredService<JobQueue>();
 
         public async Task<InboxTriageStatus> StatusAsync() => Assert.IsType<InboxTriageStatus>(await Store.StatusAsync(alias, default));
         public async Task<bool> EnableAsync() => await Store.SetConsentAsync(alias, (await StatusAsync()).GrantRevision, true, default);

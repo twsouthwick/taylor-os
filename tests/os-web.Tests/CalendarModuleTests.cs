@@ -373,7 +373,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             services.AddTaylorOsExecutionScopes();
             services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
-            services.AddPostgresJobSystemStore();
+            services.AddJobSystemStore();
             services.AddScoped<IConnectedAccountStore, ConnectedAccountStore>();
             services.AddConnectedAccountResolver();
             services.AddSingleton<ConnectedAccountScopes>();

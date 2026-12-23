@@ -98,10 +98,8 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
             throw new UnauthorizedAccessException("A job lease can only be used by its own user.");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
-        var rows = await db.NewsOpmlLists.FromSql($"""
-            SELECT * FROM news.opml_lists WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {id} FOR UPDATE
-            """).ToListAsync(ct);
-        if (rows.SingleOrDefault() is not { } list)
+        var list = await db.RowLocks.FindForUpdateAsync<NewsOpmlList, Guid>(db, id, ct);
+        if (list is null)
         {
             return [];
         }

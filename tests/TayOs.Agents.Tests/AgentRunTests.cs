@@ -595,7 +595,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         services.AddTestNewsFeeds();
         builder.TayOs.AddTestAgentTools();
         services.AddTayOsCopilotSessions();
-        services.AddPostgresJobSystemStore();
+        services.AddJobSystemStore();
         services.AddSingleton<ISharedCache, PassThroughSharedCache>();
         builder.TayOs.AddJobs().AddAgentRuns().AddAgentRunHistory().AddBuiltInAgents().AddPrivateAgents().AddAgentScheduleList();
         services.Configure<AgentRunOptions>(options => options.AllowHostedInference = allowHostedInference);

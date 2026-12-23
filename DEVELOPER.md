@@ -197,7 +197,7 @@ inserts itself ahead of every hosted service, wherever it's registered.
 ### Durable jobs
 
 Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `TayOs.Jobs` registers
-`PostgresAgentOrchestrator`, `PostgresJobQueue` and `JobWorker` through `builder.TayOs.AddJobs()`.
+`AgentOrchestrator`, `JobQueue` and `JobWorker` through `builder.TayOs.AddJobs()`.
 The orchestrator uses the queue for user-scoped enqueue, reads, cancellation and retry. `JobWorker`
 claims work in a system scope, then binds the claimed owner in a separate scope before resolving
 and running the handler. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
@@ -212,7 +212,11 @@ unavailable; the handler maps that to its reconnect or failure outcome. Don't in
 `JobRegistration.RunAsync` rejects a context whose user isn't the scope's, and a host that calls
 `AddJobs()` without registering the user features fails at startup. Job tables and migrations belong to the `jobs` schema in `TayOs.Jobs`; the worker keeps
 lease maintenance separate, and progress checkpoints and results are fenced by the lease so an
-expired attempt cannot overwrite a newer one.
+expired attempt cannot overwrite a newer one. The SDK context's `IJobDatabaseOperations` uses the
+caller's connection and transaction. `TayOs.Data` implements it with PostgreSQL's database clock,
+capacity lock, `SKIP LOCKED` and conditional lease updates. For owner-scoped read-modify-write,
+`IOwnedRowLockStore` locks and returns a tracked row in the caller's transaction, including any
+mapped concurrency token such as PostgreSQL's `xmin`.
 
 To add a job:
 

@@ -93,7 +93,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddTaylorOsExecutionScopes();
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
-        services.AddPostgresJobSystemStore();
+        services.AddJobSystemStore();
         services.AddScoped<ConnectedAccountStore>();
         services.AddScoped<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
         services.AddConnectedAccountResolver();

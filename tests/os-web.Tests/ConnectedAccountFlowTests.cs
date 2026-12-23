@@ -31,7 +31,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var contexts = new OwnerContexts(factory);
         ConnectedAccountStore storeFor(Guid owner)
         {
-            var jobStore = new PostgresJobStateStore(contexts.For(owner), new ProtectedJobData(protection));
+            var jobStore = new JobStateStore(contexts.For(owner), new ProtectedJobData(protection));
             return new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes, jobStore);
         }
         var store = storeFor(ownerId);

@@ -412,17 +412,17 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         public Guid OwnerId { get; } = Guid.NewGuid();
         public Guid OtherOwnerId { get; } = Guid.NewGuid();
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory([new JobsModel()]);
-        public PostgresJobQueue Queue => QueueFor(OwnerId);
-        public PostgresJobSystemStore SystemJobs => CreateSystemJobs(1);
+        public JobQueue Queue => QueueFor(OwnerId);
+        public JobSystemStore SystemJobs => CreateSystemJobs(1);
 
-        public PostgresJobQueue QueueFor(Guid ownerId, IEnumerable<JobRegistration>? registrations = null)
+        public JobQueue QueueFor(Guid ownerId, IEnumerable<JobRegistration>? registrations = null)
         {
             var user = new TestCurrentUser(ownerId);
             return new(new UserDbContextFactory(user, Factory), user, _signals, JobData, Changes,
                 registrations: registrations ?? TestJobRegistrations.Platform);
         }
 
-        public PostgresJobSystemStore CreateSystemJobs(int capacity)
+        public JobSystemStore CreateSystemJobs(int capacity)
         {
             var scope = new CurrentUserScope();
             scope.MarkSystem();
