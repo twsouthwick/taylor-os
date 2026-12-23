@@ -69,7 +69,8 @@ internal static class InboxQueries
     }
 
     /// <summary>Applies the Mail tab filters. Search matches sender or subject, case-insensitively and literally.</summary>
-    internal static IQueryable<InboxMessageRecord> Filter(IQueryable<InboxMessageRecord> messages, InboxQuery query)
+    internal static IQueryable<InboxMessageRecord> Filter(IQueryable<InboxMessageRecord> messages, InboxQuery query,
+        IDatabaseTextQueries textQueries)
     {
         if (!string.IsNullOrEmpty(query.Mailbox))
         {
@@ -82,7 +83,7 @@ internal static class InboxQueries
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
             var pattern = "%" + EscapeLike(query.Search.Trim()) + "%";
-            messages = messages.Where(m => EF.Functions.ILike(m.Sender, pattern, "\\") || EF.Functions.ILike(m.Subject, pattern, "\\"));
+            messages = textQueries.WhereCaseInsensitiveLike(messages, pattern, "\\", m => m.Sender, m => m.Subject);
         }
         return messages;
     }

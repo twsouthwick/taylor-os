@@ -13,6 +13,7 @@ internal sealed class NewsRefreshScheduler(
     IOwnerScopeFactory scopes,
     IOptions<NewsRefreshOptions> options,
     TimeProvider time,
+    ITransientFailureDetector failures,
     ILogger<NewsRefreshScheduler> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -31,7 +32,7 @@ internal sealed class NewsRefreshScheduler(
                 {
                     await EnqueueDueAsync(stoppingToken);
                 }
-                catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
+                catch (Exception ex) when (failures.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                 {
                     logger.LogWarning(ex, "Could not schedule news refresh; trying again later.");
                 }

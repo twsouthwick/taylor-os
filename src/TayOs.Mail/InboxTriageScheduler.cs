@@ -43,6 +43,7 @@ internal sealed class InboxTriageScheduler(
     IOwnerScopeFactory scopes,
     InboxTriageWake wake,
     TimeProvider time,
+    ITransientFailureDetector failures,
     ILogger<InboxTriageScheduler> logger) : BackgroundService
 {
     private static readonly TimeSpan Poll = TimeSpan.FromMinutes(1);
@@ -58,7 +59,7 @@ internal sealed class InboxTriageScheduler(
                 {
                     await EnqueuePendingAsync(stoppingToken);
                 }
-                catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
+                catch (Exception ex) when (failures.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                 {
                     logger.LogWarning(ex, "Could not schedule Inbox triage; trying again later.");
                 }

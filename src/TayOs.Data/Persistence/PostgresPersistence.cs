@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
@@ -7,17 +8,35 @@ namespace TayOs.Data;
 
 internal static class PostgresPersistence
 {
+    internal static DbContextOptionsBuilder UseTaylorOsPostgres(this DbContextOptionsBuilder options, string? connectionString) =>
+        options.UseNpgsql(connectionString, npgsql => npgsql.UseVector())
+            .ReplaceService<IModelCustomizer, PostgresModelCustomizer>();
+
+    internal static DbContextOptionsBuilder<TContext> UseTaylorOsPostgres<TContext>(
+        this DbContextOptionsBuilder<TContext> options, string? connectionString) where TContext : DbContext
+    {
+        ((DbContextOptionsBuilder)options).UseTaylorOsPostgres(connectionString);
+        return options;
+    }
+
     internal static void AddTaylorOsPostgres(this IServiceCollection services, IConfiguration configuration, bool isDevelopment)
     {
         // Aspire provisions taylordb. Keep the raw factory for bootstrap and system paths, not for user operations.
         services.AddDbContextFactory<TayOsDbContext>((services, options) => options
-            .UseNpgsql(configuration.GetConnectionString("taylordb"), npgsql => npgsql.UseVector())
+            .UseTaylorOsPostgres(configuration.GetConnectionString("taylordb"))
             .UseModelPlugins(services.GetServices<IDbModelBuilderPlugin>()));
         services.RemoveAll<TayOsDbContext>(); // AddDbContextFactory also registers the context itself as scoped.
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
-        services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+        services.AddPostgresModuleServices();
         services.AddPostgresDataProtection(configuration, isDevelopment);
         services.AddDatabaseMigrator();
+    }
+
+    internal static void AddPostgresModuleServices(this IServiceCollection services)
+    {
+        services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+        services.TryAddSingleton<IForeignKeyViolationDetector, PostgresForeignKeyViolationDetector>();
+        services.TryAddSingleton<IDatabaseTextQueries, PostgresTextQueries>();
     }
 }
 

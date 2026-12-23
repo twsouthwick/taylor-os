@@ -173,8 +173,7 @@ internal sealed class PostgresDatabaseProvider(IDbContextFactory<TayOsDbContext>
     {
         using var db = contexts.CreateDbContext();
         // The configured string keeps its credentials; an opened connection's string doesn't.
-        options.UseNpgsql(RelationalOptionsExtension.Extract(db.GetService<IDbContextOptions>()).ConnectionString,
-            npgsql => npgsql.UseVector());
+        options.UseTaylorOsPostgres(RelationalOptionsExtension.Extract(db.GetService<IDbContextOptions>()).ConnectionString);
     }
 }
 

@@ -419,6 +419,7 @@ public sealed class NewsRefreshJobHandlerTests
         services.AddSingleton(Substitute.For<INewsFetchCredentials>());
         services.AddSingleton(new PublicHttpFetcher(new HttpClient(), TimeProvider.System));
         services.AddSingleton<NewsFetchCancellation>();
+        services.AddPostgresModuleServices();
         services.AddScoped(_ => Substitute.For<IUserDbContextFactory>());
         services.AddScoped(_ => Substitute.For<ICurrentUser>());
         services.AddOwnerChanges();
@@ -490,7 +491,8 @@ public sealed class NewsRefreshJobHandlerTests
                 return binder.Bind(FeedSourceKind.Feed, new Uri(FeedUrl),
                     credentialRequired: feed.FeedAccess is not null, credential: credential, paused: IsPausedDuringResolution);
             });
-            return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation, publishers: Publishers)
+            return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation,
+                    new TransientDatabaseFailureDetector(), publishers: Publishers)
                 .RunAsync(new(feeds, []), Execution, default);
         }
     }

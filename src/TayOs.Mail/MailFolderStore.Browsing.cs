@@ -25,7 +25,7 @@ internal sealed partial class MailFolderStore
         if (!string.IsNullOrWhiteSpace(search))
         {
             var pattern = "%" + InboxQueries.EscapeLike(search.Trim()) + "%";
-            messages = messages.Where(m => EF.Functions.ILike(m.Sender, pattern, "\\") || EF.Functions.ILike(m.Subject, pattern, "\\"));
+            messages = textQueries.WhereCaseInsensitiveLike(messages, pattern, "\\", m => m.Sender, m => m.Subject);
         }
         var total = await messages.CountAsync(ct);
         var page = await messages.OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)

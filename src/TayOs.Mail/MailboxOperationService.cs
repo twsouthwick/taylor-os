@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Npgsql;
+
 namespace TayOs.Mail;
 
 internal sealed record PreparedMailboxOperation(
@@ -21,13 +21,16 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
     private readonly ICurrentUser _currentUser;
     private readonly TimeProvider _time;
     private readonly MailPlatform _platform;
+    private readonly IForeignKeyViolationDetector _foreignKeys;
 
-    public MailboxOperationService(IUserDbContextFactory contexts, ICurrentUser currentUser, TimeProvider time, MailPlatform platform)
+    public MailboxOperationService(IUserDbContextFactory contexts, ICurrentUser currentUser, TimeProvider time, MailPlatform platform,
+        IForeignKeyViolationDetector foreignKeys)
     {
         _contexts = contexts;
         _currentUser = currentUser;
         _time = time;
         _platform = platform;
+        _foreignKeys = foreignKeys;
     }
 
     public Task<string> PrepareReviewAsync(string mailboxAlias, string folder, int messageCount, string action = "review",
@@ -217,11 +220,7 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.ForeignKeyViolation,
-            ConstraintName: PreparedMailboxOperationConfiguration.AccountForeignKey
-        })
+        catch (DbUpdateException ex) when (_foreignKeys.IsForeignKeyViolation(ex, PreparedMailboxOperationConfiguration.AccountForeignKey))
         {
             return JsonSerializer.Serialize(new
             {

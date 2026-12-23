@@ -23,7 +23,7 @@ internal sealed record MailFolderApplyResult(InboxWriteResult Result, bool Unwat
 /// the job's lease, and on the folder still being watched. Nothing here writes to the provider.
 /// </summary>
 internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache, MailPlatform platform,
-    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser)
+    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser, IDatabaseTextQueries textQueries)
 {
     internal const string PreviewField = "folder-preview";
     private const string CursorField = "folder-cursor";

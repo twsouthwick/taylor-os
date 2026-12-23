@@ -46,7 +46,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         var otherJobs = otherScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         using var scheduler = new NewsRefreshScheduler(services.GetRequiredService<IOwnerScopeFactory>(), Options.Create(new NewsRefreshOptions()), clock,
-            NullLogger<NewsRefreshScheduler>.Instance);
+            services.GetRequiredService<ITransientFailureDetector>(), NullLogger<NewsRefreshScheduler>.Instance);
         await Task.WhenAll(scheduler.EnqueueDueAsync(default), scheduler.EnqueueDueAsync(default));
         var work = Assert.Single(await orchestrator.GetAllAsync());
         Assert.True(work.CanCancel);

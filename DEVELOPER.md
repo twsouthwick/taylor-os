@@ -864,15 +864,26 @@ A provider or module that needs its own tables uses the `TayOs.Plugins` SDK:
 3. Register it with `tayOs.AddDbModelPlugin<TPlugin>()` in the provider or module's builder extension. That adds the plugin to the user contexts'
    model and registers an `IDatabaseMigration` that supplies its context to `DatabaseMigrator`.
    The runner applies it after the platform migrations and the plugins it depends on.
-4. Add a design-time factory deriving from `PluginMigrationsDesignFactory<TPlugin>` and generate its
-   migrations against `PluginMigrationsDbContext<TPlugin>`. Each plugin keeps its own history table,
+4. Generate migrations against `PluginMigrationsDbContext<TPlugin>`. Each plugin keeps its own history table,
    `__ef_migrations_<name>`, in its schema, and the platform snapshot excludes its tables.
    Add and freeze the plugin's migrations in its own assembly, starting with `InitialCreate` and
-   appending named migrations for later changes:
+   appending named migrations for later changes. For a plugin with a local factory deriving from
+   `PluginMigrationsDesignFactory<TPlugin>`, use that plugin as the startup project:
 
 ```powershell
 dotnet ef migrations add <MigrationName> --project <PluginProject> --startup-project <PluginProject>
 ```
+
+For Calendar, Jobs and Mail, use the host as the startup project so migrations and snapshot
+checks use the same PostgreSQL model configuration as the app. The migrations still belong to the
+plugin. No database connection is needed to scaffold or check a model:
+
+```powershell
+dotnet ef migrations add <MigrationName> --project <PluginProject> --startup-project src/os-web --context 'PluginMigrationsDbContext`1'
+```
+
+Use `AsJson()` for serialized JSON properties rather than naming a PostgreSQL column type in a
+plugin. `TayOs.Data` maps these properties to `jsonb` and configures pgvector for models that use it.
 
 `tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory` generates the
 platform migration without any plugins.

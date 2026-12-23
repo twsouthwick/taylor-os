@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace TayOs.Mail;
 
 internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInference inference, MailAccounts accounts,
-    TimeProvider clock) : IJobHandler<DashboardJobPayload>
+    TimeProvider clock, ITransientFailureDetector failures) : IJobHandler<DashboardJobPayload>
 {
     private const int BatchSize = 8;
     private static readonly TimeSpan ThreadDeadline = TimeSpan.FromMinutes(3);
@@ -90,7 +90,7 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
         {
             throw new TransientJobException("The provider could not return the complete conversation.", "triage_provider_unavailable");
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !ct.IsCancellationRequested)
+        catch (Exception ex) when (failures.IsTransient(ex) && !ct.IsCancellationRequested)
         {
             throw new TransientJobException("Taylor OS could not save the briefing right now.", "database_unavailable");
         }

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using TayOs.Data;
 using TayOs.Models;
 
 namespace TayOs.Jobs;
@@ -19,8 +20,8 @@ internal sealed class JobConfiguration : IEntityTypeConfiguration<Job>
         entity.Property(j => j.Lane).HasMaxLength(64);
         entity.Property(j => j.IdempotencyKey).HasMaxLength(128);
         entity.Property(j => j.ConnectionAlias).HasMaxLength(64);
-        entity.Property(j => j.Payload).HasColumnType("jsonb");
-        entity.Property(j => j.Result).HasColumnType("jsonb");
+        entity.Property(j => j.Payload).AsJson();
+        entity.Property(j => j.Result).AsJson();
         entity.HasIndex(j => new { j.OwnerId, j.IdempotencyKey }).IsUnique();
         entity.HasIndex(j => new { j.OwnerId, j.UpdatedAt });
         entity.HasIndex(j => new { j.OwnerId, j.Lane, j.Sequence }).HasFilter(active);

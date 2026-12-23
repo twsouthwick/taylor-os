@@ -70,7 +70,7 @@ public abstract class PluginMigrationsDesignFactory<TPlugin> : IDesignTimeDbCont
 
 /// <summary>Supplies one plugin's migrations context using the platform's database provider.</summary>
 internal sealed class PluginDatabaseMigration<TPlugin>(IDatabaseProvider provider)
-    : IDatabaseMigration
+    : IDatabaseMigration, IDbContextFactory<PluginMigrationsDbContext<TPlugin>>
     where TPlugin : IDbModelBuilderPlugin, new()
 {
     private readonly TPlugin _plugin = new();
@@ -82,8 +82,13 @@ internal sealed class PluginDatabaseMigration<TPlugin>(IDatabaseProvider provide
     public ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<DbContext>(CreateDbContext());
+    }
+
+    public PluginMigrationsDbContext<TPlugin> CreateDbContext()
+    {
         var options = new DbContextOptionsBuilder<PluginMigrationsDbContext<TPlugin>>();
         provider.Configure(options);
-        return ValueTask.FromResult<DbContext>(new PluginMigrationsDbContext<TPlugin>(options.Options));
+        return new PluginMigrationsDbContext<TPlugin>(options.Options);
     }
 }

@@ -9,6 +9,7 @@ internal sealed class NewsRefreshJobHandler(
     ILogger<NewsRefreshJobHandler> logger,
     INewsFetchCredentials credentials,
     NewsFetchCancellation cancellation,
+    ITransientFailureDetector failures,
     NewsOpmlSync? opmlSync = null,
     NewsPublisherCatalog? publishers = null) : IJobHandler<NewsRefreshPayload>
 {
@@ -86,7 +87,7 @@ internal sealed class NewsRefreshJobHandler(
                     $"Checked {index + 1} of {ids.Length} feeds; {result.FailedSteps} failed.", result, ct);
             }
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !ct.IsCancellationRequested)
+        catch (Exception ex) when (failures.IsTransient(ex) && !ct.IsCancellationRequested)
         {
             logger.LogWarning("News job {JobId} hit a temporary database failure: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
             throw new TransientJobException("Could not save refreshed news.", "database_unavailable");

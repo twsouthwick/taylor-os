@@ -97,12 +97,12 @@ jobs:
         run: |
           dotnet tool restore
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data --configuration Release --no-build
-          dotnet ef migrations has-pending-model-changes --project src/TayOs.Jobs --startup-project src/TayOs.Jobs --configuration Release --no-build
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.Jobs --startup-project src/os-web --context 'PluginMigrationsDbContext`1' --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.AI --startup-project src/TayOs.AI --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.News --startup-project src/TayOs.News --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.News.Rss --startup-project src/TayOs.News.Rss --configuration Release --no-build
-          dotnet ef migrations has-pending-model-changes --project src/TayOs.Calendar --startup-project src/TayOs.Calendar --configuration Release --no-build
-          dotnet ef migrations has-pending-model-changes --project src/TayOs.Mail --startup-project src/TayOs.Mail --configuration Release --no-build
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.Calendar --startup-project src/os-web --context 'PluginMigrationsDbContext`1' --configuration Release --no-build
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.Mail --startup-project src/os-web --context 'PluginMigrationsDbContext`1' --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Weather --startup-project src/TayOs.Weather --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Today --startup-project src/TayOs.Today --configuration Release --no-build
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Agents --startup-project src/TayOs.Agents --configuration Release --no-build

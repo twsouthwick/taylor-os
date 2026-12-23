@@ -13,6 +13,7 @@ internal sealed class SyncInboxJobHandler(
     IAgentOrchestratorService orchestrator,
     MailEmbeddings embeddings,
     ILogger<SyncInboxJobHandler> logger,
+    ITransientFailureDetector failures,
     InboxTriageStore? triage = null,
     MailFolderSync? folderSync = null) : IJobHandler<DashboardJobPayload>
 {
@@ -55,7 +56,7 @@ internal sealed class SyncInboxJobHandler(
             {
                 applied = await inbox.ApplyAsync(alias, batch with { TriageConsentId = consent }, fence, ct);
             }
-            catch (Exception ex) when (TransientDatabaseFailure.IsNonTransientWriteFailure(ex))
+            catch (DbUpdateException ex) when (!failures.IsTransient(ex))
             {
                 // The transaction rolled back, so the last good snapshot stays. Show the failure instead of a silently stale Inbox.
                 logger.LogWarning("Inbox sync job {JobId} could not save the mailbox changes: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
@@ -136,7 +137,7 @@ internal sealed class SyncInboxJobHandler(
             await RecordFailureAsync(alias, InboxSyncStatus.Failed, "The provider could not be reached. Sync will retry.", fence);
             throw new TransientJobException();
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !ct.IsCancellationRequested)
+        catch (Exception ex) when (failures.IsTransient(ex) && !ct.IsCancellationRequested)
         {
             // The database is temporarily unavailable; nothing was saved. Let the durable retry policy try again.
             logger.LogWarning("Inbox sync job {JobId} hit a temporary database failure: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
@@ -206,7 +207,7 @@ internal sealed class SyncInboxJobHandler(
                 logger.LogInformation("Discarded an Inbox sync failure from a superseded grant or attempt.");
             }
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
+        catch (Exception ex) when (failures.IsTransient(ex))
         {
             logger.LogWarning("Could not record the Inbox sync failure.");
         }
@@ -219,7 +220,7 @@ internal sealed class SyncInboxJobHandler(
             await inbox.RecordFailureAsync(alias, InboxSyncStatus.Cancelled,
                 "Sync was cancelled. Your saved Inbox was not changed.", fence, CancellationToken.None, onlyIfCancelRequested: true);
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
+        catch (Exception ex) when (failures.IsTransient(ex))
         {
             logger.LogWarning("Could not record the Inbox sync cancellation.");
         }

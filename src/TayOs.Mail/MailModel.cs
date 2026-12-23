@@ -21,7 +21,6 @@ internal sealed class MailModel : IDbModelBuilderPlugin
 
     public void Configure(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasPostgresExtension("vector");
         modelBuilder.ApplyConfiguration(new InboxSyncStateConfiguration());
         modelBuilder.ApplyConfiguration(new InboxTriageStateConfiguration());
         modelBuilder.ApplyConfiguration(new InboxMessageConfiguration());
@@ -54,12 +53,6 @@ internal sealed class MailModel : IDbModelBuilderPlugin
         selection.HasOne<AccountConnection>().WithMany()
             .HasForeignKey(row => new { row.OwnerId, row.ConnectionAlias }).OnDelete(DeleteBehavior.Cascade);
     }
-}
-
-internal sealed class MailModelDesignFactory : PluginMigrationsDesignFactory<MailModel>
-{
-    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
-        options.UseNpgsql("Host=127.0.0.1;Database=taylordb", npgsql => npgsql.UseVector());
 }
 
 internal static class MailModelRegistration

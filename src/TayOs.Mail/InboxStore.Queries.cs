@@ -48,7 +48,7 @@ internal sealed partial class InboxStore
         await using var db = await contexts.CreateDbContextAsync(ct);
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, platform, ct);
         var readable = InboxQueries.ReadableMessages(db, platform);
-        var filtered = InboxQueries.Filter(readable, query);
+        var filtered = InboxQueries.Filter(readable, query, textQueries);
 
         List<InboxGroupPage> groups = [];
         foreach (var group in Enum.GetValues<InboxGroup>())
