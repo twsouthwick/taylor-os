@@ -17,6 +17,7 @@ using TayOs.News.Rss;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
+using TayOs.Today;
 using TayOs.Weather;
 using TayOs.Weather.Noaa;
 using TayOs.Weather.OpenMeteo;
@@ -30,7 +31,7 @@ public sealed class ProviderBoundaryTests
     private static readonly Type[] ProviderEntryPoints =
         [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions), typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
     private static readonly Type[] WeatherProviderEntryPoints = [typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
-    private static readonly Type[] ModuleEntryPoints = [typeof(MailModule), typeof(CalendarModule), typeof(WeatherModule)];
+    private static readonly Type[] ModuleEntryPoints = [typeof(MailModule), typeof(CalendarModule), typeof(WeatherModule), typeof(TodayModule)];
 
     // Weather providers implement these contracts, so the module exposes them alongside its entry point.
     private static readonly Type[] WeatherContracts =
@@ -140,7 +141,7 @@ public sealed class ProviderBoundaryTests
     public async Task RegisteredMigrationsMatchTheirModelsAndPluginEntitiesStayOutOfPlatformSets()
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.TayOs.AddMail().AddCalendar().AddWeather().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
+        builder.TayOs.AddMail().AddCalendar().AddWeather().AddToday().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
         builder.Services.AddLogging().AddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
         builder.Services.AddDbContextFactory<TayOsDbContext>((services, options) => options
             .UseNpgsql("Host=127.0.0.1;Database=unused", npgsql => npgsql.UseVector())
@@ -160,6 +161,7 @@ public sealed class ProviderBoundaryTests
         Assert.Equal(typeof(MailModule).Assembly, modelPlugins["mail"].GetType().Assembly);
         Assert.Equal(typeof(CalendarModule).Assembly, modelPlugins["calendar"].GetType().Assembly);
         Assert.Equal(typeof(WeatherModule).Assembly, modelPlugins["weather"].GetType().Assembly);
+        Assert.Equal(typeof(TodayModule).Assembly, modelPlugins["today"].GetType().Assembly);
         foreach (var migration in migrations)
         {
             await using var context = await migration.CreateContextAsync(default);

@@ -42,7 +42,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     internal DbSet<AgentSchedule> AgentSchedules => Set<AgentSchedule>();
 
-    internal DbSet<TodayPaperSchedule> TodayPaperSchedules => Set<TodayPaperSchedule>();
 
 
 
@@ -85,7 +84,6 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new PrivateAgentDefinitionConfiguration());
         modelBuilder.ApplyConfiguration(new PrivateAgentRevisionConfiguration());
         modelBuilder.ApplyConfiguration(new AgentScheduleConfiguration());
-        modelBuilder.ApplyConfiguration(new TodayPaperScheduleConfiguration());
 
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
     }

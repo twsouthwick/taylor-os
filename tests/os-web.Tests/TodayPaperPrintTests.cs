@@ -13,6 +13,7 @@ using TayOs.Components.Layout;
 using TayOs.Components.Panes.Today;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Today;
 using UglyToad.PdfPig;
 using Xunit;
 
