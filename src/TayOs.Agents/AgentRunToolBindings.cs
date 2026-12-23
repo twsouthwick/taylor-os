@@ -81,7 +81,7 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
         {
             grant = await access.ReadRevisionAsync(scope, owner, selection.Target, ct).WaitAsync(ct);
         }
-        catch (Exception exception) when (scope.IsNamed && !ct.IsCancellationRequested && !failures.IsTransient(exception))
+        catch (Exception exception) when (selection.Target is AgentNamedTarget && !ct.IsCancellationRequested && !failures.IsTransient(exception))
         {
             throw new JobFailedException("agent_target_unavailable", "A selected tool could not check access to its source.");
         }

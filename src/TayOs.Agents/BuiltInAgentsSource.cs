@@ -76,18 +76,10 @@ internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> option
     public async Task<AgentRunTarget> ResolveAsync(AgentToolRegistration tool, string value, CancellationToken ct)
     {
         var scope = Scope(tool);
-        AgentRunTarget? target = null;
-        if (scope?.IsNamed == true)
-        {
-            if (value is { Length: > 0 and <= 512 } && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl))
-            {
-                target = new AgentNamedTarget(value);
-            }
-        }
-        else if ((await AvailableAsync(tool.ResourceType, ct)).Any(option => option.Value == value && !option.Disabled))
-        {
-            target = AgentTargetValues.ParseListed(tool.ResourceType, value);
-        }
+        var selectable = scope?.IsNamed == true
+            ? value is { Length: > 0 and <= 512 } && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl)
+            : (await AvailableAsync(tool.ResourceType, ct)).Any(option => option.Value == value && !option.Disabled);
+        var target = selectable ? AgentTargetValues.Parse(tool.ResourceType, value) : null;
         return target ?? throw new JobFailedException("agent_target_access",
             $"{Label(tool, scope)}: this source is no longer available. {scope?.Missing ?? CheckSource}");
     }

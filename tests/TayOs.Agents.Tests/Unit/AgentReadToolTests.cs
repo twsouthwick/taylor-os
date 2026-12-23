@@ -40,6 +40,20 @@ public sealed class AgentReadToolTests
         Assert.Equal(new[] { (test.Owner, test.Resource) }, test.Reads);
     }
 
+    [Fact]
+    public async Task ListedCustomScopeSelectsAndRechecksItsPersistedKey()
+    {
+        using var test = new Harness(TestAgentTools.Named, listPluginSources: true);
+        var selected = await test.SelectAsync("a");
+        Assert.Equal(new AgentNamedTarget("a"), selected.Target);
+        await Assert.ThrowsAsync<JobFailedException>(() => test.SelectAsync("b"));
+        var approved = await test.Bindings.AuthorizeAsync([selected], default);
+        Assert.Equal(test.Resource, Assert.Single(await test.Bindings.BindApprovedAsync(approved, default)).Resource);
+        test.GrantRevision = Guid.NewGuid();
+        var denied = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.BindApprovedAsync(approved, default));
+        Assert.Equal("agent_target_access", denied.ErrorCode);
+    }
+
     [Theory]
     [InlineData(TestAgentTools.Feed, "feedId")]
     [InlineData(TestAgentTools.Mail, "alias")]
@@ -173,7 +187,7 @@ public sealed class AgentReadToolTests
         public List<(Guid Owner, AgentToolResource Resource)> Reads { get; } = [];
         public Func<string> ReadText { get; set; } = () => "Untrusted synthetic excerpt.";
 
-        public Harness(string toolId)
+        public Harness(string toolId, bool listPluginSources = false)
         {
             if (toolId == TestAgentTools.Feed)
             {
@@ -198,6 +212,7 @@ public sealed class AgentReadToolTests
             _user = TestUsers.User(Owner);
             var source = Substitute.For<ITestAgentReadSource>();
             source.ReadRevisionAsync(Owner, Resource, Arg.Any<CancellationToken>()).Returns(_ => GrantRevision);
+            source.List(Owner, typeof(TestAgentTools.NamedResource)).Returns([new("a", "Available"), new("b", "Disabled", Disabled: true)]);
             var other = AgentTargetValues.Resource(OtherTarget) ?? new TestAgentTools.NamedResource("b");
             source.ReadRevisionAsync(Owner, other, Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
             source.ReadAsync(Arg.Any<Guid>(), Arg.Any<AgentToolResource>(), Arg.Any<CancellationToken>()).Returns(call =>
@@ -208,11 +223,18 @@ public sealed class AgentReadToolTests
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
             builder.Services.AddSingleton(source);
             builder.Services.AddSingleton(_user);
-            builder.TayOs.AddTestAgentTools();
+            builder.TayOs.AddTestAgentTools(listPluginSources);
             _services = builder.Services.BuildServiceProvider(validateScopes: true);
             _scope = _services.CreateScope();
             Bindings = new(_scope.ServiceProvider, _user, new AgentSourceAccess(), new TransientDatabaseFailureDetector());
             Definitions = new(_services);
+        }
+
+        public async Task<AgentRunToolSelection> SelectAsync(string value)
+        {
+            var choices = new AgentSourceChoices(Substitute.For<IOptionsMonitor<TayOs.Agents.AgentRunOptions>>(), _scope.ServiceProvider);
+            var tool = Bindings.Catalog().Single(tool => tool.Id == Selection.Id);
+            return new(tool.Id, await choices.ResolveAsync(tool, value, default));
         }
 
         public async Task ExecuteAsync(string definitionId, Func<AgentRequest, Task> run)

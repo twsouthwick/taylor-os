@@ -291,7 +291,8 @@ and `AgentFeedResource`, respectively. A scope provider supplies picker labels, 
 selectable options (including disabled options), attribution and the resource's current grant revision.
 For another resource, derive a typed record from `AgentToolResource` and register its
 `AgentToolScopeProvider<TResource>` with `AddAgentToolScope<TResource, TProvider>()`. Set `IsNamed` for a scope
-that accepts a key instead of listing options. Resolve only the exact host-selected value for that owner,
+that accepts a key instead of listing options. Both picker values and entered keys for custom resources use the
+existing `named` target format. Resolve only the exact host-selected value for that owner,
 return null when denied and change the grant revision whenever authorization or the resolved resource identity changes.
 
 A tool may supply a typed `readBriefing` callback to `AddAgentTool`. Share retrieval with the handler;

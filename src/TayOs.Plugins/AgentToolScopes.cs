@@ -14,6 +14,8 @@ public abstract class AgentToolScopeProvider
     public abstract string ScopeLabel { get; }
     public virtual string? ToolLabel => null;
     public virtual string Missing => "Check the source key and its permissions.";
+
+    /// <summary>Accept a source key instead of presenting listed options. This does not determine the saved target format.</summary>
     public virtual bool IsNamed => false;
     public virtual Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<AgentToolScopeOption>>([]);

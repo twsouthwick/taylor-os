@@ -17,19 +17,24 @@ internal sealed class AgentSourceAccess : IAgentSourceAccess
         AgentRunTarget target, CancellationToken ct)
     {
         var expected = AgentTargetValues.Resource(target);
-        if (scope.IsNamed ? target is not AgentNamedTarget : expected?.GetType() != scope.ResourceType)
+        var usesNamedTarget = AgentTargetValues.UsesNamedTarget(scope.ResourceType);
+        if (usesNamedTarget ? target is not AgentNamedTarget : expected?.GetType() != scope.ResourceType)
         {
             return null;
         }
         var grant = await scope.ResolveResourceAsync(owner, AgentTargetValues.Value(target), ct);
         return grant is not null && grant.Resource.GetType() == scope.ResourceType
-            && (scope.IsNamed ? grant.Revision != Guid.Empty : grant.Resource == expected) ? grant : null;
+            && (usesNamedTarget ? grant.Revision != Guid.Empty : grant.Resource == expected) ? grant : null;
     }
 }
 
 // The persisted target variants and their picker values are a compatibility boundary, not a provider registry.
 internal static class AgentTargetValues
 {
+    internal static bool UsesNamedTarget(Type resourceType) =>
+        resourceType != typeof(AgentOwnerResource) && resourceType != typeof(AgentAccountResource)
+        && resourceType != typeof(AgentCalendarResource) && resourceType != typeof(AgentFeedResource);
+
     internal static AgentToolResource? Resource(AgentRunTarget target) => target switch
     {
         AgentOwnerTarget => new AgentOwnerResource(),
@@ -49,11 +54,11 @@ internal static class AgentTargetValues
         _ => throw new InvalidOperationException("Unknown agent source kind.")
     };
 
-    internal static AgentRunTarget? ParseListed(Type resourceType, string value)
+    internal static AgentRunTarget? Parse(Type resourceType, string value)
     {
-        if (resourceType == typeof(AgentOwnerResource) && value == "owner") return new AgentOwnerTarget();
+        if (resourceType == typeof(AgentOwnerResource)) return value == "owner" ? new AgentOwnerTarget() : null;
         if (resourceType == typeof(AgentAccountResource)) return new AgentAccountTarget(value);
-        if (resourceType == typeof(AgentFeedResource) && Guid.TryParse(value, out var feed)) return new AgentFeedTarget(feed);
+        if (resourceType == typeof(AgentFeedResource)) return Guid.TryParse(value, out var feed) ? new AgentFeedTarget(feed) : null;
         if (resourceType == typeof(AgentCalendarResource))
         {
             try
@@ -65,7 +70,7 @@ internal static class AgentTargetValues
                 return null;
             }
         }
-        return null;
+        return new AgentNamedTarget(value);
     }
 }
 

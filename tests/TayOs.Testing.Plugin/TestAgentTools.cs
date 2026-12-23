@@ -18,13 +18,16 @@ public static class TestAgentTools
 
     extension(ITayOsBuilder builder)
     {
-        public ITayOsBuilder AddTestAgentTools() =>
+        public ITayOsBuilder AddTestAgentTools(bool listPluginSources = false)
+        {
             builder.AddAgentTool<ReadFeed, AgentFeedResource, Arguments, Result>(Feed, "Read a synthetic feed.", Valid, Valid)
                 .AddAgentTool<ReadAccount, AgentAccountResource, Arguments, Result>(Mail, "Read a synthetic account.", Valid, Valid)
                 .AddAgentTool<ReadNamed, NamedResource, Arguments, Result>(Named, "Read a synthetic named source.", Valid, Valid)
                 .AddAgentToolScope<AgentFeedResource, FeedScope>()
-                .AddAgentToolScope<AgentAccountResource, AccountScope>()
-                .AddAgentToolScope<NamedResource, NamedScope>();
+                .AddAgentToolScope<AgentAccountResource, AccountScope>();
+            return listPluginSources ? builder.AddAgentToolScope<NamedResource, ListedScope>()
+                : builder.AddAgentToolScope<NamedResource, NamedScope>();
+        }
     }
 
     private static bool Valid(Arguments args) => args.Limit is >= 1 and <= 3;
@@ -61,12 +64,17 @@ public static class TestAgentTools
         public override string Describe(AgentAccountResource resource) => $"Account: {resource.Alias}";
     }
 
-    private sealed class NamedScope(ICurrentUser user, ITestAgentReadSource source) : TestScope<NamedResource>(user, source)
+    private class NamedScope(ICurrentUser user, ITestAgentReadSource source) : TestScope<NamedResource>(user, source)
     {
         public override bool IsNamed => true;
         public override string ScopeLabel => $"Plugin source: {nameof(NamedResource)}";
         protected override NamedResource Parse(string value) => new(value);
         public override string Describe(NamedResource resource) => "Selected plugin source";
+    }
+
+    private sealed class ListedScope(ICurrentUser user, ITestAgentReadSource source) : NamedScope(user, source)
+    {
+        public override bool IsNamed => false;
     }
 
     private sealed class ReadFeed(ITestAgentReadSource source) : IAgentToolHandler<AgentFeedResource, Arguments, Result>
