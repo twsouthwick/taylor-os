@@ -4,48 +4,85 @@
       <Message Text="Hello from CustomAfterBuildTarget" Importance="high" />
   </Target>
 
-  <Target Name="CheckProviderAndModuleReferences" BeforeTargets="PrepareForBuild"
-          Condition="'$(MSBuildProjectName)' == 'TayOs.Google' Or '$(MSBuildProjectName)' == 'TayOs.Microsoft' Or '$(MSBuildProjectName)' == 'TayOs.News.Rss' Or '$(MSBuildProjectName)' == 'TayOs.Calendar' Or '$(MSBuildProjectName)' == 'TayOs.Mail' Or '$(MSBuildProjectName)' == 'TayOs.Weather' Or '$(MSBuildProjectName)' == 'TayOs.Weather.OpenMeteo' Or '$(MSBuildProjectName)' == 'TayOs.Weather.Noaa' Or '$(MSBuildProjectName)' == 'TayOs.News' Or '$(MSBuildProjectName)' == 'TayOs.Today' Or '$(MSBuildProjectName)' == 'TayOs.Agents'">
+  <!--
+    Assembly layering. See DEVELOPER.md#assembly-layering. Every project under src/ has one layer:
+    - Host: os-web, the only project that references platform services, modules and providers.
+    - Platform: the shared services every module uses.
+    - Module: one feature area, TayOs.<Area>.
+    - Provider: one source for a module or for connected accounts, TayOs.<Area>.<Source> or TayOs.<Vendor>.
+    - Shared: Core, the Plugins SDK, the pane library and the Aspire projects, which check their own references.
+    Platform services, modules and providers reference only TayOs.Core, TayOs.Plugins and their allowlisted packages.
+    Add a new project to one of these lists and give it a package allowlist.
+  -->
+  <PropertyGroup>
+    <TayOsHostProjects>os-web</TayOsHostProjects>
+    <TayOsPlatformProjects>TayOs.Jobs;TayOs.AI;TayOs.Data</TayOsPlatformProjects>
+    <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.News;TayOs.Today;TayOs.Weather</TayOsModuleProjects>
+    <TayOsProviderProjects>TayOs.Google;TayOs.Microsoft;TayOs.News.Rss;TayOs.Weather.Noaa;TayOs.Weather.OpenMeteo</TayOsProviderProjects>
+    <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
+    <_TayOsImplementationProjects>;$(TayOsPlatformProjects);$(TayOsModuleProjects);$(TayOsProviderProjects);</_TayOsImplementationProjects>
+    <_TayOsSourceDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'src'))</_TayOsSourceDirectory>
+    <_TayOsIsSource>$([System.String]::Copy('$(MSBuildProjectFullPath)').StartsWith('$(_TayOsSourceDirectory)'))</_TayOsIsSource>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_TayOsIsSource)' == 'true'">
+    <TayOsLayer Condition="$([System.String]::Copy(';$(TayOsHostProjects);').Contains(';$(MSBuildProjectName);'))">Host</TayOsLayer>
+    <TayOsLayer Condition="$([System.String]::Copy(';$(TayOsPlatformProjects);').Contains(';$(MSBuildProjectName);'))">Platform</TayOsLayer>
+    <TayOsLayer Condition="$([System.String]::Copy(';$(TayOsModuleProjects);').Contains(';$(MSBuildProjectName);'))">Module</TayOsLayer>
+    <TayOsLayer Condition="$([System.String]::Copy(';$(TayOsProviderProjects);').Contains(';$(MSBuildProjectName);'))">Provider</TayOsLayer>
+    <TayOsLayer Condition="$([System.String]::Copy(';$(TayOsSharedProjects);').Contains(';$(MSBuildProjectName);'))">Shared</TayOsLayer>
+  </PropertyGroup>
+
+  <!-- The packages each platform service, module and provider may use. Add to a list only after review. -->
+  <PropertyGroup>
+    <_TayOsEfCore>Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design</_TayOsEfCore>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Jobs'">$(_TayOsEfCore);Microsoft.EntityFrameworkCore.Relational</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.AI'">$(_TayOsEfCore);Microsoft.Agents.AI;Microsoft.Copilot.SDK;Microsoft.Extensions.AI</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data'">$(_TayOsEfCore);Microsoft.EntityFrameworkCore.Relational;Pgvector.EntityFrameworkCore</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Agents'">$(_TayOsEfCore);Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Features;Microsoft.Extensions.Options.ConfigurationExtensions</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'">$(_TayOsEfCore);Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'">$(_TayOsEfCore);Pgvector.EntityFrameworkCore;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient;AngleSharp</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.News'">$(_TayOsEfCore);Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;AngleSharp</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Today'">$(_TayOsEfCore);Microsoft.Extensions.AI</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather'">$(_TayOsEfCore)</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Google'">Microsoft.Extensions.Http;Google.Apis.Calendar.v3;Google.Apis.Gmail.v1</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Microsoft'">Microsoft.Extensions.Http;Microsoft.Graph</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.News.Rss'">$(_TayOsEfCore)</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.Noaa'">Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.OpenMeteo'">Microsoft.Extensions.Http</TayOsAllowedPackages>
+    <!-- Platform services may also use ASP.NET Core; modules and providers stay on the base framework. -->
+    <TayOsAllowedFrameworks>Microsoft.NETCore.App</TayOsAllowedFrameworks>
+    <TayOsAllowedFrameworks Condition="'$(TayOsLayer)' == 'Platform'">Microsoft.NETCore.App;Microsoft.AspNetCore.App</TayOsAllowedFrameworks>
+  </PropertyGroup>
+
+  <Target Name="CheckAssemblyLayer" BeforeTargets="PrepareForBuild" Condition="'$(_TayOsIsSource)' == 'true'">
+    <Error Condition="'$(TayOsLayer)' == ''"
+           Text="$(MSBuildProjectName) has no assembly layer. Add it to a TayOs*Projects list in Directory.Build.targets; see DEVELOPER.md#assembly-layering." />
     <ItemGroup>
-      <_AllowedProviderProjects Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'src', 'TayOs.Core', 'TayOs.Core.csproj'))" />
-      <_AllowedProviderProjects Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'src', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))" />
-      <!-- Weather providers may also use the module's provider contracts. -->
-      <_AllowedProviderProjects Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'src', 'TayOs.Weather', 'TayOs.Weather.csproj'))" Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.OpenMeteo' Or '$(MSBuildProjectName)' == 'TayOs.Weather.Noaa'" />
-      <_AllowedProviderPackages Include="Microsoft.Extensions.Http;Google.Apis.Calendar.v3;Google.Apis.Gmail.v1" Condition="'$(MSBuildProjectName)' == 'TayOs.Google'" />
-      <_AllowedProviderPackages Include="Microsoft.Extensions.Http;Microsoft.Graph" Condition="'$(MSBuildProjectName)' == 'TayOs.Microsoft'" />
-      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design" Condition="'$(MSBuildProjectName)' == 'TayOs.News.Rss'" />
-      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core" Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'" />
-      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Pgvector.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient" Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'" />
-      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;AngleSharp" Condition="'$(MSBuildProjectName)' == 'TayOs.News'" />
-      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Features;Microsoft.Extensions.Options.ConfigurationExtensions" Condition="'$(MSBuildProjectName)' == 'TayOs.Agents'" />
-      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.Extensions.Http" Condition="'$(MSBuildProjectName)' == 'TayOs.Weather'" />
-      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.Extensions.AI" Condition="'$(MSBuildProjectName)' == 'TayOs.Today'" />
-      <_AllowedProviderPackages Include="Microsoft.Extensions.Http" Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.OpenMeteo'" />
-      <_AllowedProviderPackages Include="Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory" Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.Noaa'" />
-      <_DisallowedProviderProjects Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_AllowedProviderProjects)" />
-      <_DisallowedProviderPackages Include="@(PackageReference)" Exclude="@(_AllowedProviderPackages)" />
-      <_DisallowedProviderFrameworks Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />
+      <_TayOsImplementationReference Include="@(ProjectReference->'%(Filename)')"
+                                     Condition="$(_TayOsImplementationProjects.Contains(';%(Filename);'))" />
     </ItemGroup>
-    <Error Condition="'@(_DisallowedProviderProjects)' != ''" Text="$(MSBuildProjectName) may reference only the Core and Plugins projects (and a weather provider, the TayOs.Weather contracts), not @(_DisallowedProviderProjects)." />
-    <Error Condition="'@(_DisallowedProviderPackages)' != ''" Text="$(MSBuildProjectName) has a package outside its SDK and infrastructure allowlist: @(_DisallowedProviderPackages)." />
-    <Error Condition="'@(Reference)' != '' Or '@(_DisallowedProviderFrameworks)' != ''" Text="$(MSBuildProjectName) must not reference assemblies directly or use framework references other than Microsoft.NETCore.App." />
-    <Error Condition="'@(InternalsVisibleTo)' != ''" Text="$(MSBuildProjectName) must not declare friend assemblies, including tests." />
+    <Error Condition="'$(TayOsLayer)' != 'Host' And '@(_TayOsImplementationReference)' != ''"
+           Text="Only the os-web host may reference platform services, modules and providers. $(MSBuildProjectName) references @(_TayOsImplementationReference); use the TayOs.Core contracts instead." />
   </Target>
 
-  <Target Name="CheckNewsModuleReferences" BeforeTargets="PrepareForBuild" Condition="'$(MSBuildProjectName)' != 'os-web'">
+  <Target Name="CheckImplementationReferences" BeforeTargets="PrepareForBuild"
+          Condition="'$(TayOsLayer)' == 'Platform' Or '$(TayOsLayer)' == 'Module' Or '$(TayOsLayer)' == 'Provider'">
     <ItemGroup>
-      <_NewsModuleReference Include="@(ProjectReference->'%(FullPath)')"
-                            Condition="'%(Filename)' == 'TayOs.News'" />
+      <_TayOsAllowedProjects Include="$([MSBuild]::NormalizePath('$(_TayOsSourceDirectory)', 'TayOs.Core', 'TayOs.Core.csproj'))" />
+      <_TayOsAllowedProjects Include="$([MSBuild]::NormalizePath('$(_TayOsSourceDirectory)', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))" />
+      <_TayOsDisallowedProjects Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_TayOsAllowedProjects)" />
+      <_TayOsDisallowedPackages Include="@(PackageReference)" Exclude="$(TayOsAllowedPackages)" />
+      <_TayOsDisallowedFrameworks Include="@(FrameworkReference)" Exclude="$(TayOsAllowedFrameworks)" />
     </ItemGroup>
-    <Error Condition="'@(_NewsModuleReference)' != ''" Text="Only the os-web host may reference TayOs.News; use the Core News contracts instead." />
-  </Target>
-
-  <Target Name="CheckAgentsModuleReferences" BeforeTargets="PrepareForBuild" Condition="'$(MSBuildProjectName)' != 'os-web'">
-    <ItemGroup>
-      <_AgentsModuleReference Include="@(ProjectReference->'%(FullPath)')"
-                              Condition="'%(Filename)' == 'TayOs.Agents'" />
-    </ItemGroup>
-    <Error Condition="'@(_AgentsModuleReference)' != ''" Text="Only the os-web host may reference TayOs.Agents; use the Core agent contracts instead." />
+    <Error Condition="'@(_TayOsDisallowedProjects)' != ''"
+           Text="$(MSBuildProjectName) may reference only the TayOs.Core and TayOs.Plugins projects, not @(_TayOsDisallowedProjects)." />
+    <Error Condition="'@(_TayOsDisallowedPackages)' != ''"
+           Text="$(MSBuildProjectName) has a package outside its allowlist in Directory.Build.targets: @(_TayOsDisallowedPackages)." />
+    <Error Condition="'@(Reference)' != '' Or '@(_TayOsDisallowedFrameworks)' != ''"
+           Text="$(MSBuildProjectName) must not reference assemblies directly or use framework references other than $(TayOsAllowedFrameworks)." />
+    <Error Condition="'$(TayOsLayer)' != 'Platform' And '@(InternalsVisibleTo)' != ''"
+           Text="$(MSBuildProjectName) must not declare friend assemblies, including tests. Test it through its public TayOs builder entry point." />
   </Target>
 
   <Target Name="CheckWebProviderSdkPackages" BeforeTargets="PrepareForBuild" Condition="'$(MSBuildProjectName)' == 'os-web'">

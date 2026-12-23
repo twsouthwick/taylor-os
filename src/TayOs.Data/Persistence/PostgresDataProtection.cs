@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.DataProtection.Repositories;
 
 namespace TayOs.Data;
 
-public static class PostgresDataProtection
+internal static class PostgresDataProtection
 {
     public static void AddPostgresDataProtection(
         this IServiceCollection services,

@@ -1,6 +1,6 @@
 namespace TayOs.Data;
 
-public sealed class DataProtectionKeyRecord
+internal sealed class DataProtectionKeyRecord
 {
     public string FriendlyName { get; set; } = default!;
 

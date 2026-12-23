@@ -73,7 +73,6 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         var services = builder.Services;
         services.AddLogging();
         services.AddOwnerChanges();
-        services.AddHtmlToText();
         configure?.Invoke(services);
         services.TryAddSingleton<IAgentFactory>(new Agents(this));
         services.TryAddScoped<IChatClient, CopilotChatClient>();

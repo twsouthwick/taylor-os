@@ -10,7 +10,7 @@ namespace TayOs.Data;
 /// <see cref="ConfigurePlatform"/>. Plugin assemblies add their entities through <see cref="IDbModelBuilderPlugin"/> and
 /// extension properties on <see cref="TayOsDbContextBase"/> instead; this context never declares their sets.
 /// </summary>
-public sealed class TayOsDbContext : TayOsDbContextBase
+internal sealed class TayOsDbContext : TayOsDbContextBase
 {
     internal const string AppUserIdentityIndex = "IX_app_users_Issuer_Subject";
 

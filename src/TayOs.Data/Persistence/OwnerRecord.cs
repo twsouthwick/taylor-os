@@ -1,6 +1,6 @@
 namespace TayOs.Data;
 
-public sealed class OwnerRecord
+internal sealed class OwnerRecord
 {
     public Guid Id { get; set; }
 

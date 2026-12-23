@@ -13,6 +13,7 @@ public static class MailModule
             .AddMailProtection()
             .AddMailPlatform()
             .AddMailAccounts()
+            .AddMailHtmlToText()
             .AddMailReconnectObserver()
             .AddInboxStore()
             .AddInboxSync()

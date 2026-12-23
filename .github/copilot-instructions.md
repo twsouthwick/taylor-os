@@ -11,6 +11,8 @@ Start with the [developer quick start](../DEVELOPER.md#developer-quick-start). F
 - Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/TayOs.Core/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.
 - Use scoped `ICurrentUser`/`TayOsUser` and `IUserDbContextFactory` for user stores, not caller-supplied owner IDs. Use a separate system scope for cross-owner work. The worker claims jobs there, then runs each handler in the user scope exposed by `JobContext.User`; a handler reads the job, its user and its connection from the `JobContext` it's given. See [current user and persistence](../DEVELOPER.md#current-user-and-persistence).
 - Resolve a connected account by alias in the current user scope and ask for its typed features. Add a provider as an `IAccountProvider` that binds features and supplies an `AccountProviderRegistration`; the host runs OAuth. Keep grant and approval checks at write time. See [connected accounts and features](../DEVELOPER.md#connected-accounts-and-features).
+- Every new feature or plugin starts as its own `TayOs.<Area>` module, with `TayOs.<Area>.<Source>` providers for the sources it reads, and one `Add<Area>()` call on `ITayOsBuilder`. A provider that serves several modules through a connected account is named for its vendor (`TayOs.Google`, `TayOs.Microsoft`). The host only adds a pane input adapter (`src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs`) and the registration call. See [assembly layering](../DEVELOPER.md#assembly-layering).
+- Platform services (`TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`), modules and providers reference only Core, `TayOs.Plugins` and the packages allowlisted for them in `Directory.Build.targets`. Only `os-web` references them; modules don't reference each other or their providers, and modules and providers declare no `InternalsVisibleTo`. A module's provider contracts live in Core. Keep each assembly's public surface to its `ITayOsBuilder` extension class, options and reviewed read APIs. `ProviderBoundaryTests` checks public surfaces and that `os-web` declares no feature code; `src/os-web/Services` holds only host concerns (sign-in, OAuth, current user, owner sessions, shared cache, HTTP policy, origins, the health check and composition). Add a new project to its layer list in `Directory.Build.targets` or the build fails.
 
 ## Aspire rules
 
@@ -81,6 +83,9 @@ Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and ru
 
 ## Current topology
 - `src/os-web` is the web application host.
-- `src/TayOs.Core` holds shared contracts, `src/TayOs.Data` owns PostgreSQL persistence, and `src/TayOs.Panes` contains all dashboard panes and their shared infrastructure. See [DEVELOPER.md](../DEVELOPER.md) for what each project owns.
+- `src/TayOs.Core` holds shared contracts, `src/TayOs.Plugins` is the module and provider SDK, and `src/TayOs.Panes` contains all dashboard panes and their shared infrastructure.
+- Platform services: `src/TayOs.Data` (PostgreSQL persistence), `src/TayOs.Jobs` (the durable job queue and worker) and `src/TayOs.AI` (Copilot and `Microsoft.Extensions.AI`).
+- Modules: `src/TayOs.Mail`, `src/TayOs.Calendar`, `src/TayOs.News`, `src/TayOs.Agents`, `src/TayOs.Weather` and `src/TayOs.Today`.
+- Providers: `src/TayOs.Google`, `src/TayOs.Microsoft`, `src/TayOs.News.Rss`, `src/TayOs.Weather.OpenMeteo` and `src/TayOs.Weather.Noaa`. See [DEVELOPER.md](../DEVELOPER.md#repository-layout) for what each project owns.
 - `src/TayOs.AppHost` orchestrates the app and can grow to include other services as needed.
 - `.github/extensions/delivery-board` holds the delivery board canvas and the orchestration tools.

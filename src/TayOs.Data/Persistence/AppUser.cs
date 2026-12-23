@@ -1,6 +1,6 @@
 namespace TayOs.Data;
 
-public sealed class AppUser : IOwnedEntity
+internal sealed class AppUser : IOwnedEntity
 {
     public required Guid OwnerId { get; init; }
     public required string Issuer { get; init; }

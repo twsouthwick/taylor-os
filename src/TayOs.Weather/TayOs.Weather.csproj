@@ -8,7 +8,6 @@
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
     <!-- The shared weather HTTP client policy that both providers apply. -->
-    <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
     <!-- Only the migration scaffolding factory configures the PostgreSQL provider. -->
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">

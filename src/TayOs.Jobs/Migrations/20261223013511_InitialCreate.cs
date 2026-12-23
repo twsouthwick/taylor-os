@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace TayOs.Jobs.Migrations;
 
 /// <inheritdoc />
-public partial class _20261223013511_InitialCreate : Migration
+internal partial class _20261223013511_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TayOs.Data;
 
-public sealed class PostgresXmlRepository : IXmlRepository
+internal sealed class PostgresXmlRepository : IXmlRepository
 {
     private readonly IDbContextFactory<TayOsDbContext>? _dbContextFactory;
     private readonly IServiceScopeFactory? _scopes;
