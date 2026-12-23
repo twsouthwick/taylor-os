@@ -248,8 +248,7 @@ internal static class TodayPaperCurationRegistration
             builder.Builder.Services.TryAddScoped<ITodayPaperCurations, TodayPaperCurations>();
             return builder.AddJob<TodayPaperCurationPayload, TodayPaperCurationJobHandler>(TodayPaperJobKinds.CurateTodayPaper,
                 replaySafe: true, lane: ":today-paper", coalescing: JobCoalescing.SameKind, connection: JobConnection.None,
-                createPayload: request => new(TodayPaperTime.FindZone(request.Detail ?? "")?.Id ?? TimeZoneInfo.Utc.Id),
-                recordCopilotSessions: false);
+                createPayload: request => new(TodayPaperTime.FindZone(request.Detail ?? "")?.Id ?? TimeZoneInfo.Utc.Id));
         }
     }
 }

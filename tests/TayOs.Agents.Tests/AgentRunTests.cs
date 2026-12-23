@@ -423,7 +423,11 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal("The good result.", stopped.LastSuccessful!.Text);
 
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
-        Assert.False(await db.CopilotSessions.AnyAsync());
+        Assert.Contains(success, await db.CopilotSessions.AsNoTracking().Select(session => session.JobId).ToListAsync());
+        await using (var otherDb = new OwnerContexts(factory).CreateDbContext(bob))
+        {
+            Assert.False(await otherDb.CopilotSessions.AnyAsync());
+        }
         Assert.Null((await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == cancelled)).Result);
     }
 

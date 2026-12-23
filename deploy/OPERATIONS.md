@@ -106,7 +106,7 @@ That can include accessible sent or archived messages from the same conversation
 loads external content, follows links in mail, sends attachments, or uses model tools.
 
 Taylor OS keeps protected summaries, categories, suggested actions, content fingerprints and owner
-corrections; it does not store retrieved full text or prompts. A read, inference or coverage failure
+corrections; it does not store retrieved full text or prompts, and its Copilot sessions aren't journaled. A read, inference or coverage failure
 leaves the last good result visible with its freshness and the problem. **Sync Inbox now** requests
 the next check; if the grant was rejected, reconnect in Accounts and confirm triage again for the
 new grant. Disabling triage stops future processing and keeps the last saved result for the current
@@ -119,8 +119,9 @@ still requires an account-scoped preview and explicit Apply.
 configured Copilot backend for explicitly started runs. Each run, schedule or digest reads only the
 sources selected for it. A run can send
 its configured instructions and bounded excerpts, timestamps and references from its selected tools to
-hosted GitHub Copilot. Copilot handles that data under its service terms. Taylor OS does not keep a
-session journal or raw tool payloads. The encrypted configuration snapshot and bounded final result
+hosted GitHub Copilot. Copilot handles that data under its service terms. Taylor OS journals the
+run's Copilot session for its owner, redacted, trimmed and protected as described in
+[Copilot session journals](../src/os-web/Data/README.md#copilot-session-journals). The encrypted configuration snapshot and bounded final result
 follow normal job retention. Disabling the operator setting blocks new tool disclosures and final
 results at the next authorization check; it cannot recall data already sent.
 
