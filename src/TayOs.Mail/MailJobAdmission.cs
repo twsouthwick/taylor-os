@@ -11,20 +11,11 @@ internal static class MailAdmission
     /// <summary>One apply job per confirmed cleanup preview.</summary>
     internal static string ConfirmKey(Guid previewJobId) => $"confirm:{previewJobId:N}";
 
-    internal static void Require(TabWorkRequest request, bool message = false, bool chat = false, bool briefing = false)
+    internal static void RequireNoMessageSelection(TabWorkRequest request)
     {
-        if (!message && request.MessageId is not null)
+        if (request.MessageId is not null)
         {
             throw new InvalidOperationException("Select a message from this owner's synced Inbox to summarize.");
-        }
-        if (chat != (request.CleanupChat is not null) || request.CleanupChat is { IsValid: false })
-        {
-            throw new InvalidOperationException(
-                $"Ask for cleanup in at most {CleanupChatTurn.MaxMessageLength} characters, with at most {CleanupChatTurn.MaxHistory} earlier requests.");
-        }
-        if (briefing != (request.BriefingCleanup is not null))
-        {
-            throw new InvalidOperationException("Select cleanup from the current Inbox briefing.");
         }
     }
 }
@@ -36,7 +27,6 @@ internal sealed class SummarizeMessagesAdmission(MailPlatform platform) : IJobAd
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        MailAdmission.Require(request, message: true);
         var alias = request.ConnectionAlias;
         if (request.MessageId is { } messageId && (messageId.Length is 0 or > MailAdmission.MaxMessageIdLength
             || !await InboxQueries.ReadableMessages(db, platform)
@@ -48,18 +38,6 @@ internal sealed class SummarizeMessagesAdmission(MailPlatform platform) : IJobAd
     }
 }
 
-/// <summary>A cleanup chat turn carries the owner's validated words.</summary>
-internal sealed class AgenticCleanupTurnAdmission : IJobAdmissionPolicy
-{
-    public JobKind Kind => MailJobKinds.AgenticCleanupTurn;
-
-    public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
-    {
-        MailAdmission.Require(request, chat: true);
-        return Task.FromResult(new JobAdmissionDecision(request.ConnectionAlias));
-    }
-}
-
 /// <summary>Cleanup from a briefing must select the connection's current briefing.</summary>
 internal sealed class PrepareBriefingCleanupAdmission(ProtectedCache cache, MailPlatform platform) : IJobAdmissionPolicy
 {
@@ -67,14 +45,19 @@ internal sealed class PrepareBriefingCleanupAdmission(ProtectedCache cache, Mail
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        MailAdmission.Require(request, briefing: true);
-        if (request.ConnectionAlias is not { } alias || !Enum.IsDefined(request.BriefingCleanup!.Scope)
-            || await InboxBriefingStore.ReadCurrentAsync(db, cache, platform, alias, request.BriefingCleanup, ct) is null)
+        MailAdmission.RequireNoMessageSelection(request);
+        var selection = RequireSelection(request);
+        if (request.ConnectionAlias is not { } alias
+            || await InboxBriefingStore.ReadCurrentAsync(db, cache, platform, alias, selection, ct) is null)
         {
             throw new InvalidOperationException("Select cleanup from the current Inbox briefing.");
         }
         return new(alias);
     }
+
+    internal static BriefingCleanupRequest RequireSelection(TabWorkRequest request) =>
+        request.Input is BriefingCleanupRequest selection && Enum.IsDefined(selection.Scope)
+            ? selection : throw new InvalidOperationException("Select cleanup from the current Inbox briefing.");
 }
 
 /// <summary>
@@ -87,7 +70,7 @@ internal sealed class ApplyCleanupPlanAdmission(ProtectedCache cache, MailPlatfo
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        MailAdmission.Require(request);
+        MailAdmission.RequireNoMessageSelection(request);
         var preview = await platform.Jobs(db).SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
             && (j.Kind == MailJobKinds.BuildCleanupPreview || j.Kind == MailJobKinds.AgenticCleanupTurn
                 || j.Kind == MailJobKinds.PrepareBriefingCleanup) && j.Status == WorkItemStatus.Completed, ct)
@@ -122,7 +105,7 @@ internal sealed class TriageInboxAdmission(MailPlatform platform) : IJobAdmissio
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        MailAdmission.Require(request);
+        MailAdmission.RequireNoMessageSelection(request);
         var alias = request.ConnectionAlias ?? throw new InboxTriageNotDueException();
         if (await platform.Jobs(db).AnyAsync(j => j.Kind == MailJobKinds.TriageInbox && j.ConnectionAlias == alias
                 && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running), ct))
@@ -134,10 +117,7 @@ internal sealed class TriageInboxAdmission(MailPlatform platform) : IJobAdmissio
             .Select(s => s.ConsentId).SingleOrDefaultAsync(ct) ?? throw new InboxTriageNotDueException();
         return new(alias)
         {
-            Payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description)
-            {
-                InboxTriageConsentId = consent
-            })
+            Payload = JsonSerializer.Serialize(new JobPayload<Guid>(request.Source, request.Title, request.Description, consent))
         };
     }
 }
@@ -150,7 +130,6 @@ internal static class MailJobAdmissionRegistration
         {
             var services = builder.Builder.Services;
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, SummarizeMessagesAdmission>());
-            services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgenticCleanupTurnAdmission>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, PrepareBriefingCleanupAdmission>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, ApplyCleanupPlanAdmission>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, TriageInboxAdmission>());

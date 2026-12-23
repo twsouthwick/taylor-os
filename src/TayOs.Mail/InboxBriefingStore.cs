@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace TayOs.Mail;
 
 internal sealed record BriefingInput(string Id, int ContentVersion, string Sender, string Subject, string Preview,
@@ -34,8 +32,8 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
         }
         var job = await Latest(db, platform, alias).FirstOrDefaultAsync(ct);
         var corrections = new Dictionary<string, BriefingCorrection>(StringComparer.Ordinal);
-        if (job is not null && platform.TryReadResult(job, out var result)
-            && result?.InboxBriefing is { } saved && saved.GrantRevision == grant && saved.Corrections.Count > 0)
+        if (job is not null && platform.ReadBriefing(job, out _) is { } saved
+            && saved.GrantRevision == grant && saved.Corrections.Count > 0)
         {
             var ids = saved.Corrections.Keys.ToArray();
             var versions = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId))
@@ -121,7 +119,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
         {
             return null;
         }
-        if (!platform.TryReadResult(job, out var saved) || saved?.InboxBriefing is not { } result)
+        if (platform.ReadBriefing(job, out _) is not { } result)
         {
             throw new InvalidOperationException("The saved Inbox briefing is unreadable. Refresh the briefing.");
         }
@@ -164,7 +162,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
             return false;
         }
         var job = await Latest(db, platform, alias).FirstOrDefaultAsync(ct);
-        if (job is null || !platform.TryReadResult(job, out var result) || result?.InboxBriefing is not { } current
+        if (job is null || platform.ReadBriefing(job, out var result) is not { } current || result is null
             || current.Revision != revision || current.GrantRevision != await ReadGrantAsync(db, platform, alias, ct))
         {
             return false;
@@ -184,11 +182,11 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
         var messages = current.Messages.ToDictionary(m => m.Id, StringComparer.Ordinal);
         SaveEdits(corrections, visible, changed, rows, messages);
         await db.SaveChangesAsync(ct);
-        await platform.JobStore.SetResultAsync(db, job.Id, result with { InboxBriefing = current with
+        await platform.JobStore.SetResultAsync(db, job.Id, result.WithInboxBriefing(current with
             {
                 Messages = current.Messages.Select(m => messages[m.Id]).ToArray(),
                 Revision = Guid.NewGuid(), Corrections = corrections
-            } }, ct);
+            }), ct);
         await transaction.CommitAsync(ct);
         return true;
     }
@@ -246,8 +244,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
         MailPlatform platform, string alias, Guid grant, CancellationToken ct)
     {
         var job = await Latest(db, platform, alias).FirstOrDefaultAsync(ct);
-        if (job is not null && platform.TryReadResult(job, out var result)
-            && result?.InboxBriefing is { } briefing && briefing.GrantRevision == grant)
+        if (job is not null && platform.ReadBriefing(job, out _) is { } briefing && briefing.GrantRevision == grant)
         {
             return new(briefing.Corrections, StringComparer.Ordinal);
         }
@@ -323,8 +320,8 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
                 ? await ReadAutomaticAsync(db, cache, platform, automatic, ct) : null;
         }
         var job = await Latest(db, platform, alias).FirstOrDefaultAsync(ct);
-        return job?.Id == request.BriefingId && platform.TryReadResult(job, out var result)
-            && result?.InboxBriefing is { } briefing && briefing.Revision == request.Revision
+        return job?.Id == request.BriefingId
+            && platform.ReadBriefing(job, out _) is { } briefing && briefing.Revision == request.Revision
             && briefing.GrantRevision == await ReadGrantAsync(db, platform, alias, ct) ? briefing : null;
     }
 
@@ -335,8 +332,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
     internal static async Task<bool> IsCurrentPreviewAsync(TayOsDbContextBase db, ProtectedCache? cache, MailPlatform platform,
         JobState preview, CancellationToken ct) =>
         cache is not null && preview.ConnectionAlias is { } alias
-        && JsonSerializer.Deserialize<DashboardJobPayload>(preview.Payload)?.BriefingCleanup is { } request
-        && await ReadCurrentAsync(db, cache, platform, alias, request, ct) is not null;
+        && await ReadCurrentAsync(db, cache, platform, alias, InboxBriefingRegistration.ReadCleanupPayload(preview.Payload).Input, ct) is not null;
 
     internal static async Task<bool> IsCurrentPlanAsync(TayOsDbContextBase db, ProtectedCache? cache, MailPlatform platform,
         Guid planId, CancellationToken ct)
