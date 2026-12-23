@@ -1,10 +1,6 @@
-using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using TayOs.Calendar;
-using TayOs.Mail;
 using TayOs.Services;
-using TayOs.Services.News;
 
 namespace TayOs.Agents;
 
@@ -14,22 +10,14 @@ internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToo
     public async Task<BuiltInAgentsPage> LoadAsync(CancellationToken ct)
     {
         var catalog = tools.Catalog().ToDictionary(tool => tool.Id, StringComparer.Ordinal);
-        var availableByScope = new Dictionary<Type, BuiltInSourceOption[]>();
+        var availableByScope = new Dictionary<Type, IReadOnlyList<BuiltInSourceOption>>();
         var cards = new List<BuiltInAgentCard>();
         foreach (var definition in definitions.Definitions)
         {
             var sources = new List<BuiltInSourceChoice>();
             foreach (var requirement in definition.Tools)
             {
-                var tool = catalog[requirement.Id];
-                if (!availableByScope.TryGetValue(tool.ResourceType, out var available))
-                {
-                    availableByScope[tool.ResourceType] = available =
-                        [.. (await choices.AvailableAsync(tool.ResourceType, ct)).Select(option => option.View)];
-                }
-                sources.Add(new(tool.Id, AgentSourceChoices.Label(tool), tool.Description, requirement.Required, available,
-                    available.All(option => option.Disabled) && !tool.HasNamedScope
-                        ? AgentSourceChoices.Missing(tool.ResourceType) : null, tool.HasNamedScope));
+                sources.Add(await choices.DescribeAsync(requirement, catalog.GetValueOrDefault(requirement.Id), availableByScope, ct));
             }
             cards.Add(new(definition.Id, definition.Version, definition.Title, definition.Description, sources,
                 definition.Id == DailyBriefing.Id && definition.Version == DailyBriefing.Version ? 1 : 0)
@@ -63,7 +51,7 @@ internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToo
                     return new(null, "Choose only sources listed for this agent version.");
                 }
 
-                var tool = catalog[toolId];
+                var tool = catalog.GetValueOrDefault(toolId) ?? throw AgentRunToolBindings.ToolUnavailable();
                 targets.Add(new(toolId, await choices.ResolveAsync(tool, value, ct)));
             }
 
@@ -77,104 +65,51 @@ internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToo
     }
 }
 
-internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> options,
-    IAgentSourceAccess access, IServiceProvider services)
+internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> options, IServiceProvider services)
 {
+    private const string NotInstalled = "This tool is not installed.";
+    private const string CheckSource = "Check the source key and its permissions.";
+
     public Task<string?> BlockerAsync(CancellationToken ct) => Task.FromResult(options.CurrentValue.AllowHostedInference
         ? null : AgentRunJobHandler.InferenceDisabled().UserMessage);
 
     public async Task<AgentRunTarget> ResolveAsync(AgentToolRegistration tool, string value, CancellationToken ct)
     {
-        var target = tool.HasNamedScope
+        var scope = Scope(tool);
+        var selectable = scope?.IsNamed == true
             ? value is { Length: > 0 and <= 512 } && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl)
-                ? new AgentNamedTarget(value) : null
-            : (await AvailableAsync(tool.ResourceType, ct)).FirstOrDefault(option => option.View.Value == value && !option.View.Disabled)?.Target;
+            : (await AvailableAsync(tool.ResourceType, ct)).Any(option => option.Value == value && !option.Disabled);
+        var target = selectable ? AgentTargetValues.Parse(tool.ResourceType, value) : null;
         return target ?? throw new JobFailedException("agent_target_access",
-            $"{Label(tool)}: this source is no longer available. {Missing(tool.ResourceType)}");
+            $"{Label(tool, scope)}: this source is no longer available. {scope?.Missing ?? CheckSource}");
     }
 
-    public static string Value(AgentRunTarget target) => target switch
-    {
-        AgentOwnerTarget => "owner",
-        AgentFeedTarget feed => feed.FeedId.ToString(),
-        AgentAccountTarget account => account.Alias,
-        AgentCalendarTarget calendar => JsonSerializer.Serialize(calendar),
-        AgentNamedTarget named => named.Key,
-        _ => throw new InvalidOperationException("Unknown agent source kind.")
-    };
+    public AgentToolScopeProvider? Scope(AgentToolRegistration tool) =>
+        services.GetKeyedService<AgentToolScopeProvider>(tool.ResourceType);
 
-    public async Task<IReadOnlyList<SourceOption>> AvailableAsync(Type scope, CancellationToken ct)
+    public async Task<IReadOnlyList<BuiltInSourceOption>> AvailableAsync(Type resourceType, CancellationToken ct) =>
+        services.GetKeyedService<AgentToolScopeProvider>(resourceType) is { IsNamed: false } scope
+            ? [.. (await scope.ListAsync(ct)).Select(option => new BuiltInSourceOption(option.Value, option.Label) { Disabled = option.Disabled })]
+            : [];
+
+    public async Task<BuiltInSourceChoice> DescribeAsync(BuiltInAgentTool requirement, AgentToolRegistration? tool,
+        Dictionary<Type, IReadOnlyList<BuiltInSourceOption>> cache, CancellationToken ct)
     {
-        if (scope == typeof(AgentOwnerResource))
+        if (tool is null)
         {
-            return [new(new("owner", "My Taylor OS data"), new AgentOwnerTarget())];
+            return new(requirement.Id, requirement.UnavailableLabel ?? requirement.Id, "", requirement.Required, [], NotInstalled);
         }
-        if (scope == typeof(AgentFeedResource))
+        if (!cache.TryGetValue(tool.ResourceType, out var available))
         {
-            return services.GetService<INewsAgentFeeds>() is { } news
-                ? [.. (await news.ListAsync(ct)).Select(feed =>
-                    new SourceOption(new(feed.Id.ToString(), feed.Title), new AgentFeedTarget(feed.Id)))]
-                : [];
+            cache[tool.ResourceType] = available = await AvailableAsync(tool.ResourceType, ct);
         }
-        var choices = new List<SourceOption>();
-        if (scope == typeof(AgentAccountResource) && services.GetService<IInboxBriefings>() is { } inbox)
-        {
-            var accounts = services.GetRequiredService<ITayOsUser>().Accounts;
-            foreach (var account in await accounts.ListAsync(ct))
-            {
-                if (!account.Access.HasFlag(ConnectedAccountAccess.MailRead))
-                {
-                    choices.Add(new(new(account.Alias, $"{account.DisplayName} (no read mail access)") { Disabled = true },
-                        new AgentAccountTarget(account.Alias)));
-                }
-            }
-            foreach (var mailbox in await inbox.MailboxesAsync(ct))
-            {
-                var target = new AgentAccountTarget(mailbox.Alias);
-                if (mailbox.LastSuccessAtUtc is not null && mailbox.Status != InboxSyncStatus.Reconnect
-                    && await access.ReadRevisionAsync(target, ct) is not null)
-                {
-                    choices.Add(new(new(mailbox.Alias, mailbox.DisplayName), target));
-                }
-            }
-        }
-        if (scope == typeof(AgentCalendarResource) && services.GetService<ICalendarAgenda>() is { } agenda)
-        {
-            foreach (var account in await agenda.ReadAsync(ct))
-            {
-                if (account.Included?.Calendars is not { Length: > 0 } calendars
-                    || await access.ReadCalendarGrantAsync(account.Id, ct) is null)
-                {
-                    continue;
-                }
-                foreach (var calendar in calendars)
-                {
-                    var target = new AgentCalendarTarget(account.Id, calendar.Id);
-                    if (calendar.Id is { Length: > 0 and <= 512 } && !calendar.Id.Any(char.IsControl))
-                    {
-                        choices.Add(new(new(Value(target), $"{account.Name} - {calendar.Name}"), target));
-                    }
-                }
-            }
-        }
-        return choices;
+        var scope = Scope(tool);
+        return new(tool.Id, Label(tool, scope), tool.Description, requirement.Required, available, Missing(scope, available), scope?.IsNamed == true);
     }
 
-    public static string Label(AgentToolRegistration tool) => tool.Id switch
-    {
-        AgentReadToolRegistration.Mail => "Mail",
-        AgentReadToolRegistration.News => "News",
-        AgentReadToolRegistration.Calendar => "Calendar",
-        _ => tool.Id
-    };
-
-    public static string Missing(Type scope) => scope == typeof(AgentAccountResource)
-        ? "Connect a mailbox or add read mail access in Accounts, then sync it in Mail."
-        : scope == typeof(AgentFeedResource) ? "Add or resume a public feed in News, then refresh it."
-        : scope == typeof(AgentCalendarResource) ? "Connect a calendar in Accounts, then refresh and include it in Calendar."
-        : "Check the source key and its permissions.";
-
-    internal sealed record SourceOption(BuiltInSourceOption View, AgentRunTarget Target);
+    internal static string Label(AgentToolRegistration tool, AgentToolScopeProvider? scope) => scope?.ToolLabel ?? tool.Id;
+    internal static string? Missing(AgentToolScopeProvider? scope, IReadOnlyList<BuiltInSourceOption> available) =>
+        scope?.IsNamed != true && available.All(option => option.Disabled) ? scope?.Missing ?? CheckSource : null;
 }
 
 internal static class BuiltInAgentsRegistration

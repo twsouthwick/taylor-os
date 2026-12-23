@@ -15,7 +15,11 @@ public sealed record AgentFeedResource(Guid FeedId) : AgentToolResource;
 
 /// <summary>One resource authorized by the host, never deserialized from model arguments.</summary>
 public sealed record AgentToolContext<TResource>(Guid OwnerId, TResource Resource) where TResource : AgentToolResource;
-public sealed record AgentToolResourceGrant<TResource>(TResource Resource, Guid Revision) where TResource : AgentToolResource;
+public sealed record AgentToolResourceGrant<TResource>(TResource Resource, Guid Revision) where TResource : AgentToolResource
+{
+    /// <summary>An additional revision when inclusion of the selected resource can change independently of the grant.</summary>
+    public Guid SelectionRevision { get; init; }
+}
 
 /// <summary>Trusted, read-only plugin code.</summary>
 public interface IAgentToolHandler<TResource, in TArguments, TResult> where TResource : AgentToolResource
@@ -58,19 +62,21 @@ public abstract class AgentToolRegistration
     public Type ResourceType { get; }
     public JsonElement ArgumentSchema { get; }
     public JsonElement ResultSchema { get; }
-    public abstract bool HasNamedScope { get; }
-
-    public abstract Task<AgentToolResourceGrant<AgentToolResource>?> ResolveNamedScopeAsync(IServiceProvider services,
-        Guid ownerId, string key, CancellationToken ct);
-
+    public abstract bool HasBriefingReader { get; }
     public abstract Task<JsonElement> ReadAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
         JsonElement arguments, CancellationToken ct);
+
+    public abstract Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, Guid ownerId,
+        AgentToolResource resource, CancellationToken ct);
 
     private static JsonElement Schema(Type type) => JsonSerializer.SerializeToElement(
         Json.GetJsonSchemaAsNode(type, new JsonSchemaExporterOptions { TreatNullObliviousAsNonNullable = true }));
 }
 
 public sealed class AgentToolContractException(string message) : InvalidOperationException(message);
+
+/// <summary>The selected source became unavailable during retrieval.</summary>
+public sealed class AgentToolAccessException() : InvalidOperationException("The selected source is no longer available.");
 
 public static class AgentToolExtensions
 {
@@ -79,7 +85,7 @@ public static class AgentToolExtensions
         /// <summary>Registers one trusted read-only handler with explicit argument and result validation.</summary>
         public ITayOsBuilder AddAgentTool<THandler, TResource, TArguments, TResult>(string id, string description,
             Func<TArguments, bool> validateArguments, Func<TResult, bool> validateResult,
-            Func<IServiceProvider, Guid, string, CancellationToken, Task<AgentToolResourceGrant<TResource>?>>? resolveNamedScope = null)
+            Func<THandler, AgentToolContext<TResource>, CancellationToken, Task<AgentReadItem[]>>? readBriefing = null)
             where THandler : class, IAgentToolHandler<TResource, TArguments, TResult>
             where TResource : AgentToolResource
             where TArguments : class
@@ -95,11 +101,9 @@ public static class AgentToolExtensions
             {
                 throw new ArgumentException("An agent tool needs a description of at most 512 characters.", nameof(description));
             }
-            var standardScope = typeof(TResource) == typeof(AgentOwnerResource) || typeof(TResource) == typeof(AgentAccountResource)
-                || typeof(TResource) == typeof(AgentCalendarResource) || typeof(TResource) == typeof(AgentFeedResource);
-            if (standardScope == (resolveNamedScope is not null) || typeof(TResource).IsAbstract)
+            if (typeof(TResource).IsAbstract)
             {
-                throw new ArgumentException("Only a custom resource type requires a named scope resolver.", nameof(resolveNamedScope));
+                throw new ArgumentException("An agent tool needs a concrete resource type.");
             }
             var services = builder.Builder.Services;
             if (services.Any(service => service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, id)))
@@ -109,7 +113,7 @@ public static class AgentToolExtensions
             services.TryAddScoped<THandler>();
             services.TryAddKeyedSingleton<AgentToolRegistration>(id,
                 new Registration<THandler, TResource, TArguments, TResult>(id, description, validateArguments, validateResult,
-                    resolveNamedScope));
+                    readBriefing));
             return builder;
         }
     }
@@ -120,27 +124,24 @@ public static class AgentToolExtensions
 
     private sealed class Registration<THandler, TResource, TArguments, TResult>(string id, string description,
         Func<TArguments, bool> validateArguments, Func<TResult, bool> validateResult,
-        Func<IServiceProvider, Guid, string, CancellationToken, Task<AgentToolResourceGrant<TResource>?>>? resolveNamedScope)
+        Func<THandler, AgentToolContext<TResource>, CancellationToken, Task<AgentReadItem[]>>? readBriefing)
         : AgentToolRegistration(id, description, typeof(TResource), typeof(TArguments), typeof(TResult))
         where THandler : class, IAgentToolHandler<TResource, TArguments, TResult>
         where TResource : AgentToolResource
         where TArguments : class
         where TResult : class
     {
-        public override bool HasNamedScope => resolveNamedScope is not null;
+        public override bool HasBriefingReader => readBriefing is not null;
 
-        public override async Task<AgentToolResourceGrant<AgentToolResource>?> ResolveNamedScopeAsync(IServiceProvider services,
-            Guid ownerId, string key, CancellationToken ct) =>
-            resolveNamedScope is not null && await resolveNamedScope(services, ownerId, key, ct) is { Revision: var revision, Resource: { } resource }
-                && revision != Guid.Empty ? new(resource, revision) : null;
+        public override Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
+            CancellationToken ct) => readBriefing is not null
+            ? readBriefing(services.GetRequiredService<THandler>(), Context(ownerId, resource), ct)
+            : throw new AgentToolContractException("The tool does not provide briefing excerpts.");
 
         public override async Task<JsonElement> ReadAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
             JsonElement arguments, CancellationToken ct)
         {
-            if (resource is not TResource exact || ownerId == Guid.Empty)
-            {
-                throw new AgentToolContractException("The tool requires a different source scope.");
-            }
+            var context = Context(ownerId, resource);
             TArguments? input;
             try
             {
@@ -155,12 +156,16 @@ public static class AgentToolExtensions
                 throw new AgentToolContractException("The tool arguments are not valid.");
             }
             ct.ThrowIfCancellationRequested();
-            var result = await services.GetRequiredService<THandler>().ReadAsync(new(ownerId, exact), input, ct);
+            var result = await services.GetRequiredService<THandler>().ReadAsync(context, input, ct);
             if (result is null || !validateResult(result))
             {
                 throw new AgentToolContractException("The tool returned a result that did not pass validation.");
             }
             return JsonSerializer.SerializeToElement(result, Json);
         }
+
+        private static AgentToolContext<TResource> Context(Guid ownerId, AgentToolResource resource) =>
+            resource is TResource exact && ownerId != Guid.Empty ? new(ownerId, exact)
+                : throw new AgentToolContractException("The tool requires a different source scope.");
     }
 }

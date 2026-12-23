@@ -1,8 +1,5 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using TayOs.Calendar;
-using TayOs.Data;
-using TayOs.Mail;
-using TayOs.Services.News;
 
 namespace TayOs.Agents;
 
@@ -10,31 +7,84 @@ internal readonly record struct AgentSourceRevision(Guid Grant, Guid Selection =
 
 internal interface IAgentSourceAccess
 {
-    Task<Guid?> ReadCalendarGrantAsync(string alias, CancellationToken ct);
-    Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct);
+    Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, Guid owner,
+        AgentRunTarget target, CancellationToken ct);
 }
 
-internal sealed class AgentSourceAccess(IConnectedAccountRevisions accounts, IServiceProvider services) : IAgentSourceAccess
+internal sealed class AgentSourceAccess : IAgentSourceAccess
 {
-    public async Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct) => target switch
+    public async Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, Guid owner,
+        AgentRunTarget target, CancellationToken ct)
     {
-        AgentOwnerTarget => new(Guid.Empty),
-        AgentAccountTarget account => services.GetService<IMailContentSource>() is not null
-            && await AccountRevisionAsync<IInboxChangesFeature>(account.Alias, ct) is { } grant ? new(grant) : null,
-        AgentCalendarTarget selected => services.GetService<ICalendarAgenda>() is { } calendar
-            && await ReadCalendarGrantAsync(selected.AccountAlias, ct) is { } grant
-            && await calendar.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct) is { } selection
-                ? new(grant, selection.Revision) : null,
-        AgentFeedTarget feed => services.GetService<INewsAgentFeeds>() is { } news
-            && await news.ReadRevisionAsync(feed.FeedId, ct) is { } grant ? new(grant) : null,
+        var expected = AgentTargetValues.Resource(target);
+        var usesNamedTarget = AgentTargetValues.UsesNamedTarget(scope.ResourceType);
+        if (usesNamedTarget ? target is not AgentNamedTarget : expected?.GetType() != scope.ResourceType)
+        {
+            return null;
+        }
+        var grant = await scope.ResolveResourceAsync(owner, AgentTargetValues.Value(target), ct);
+        return grant is not null && grant.Resource.GetType() == scope.ResourceType
+            && (usesNamedTarget ? grant.Revision != Guid.Empty : grant.Resource == expected) ? grant : null;
+    }
+}
+
+// The persisted target variants and their picker values are a compatibility boundary, not a provider registry.
+internal static class AgentTargetValues
+{
+    internal static bool UsesNamedTarget(Type resourceType) =>
+        resourceType != typeof(AgentOwnerResource) && resourceType != typeof(AgentAccountResource)
+        && resourceType != typeof(AgentCalendarResource) && resourceType != typeof(AgentFeedResource);
+
+    internal static AgentToolResource? Resource(AgentRunTarget target) => target switch
+    {
+        AgentOwnerTarget => new AgentOwnerResource(),
+        AgentAccountTarget account => new AgentAccountResource(account.Alias),
+        AgentCalendarTarget calendar => new AgentCalendarResource(calendar.AccountAlias, calendar.CalendarId),
+        AgentFeedTarget feed => new AgentFeedResource(feed.FeedId),
         _ => null
     };
 
-    public Task<Guid?> ReadCalendarGrantAsync(string alias, CancellationToken ct) =>
-        AccountRevisionAsync<ICalendarReadFeature>(alias, ct);
+    internal static string Value(AgentRunTarget target) => target switch
+    {
+        AgentOwnerTarget => "owner",
+        AgentFeedTarget feed => feed.FeedId.ToString(),
+        AgentAccountTarget account => account.Alias,
+        AgentCalendarTarget calendar => JsonSerializer.Serialize(calendar),
+        AgentNamedTarget named => named.Key,
+        _ => throw new InvalidOperationException("Unknown agent source kind.")
+    };
 
-    private Task<Guid?> AccountRevisionAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class =>
-        accounts.ReadAsync<TFeature>(alias, ct);
+    internal static AgentRunTarget? Parse(Type resourceType, string value)
+    {
+        if (resourceType == typeof(AgentOwnerResource)) return value == "owner" ? new AgentOwnerTarget() : null;
+        if (resourceType == typeof(AgentAccountResource)) return new AgentAccountTarget(value);
+        if (resourceType == typeof(AgentFeedResource)) return Guid.TryParse(value, out var feed) ? new AgentFeedTarget(feed) : null;
+        if (resourceType == typeof(AgentCalendarResource))
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<AgentCalendarTarget>(value);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+        return new AgentNamedTarget(value);
+    }
+}
+
+internal sealed class AgentOwnerScope : AgentToolScopeProvider<AgentOwnerResource>
+{
+    public override string ScopeLabel => "My Taylor OS data";
+
+    public override Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<AgentToolScopeOption>>([new("owner", ScopeLabel)]);
+
+    public override Task<AgentToolResourceGrant<AgentOwnerResource>?> ResolveAsync(Guid ownerId, string value, CancellationToken ct) =>
+        Task.FromResult<AgentToolResourceGrant<AgentOwnerResource>?>(value == "owner" ? new(new(), Guid.Empty) : null);
+
+    public override string Describe(AgentOwnerResource resource) => "Owner data";
 }
 
 internal static class AgentSourceAccessRegistration
@@ -44,7 +94,7 @@ internal static class AgentSourceAccessRegistration
         internal ITayOsBuilder AddAgentSourceAccess()
         {
             builder.Builder.Services.TryAddScoped<IAgentSourceAccess, AgentSourceAccess>();
-            return builder;
+            return builder.AddAgentToolScope<AgentOwnerResource, AgentOwnerScope>();
         }
     }
 }
