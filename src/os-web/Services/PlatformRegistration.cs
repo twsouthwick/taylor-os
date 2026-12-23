@@ -10,7 +10,7 @@ internal static class PlatformRegistration
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
-        /// Registers time, user scopes, PostgreSQL and its migrator, the shared cache, AI, jobs, account binding and
+        /// Registers time, user scopes, the shared cache, AI, jobs, account binding and
         /// user features.
         /// </summary>
         public ITayOsBuilder AddPlatform()
@@ -26,14 +26,10 @@ internal static class PlatformRegistration
             // Services read the current time through TimeProvider so tests can control it.
             services.TryAddSingleton(TimeProvider.System);
             services.AddTaylorOsExecutionScopes();
-            // Also registers DatabaseMigrator ahead of every hosted service, so the schema is current before any of them start.
-            services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
-            services.AddDatabaseHealthCheck();
             builder.AddSharedCache();
             services.AddOwnerChanges();
             services.AddConnectedAccountResolver();
-            tayOs.AddSystemDbContextFactory().AddAI().AddConnectedAccountState().AddJobs();
-            services.AddDatabaseRetention();
+            tayOs.AddAI().AddConnectedAccountState().AddJobs();
             return tayOs.AddUserFeatures();
         }
     }

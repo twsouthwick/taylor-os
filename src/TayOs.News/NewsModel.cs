@@ -36,12 +36,6 @@ internal sealed class NewsModel : IDbModelBuilderPlugin
     }
 }
 
-internal sealed class NewsModelDesignFactory : PluginMigrationsDesignFactory<NewsModel>
-{
-    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
-        options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
-}
-
 internal static class NewsModelRegistration
 {
     extension(ITayOsBuilder builder)

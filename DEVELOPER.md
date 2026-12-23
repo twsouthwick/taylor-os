@@ -25,11 +25,11 @@ For self-hosting, see [README.md](README.md).
 
 | Path | What it is |
 |---|---|
-| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, and composition. It's the only project that references platform services, modules and providers. `Services` holds only host concerns (sign-in, OAuth, current user, owner sessions, shared cache, HTTP policy, origins, the health check and composition), and each `Components/Panes/<Pane>` folder holds only that pane's input adapter. The host declares no feature code; see [assembly layering](#assembly-layering). |
+| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, and composition. It's the only production project that references platform services, modules and providers. `Services` holds only host concerns (sign-in, OAuth, current user, owner sessions, shared cache, HTTP policy, origins and composition), and each `Components/Panes/<Pane>` folder holds only that pane's input adapter. The host declares no feature code; see [assembly layering](#assembly-layering). |
 | `src/TayOs.Agents` | Agent runs: the run job and its admission, read tools, tool bindings and source access, the built-in catalog and Daily Briefing, private agents, cron schedules, card output and the `agents` schema. Only references Core, `TayOs.Plugins` and its own packages (`Microsoft.Extensions.AI` for the model); registers through `builder.TayOs.AddAgents()` and exposes only the Core agent contracts in `TayOs.Services.Agents`. It reads mail, calendar and news only through Core interfaces (`IMailContentSource`, `ICalendarAgenda`, `INewsAgentFeeds`) that those modules register, so any of them can be left out. Only the host references it. |
-| `src/TayOs.AI` | Copilot and AI services: the Copilot SDK adapter, the `IChatClient` and `IEmbeddingGenerator` registrations, and Copilot session journaling with its `ai` schema and migrations. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddAI()`. Only the host references it; modules depend on `Microsoft.Extensions.AI` abstractions instead. |
+| `src/TayOs.AI` | Copilot and AI services: the Copilot SDK adapter, the `IChatClient` and `IEmbeddingGenerator` registrations, and Copilot session journaling with its `ai` schema model. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddAI()`. Only the host references it; modules depend on `Microsoft.Extensions.AI` abstractions instead. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
-| `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox operations, the HTML-to-text conversion that connected accounts' mail features use for message bodies, and the `mail` schema. Only references Core, `TayOs.Plugins` and the packages it needs (such as Pgvector and AngleSharp); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
+| `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox operations, the HTML-to-text conversion that connected accounts' mail features use for message bodies, and the `mail` schema. Only references Core, `TayOs.Plugins` and its allowlisted packages (such as AngleSharp); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
 | `src/TayOs.News` | News: owner-scoped feed subscriptions and followed OPML lists, refresh and its schedule, public fetching with the SSRF policy and robots handling, article reading, publisher sign-in, the News digest agent and the `news` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNews()` and exposes only Core interfaces. Only the host references it. |
 | `src/TayOs.Today` | The Today Paper's curation: the edition built from saved sources, the `CurateTodayPaper` job, its daily schedule and admission policy, and the `today` schema. Reads mail, calendar, News and weather only through the Core contracts those modules register (`ISavedTodayInbox`, `ICalendarAgenda`, `INewsGroupedDigestReader`, `IDailyWeather`) and shows a section as disabled when its module isn't added; reaches the model only through `IChatClient`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddToday()`. The host keeps the Today Paper page and the Today pane input adapter. |
 | `src/TayOs.Weather` | Saved weather places, the °C/°F preference and the default place behind the Today weather summary, in the `weather` schema. Implements Core's `IWeatherPlaces` and `IDailyWeather` (`TayOs.Services.Weather`), the default place's forecast for one date in the owner's unit, which the Today Paper reads, over the forecast providers added. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWeather()`. |
@@ -37,10 +37,10 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Weather.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Implements Core's `IRadarProvider` and `IAlertProvider`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNoaa()`. Each weather provider applies the same outbound HTTP policy to its named clients, covered by `WeatherHttpPolicyTests`. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces, and the contracts a module's providers implement live with them (such as the weather provider contracts in `TayOs.Weather`). Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
-| `src/TayOs.Data` | PostgreSQL, platform EF migrations, owner-scoped stores, the hourly retention sweep and platform persistence protection. Only references Core, `TayOs.Plugins` and its own packages. It exports no public types: the host composes it as its friend assembly. |
+| `src/TayOs.Data` | The PostgreSQL implementation: EF migrations and factories for the platform and all plugins, owner-scoped stores, readiness, retention and persistence protection. Only references Core, `TayOs.Plugins` and its own packages. It exports no public types: the host opts in with `builder.TayOs.AddPostgres()` as its friend assembly. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. Named for its vendor because it serves several modules. |
 | `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
-| `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host or the News module. Named for its module because it serves only News. |
+| `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its module because it serves only News. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in `TayOs.Jobs`. |
@@ -77,7 +77,8 @@ The Mail pane browses watched folders through `IMailFolderBrowsing`. Unread coun
 | `tests/TayOs.Panes.Tests/Today` | bUnit tests for source switches, agenda, selected calendars, Needs you, refresh queueing and freshness, and live job attention, retry and recommendations. No Aspire, database, Outlook or mailbox account, or network requests. |
 | `tests/TayOs.Panes.Tests/Calendar` | bUnit tests over fake saved calendars for read-only event display of selected calendars, the legend, navigation and refresh. No Aspire, database or credentials. |
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
-| `tests/TayOs.Testing.Plugin` | Test-only plugin built only against Core and `TayOs.Plugins`, as a module would be: a job, agent tools and an owned table with its migrations. Host and integration tests use it to exercise the plugin APIs. |
+| `tests/TayOs.Testing.Plugin` | Test-only plugin built against Core and `TayOs.Plugins`, as a module would be: a job, agent tools and an owned table. Host and integration tests use it to exercise the plugin APIs. |
+| `tests/TayOs.Testing.Postgres` | PostgreSQL migrations and design-time factory for the test plugin, kept separate from its EF-only model. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`, plus the operator guide `OPERATIONS.md`. |
@@ -115,7 +116,7 @@ surface is its `ITayOsBuilder` extension class, its options and reviewed read AP
 The host declares no feature code: no job handlers, schedulers, stores, entities, model plugins or
 providers. `os-web/Services` holds only host concerns: sign-in, OAuth (including connected-account
 resolution and delegated tokens), the current user, owner sessions, the shared cache, outbound HTTP
-policy, origins, the database health check and composition. Each `Components/Panes/<Pane>` folder
+policy, origins and composition. Each `Components/Panes/<Pane>` folder
 holds only `<Pane>PaneInputs.cs`: an internal static `<Pane>PaneInputs` class whose only methods are
 `Add<Pane>PaneInputs()` extensions on `IServiceCollection`, and internal sealed adapters that implement
 only the pane's input contracts from `TayOs.Panes`. Anything else, such as redaction or workflow logic,
@@ -124,7 +125,9 @@ belongs in the module or platform service whose read API the adapter calls.
 The build enforces the references: an unlisted project, a reference to a platform service, module or
 provider from anything but the host, a reference outside Core and `TayOs.Plugins`, a package outside
 the project's allowlist, a direct assembly or framework reference, or friend access from a module or
-provider fails the build. `ProviderBoundaryTests` in `tests/os-web.Tests` checks the rest: each
+provider fails the build. `Npgsql*` and `Pgvector*` package references are forbidden in production
+projects other than `TayOs.Data`, even if someone adds them to a layer allowlist.
+`ProviderBoundaryTests` in `tests/os-web.Tests` checks the rest: each
 assembly's exported types against its reviewed list, the host's types and folders, and the files in
 `os-web/Services`. Change those lists only after review.
 
@@ -168,7 +171,7 @@ recheck through `ChatOptions`.
 ### Service registration
 
 [`Program.cs`](src/os-web/Program.cs) only composes the host: `AddServiceDefaults()`,
-`AddDashboard()`, `AddConnectedAccounts()`, `builder.TayOs.AddPlatform()`, the providers, then
+`AddDashboard()`, `AddConnectedAccounts()`, `builder.TayOs.AddPlatform().AddPostgres()`, the providers, then
 the modules (`AddNews().AddCalendar().AddMail().AddWeather().AddToday().AddAgents()`), followed by `UseDashboard()` and `MapDashboard()`. Each `Add…` lives with the class
 it registers, as a C# extension block in that class's file:
 
@@ -210,7 +213,8 @@ user's scope with `GetAsync` or `ResolveAsync`. It is null for kinds registered 
 unavailable; the handler maps that to its reconnect or failure outcome. Don't inject
 `ICurrentUser` or `ITayOsUser` into a handler, or check the owner yourself:
 `JobRegistration.RunAsync` rejects a context whose user isn't the scope's, and a host that calls
-`AddJobs()` without registering the user features fails at startup. Job tables and migrations belong to the `jobs` schema in `TayOs.Jobs`; the worker keeps
+`AddJobs()` without registering the user features fails at startup. `TayOs.Jobs` models the `jobs`
+schema using EF Core; `TayOs.Data` owns its PostgreSQL migrations. The worker keeps
 lease maintenance separate, and progress checkpoints and results are fenced by the lease so an
 expired attempt cannot overwrite a newer one. The SDK context's `IJobDatabaseOperations` uses the
 caller's connection and transaction. `TayOs.Data` implements it with PostgreSQL's database clock,
@@ -760,7 +764,7 @@ owner-scoped embedding jobs only when configured. Provider timeouts, transport f
 and temporary HTTP errors use the durable job retry policy; cancelling a job does not retry it.
 Mail stores embeddings as `float[]` and uses the `TayOs.Plugins` vector query contract.
 `TayOs.Data` maps those values to pgvector and translates cosine distance in PostgreSQL.
-The PostgreSQL image must include pgvector; the existing `TayOs.Mail` migration creates
+The PostgreSQL image must include pgvector; the Mail baseline in `TayOs.Data` creates
 the extension and an HNSW index for 1536-dimensional embeddings. Other dimensions use
 exact nearest-neighbor search.
 
@@ -822,8 +826,9 @@ Without a container runtime the integration tests fail; use `--filter 'Category!
 to select the non-integration tests, or run the standalone Core and Data unit projects without Aspire. See
 [the web test README](tests/os-web.Tests/README.md).
 
-The platform EF model and migrations live in `src/TayOs.Data/Persistence`; modules and providers
-keep their migrations in their own projects. See the
+Modules and providers model their own tables with EF Core and `TayOs.Plugins` only. The host selects
+PostgreSQL with `AddPostgres()`. The platform and all plugin migrations live under
+`src/TayOs.Data/Persistence/Migrations`. See the
 [database guide](src/os-web/Data/README.md) for schema, startup migration and protection rules.
 
 ### Adding migrations
@@ -845,7 +850,7 @@ migrations unchanged. Add a named migration for each platform schema change. Fro
 
 ```powershell
 dotnet tool restore
-dotnet ef migrations add <MigrationName> --project src/TayOs.Data --startup-project src/TayOs.Data --output-dir Persistence/Migrations
+dotnet ef migrations add <MigrationName> --project src/TayOs.Data --startup-project src/TayOs.Data --context TayOsDbContext --output-dir Persistence/Migrations
 ```
 
 The design-time factory (`TayOsDbContextDesignFactory`) doesn't connect when scaffolding or
@@ -870,29 +875,27 @@ A provider or module that needs its own tables uses the `TayOs.Plugins` SDK:
 3. Register it with `tayOs.AddDbModelPlugin<TPlugin>()` in the provider or module's builder extension. That adds the plugin to the user contexts'
    model and registers an `IDatabaseMigration` that supplies its context to `DatabaseMigrator`.
    The runner applies it after the platform migrations and the plugins it depends on.
-4. Generate migrations against `PluginMigrationsDbContext<TPlugin>`. Each plugin keeps its own history table,
-   `__ef_migrations_<name>`, in its schema, and the platform snapshot excludes its tables.
-   Add and freeze the plugin's migrations in its own assembly, starting with `InitialCreate` and
-   appending named migrations for later changes. For a plugin with a local factory deriving from
-   `PluginMigrationsDesignFactory<TPlugin>`, use that plugin as the startup project:
+4. Add a named `PluginMigrationsDbContext` subclass and register its factory by plugin name in
+   [`PostgresPluginMigrations`](src/TayOs.Data/Persistence/PostgresPluginMigrations.cs). The factory
+   uses the module model registered by the startup host, so `TayOs.Data` doesn't reference the module.
+   Generate and freeze migrations in that context's subdirectory of `Persistence/Migrations`.
+   Each plugin keeps its `__ef_migrations_<name>` history table in its own schema, and the platform
+   snapshot excludes its tables. Include new contexts in the CI pending-model check.
+
+Use `src/os-web` as the startup project for plugin migrations. For example, to scaffold a Mail migration
+(no database connection is required):
 
 ```powershell
-dotnet ef migrations add <MigrationName> --project <PluginProject> --startup-project <PluginProject>
+dotnet ef migrations add <MigrationName> --project src/TayOs.Data --startup-project src/os-web --context MailMigrationsDbContext --output-dir Persistence/Migrations/Mail
 ```
 
-For Calendar, Jobs and Mail, use the host as the startup project so migrations and snapshot
-checks use the same PostgreSQL model configuration as the app. The migrations still belong to the
-plugin. No database connection is needed to scaffold or check a model:
+Use `AsJson()`, `AsIdentityAlways()` and `AsVector()` to express storage needs without PostgreSQL
+types or APIs in a plugin. `TayOs.Data` maps them to `jsonb`, generated-always identity columns and
+pgvector. Use the SDK's database operation and failure-detection contracts for provider-specific behavior.
 
-```powershell
-dotnet ef migrations add <MigrationName> --project <PluginProject> --startup-project src/os-web --context 'PluginMigrationsDbContext`1'
-```
-
-Use `AsJson()` for serialized JSON properties rather than naming a PostgreSQL column type in a
-plugin. `TayOs.Data` maps these properties to `jsonb` and configures pgvector for models that use it.
-
-`tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory` generates the
-platform migration without any plugins.
+`tests/TayOs.Testing.Plugin` and `tests/TayOs.Testing.Postgres` show a separate test model and
+provider-specific migrations assembly. `TayOsDbContextDesignFactory` generates platform migrations
+without any plugins.
 
 `TayOs.AI` owns `ai.copilot_sessions` and `ai.copilot_session_events`, with its own
 `ai.__ef_migrations_ai` history. Its model depends on `jobs`, so its `InitialCreate` adds the foreign key
@@ -943,7 +946,8 @@ its `IDbFeedStateCleanup` removes the state when the source is unfollowed.
 
 The frozen RSS baseline is separate from the platform baseline. It owns `rss.rss_feed_state`
 and the history table `rss.__ef_migrations_rss`; `builder.TayOs.AddRss()` registers the provider
-and the model plugin. Add later RSS migrations in `src/TayOs.News.Rss`. They run after the platform
+and the model plugin. Add later RSS migrations in `src/TayOs.Data/Persistence/Migrations/Rss`.
+They run after the platform
 migrations for the `owners` table RSS references.
 
 ## Sign-in and ownership

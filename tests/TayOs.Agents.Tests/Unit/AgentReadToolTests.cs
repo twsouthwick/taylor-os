@@ -242,7 +242,7 @@ public sealed class AgentReadToolTests
             builder.TayOs.AddTestAgentTools();
             _services = builder.Services.BuildServiceProvider(validateScopes: true);
             _scope = _services.CreateScope();
-            Bindings = new(_scope.ServiceProvider, _user, Access);
+            Bindings = new(_scope.ServiceProvider, _user, Access, new TransientDatabaseFailureDetector());
             Definitions = new(_services);
         }
 
@@ -277,7 +277,7 @@ public sealed class AgentReadToolTests
             var options = Substitute.For<IOptionsMonitor<TayOs.Agents.AgentRunOptions>>();
             options.CurrentValue.Returns(new TayOs.Agents.AgentRunOptions { AllowHostedInference = true });
             var handler = new AgentRunJobHandler(store, Bindings, chat, options, TimeProvider.System, Definitions,
-                new AgentWorkflows([]));
+                new AgentWorkflows([]), new TransientDatabaseFailureDetector());
 
             return await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>()), default);
         }

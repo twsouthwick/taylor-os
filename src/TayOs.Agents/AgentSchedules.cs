@@ -376,7 +376,8 @@ internal sealed class AgentScheduleDispatcher(AgentScheduleStore schedules, Agen
 /// Finds enabled schedules with a due tick across owners and dispatches each in its owner's scope. Only schedule
 /// identifiers cross scopes; admission rechecks the schedule under the owner lock, so several schedulers are safe.
 /// </summary>
-internal sealed class AgentScheduleScheduler(IOwnerScopeFactory scopes, TimeProvider time, ILogger<AgentScheduleScheduler> logger)
+internal sealed class AgentScheduleScheduler(IOwnerScopeFactory scopes, TimeProvider time, ILogger<AgentScheduleScheduler> logger,
+    ITransientFailureDetector failures)
     : BackgroundService
 {
     internal static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
@@ -392,7 +393,7 @@ internal sealed class AgentScheduleScheduler(IOwnerScopeFactory scopes, TimeProv
                 {
                     await DispatchDueAsync(stoppingToken);
                 }
-                catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
+                catch (Exception ex) when (failures.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                 {
                     logger.LogWarning(ex, "Could not dispatch agent schedules; trying again later.");
                 }

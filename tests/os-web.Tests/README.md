@@ -149,14 +149,14 @@ Local runs and the `.NET build and test` GitHub Actions job use the AppHost's pg
 PostgreSQL image. The migration installs the vector extension and creates an HNSW index. CI reports PostgreSQL counts across all test projects and fails if any of these tests
 are skipped or fewer than 56 execute.
 
-The same job compares the platform and RSS EF design-time models with their snapshots.
+The same job compares the platform and all plugin EF design-time models with their snapshots.
 `ProviderBoundaryTests` covers every plugin migrations context registered by the host, plus
 the composed platform model. To run the EF guards locally without a database or credentials:
 
 ```powershell
 dotnet tool restore
-dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data
-dotnet ef migrations has-pending-model-changes --project src/TayOs.News.Rss --startup-project src/TayOs.News.Rss
+dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data --context TayOsDbContext
+dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/os-web --context RssMigrationsDbContext
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~ProviderBoundaryTests
 ```
 

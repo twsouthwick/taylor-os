@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -45,6 +47,60 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
     private const string OwnerHeader = "X-Test-Owner";
 
     [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DashboardMigrationsAcceptAnEmptyDatabaseOrTheExistingBaseline(bool seedBaseline)
+    {
+        await using var database = await fixture.CreateEmptyAsync();
+        await using var app = DashboardHost.Build(NewBuilder(database.ConnectionString));
+        using var scope = app.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var platform = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
+        var contributions = services.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
+        (string Name, string Id)[] baselines =
+        [
+            ("platform", "20261223013508_InitialCreate"),
+            ("jobs", "20261223013511_InitialCreate"),
+            ("ai", "20261223013519_InitialCreate"),
+            ("agents", "20261223013522_InitialCreate"),
+            ("calendar", "20261223013524_InitialCreate"),
+            ("mail", "20261223013527_InitialCreate"),
+            ("news", "20261223013530_InitialCreate"),
+            ("rss", "20261223013532_InitialCreate"),
+            ("today", "20261223013534_InitialCreate"),
+            ("weather", "20261223013536_InitialCreate"),
+        ];
+        Assert.Equal(baselines.Skip(1).Select(baseline => baseline.Name).Order(), contributions.Keys.Order());
+
+        if (seedBaseline)
+        {
+            await using var connection = new NpgsqlConnection(database.ConnectionString);
+            await connection.OpenAsync();
+            foreach (var (name, id) in baselines)
+            {
+                await using var context = await CreateContextAsync(name);
+                var sql = context.GetService<IMigrator>().GenerateScript(toMigration: id);
+                await using var command = new NpgsqlCommand(sql, connection);
+                await command.ExecuteNonQueryAsync();
+                Assert.Contains(id, await context.Database.GetAppliedMigrationsAsync());
+            }
+        }
+
+        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
+
+        foreach (var (name, id) in baselines)
+        {
+            await using var context = await CreateContextAsync(name);
+            Assert.Contains(id, await context.Database.GetAppliedMigrationsAsync());
+            Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+        }
+
+        async ValueTask<DbContext> CreateContextAsync(string name) => name == "platform"
+            ? await platform.CreateDbContextAsync()
+            : await contributions[name].CreateContextAsync(default);
+    }
+
+    [PostgresTheory]
     [InlineData(null)]
     [InlineData(ConnectedAccountProviders.Google)]
     [InlineData(ConnectedAccountProviders.Graph)]
@@ -76,7 +132,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         builder.AddServiceDefaults();
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        var tayOs = builder.TayOs.AddPlatform();
+        var tayOs = builder.TayOs.AddPlatform().AddPostgres();
         switch (provider)
         {
             case ConnectedAccountProviders.Google: tayOs.AddGoogle(); break;
@@ -148,7 +204,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         builder.AddServiceDefaults();
         builder.AddDashboard(includeMail: mail, includeCalendar: calendar, includeNews: news);
         builder.AddConnectedAccounts();
-        var tayOs = builder.TayOs.AddPlatform().AddToday();
+        var tayOs = builder.TayOs.AddPlatform().AddPostgres().AddToday();
         if (news)
             tayOs.AddNews();
         if (provider)

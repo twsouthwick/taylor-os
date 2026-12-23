@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using TayOs.Testing.Plugin;
+using TayOs.Testing.Postgres;
 using Xunit;
 
 namespace TayOs.Data.Tests;
@@ -36,6 +37,7 @@ public sealed class DbModelPluginTests
         Assert.False(model.FindEntityType(typeof(TestPluginNote))!.IsTableExcludedFromMigrations());
         Assert.True(model.FindEntityType(typeof(AccountConnection))!.IsTableExcludedFromMigrations());
         var options = RelationalOptionsExtension.Extract(db.GetService<IDbContextOptions>());
+        Assert.Equal(typeof(TestPluginDesignFactory).Assembly, db.GetService<IMigrationsAssembly>().Assembly);
         Assert.Equal("__ef_migrations_test_plugin", options.MigrationsHistoryTableName);
         Assert.Equal(TestPlugin.PluginName, options.MigrationsHistoryTableSchema);
         Assert.EndsWith("_InitialCreate", Assert.Single(db.Database.GetMigrations()), StringComparison.Ordinal);

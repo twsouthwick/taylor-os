@@ -37,11 +37,11 @@ public sealed class HostRegistrationTests
         var builder = NewBuilder();
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        builder.TayOs.AddPlatform().AddNews().AddCalendar().AddWeather().AddToday().AddOpenMeteo().AddNoaa().AddAgents();
+        builder.TayOs.AddPlatform().AddPostgres().AddNews().AddCalendar().AddWeather().AddToday().AddOpenMeteo().AddNoaa().AddAgents();
         var registered = Describe(builder.Services);
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        builder.TayOs.AddAgents().AddNoaa().AddOpenMeteo().AddToday().AddWeather().AddCalendar().AddNews().AddPlatform();
+        builder.TayOs.AddAgents().AddNoaa().AddOpenMeteo().AddToday().AddWeather().AddCalendar().AddNews().AddPostgres().AddPlatform();
 
         Assert.Equal(registered, Describe(builder.Services));
     }
@@ -124,7 +124,7 @@ public sealed class HostRegistrationTests
     public void NewsResolvesItsJobsWithoutTheDashboard()
     {
         var builder = NewBuilder();
-        builder.TayOs.AddPlatform().AddNews();
+        builder.TayOs.AddPostgres().AddNews().AddPlatform();
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
 

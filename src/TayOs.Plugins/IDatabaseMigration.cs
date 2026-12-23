@@ -19,4 +19,12 @@ public interface IDatabaseMigration
 public interface IDatabaseProvider
 {
     void Configure(DbContextOptionsBuilder options);
+
+    /// <summary>Creates the provider's migrations context for the given plugin.</summary>
+    DbContext CreatePluginMigrationsContext<TPlugin>(TPlugin plugin) where TPlugin : IDbModelBuilderPlugin, new()
+    {
+        var options = new DbContextOptionsBuilder<PluginMigrationsDbContext<TPlugin>>();
+        Configure(options);
+        return new PluginMigrationsDbContext<TPlugin>(options.Options, plugin);
+    }
 }

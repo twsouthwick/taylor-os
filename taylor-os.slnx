@@ -41,6 +41,7 @@
     <Project Path="tests/TayOs.News.Rss.Tests/TayOs.News.Rss.Tests.csproj" />
     <Project Path="tests/TayOs.Testing.AppHost/TayOs.Testing.AppHost.csproj" />
     <Project Path="tests/TayOs.Testing.Plugin/TayOs.Testing.Plugin.csproj" />
+    <Project Path="tests/TayOs.Testing.Postgres/TayOs.Testing.Postgres.csproj" />
     <Project Path="tests/TayOs.Today.Tests/TayOs.Today.Tests.csproj" />
     <Project Path="tests/TayOs.Weather.Tests/TayOs.Weather.Tests.csproj" />
   </Folder>

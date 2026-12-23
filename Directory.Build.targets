@@ -35,19 +35,16 @@
 
   <!-- The packages each platform service, module and provider may use. Add to a list only after review. -->
   <PropertyGroup>
-    <_TayOsEfCore>Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design</_TayOsEfCore>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Jobs'">$(_TayOsEfCore);Microsoft.EntityFrameworkCore.Relational</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.AI'">$(_TayOsEfCore);Microsoft.Agents.AI;Microsoft.Copilot.SDK;Microsoft.Extensions.AI</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data'">$(_TayOsEfCore);Microsoft.EntityFrameworkCore.Relational;Pgvector.EntityFrameworkCore</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Agents'">$(_TayOsEfCore);Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Features;Microsoft.Extensions.Options.ConfigurationExtensions</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'">$(_TayOsEfCore);Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'">$(_TayOsEfCore);Pgvector.EntityFrameworkCore;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient;AngleSharp</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.News'">$(_TayOsEfCore);Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;AngleSharp</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Today'">$(_TayOsEfCore);Microsoft.Extensions.AI</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather'">$(_TayOsEfCore)</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Jobs'">Microsoft.EntityFrameworkCore.Relational</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.AI'">Microsoft.Agents.AI;Microsoft.Copilot.SDK;Microsoft.Extensions.AI</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data'">Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.EntityFrameworkCore.Relational;Pgvector.EntityFrameworkCore</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Agents'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Features;Microsoft.Extensions.Options.ConfigurationExtensions</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'">Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient;AngleSharp</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.News'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;AngleSharp</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Today'">Microsoft.Extensions.AI</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Google'">Microsoft.Extensions.Http;Google.Apis.Calendar.v3;Google.Apis.Gmail.v1</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Microsoft'">Microsoft.Extensions.Http;Microsoft.Graph</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.News.Rss'">$(_TayOsEfCore)</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.Noaa'">Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.OpenMeteo'">Microsoft.Extensions.Http</TayOsAllowedPackages>
     <!-- Platform services may also use ASP.NET Core; modules and providers stay on the base framework. -->
@@ -66,7 +63,13 @@
            Text="Only the os-web host may reference platform services, modules and providers. $(MSBuildProjectName) references @(_TayOsImplementationReference); use the TayOs.Core contracts instead." />
   </Target>
 
-  <Target Name="CheckImplementationReferences" BeforeTargets="PrepareForBuild"
+  <Target Name="CheckPostgresReferences" BeforeTargets="CollectPackageReferences;PrepareForBuild"
+          Condition="('$(_TayOsIsSource)' == 'true' And '$(MSBuildProjectName)' != 'TayOs.Data') Or '$(MSBuildProjectName)' == 'TayOs.Testing.Plugin'">
+    <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(PackageReference.Identity)', '(?i)^(Npgsql|Pgvector)'))"
+           Text="$(MSBuildProjectName) may not reference %(PackageReference.Identity). PostgreSQL and pgvector belong in TayOs.Data." />
+  </Target>
+
+  <Target Name="CheckImplementationReferences" BeforeTargets="PrepareForBuild" DependsOnTargets="CheckPostgresReferences"
           Condition="'$(TayOsLayer)' == 'Platform' Or '$(TayOsLayer)' == 'Module' Or '$(TayOsLayer)' == 'Provider'">
     <ItemGroup>
       <_TayOsAllowedProjects Include="$([MSBuild]::NormalizePath('$(_TayOsSourceDirectory)', 'TayOs.Core', 'TayOs.Core.csproj'))" />

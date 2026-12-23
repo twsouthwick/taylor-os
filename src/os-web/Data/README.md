@@ -1,8 +1,8 @@
 # Web database migrations
 
-[`TayOs.Data`](../../TayOs.Data) owns the platform EF model, migrations, owner-scoped stores and
+[`TayOs.Data`](../../TayOs.Data) owns the platform EF model, all PostgreSQL migrations, owner-scoped stores and
 protected persistence. [`TayOs.Jobs`](../../TayOs.Jobs) owns the durable queue, job worker and
-`jobs` schema. `os-web` composes those services, runs startup migrations before serving requests,
+`jobs` schema model. `os-web` selects PostgreSQL with `AddPostgres()`, runs startup migrations before serving requests,
 and activates the job worker and schedulers. The host owns shared Redis/HybridCache wiring and
 composes the separate provider assemblies; `TayOs.AppHost` supplies resources and connection
 references. Neither `TayOs.Panes` nor Core should reference Data.
@@ -25,7 +25,7 @@ through their own context.
 
 Mail data (the synced Inbox, triage, briefings, cleanup plans, prepared mailbox operations,
 digests and embeddings) lives in the `TayOs.Mail` module's `mail` schema, with its own
-migrations. Platform tables never reference it; the module removes its rows through the
+migrations in `TayOs.Data`. Platform tables never reference it; the module removes its rows through the
 platform's account and job hooks. Raw SQL in the module names its tables with the `mail.` prefix.
 
 `DatabaseMigrator`, an `IHostedLifecycleService` registered ahead of every other hosted service,
@@ -35,8 +35,8 @@ Kestrel don't start until it finishes. It applies the platform migrations from
 dependency order, all under one PostgreSQL advisory lock so instances that start together take
 turns. It logs each migration it applies. If anything fails, the host stops and nothing runs
 against the old schema. Runtime database configuration comes from Aspire's `taylordb` reference;
-migration tooling uses a placeholder connection string unless `TAYOS_DESIGN_CONNECTION_STRING`
-is set.
+scaffolding and model checks don't connect. For tooling that needs to connect, the platform factory
+reads `TAYOS_DESIGN_CONNECTION_STRING`; plugin contexts use the startup host's `ConnectionStrings:taylordb`.
 
 The platform and each plugin start from their own `InitialCreate` migration and append migrations
 for later changes. Drop and recreate any database created before these baselines; there is no

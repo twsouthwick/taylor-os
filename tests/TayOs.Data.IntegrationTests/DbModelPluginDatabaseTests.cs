@@ -5,6 +5,7 @@ using Npgsql;
 using TayOs.Data;
 using TayOs.Plugins;
 using TayOs.Testing.Plugin;
+using TayOs.Testing.Postgres;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -24,6 +25,8 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
         services.AddSingleton(dbFactory);
         builder.TayOs.AddDbModelPlugin<TestPlugin>();
         services.AddDatabaseMigrator();
+        services.AddPostgresPluginMigrations<PluginMigrationsDbContext<TestPlugin>>(
+            TestPlugin.PluginName, typeof(TestPluginDesignFactory).Assembly.FullName);
         await using (var provider = services.BuildServiceProvider())
         {
             await provider.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);

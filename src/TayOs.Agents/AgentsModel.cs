@@ -25,12 +25,6 @@ internal sealed class AgentsModel : IDbModelBuilderPlugin
     }
 }
 
-internal sealed class AgentsModelDesignFactory : PluginMigrationsDesignFactory<AgentsModel>
-{
-    protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
-        options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
-}
-
 internal static class AgentsModelRegistration
 {
     extension(TayOsDbContextBase db)
