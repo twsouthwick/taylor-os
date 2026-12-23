@@ -117,11 +117,6 @@ public sealed partial class ProviderBoundaryTests
         "#508 TayOs.Jobs.JobWorker -> TayOs.Models.TodayPaperJobKinds",
         "#508 TayOs.Jobs.SyntheticDashboardJobHandler -> TayOs.Mail.MailJobKinds",
 
-        // #510: providers own account scopes.
-        "#510 TayOs.Services.ConnectedAccountScopes -> \"graph\"",
-        "#510 TayOs.Services.ConnectedAccountSettings -> \"google\"",
-        "#510 TayOs.Services.ConnectedAccountSettings -> \"graph\"",
-
         // #511: module job data moves to named result sections and typed payloads.
         "#511 TayOs.Jobs.JobQueue -> TayOs.Models.BriefingCleanupRequest",
         "#511 TayOs.Jobs.JobQueue -> TayOs.Models.CleanupChatTurn",
