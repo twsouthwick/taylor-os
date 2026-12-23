@@ -51,32 +51,6 @@ public sealed partial class ProviderBoundaryTests
     // occurs, and when shared code adds a violation that isn't listed. Don't add lines for new code.
     private static readonly string[] KnownOwnershipViolations =
     [
-        // #503: modules register their own agent read tools and source scopes.
-        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Calendar.CalendarReadSelection",
-        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Calendar.ICalendarAgenda",
-        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Calendar.ICalendarReadFeature",
-        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Mail.IInboxChangesFeature",
-        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Mail.IMailContentSource",
-        "#503 TayOs.Agents.AgentSourceAccess -> TayOs.Services.News.INewsAgentFeeds",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Calendar.ICalendarAgenda",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Mail.IInboxBriefings",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Mail.InboxMailboxView",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Mail.InboxSyncStatus",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.CalendarAccount",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.CalendarSnapshot",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.News.INewsAgentFeeds",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.News.NewsAgentFeed",
-        "#503 TayOs.Agents.AgentSourceChoices -> TayOs.Services.ProviderCalendar",
-        "#503 TayOs.Agents.ReadAgentCalendar -> TayOs.Calendar.CalendarReadSelection",
-        "#503 TayOs.Agents.ReadAgentCalendar -> TayOs.Calendar.ICalendarAgenda",
-        "#503 TayOs.Agents.ReadAgentCalendar -> TayOs.Services.CalendarEvent",
-        "#503 TayOs.Agents.ReadAgentCalendar -> TayOs.Services.ProviderCalendar",
-        "#503 TayOs.Agents.ReadAgentMail -> TayOs.Mail.IMailContentSource",
-        "#503 TayOs.Agents.ReadAgentMail -> TayOs.Mail.IMessageLinkFeature",
-        "#503 TayOs.Agents.ReadAgentMail -> TayOs.Mail.MailContent",
-        "#503 TayOs.Agents.ReadAgentNews -> TayOs.Services.News.INewsAgentFeeds",
-        "#503 TayOs.Agents.ReadAgentNews -> TayOs.Services.News.NewsAgentExcerpt",
-
         // #507: Today Paper sections come from registered module contributors.
         "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Calendar.ICalendarAgenda",
         "#507 TayOs.Today.TodayPaperCurationJobHandler -> TayOs.Mail.ConversationMessage",
