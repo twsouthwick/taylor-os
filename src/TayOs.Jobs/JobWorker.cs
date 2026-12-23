@@ -35,7 +35,14 @@ internal sealed class JobWorker(
                     }
                 }
 
-                if (running.Count < _options.MaxConcurrency && await ClaimAndRunAsync(stoppingToken, running.Add))
+                // A job pulses the signal before its task completes, so at capacity wait for a slot, not the signal.
+                if (running.Count >= _options.MaxConcurrency)
+                {
+                    await Task.WhenAny(running);
+                    continue;
+                }
+
+                if (await ClaimAndRunAsync(stoppingToken, running.Add))
                 {
                     continue;
                 }
