@@ -11,7 +11,7 @@ internal sealed class TodayPaperScheduleStore(IUserDbContextFactory contexts, IO
     /// <summary>Enables or pauses the schedule. Enabling looks first at the next run after now; it never curates a past run.</summary>
     public Task<TodayPaperScheduleSettings> SaveAsync(bool enabled, TimeOnly localTime, string timeZoneId, CancellationToken ct)
     {
-        var zone = CalendarAgenda.FindZone(timeZoneId) ?? throw new ArgumentException("Choose a recognized time zone.", nameof(timeZoneId));
+        var zone = TodayPaperTime.FindZone(timeZoneId) ?? throw new ArgumentException("Choose a recognized time zone.", nameof(timeZoneId));
         localTime = new TimeOnly(localTime.Hour, localTime.Minute);
         return WithDatabaseAsync(ct, async db =>
         {
@@ -91,7 +91,7 @@ internal sealed class TodayPaperDailyCuration(TodayPaperScheduleStore store, ITo
         if (now < due)
             return;
 
-        var zone = CalendarAgenda.FindZone(settings.TimeZoneId) ?? TimeZoneInfo.Utc;
+        var zone = TodayPaperTime.FindZone(settings.TimeZoneId) ?? TimeZoneInfo.Utc;
         var tick = TodayPaperDailySchedule.Tick(now, settings.LocalTime, zone, settings.LastEditionDate);
         if (tick.EditionDate is { } date)
         {
@@ -145,7 +145,7 @@ internal sealed class TodayPaperDailyAdmission(IJobStateStore jobs, TimeProvider
         var now = time.GetUtcNow();
         var schedule = await db.TodayPaperSchedules.AsNoTracking().SingleOrDefaultAsync(ct);
         if (schedule is not { Enabled: true, NextDueUtc: { } due } || due > now || schedule.TimeZoneId != request.Detail
-            || CalendarAgenda.FindZone(schedule.TimeZoneId) is not { } zone || TodayPaperDailySchedule.LocalDate(now, zone) != date)
+            || TodayPaperTime.FindZone(schedule.TimeZoneId) is not { } zone || TodayPaperDailySchedule.LocalDate(now, zone) != date)
             throw new InvalidOperationException("The daily Today Paper schedule was paused or changed, so this run wasn't queued.");
 
         var kind = Kind.Name;
@@ -168,7 +168,7 @@ internal sealed class TodayPaperDailyAdmission(IJobStateStore jobs, TimeProvider
             try
             {
                 if (jobs.TryReadResult(job, out var result)
-                    && result?.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)?.ToEdition().Date == date)
+                    && TodayPaperSnapshot.ReadEdition(result)?.Date == date)
                     throw new TodayPaperAlreadyCuratedException();
             }
             catch (JsonException ex)

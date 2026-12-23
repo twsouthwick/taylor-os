@@ -101,18 +101,18 @@
             {
                 <div class="paper-column">
                     @Agenda
-                    @if (Edition.Lead is PaperMailStory deskLead)
+                    @if (Edition.Lead is PaperCorrespondence deskLead)
                     {
                         <section class="paper-section" aria-labelledby="paper-desk-lead" id="@PaperPrint.Anchor(Edition, deskLead)">
-                            <p class="paper-kicker">From your Inbox / Needs you</p>
+                            <p class="paper-kicker">@CorrespondenceDisplay.Kicker / @CorrespondenceDisplay.Heading</p>
                             <h2 id="paper-desk-lead">@Subject(deskLead)</h2>
-                            @MailStory(deskLead)
+                            @CorrespondenceBody(deskLead)
                         </section>
                     }
                 </div>
                 <div class="paper-column">
-                    @NewsSection(Edition.News.Items)
-                    @MailSection(SupportingMail, Edition.Lead is PaperMailStory ? "In brief" : "Needs you")
+                    @ReportsSection(Edition.Reports.Items)
+                    @CorrespondenceSection(SupportingCorrespondence, Edition.Lead is PaperCorrespondence ? "In brief" : CorrespondenceDisplay.Heading)
                 </div>
             }
             else
@@ -121,33 +121,52 @@
                     @if (Edition.Lead is { } lead)
                     {
                         <section class="paper-section paper-lead" aria-label="The lead" id="@PaperPrint.Anchor(Edition, lead)">
-                            <p class="paper-kicker">The lead / @(lead is PaperMailStory ? "Needs you" : lead is PaperNewsStory ? "News" : "Calendar")</p>
+                            <p class="paper-kicker">The lead / @PaperPrint.LeadLabel(Edition, lead)</p>
                             @switch (lead)
                             {
-                                case PaperMailStory mail:
+                                case PaperCorrespondence mail:
                                     <h2>@Subject(mail)</h2>
-                                    @MailStory(mail)
+                                    @CorrespondenceBody(mail)
                                     break;
-                                case PaperNewsStory news:
+                                case PaperReport news:
                                     <h2>@news.Statements[0].Text</h2>
                                     @Attribution(news, news.Statements[0])
-                                    @NewsStory(news, skipFirst: true)
+                                    @ReportBody(news, skipFirst: true)
                                     break;
                                 case PaperAppointment appointment:
                                     <h2>@appointment.Event.Title</h2>
                                     <p>@Time.EventTime(appointment.Event, Edition.Date) · @appointment.Source.CalendarName</p>
                                     break;
+                                case PaperArticle article:
+                                    <h2>@article.Title</h2>
+                                    @ArticleBody(article)
+                                    break;
                             }
                         </section>
                     }
-                    @NewsSection(Edition.News.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray())
+                    @ReportsSection(Edition.Reports.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray())
                 </div>
                 <div class="paper-column">
                     @Agenda
-                    @MailSection(SupportingMail, "Needs you")
+                    @CorrespondenceSection(SupportingCorrespondence, CorrespondenceDisplay.Heading)
                 </div>
             }
         </div>
+        @foreach (var section in Edition.Sections.Where(section => section.Descriptor.Presentation == PaperSectionPresentation.Articles))
+        {
+            <section class="paper-section">
+                <h2>@section.Descriptor.Label</h2>
+                @Notices(section.Content.Notices)
+                @foreach (var article in section.Content.Items.OfType<PaperArticle>()
+                    .Where(article => _desk || !ReferenceEquals(article, Edition.Lead)))
+                {
+                    <div id="@PaperPrint.Anchor(Edition, article)">
+                        <h3>@article.Title</h3>
+                        @ArticleBody(article)
+                    </div>
+                }
+            </section>
+        }
         <footer class="paper-footer">Private · From your saved sources</footer>
     </article>
 
@@ -176,6 +195,9 @@
     private PaperLayout? _chosen;
     private bool _desk => (_chosen ?? Edition.Curation?.Layout ?? PaperLayout.FrontPage) == PaperLayout.DeskEdition;
     private TodayTime Time => new(Edition.Zone);
+    private PaperSectionDisplay ScheduleDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Schedule);
+    private PaperSectionDisplay CorrespondenceDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Correspondence);
+    private PaperSectionDisplay ReportsDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Reports);
 
     private ElementReference _print;
     private bool _preview;
@@ -276,12 +298,12 @@
             }
         }
     }
-    private PaperMailStory[] SupportingMail => Edition.Mail.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray();
+    private PaperCorrespondence[] SupportingCorrespondence => Edition.Correspondence.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray();
 
     private RenderFragment Agenda => @<section class="paper-section" aria-labelledby="paper-agenda">
-        <p class="paper-kicker">On the calendar</p>
-        <h2 id="paper-agenda">Today at a glance</h2>
-        @Notices(Edition.Agenda.Notices)
+        <p class="paper-kicker">@ScheduleDisplay.Kicker</p>
+        <h2 id="paper-agenda">@ScheduleDisplay.Heading</h2>
+        @Notices(PaperPrint.Notices(Edition.Agenda.Notices, PaperSectionPresentation.Schedule))
         @if (Edition.Agenda.Items.Count > 0)
         {
             <ul class="paper-rows">
@@ -311,18 +333,18 @@
         }
         else if (Edition.Agenda.Notices.Count == 0)
         {
-            <p>No events today on your selected calendars.</p>
+            <p>@ScheduleDisplay.Empty</p>
         }
-        @if (!IsDisabled(Edition.Agenda))
+        @if (!IsDisabled(Edition.Agenda) && PaperPrint.PaneLink(ScheduleDisplay) is { } link)
         {
-            <a class="paper-more" href="./?pane=calendar">Open Calendar</a>
+            <a class="paper-more" href="@link">@ScheduleDisplay.LinkLabel</a>
         }
     </section>;
 
-    private RenderFragment MailSection(IReadOnlyList<PaperMailStory> stories, string heading) => @<section class="paper-section" aria-labelledby="paper-mail">
-        <p class="paper-kicker">From your Inbox</p>
+    private RenderFragment CorrespondenceSection(IReadOnlyList<PaperCorrespondence> stories, string heading) => @<section class="paper-section" aria-labelledby="paper-mail">
+        <p class="paper-kicker">@CorrespondenceDisplay.Kicker</p>
         <h2 id="paper-mail">@heading</h2>
-        @Notices(Edition.Mail.Notices)
+        @Notices(PaperPrint.Notices(Edition.Correspondence.Notices, PaperSectionPresentation.Correspondence))
         @if (stories.Count > 0)
         {
             <ul class="paper-rows">
@@ -330,26 +352,26 @@
                 {
                     <li id="@PaperPrint.Anchor(Edition, story)">
                         <h3>@Subject(story)</h3>
-                        @MailStory(story)
+                        @CorrespondenceBody(story)
                     </li>
                 }
             </ul>
         }
-        else if (Edition.Mail.Items.Count == 0 && Edition.Curation is not null)
+        else if (Edition.Correspondence.Items.Count == 0 && Edition.Curation is not null)
         {
-            <p>Copilot didn't choose any Inbox items for this edition.</p>
+            <p>@CorrespondenceDisplay.Unselected</p>
         }
-        else if (Edition.Mail.Items.Count == 0 && Edition.Mail.Notices.Count == 0)
+        else if (Edition.Correspondence.Items.Count == 0 && Edition.Correspondence.Notices.Count == 0)
         {
-            <p>No saved Needs you items.</p>
+            <p>@CorrespondenceDisplay.Empty</p>
         }
-        @if (!IsDisabled(Edition.Mail))
+        @if (!IsDisabled(Edition.Correspondence) && PaperPrint.PaneLink(CorrespondenceDisplay) is { } link)
         {
-            <a class="paper-more" href="./?pane=mail">Open Mail</a>
+            <a class="paper-more" href="@link">@CorrespondenceDisplay.LinkLabel</a>
         }
     </section>;
 
-    private RenderFragment MailStory(PaperMailStory story) => @<text>
+    private RenderFragment CorrespondenceBody(PaperCorrespondence story) => @<text>
         <p class="paper-byline">@story.Facts.Sender · @story.Facts.MailboxName ·
             <time datetime="@story.Facts.ReceivedAt.ToString("O")">@Time.Format(story.Facts.ReceivedAt, "MMM d"), @Time.Format(story.Facts.ReceivedAt, "t")</time>
         </p>
@@ -384,31 +406,34 @@
         }
     </text>;
 
-    private RenderFragment NewsSection(IReadOnlyList<PaperNewsStory> stories) => @<section class="paper-section" aria-labelledby="paper-news">
-        <p class="paper-kicker">From your feeds</p>
-        <h2 id="paper-news">Worth reading</h2>
-        @Notices(Edition.News.Notices)
+    private RenderFragment ReportsSection(IReadOnlyList<PaperReport> stories) => @<section class="paper-section" aria-labelledby="paper-news">
+        <p class="paper-kicker">@ReportsDisplay.Kicker</p>
+        <h2 id="paper-news">@ReportsDisplay.Heading</h2>
+        @Notices(PaperPrint.Notices(Edition.Reports.Notices, PaperSectionPresentation.Reports))
         @if (stories.Count > 0)
         {
             <ul class="paper-rows">
                 @foreach (var story in stories)
                 {
-                    <li id="@PaperPrint.Anchor(Edition, story)">@NewsStory(story, skipFirst: false)</li>
+                    <li id="@PaperPrint.Anchor(Edition, story)">@ReportBody(story, skipFirst: false)</li>
                 }
             </ul>
         }
-        else if (Edition.News.Items.Count == 0 && Edition.Curation is not null)
+        else if (Edition.Reports.Items.Count == 0 && Edition.Curation is not null)
         {
-            <p>Copilot didn't choose any feed stories for this edition.</p>
+            <p>@ReportsDisplay.Unselected</p>
         }
-        else if (Edition.News.Items.Count == 0 && Edition.News.Notices.Count == 0)
+        else if (Edition.Reports.Items.Count == 0 && Edition.Reports.Notices.Count == 0)
         {
-            <p>No saved stories match your News preferences.</p>
+            <p>@ReportsDisplay.Empty</p>
         }
-        <a class="paper-more" href="./?pane=news">Open News</a>
+        @if (PaperPrint.PaneLink(ReportsDisplay) is { } link)
+        {
+            <a class="paper-more" href="@link">@ReportsDisplay.LinkLabel</a>
+        }
     </section>;
 
-    private RenderFragment NewsStory(PaperNewsStory story, bool skipFirst) => @<text>
+    private RenderFragment ReportBody(PaperReport story, bool skipFirst) => @<text>
         @if (story.ConflictingReports)
         {
             <p class="paper-note">Conflicting reports</p>
@@ -420,7 +445,7 @@
         }
     </text>;
 
-    private RenderFragment Attribution(PaperNewsStory story, NewsDigestStatement statement) => @<p class="paper-byline">
+    private RenderFragment Attribution(PaperReport story, PaperStatement statement) => @<p class="paper-byline">
         @foreach (var source in story.Sources.Where(source => statement.ArticleIds.Contains(source.Id)))
         {
             <span class="paper-citation">
@@ -440,15 +465,23 @@
         }
     </p>;
 
-    private static RenderFragment Notices(IReadOnlyList<PaperSourceNotice> notices) => @<text>
+    private static RenderFragment Notices(IEnumerable<PaperSourceNotice> notices) => @<text>
         @foreach (var notice in notices)
         {
             <p class="paper-source-note">@notice.Text</p>
         }
     </text>;
 
+    private static RenderFragment ArticleBody(PaperArticle article) => @<text>
+        <p>@article.Text</p>
+        @if (WebUrl(article.Url) is { } url)
+        {
+            <a class="paper-more" href="@url" target="_blank" rel="noreferrer">Open source</a>
+        }
+    </text>;
+
     private static bool IsDisabled<T>(PaperSection<T> section) => section.Notices.Any(notice => notice.State == PaperSourceState.Disabled);
-    private static string Subject(PaperMailStory story) => PaperPrint.Subject(story);
+    private static string Subject(PaperCorrespondence story) => PaperPrint.Subject(story);
 
     private static string? WebUrl(string? value) => PaperPrint.WebUrl(value);
 }

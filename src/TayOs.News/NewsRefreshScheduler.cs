@@ -134,6 +134,7 @@ public static class NewsModule
                 .ValidateOnStart();
             tayOs.AddNewsModel();
             tayOs.AddNewsAgentTools();
+            tayOs.AddTodayPaperContributor<NewsPaperContributor>();
             services.TryAddSingleton(TimeProvider.System);
             services.AddNewsFetching();
             services.TryAddScoped<INewsRefreshStore, NewsRefreshStore>();

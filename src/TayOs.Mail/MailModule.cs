@@ -16,6 +16,7 @@ public static class MailModule
             .AddMailHtmlToText()
             .AddMailReconnectObserver()
             .AddInboxStore()
+            .AddTodayPaperContributor<MailPaperContributor>()
             .AddInboxSync()
             .AddMailFolders()
             .AddInboxBriefing()

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -12,10 +13,12 @@ using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Mail;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services.News;
 using TayOs.Services;
 using TayOs.Services.Weather;
 using TayOs.Tests.Fakes;
+using TayOs.Testing.Plugin;
 using TayOs.Today;
 using Xunit;
 
@@ -31,13 +34,13 @@ public sealed class TodayPaperTests
     [Fact]
     public async Task BothLayoutsKeepTheSameEditionAndMarkTheActiveButton()
     {
-        var mail = new PaperMailStory(new("office", "Office", "lead", 2, "Sam Rivera", "Review the proofs", Now.AddHours(-3),
+        var mail = new PaperCorrespondence(new("office", "Office", "lead", 2, "Sam Rivera", "Review the proofs", Now.AddHours(-3),
             "https://mail.example.com/lead"), "Confirm the proofs before the print run.");
-        var subjectOnly = new PaperMailStory(new("office", "Office", "brief", 1, "Alex Kim", "The studio key", Now,
+        var subjectOnly = new PaperCorrespondence(new("office", "Office", "brief", 1, "Alex Kim", "The studio key", Now,
             "javascript:alert('private')"), null);
         var eventRow = new PaperAppointment(new("office", "work", "Work"), Event("Handoff", Now.AddHours(-2)));
-        var news = new PaperNewsStory([new("The library will pilot later hours.", ["article"])],
-            [new("article", "https://ledger.example.com/library", "Civic Ledger", true, "hash", Now)], false);
+        var news = new PaperReport([new("The library will pilot later hours.", ["article"])],
+            [new("article", "https://ledger.example.com/library", "Civic Ledger", true)], false);
 
         var source = Substitute.For<ITodayPaperSource>();
         source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(
@@ -100,6 +103,28 @@ public sealed class TodayPaperTests
         Assert.Contains("Mail is disabled.", paper.Markup);
         Assert.Contains("Saved News data could not be loaded.", paper.Markup);
         Assert.DoesNotContain("No saved stories match", paper.Markup);
+    }
+
+    [Fact]
+    public async Task RegisteredPluginSectionRendersWithoutItsOwnPaneOrRenderer()
+    {
+        var host = Host.CreateApplicationBuilder();
+        host.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+        host.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
+        host.TayOs.AddToday().AddTodayPaperContributor<TestPaperContributor>();
+        await using var services = host.Services.BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var edition = await scope.ServiceProvider.GetRequiredService<ITodayPaperSource>().ReadAsync(Pacific, null, default);
+
+        var section = Assert.Single(edition.Sections);
+        Assert.Equal("test-library", section.Descriptor.Id);
+        Assert.Same(Assert.Single(section.Content.Items), edition.Lead);
+        await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, edition));
+        Assert.Equal("Library hours", paper.Find(".paper-lead h2").TextContent);
+        Assert.Contains("Check today's hours before leaving.", paper.Find(".paper").TextContent);
+        Assert.Contains("Mail is disabled.", paper.Find(".paper").TextContent);
     }
 
     [Fact]
@@ -181,7 +206,7 @@ public sealed class TodayPaperTests
         var today = yesterday with { PreparedAt = Now.AddDays(1) };
         var snapshot = today with
         {
-            News = new([], []), Lead = today.Mail.Items[0],
+            Reports = new([], []), Lead = today.Correspondence.Items[0],
             Curation = new(today.PreparedAt, "Proofs are due today.", PaperLayout.FrontPage)
         };
         var source = Substitute.For<ITodayPaperSource>();
@@ -256,7 +281,7 @@ public sealed class TodayPaperTests
         var today = yesterday with { PreparedAt = Now.AddDays(1) };
         var snapshot = today with
         {
-            News = new([], []), Lead = today.Mail.Items[0],
+            Reports = new([], []), Lead = today.Correspondence.Items[0],
             Curation = new(today.PreparedAt, "Proofs are due today.", PaperLayout.FrontPage)
         };
         var source = Substitute.For<ITodayPaperSource>();
@@ -311,7 +336,7 @@ public sealed class TodayPaperTests
             Facts = proofs.Facts with { WebLink = null },
             FullText = new(PaperFullTextState.Unavailable, "The message changed or left Needs you after the edition was prepared.")
         };
-        var unavailable = baseline with { Mail = new([story], []), Lead = story };
+        var unavailable = baseline with { Correspondence = new([story], []), Lead = story };
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, unavailable));
@@ -328,9 +353,9 @@ public sealed class TodayPaperTests
         var baseline = CurationEdition(out var proofs, out _);
         var edition = baseline with
         {
-            Mail = new([proofs with { FullText = new(PaperFullTextState.Loaded, "Line one") }, baseline.Mail.Items[1]], []),
+            Correspondence = new([proofs with { FullText = new(PaperFullTextState.Loaded, "Line one") }, baseline.Correspondence.Items[1]], []),
         };
-        edition = edition with { Lead = edition.Mail.Items[0] };
+        edition = edition with { Lead = edition.Correspondence.Items[0] };
         await using var ui = new BunitContext();
         var module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/today-paper.js");
         var fit = module.Setup<PaperPrintFit?>("fit", _ => true);
@@ -378,14 +403,14 @@ public sealed class TodayPaperTests
         Assert.NotNull(paper.Find("#paper-story-mail-0"));
     }
 
-    private static TodayPaperEdition CurationEdition(out PaperMailStory proofs, out PaperMailStory invoice)
+    private static TodayPaperEdition CurationEdition(out PaperCorrespondence proofs, out PaperCorrespondence invoice)
     {
-        proofs = new PaperMailStory(new("office", "Office", "proofs", 2, "Sam Rivera", "Review the proofs", Now.AddHours(-3),
+        proofs = new PaperCorrespondence(new("office", "Office", "proofs", 2, "Sam Rivera", "Review the proofs", Now.AddHours(-3),
             "https://mail.example.com/proofs"), "Confirm the proofs before the print run.");
-        invoice = new PaperMailStory(new("office", "Office", "invoice", 1, "Billing", "Invoice", Now.AddHours(-4), null), null);
+        invoice = new PaperCorrespondence(new("office", "Office", "invoice", 1, "Billing", "Invoice", Now.AddHours(-4), null), null);
         var appointment = new PaperAppointment(new("office", "work", "Work"), Event("Handoff", Now.AddHours(1)));
-        var news = new PaperNewsStory([new("The library will pilot later hours.", ["article"])],
-            [new("article", "https://ledger.example.com/library", "Civic Ledger", false, "hash", Now)], false);
+        var news = new PaperReport([new("The library will pilot later hours.", ["article"])],
+            [new("article", "https://ledger.example.com/library", "Civic Ledger", false)], false);
         return new(Now, Pacific, null, new([appointment], []), new([proofs, invoice], []), new([news], []), proofs);
     }
 

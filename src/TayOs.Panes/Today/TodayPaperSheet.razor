@@ -43,19 +43,20 @@
                 <div class="print-slot" data-fit-slot></div>
             </div>
             <div class="print-column" data-fit-label="second column">
-                @if (Edition.Lead is PaperMailStory deskLead)
+                @if (Edition.Lead is PaperCorrespondence deskLead)
                 {
                     <section class="print-section" data-fit-section data-fit-one="Needs you item" data-fit-many="Needs you items">
-                        <p class="print-kicker">From your Inbox / Needs you</p>
+                        <p class="print-kicker">@CorrespondenceDisplay.Kicker / @CorrespondenceDisplay.Heading</p>
                         <div class="print-block" @attributes="Fit(deskLead)">
                             <h2>@PaperPrint.Subject(deskLead)</h2>
-                            @MailStory(deskLead)
+                            @CorrespondenceBody(deskLead)
                         </div>
                     </section>
                 }
                 <div class="print-slot" data-fit-slot>
-                    @NewsSection(Edition.News.Items, movable: true)
-                    @MailSection(SupportingMail, Edition.Lead is PaperMailStory ? "In brief" : "Needs you", movable: true)
+                    @ReportsSection(Edition.Reports.Items, movable: true)
+                    @CorrespondenceSection(SupportingCorrespondence, Edition.Lead is PaperCorrespondence ? "In brief" : CorrespondenceDisplay.Heading, movable: true)
+                    @Articles
                 </div>
             </div>
         </div>
@@ -67,30 +68,35 @@
                 @if (Edition.Lead is { } lead)
                 {
                     <section class="print-section print-lead" @attributes="Fit(lead)">
-                        <p class="print-kicker">The lead / @(lead is PaperMailStory ? "Needs you" : lead is PaperNewsStory ? "News" : "Calendar")</p>
+                        <p class="print-kicker">The lead / @PaperPrint.LeadLabel(Edition, lead)</p>
                         @switch (lead)
                         {
-                            case PaperMailStory mail:
+                            case PaperCorrespondence mail:
                                 <h2>@PaperPrint.Subject(mail)</h2>
-                                @MailStory(mail)
+                                @CorrespondenceBody(mail)
                                 break;
-                            case PaperNewsStory news:
+                            case PaperReport news:
                                 <h2>@news.Statements[0].Text</h2>
                                 @Attribution(news, news.Statements[0])
-                                @NewsStory(news, skipFirst: true)
+                                @ReportBody(news, skipFirst: true)
                                 break;
                             case PaperAppointment appointment:
                                 <h2>@appointment.Event.Title</h2>
                                 <p>@Time.EventTime(appointment.Event, Edition.Date) · @appointment.Source.CalendarName</p>
                                 break;
+                            case PaperArticle article:
+                                <h2>@article.Title</h2>
+                                <p>@article.Text</p>
+                                break;
                         }
                     </section>
                 }
-                @NewsSection(Edition.News.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray())
+                @ReportsSection(Edition.Reports.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray())
+                @Articles
             </div>
             <div class="print-column" data-fit-label="schedule rail">
                 @Agenda
-                @MailSection(SupportingMail, "Needs you")
+                @CorrespondenceSection(SupportingCorrespondence, CorrespondenceDisplay.Heading)
             </div>
         </div>
     }
@@ -105,7 +111,31 @@
     [Parameter] public bool Desk { get; set; }
 
     private TodayTime Time => new(Edition.Zone);
-    private PaperMailStory[] SupportingMail => Edition.Mail.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray();
+    private PaperSectionDisplay ScheduleDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Schedule);
+    private PaperSectionDisplay CorrespondenceDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Correspondence);
+    private PaperSectionDisplay ReportsDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Reports);
+    private PaperCorrespondence[] SupportingCorrespondence => Edition.Correspondence.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray();
+
+    private RenderFragment Articles => @<text>
+        @foreach (var section in Edition.Sections.Where(section => section.Descriptor.Presentation == PaperSectionPresentation.Articles))
+        {
+            <section class="print-section" data-fit-section data-fit-one="story" data-fit-many="stories" data-fit-move="@Desk">
+                <h2>@section.Descriptor.Label</h2>
+                @Notices(section.Content.Notices)
+                <ul class="print-rows">
+                    @foreach (var article in section.Content.Items.OfType<PaperArticle>()
+                        .Where(article => Desk || !ReferenceEquals(article, Edition.Lead)))
+                    {
+                        <li @attributes="Fit(article)">
+                            <h3>@article.Title</h3>
+                            <p>@article.Text</p>
+                        </li>
+                    }
+                </ul>
+                <p class="print-omitted" hidden></p>
+            </section>
+        }
+    </text>;
 
     private Dictionary<string, object> Fit(PaperStory story)
     {
@@ -115,15 +145,15 @@
         attributes["data-fit-id"] = PaperPrint.Id(Edition, story);
         if (PaperPrint.DropRank(Edition, story) is { } drop)
             attributes["data-fit-drop"] = drop;
-        if (story is PaperMailStory mail && PaperPrint.SummaryRank(Edition, mail) is { } summary)
+        if (story is PaperCorrespondence mail && PaperPrint.SummaryRank(Edition, mail) is { } summary)
             attributes["data-fit-summary"] = summary;
         return attributes;
     }
 
     private RenderFragment Agenda => @<section class="print-section">
-        <p class="print-kicker">On the calendar</p>
-        <h2>Today at a glance</h2>
-        @Notices(Edition.Agenda.Notices)
+        <p class="print-kicker">@ScheduleDisplay.Kicker</p>
+        <h2>@ScheduleDisplay.Heading</h2>
+        @Notices(PaperPrint.Notices(Edition.Agenda.Notices, PaperSectionPresentation.Schedule))
         @if (Edition.Agenda.Items.Count > 0)
         {
             <ul class="print-rows">
@@ -142,14 +172,14 @@
         }
         else if (Edition.Agenda.Notices.Count == 0)
         {
-            <p>No events today on your selected calendars.</p>
+            <p>@ScheduleDisplay.Empty</p>
         }
     </section>;
 
-    private RenderFragment MailSection(IReadOnlyList<PaperMailStory> stories, string heading, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="Needs you item" data-fit-many="Needs you items" data-fit-move="@movable">
-        <p class="print-kicker">From your Inbox</p>
+    private RenderFragment CorrespondenceSection(IReadOnlyList<PaperCorrespondence> stories, string heading, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="Needs you item" data-fit-many="Needs you items" data-fit-move="@movable">
+        <p class="print-kicker">@CorrespondenceDisplay.Kicker</p>
         <h2>@heading</h2>
-        @Notices(Edition.Mail.Notices)
+        @Notices(PaperPrint.Notices(Edition.Correspondence.Notices, PaperSectionPresentation.Correspondence))
         @if (stories.Count > 0)
         {
             <ul class="print-rows">
@@ -157,23 +187,23 @@
                 {
                     <li @attributes="Fit(story)">
                         <h3>@PaperPrint.Subject(story)</h3>
-                        @MailStory(story)
+                        @CorrespondenceBody(story)
                     </li>
                 }
             </ul>
         }
-        else if (Edition.Mail.Items.Count == 0 && Edition.Curation is not null)
+        else if (Edition.Correspondence.Items.Count == 0 && Edition.Curation is not null)
         {
-            <p>Copilot didn't choose any Inbox items for this edition.</p>
+            <p>@CorrespondenceDisplay.Unselected</p>
         }
-        else if (Edition.Mail.Items.Count == 0 && Edition.Mail.Notices.Count == 0)
+        else if (Edition.Correspondence.Items.Count == 0 && Edition.Correspondence.Notices.Count == 0)
         {
-            <p>No saved Needs you items.</p>
+            <p>@CorrespondenceDisplay.Empty</p>
         }
         <p class="print-omitted" hidden></p>
     </section>;
 
-    private RenderFragment MailStory(PaperMailStory story) => @<text>
+    private RenderFragment CorrespondenceBody(PaperCorrespondence story) => @<text>
         <p class="print-byline">@story.Facts.Sender · @story.Facts.MailboxName · @Time.Format(story.Facts.ReceivedAt, "MMM d"), @Time.Format(story.Facts.ReceivedAt, "t")</p>
         @if (story.FullText is { State: PaperFullTextState.Loaded, Text: var body })
         {
@@ -192,7 +222,7 @@
     </text>;
 
     // A story printed without its full message says so, and where the reader can find it.
-    private RenderFragment Shortened(PaperMailStory story, string? unavailable) => @<text>
+    private RenderFragment Shortened(PaperCorrespondence story, string? unavailable) => @<text>
         @if (unavailable is not null)
         {
             <p class="print-source-note">Full message unavailable · @unavailable</p>
@@ -216,31 +246,31 @@
         }
     </text>;
 
-    private RenderFragment NewsSection(IReadOnlyList<PaperNewsStory> stories, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="feed story" data-fit-many="feed stories" data-fit-move="@movable">
-        <p class="print-kicker">From your feeds</p>
-        <h2>Worth reading</h2>
-        @Notices(Edition.News.Notices)
+    private RenderFragment ReportsSection(IReadOnlyList<PaperReport> stories, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="feed story" data-fit-many="feed stories" data-fit-move="@movable">
+        <p class="print-kicker">@ReportsDisplay.Kicker</p>
+        <h2>@ReportsDisplay.Heading</h2>
+        @Notices(PaperPrint.Notices(Edition.Reports.Notices, PaperSectionPresentation.Reports))
         @if (stories.Count > 0)
         {
             <ul class="print-rows">
                 @foreach (var story in stories)
                 {
-                    <li @attributes="Fit(story)">@NewsStory(story, skipFirst: false)</li>
+                    <li @attributes="Fit(story)">@ReportBody(story, skipFirst: false)</li>
                 }
             </ul>
         }
-        else if (Edition.News.Items.Count == 0 && Edition.Curation is not null)
+        else if (Edition.Reports.Items.Count == 0 && Edition.Curation is not null)
         {
-            <p>Copilot didn't choose any feed stories for this edition.</p>
+            <p>@ReportsDisplay.Unselected</p>
         }
-        else if (Edition.News.Items.Count == 0 && Edition.News.Notices.Count == 0)
+        else if (Edition.Reports.Items.Count == 0 && Edition.Reports.Notices.Count == 0)
         {
-            <p>No saved stories match your News preferences.</p>
+            <p>@ReportsDisplay.Empty</p>
         }
         <p class="print-omitted" hidden></p>
     </section>;
 
-    private RenderFragment NewsStory(PaperNewsStory story, bool skipFirst) => @<text>
+    private RenderFragment ReportBody(PaperReport story, bool skipFirst) => @<text>
         @if (story.ConflictingReports)
         {
             <p class="print-label">Conflicting reports</p>
@@ -252,12 +282,12 @@
         }
     </text>;
 
-    private RenderFragment Attribution(PaperNewsStory story, NewsDigestStatement statement) => @<p class="print-byline">
+    private RenderFragment Attribution(PaperReport story, PaperStatement statement) => @<p class="print-byline">
         @string.Join(" · ", story.Sources.Where(source => statement.ArticleIds.Contains(source.Id))
             .Select(source => source.ExcerptOnly ? $"{source.Publisher} (feed excerpt)" : source.Publisher))
     </p>;
 
-    private static RenderFragment Notices(IReadOnlyList<PaperSourceNotice> notices) => @<text>
+    private static RenderFragment Notices(IEnumerable<PaperSourceNotice> notices) => @<text>
         @foreach (var notice in notices)
         {
             <p class="print-source-note">@notice.Text</p>

@@ -84,7 +84,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
             Assert.Single(await PrintedAsync(page, sheet, ".print-weather-credit")));
 
         // Required content is checked block by block against the words the PDF actually printed inside each block.
-        if (edition.Lead is PaperMailStory lead)
+        if (edition.Lead is PaperCorrespondence lead)
             Assert.Equal(Squash(lead.Facts.Subject), Assert.Single(await PrintedAsync(page, sheet, "[data-fit-id='mail-0'] > h2")));
         Assert.Equal(edition.Agenda.Items.Select(item => Squash(item.Event.Title)), await PrintedAsync(page, sheet, ".print-appointment h3"));
 
@@ -92,7 +92,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         // carries a long unbroken reference, which must wrap inside its column rather than run off the sheet.
         if (sample != "sparse")
             Assert.Contains(Squash(Unbroken), Assert.Single(await PrintedAsync(page, sheet, "[data-fit-id='mail-1'] .print-full-text")));
-        foreach (var (story, index) in edition.Mail.Items.Select((story, index) => (story, index)))
+        foreach (var (story, index) in edition.Correspondence.Items.Select((story, index) => (story, index)))
         {
             if (story.FullText is not { State: PaperFullTextState.Loaded, Text: var body })
                 continue;
@@ -327,10 +327,10 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         };
         var items = new[] { lead, second }.Concat(Enumerable.Range(0, mail).Select(i =>
             Mail($"Needs you item {i}: follow up on the shared plan", $"Saved summary {i}: a short request that needs a reply this week, with enough words to wrap across a couple of lines in the rail."))).ToArray();
-        var stories = Enumerable.Range(0, news).Select(i => new PaperNewsStory(
+        var stories = Enumerable.Range(0, news).Select(i => new PaperReport(
             [new($"Feed story {i}: the city council approved later library hours for the winter season after a long public meeting.", [$"a{i}"]),
              new($"Supporting statement {i} with more context about the decision and what changes for residents next month.", [$"a{i}"])],
-            [new($"a{i}", $"https://ledger.example.com/{i}", "Civic Ledger", i % 2 == 0, "hash", Now)], false)).ToArray();
+            [new($"a{i}", $"https://ledger.example.com/{i}", "Civic Ledger", i % 2 == 0)], false)).ToArray();
         var agenda = Enumerable.Range(0, events).Select(i => Appointment($"Meeting {i}: planning review", Now.AddMinutes(30 * i))).ToArray();
         return new(Now, Pacific, null, new(agenda, []), new(items, []), new(stories, []), lead) { Curation = curation };
     }
@@ -338,7 +338,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     private static string Body(int paragraphs) => string.Join("\n\n", Enumerable.Range(0, paragraphs).Select(i =>
         $"Paragraph {i}: the printer needs the final proofs by nine, so please check the captions, the page numbers and the credits on the inside spread before you sign off."));
 
-    private static PaperMailStory Mail(string subject, string summary) =>
+    private static PaperCorrespondence Mail(string subject, string summary) =>
         new(new("office", "Office", subject, 1, "Sam Rivera", subject, Now.AddHours(-2), "https://mail.example.com/" + subject.Length), summary);
 
     private static PaperAppointment Appointment(string title, DateTimeOffset start) => new(new("office", "work", "Work"),
@@ -346,8 +346,8 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
 
     private static string Title(PaperStory story) => story switch
     {
-        PaperMailStory mail => mail.Facts.Subject,
-        PaperNewsStory news => news.Statements[0].Text,
+        PaperCorrespondence mail => mail.Facts.Subject,
+        PaperReport news => news.Statements[0].Text,
         PaperAppointment appointment => appointment.Event.Title,
         _ => ""
     };

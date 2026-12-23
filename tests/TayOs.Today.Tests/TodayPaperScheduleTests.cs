@@ -120,7 +120,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         await Finish();
         var cache = services.GetRequiredService<ProtectedJobData>();
         var preparedAt = new DateTimeOffset(2026, 3, 9, 12, 30, 0, TimeSpan.Zero);
-        var snapshot = new TodayPaperSnapshot(preparedAt, Pacific.Id, null, new([], []), new([], []), new([], []), null,
+        var snapshot = new TodayPaperSnapshot(preparedAt, Pacific.Id, null, [], null,
             new(preparedAt, "Proofs are due.", PaperLayout.FrontPage));
         var result = JsonSerializer.Serialize(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot));
         var manualJob = Guid.Parse(manual.Id);
@@ -182,7 +182,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         clock.Advance(TimeSpan.FromMinutes(30));
         var manual = Guid.Parse((await orchestrator.QueueAsync(new("manual", "today", "Curate", Detail: Pacific.Id,
             Kind: TodayPaperJobKinds.CurateTodayPaper))).Id);
-        var snapshot = new TodayPaperSnapshot(clock.GetUtcNow(), Pacific.Id, null, new([], []), new([], []), new([], []), null,
+        var snapshot = new TodayPaperSnapshot(clock.GetUtcNow(), Pacific.Id, null, [], null,
             new(clock.GetUtcNow(), "Proofs are due.", PaperLayout.FrontPage));
         var result = JsonSerializer.Serialize(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot));
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
