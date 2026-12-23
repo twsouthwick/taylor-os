@@ -31,11 +31,8 @@ public interface IAgentWorkflowRuns
     /// <summary>Admits an entry-point request for <paramref name="workflow"/>. The decision's payload is what the job receives.</summary>
     Task<JobAdmissionDecision> AdmitAsync(AgentWorkflow workflow, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct);
 
-    /// <summary>
-    /// Runs an admitted job. <paramref name="snapshotId"/> is the admitted run's snapshot, or null for a job queued before
-    /// the workflow was an agent.
-    /// </summary>
-    Task<JobOutcome> RunAsync(AgentWorkflow workflow, Guid? snapshotId, JobContext context, AgentWorkflowStep step,
+    /// <summary>Runs an admitted job using its saved approval snapshot.</summary>
+    Task<JobOutcome> RunAsync(AgentWorkflow workflow, Guid snapshotId, JobContext context, AgentWorkflowStep step,
         CancellationToken ct);
 }
 

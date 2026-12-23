@@ -7,12 +7,17 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using TayOs.Agents;
+using TayOs.Ai;
 using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Google;
+using TayOs.Jobs;
 using TayOs.Models;
+using TayOs.News;
 using TayOs.News.Rss;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
@@ -141,7 +146,8 @@ public sealed class ProviderBoundaryTests
     public async Task RegisteredMigrationsMatchTheirModelsAndPluginEntitiesStayOutOfPlatformSets()
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.TayOs.AddMail().AddCalendar().AddWeather().AddToday().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
+        builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
+            .AddMail().AddCalendar().AddWeather().AddToday().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
         builder.Services.AddLogging().AddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
         builder.Services.AddDbContextFactory<TayOsDbContext>((services, options) => options
             .UseNpgsql("Host=127.0.0.1;Database=unused", npgsql => npgsql.UseVector())
@@ -168,9 +174,12 @@ public sealed class ProviderBoundaryTests
             var assembly = context.GetService<IMigrationsAssembly>();
             Assert.Equal(modelPlugins[migration.Name].GetType().Assembly, assembly.Assembly);
             Assert.False(context.Database.HasPendingModelChanges(), $"Add a migration in {assembly.Assembly.GetName().Name}.");
-            Assert.NotEmpty(assembly.Migrations);
-            if (migration.Name == "rss")
-                Assert.Contains("20261220010653_InitialCreate", assembly.Migrations.Keys);
+            var baseline = assembly.Migrations.First();
+            Assert.EndsWith("_InitialCreate", baseline.Key, StringComparison.Ordinal);
+            var creation = assembly.CreateMigration(baseline.Value, context.Database.ProviderName!);
+            var tables = creation.UpOperations.OfType<CreateTableOperation>().ToArray();
+            Assert.NotEmpty(tables);
+            Assert.All(tables, table => Assert.Equal(modelPlugins[migration.Name].Schema, table.Schema));
         }
 
         var platformSets = typeof(TayOsDbContext).GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
@@ -268,11 +277,6 @@ public sealed class ProviderBoundaryTests
                 if (path == migratorPath)
                 {
                     Assert.Equal("MigrateAsync", Assert.Single(migrationCalls).Groups[1].Value);
-                }
-                else if (path == "tests/os-web.Tests/ConnectedAccountFlowTests.cs")
-                {
-                    // This upgrade test builds a historical schema in a fresh test database before exercising startup.
-                    Assert.Equal(["MigrateAsync", "MigrateAsync"], migrationCalls.Select(call => call.Groups[1].Value));
                 }
                 else if (migrationCalls.Count != 0)
                 {

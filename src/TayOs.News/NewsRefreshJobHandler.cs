@@ -34,6 +34,11 @@ internal sealed class NewsRefreshJobHandler(
 
     public async Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobContext context, CancellationToken ct)
     {
+        if (payload.SubscriptionIds is null || payload.OpmlListIds is null)
+        {
+            throw new JobFailedException("invalid_payload", "The saved News refresh request is incomplete. Start a new refresh.");
+        }
+
         var result = new JobResult([], [], 0, 0);
         var changed = 0;
         var retry = false;
@@ -41,7 +46,7 @@ internal sealed class NewsRefreshJobHandler(
         {
             var supported = publishers is null ? null : await publishers.ForCurrentUserAsync(ct);
             var ids = payload.SubscriptionIds;
-            var lists = opmlSync is null ? [] : payload.OpmlListIds ?? [];
+            var lists = opmlSync is null ? [] : payload.OpmlListIds;
             if (lists.Length != 0)
             {
                 // Read the lists first so feeds they add are refreshed in this run and feeds they drop are skipped.

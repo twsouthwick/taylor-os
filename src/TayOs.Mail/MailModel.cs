@@ -10,16 +10,6 @@ internal sealed class MailboxSelectionRow : IOwnedEntity
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
 
-/// <summary>Legacy settings retained for the connected-account access backfill.</summary>
-internal sealed class MailSettingsRow : IOwnedEntity
-{
-    public Guid OwnerId { get; set; }
-    public required string ConnectionAlias { get; init; }
-
-    /// <summary>True only after the owner explicitly granted the extra scope that moves mail for confirmed cleanup.</summary>
-    public bool CleanupEnabled { get; set; }
-}
-
 /// <summary>
 /// The mail module's tables, in the <c>mail</c> schema. They reference the platform's owners and account connections, and
 /// are removed with them.
@@ -56,13 +46,6 @@ internal sealed class MailModel : IDbModelBuilderPlugin
             .HasForeignKey(typeof(MessageDigestRecord), nameof(MessageDigestRecord.OwnerId)).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<MessageActionItemStateRecord>().HasOne(owners, null).WithMany()
             .HasForeignKey(nameof(MessageActionItemStateRecord.OwnerId)).OnDelete(DeleteBehavior.Cascade);
-
-        var settings = modelBuilder.Entity<MailSettingsRow>();
-        settings.ToTable("settings");
-        settings.HasKey(row => new { row.OwnerId, row.ConnectionAlias });
-        settings.Property(row => row.ConnectionAlias).HasMaxLength(64);
-        settings.HasOne<AccountConnection>().WithMany()
-            .HasForeignKey(row => new { row.OwnerId, row.ConnectionAlias }).OnDelete(DeleteBehavior.Cascade);
 
         var selection = modelBuilder.Entity<MailboxSelectionRow>();
         selection.ToTable("mailbox_selections");

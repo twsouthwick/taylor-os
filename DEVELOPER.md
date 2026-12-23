@@ -763,15 +763,26 @@ Without a container runtime the integration tests fail; use `--filter 'Category!
 to select the non-integration tests, or run the standalone Core and Data unit projects without Aspire. See
 [the web test README](tests/os-web.Tests/README.md).
 
-The EF model and migrations live in `src/TayOs.Data/Persistence`. See the
+The platform EF model and migrations live in `src/TayOs.Data/Persistence`; modules and providers
+keep their migrations in their own projects. See the
 [database guide](src/os-web/Data/README.md) for schema, startup migration and protection rules.
 
 ### Adding migrations
 
-The platform's `InitialCreate` is frozen, including its hand-written SQL for the pgvector index EF
-cannot express (later platform migrations remove that table when mail moves to `TayOs.Mail`).
-Keep it and all shipped migrations unchanged. Add a named migration for each platform
-schema change. From the repository root:
+**One-time database reset ([#469](https://github.com/twsouthwick/taylor-os/issues/469)).** Existing
+local and hosted Taylor OS databases created before the new `InitialCreate` migrations must be
+dropped and recreated. There is no in-place upgrade and existing rows are not retained. For the
+default local AppHost, stop and restart it to get fresh disposable PostgreSQL. If you configured
+persistent PostgreSQL, stop the app and drop and recreate only its Taylor OS database. See the
+[hosted reset instructions](deploy/OPERATIONS.md#upgrades-and-reviewed-ef-migrations).
+
+Before making schema changes in a worktree, create the ignored `.tayos-test-db` marker at the
+checkout root for local extension tooling. Use `aspire start --isolated` to verify the app with
+its own PostgreSQL container; never use a shared database to test migrations.
+
+The platform baseline creates only platform tables in PostgreSQL's `public` schema; every plugin
+baseline creates its own tables in its own schema. Keep these new baselines and all later shipped
+migrations unchanged. Add a named migration for each platform schema change. From the repository root:
 
 ```powershell
 dotnet tool restore
@@ -810,39 +821,32 @@ A provider or module that needs its own tables uses the `TayOs.Plugins` SDK:
 dotnet ef migrations add <MigrationName> --project <PluginProject> --startup-project <PluginProject>
 ```
 
-`tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory.CreateOptions()` lists
-the model plugins the platform migration is generated with.
+`tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory` generates the
+platform migration without any plugins.
 
 `TayOs.AI` owns `ai.copilot_sessions` and `ai.copilot_session_events`, with its own
 `ai.__ef_migrations_ai` history. Its model depends on `jobs`, so its `InitialCreate` adds the foreign key
-from each session to its job (cascading on delete). The platform migration `MoveCopilotSessionsToAi` drops
-the old tables without copying their data. The platform and Jobs reach sessions only through generic hooks:
+from each session to its job (cascading on delete). The platform and Jobs reach sessions only through generic hooks:
 `IJobAttemptObserver` ends an attempt's running sessions in the transaction that finishes the job,
 `IAccountRemovalObserver` deletes sessions that may hold a removed connection's mail, and an `IRetentionPolicy`
 prunes ended sessions.
 
 `TayOs.Calendar` owns `calendar.settings` and the encrypted `calendar.change_plans`, with its
-own `calendar.__ef_migrations_calendar` history. The platform migration removing the old
-calendar columns does not copy their data. Calendar events still live only in the shared cache.
+own `calendar.__ef_migrations_calendar` history. Calendar events live only in the shared cache.
 
 `TayOs.Mail` owns the Inbox, triage, cleanup, digest, embedding, mail settings and mailbox tool
 tables in the `mail` schema, with its own `mail.__ef_migrations_mail` history. Its `InitialCreate`
-creates the pgvector extension and the 1536-dimension HNSW index. The platform migration
-`MoveMailToModule` drops the old platform mail tables and `connected_accounts.CleanupEnabled`
-without copying their data: mail state starts empty, and the next sync rebuilds the Inbox. Raw SQL in the
+creates the pgvector extension and the 1536-dimension HNSW index. Raw SQL in the
 module names its tables with the `mail.` schema. The platform reaches mail only through generic
 hooks: job registrations (lanes, coalescing and admission policies), `IAccountReconnectObserver`
 for a replaced grant, `IJobCompletionObserver` and `IAccountFeaturePolicy`; no platform query
 reads a mail table.
 
 `TayOs.Agents` owns private agent definitions and revisions and agent schedules in the `agents` schema, with its own
-`agents.__ef_migrations_agents` history. The platform migration `MoveAgentsToModule` drops the old platform tables without
-copying their data, so owners recreate private agents and schedules. Runs themselves are jobs and stay in `jobs.jobs`.
+`agents.__ef_migrations_agents` history. Runs themselves are jobs and live in `jobs.jobs`.
 
 `TayOs.News` owns subscriptions, entries, OPML lists, publishers, credentials, preferences and the
-grouped digest in the `news` schema, with its own `news.__ef_migrations_news` history. The platform
-migration `MoveNewsToModule` drops the old `news_*` tables without copying their data, so News
-starts empty and each owner re-adds their feeds. The platform reaches News only through generic
+grouped digest in the `news` schema, with its own `news.__ef_migrations_news` history. The platform reaches News only through generic
 hooks: job registrations and the `RefreshNews` admission policy, which saves the owner's active
 feeds and lists in the job payload, and the `AgentWorkflow` registration through which host agent
 runs admit and run the News digest. Agents read feeds through Core's `INewsAgentFeeds`, which is
@@ -851,13 +855,11 @@ absent when News isn't installed. Feed providers keep their own state: News call
 foreign key to a News table.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
-`weather.__ef_migrations_weather` history. The platform migration `MoveWeatherToModule` drops the old
-platform weather tables without copying their data, so owners choose their places and units again.
+`weather.__ef_migrations_weather` history.
 The host adapts the module's contracts to the Weather pane's own types in `WeatherPaneInputs`.
 
-`TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history. The platform migration
-`MoveTodayPaperToModule` drops the old `today_paper_schedules` table without copying its data, so owners turn their daily
-edition on again. Curated editions stay in job results. The paper learns which calendar accounts lack read access through
+`TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.
+Curated editions stay in job results. The paper learns which calendar accounts lack read access through
 Core's `IConnectedAccountAccessGaps`, which the host supplies because it owns provider configuration.
 
 ### Feed sources and RSS state

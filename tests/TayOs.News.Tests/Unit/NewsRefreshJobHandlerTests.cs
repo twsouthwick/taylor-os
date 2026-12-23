@@ -491,7 +491,7 @@ public sealed class NewsRefreshJobHandlerTests
                     credentialRequired: feed.FeedAccess is not null, credential: credential, paused: IsPausedDuringResolution);
             });
             return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation, publishers: Publishers)
-                .RunAsync(new(feeds), Execution, default);
+                .RunAsync(new(feeds, []), Execution, default);
         }
     }
 }

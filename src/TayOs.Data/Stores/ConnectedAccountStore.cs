@@ -126,8 +126,6 @@ internal sealed class ConnectedAccountStore(
             }
         }
 
-        // Older code must not interpret a replaced grant using stale legacy settings.
-        db.Entry(account).Property<int>("Capabilities").CurrentValue = 0;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(ownerId, ChangeTopic.Account(connectionId));

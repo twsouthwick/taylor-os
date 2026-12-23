@@ -3,7 +3,6 @@ using System.Text.Json;
 
 namespace TayOs.News;
 
-/// <param name="OpmlListIds">Followed OPML lists to read first; null in jobs queued before lists existed.</param>
 internal sealed record NewsRefreshOutcome(int Changed, string? Error, bool ErrorIsTransient);
 internal sealed record ArticleCandidate(string Key, string? Url, string? Excerpt);
 internal sealed record NewsRefreshState(Guid? LastRefreshExecutionId, Guid? LastRefreshJobId, int LastRefreshChangedEntries,

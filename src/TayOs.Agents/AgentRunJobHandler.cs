@@ -30,10 +30,10 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
     public Task<JobOutcome> RunAsync(AgentRunPayload payload, JobContext context, CancellationToken ct) =>
         RunWithDeadlineAsync(payload.SnapshotId, context, null, ct);
 
-    internal Task<JobOutcome> RunWorkflowAsync(AgentWorkflow workflow, Guid? snapshotId, JobContext context,
+    internal Task<JobOutcome> RunWorkflowAsync(AgentWorkflow workflow, Guid snapshotId, JobContext context,
         AgentWorkflowStep step, CancellationToken ct) => RunWithDeadlineAsync(snapshotId, context, (workflow, step), ct);
 
-    private async Task<JobOutcome> RunWithDeadlineAsync(Guid? snapshotId, JobContext context,
+    private async Task<JobOutcome> RunWithDeadlineAsync(Guid snapshotId, JobContext context,
         (AgentWorkflow Workflow, AgentWorkflowStep Step)? digest, CancellationToken ct)
     {
         using var deadline = new CancellationTokenSource(options.CurrentValue.RunTimeout, time);
@@ -52,27 +52,12 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         }
     }
 
-    private async Task<JobOutcome> ExecuteAsync(Guid? snapshotId, JobContext context,
+    private async Task<JobOutcome> ExecuteAsync(Guid snapshotId, JobContext context,
         (AgentWorkflow Workflow, AgentWorkflowStep Step)? digest, CancellationToken ct)
     {
         if (context.Job.ConnectionAlias is not null)
         {
             throw AgentRunToolBindings.AccessChanged();
-        }
-        if (snapshotId is null && digest is not null)
-        {
-            // Legacy requests have no agent snapshot. Drain in the original lane only if hosted inference is currently allowed.
-            if (await store.FindAsync(context.Job.Id, ct) is not null)
-            {
-                throw AgentRunStore.UnreadableConfiguration();
-            }
-            RequireInferenceEnabled();
-            return await digest.Value.Step(digest.Value.Workflow.Definition.Instructions, context, token =>
-            {
-                token.ThrowIfCancellationRequested();
-                RequireInferenceEnabled();
-                return Task.CompletedTask;
-            }, ct);
         }
         if (await store.FindAsync(context.Job.Id, ct) is not { } saved || saved.Input.SnapshotId != snapshotId)
         {

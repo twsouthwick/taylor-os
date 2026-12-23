@@ -54,7 +54,7 @@ internal sealed class AgentRunHistory(IUserDbContextFactory contexts, IJobStateS
         CancellationToken ct) =>
         await runs.Where(job => job.Kind == kind && job.Status == WorkItemStatus.Completed)
             .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct) is { } run
-                ? Result(run, WorkflowRevision(run, AgentRunStore.ReadInput(run, jobStates))) : null;
+                ? Result(run, WorkflowRevision(AgentRunStore.ReadInput(run, jobStates))) : null;
 
     private async Task<AgentRunResult?> FindLastSuccessfulAsync(IQueryable<JobState> runs, string definitionId, CancellationToken ct)
     {
@@ -103,25 +103,20 @@ internal sealed class AgentRunHistory(IUserDbContextFactory contexts, IJobStateS
         return jobStates.Query(db).Where(job => kinds.Contains(job.Kind));
     }
 
-    private static string WorkflowRevision(JobState job, AgentRunInput? input) =>
-        input?.Definition.Revision ?? (job.ProtectedInput is null ? "Legacy" : "Unavailable");
+    private static string WorkflowRevision(AgentRunInput? input) => input?.Definition.Revision ?? "Unavailable";
 
-    private AgentRunSummary Summarize(JobState job, AgentRunInput? input)
-    {
-        // Workflow jobs queued before their workflow was an agent have no saved definition.
-        var workflow = job.Kind == AgentRunService.Kind ? null : workflows.ForKind(job.Kind);
-        return Summarize(job, input, workflow);
-    }
+    private AgentRunSummary Summarize(JobState job, AgentRunInput? input) =>
+        Summarize(job, input, job.Kind == AgentRunService.Kind ? null : workflows.ForKind(job.Kind));
 
     private static AgentRunSummary Summarize(JobState job, AgentRunInput? input, AgentWorkflow? workflow) => new(job.Id,
         input?.Definition.PrivateTitle ?? input?.Definition.BuiltInTitle ?? input?.Definition.Id
             ?? workflow?.Definition.Title,
-        workflow is not null ? WorkflowRevision(job, input) : input?.Definition.Revision, input?.Trigger switch
+        workflow is not null ? WorkflowRevision(input) : input?.Definition.Revision, input?.Trigger switch
         {
             AgentRunTrigger.Manual => "Manual",
             AgentRunTrigger.Cron => "Scheduled",
             AgentRunTrigger.EntryPoint => "Dashboard",
-            _ => workflow is not null && job.ProtectedInput is null ? "Dashboard" : null
+            _ => null
         },
         job.Status, job.CreatedAt, job.StartedAt, job.UpdatedAt, job.CompletedAt, job.CancelRequested,
         job.Error == "handler_failed" ? "The run failed unexpectedly. Try again or ask the operator to check the job."

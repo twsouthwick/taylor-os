@@ -138,11 +138,10 @@ public sealed class NewsOpmlSyncTests
             new NewsOpmlSync(test.Store, resolver, binder));
 
         await handler.RunAsync(new NewsRefreshPayload([], [test.ListId]), test.Execution, default);
-        // Jobs queued before lists existed have no list IDs and still refresh their feeds.
-        var legacy = JsonSerializer.Deserialize<NewsRefreshPayload>($$"""{"SubscriptionIds":["{{listed}}"]}""")!;
-        await handler.RunAsync(legacy, test.Execution, default);
+        var incomplete = JsonSerializer.Deserialize<NewsRefreshPayload>($$"""{"SubscriptionIds":["{{listed}}"]}""")!;
+        await Assert.ThrowsAsync<JobFailedException>(() => handler.RunAsync(incomplete, test.Execution, default));
 
-        await refresh.Received(2).ReadAsync(listed, Arg.Any<CancellationToken>());
+        await refresh.Received(1).ReadAsync(listed, Arg.Any<CancellationToken>());
         await test.Store.Received(1).ReadForSyncAsync(test.ListId, Arg.Any<CancellationToken>());
     }
 

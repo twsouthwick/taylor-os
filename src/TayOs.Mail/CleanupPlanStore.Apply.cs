@@ -69,11 +69,6 @@ internal sealed partial class CleanupPlanStore
             await transaction.CommitAsync(ct);
             return new(CleanupStartResult.ConnectionChanged, plan.Id);
         }
-        if (cache is not null)
-        {
-            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, cache, platform, time, plan.MailboxAlias, ct);
-        }
-
         var briefingCurrent = plan.Source != CleanupPlanSource.Briefing
             || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, platform, plan.Id, ct);
         plan.Status = CleanupPlanStatus.Applying;

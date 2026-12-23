@@ -38,15 +38,15 @@ against the old schema. Runtime database configuration comes from Aspire's `tayl
 migration tooling uses a placeholder connection string unless `TAYOS_DESIGN_CONNECTION_STRING`
 is set.
 
-The platform and each plugin start from their own frozen baseline and append migrations for
-later changes. Databases created before the frozen platform baseline have no automatic upgrade
-path. See [adding migrations](../../../DEVELOPER.md#adding-migrations). The web app never
+The platform and each plugin start from their own `InitialCreate` migration and append migrations
+for later changes. Drop and recreate any database created before these baselines; there is no
+in-place upgrade. See [adding migrations](../../../DEVELOPER.md#adding-migrations). The web app never
 reads or migrates the canvas DPAPI/SQLite database. Reconnect in the web
 Accounts tab: hosted connections never import old device-code or MSAL caches. A mailbox choice
 explicitly saved in the web app is restored for that owner on the next sign-in.
 
 The schema requires PostgreSQL with pgvector installed (the AppHost and
-self-hosted Compose use `pgvector/pgvector:pg18`). The platform creates the `vector` extension;
+self-hosted Compose use `pgvector/pgvector:pg18`). The Mail migration creates the `vector` extension;
 the Mail module's `mail.message_embeddings` holds owner/connection/message-keyed rows that
 cascade with Inbox messages, with a partial HNSW
 cosine index for 1536-dimensional vectors. Other dimensions use exact search. A configured
@@ -99,9 +99,8 @@ alone and not claimed. A failed, partial or invalid list read records SyncError 
 A listed feed that fails validation temporarily is retried on the next refresh (the list's validators
 are not saved until every entry has been checked); a permanently invalid one is retried only when the
 list changes. A list never overwrites edits to its feeds, and they can't be removed on their own.
-Unfollowing deletes the list, and the database cascade removes its feeds and their credentials. Jobs
-queued before this change have no list IDs and refresh only their feed snapshot. Owners who follow a
-list are due for scheduled refresh even without direct feeds.
+Unfollowing deletes the list, and the database cascade removes its feeds and their credentials.
+Owners who follow a list are due for scheduled refresh even without direct feeds.
 
 For a private LAN feed, an operator can allow one exact URL for one dashboard owner. Set these
 environment variables on the **web app** (or the equivalent `News:InternalFeeds` configuration)
