@@ -8,7 +8,7 @@ using Module = TayOs.Weather;
 namespace TayOs.Tests.Unit;
 
 [Trait("Category", "Unit")]
-public sealed class WeatherPaneInputsTests
+public sealed class WeatherPaneSourceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 22, 20, 0, 0, TimeSpan.Zero);
     private static readonly WeatherLocation Oregon = new(1, "Portland", "Oregon", "United States", 45.52, -122.68);
@@ -80,7 +80,7 @@ public sealed class WeatherPaneInputsTests
 
     private static readonly Guid Owner = Guid.Parse("6d1c9a39-bc64-4a5f-9b4d-0b8b9ad3a1c2");
 
-    private static (WeatherPaneInputs, Module.IWeatherPlaces, Module.IWeatherProvider, Module.IRadarProvider,
+    private static (WeatherPaneSource, Module.IWeatherPlaces, Module.IWeatherProvider, Module.IRadarProvider,
         Module.IAlertProvider, IOwnerChangePublisher) Inputs()
     {
         var places = Substitute.For<Module.IWeatherPlaces>();

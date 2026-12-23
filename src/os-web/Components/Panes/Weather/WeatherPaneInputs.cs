@@ -5,7 +5,7 @@ using Module = TayOs.Weather;
 namespace TayOs.Components.Panes.Weather;
 
 /// <summary>Adapts the weather module's places and providers to the pane's own contracts.</summary>
-internal sealed class WeatherPaneInputs(Module.IWeatherPlaces places, Module.IWeatherProvider weather,
+internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWeatherProvider weather,
     Module.IRadarProvider radar, Module.IAlertProvider alerts, ICurrentUser user,
     IOwnerChangePublisher changes) : IWeatherPaneInputs
 {
@@ -128,14 +128,11 @@ internal sealed class WeatherPaneInputs(Module.IWeatherPlaces places, Module.IWe
         new(location.Id, location.City, location.Region, location.Country, location.Latitude, location.Longitude);
 }
 
-internal static class WeatherPaneRegistration
+internal static class WeatherPaneInputs
 {
-    extension(IServiceCollection services)
+    internal static IServiceCollection AddWeatherPaneInputs(this IServiceCollection services)
     {
-        internal IServiceCollection AddWeatherPaneInputs()
-        {
-            services.TryAddScoped<IWeatherPaneInputs, WeatherPaneInputs>();
-            return services;
-        }
+        services.TryAddScoped<IWeatherPaneInputs, WeatherPaneSource>();
+        return services;
     }
 }
