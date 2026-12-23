@@ -263,26 +263,27 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
         IQueryable<InboxMessageRecord> messagesToRead = AutomaticMessages(db).Where(m => m.MailboxAlias == alias)
             .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId);
         if (count is { } limit) messagesToRead = messagesToRead.Skip(offset).Take(limit);
-        var rows = await messagesToRead
+        var rows = messagesToRead
             .Select(m => new
             {
-                Message = m,
+                m.MailboxAlias, m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject, m.FolderName,
+                m.Triage, m.TriageStale, m.Attention,
                 CanCleanUp = eligible.Any(e => e.ProviderMessageId == m.ProviderMessageId)
                     && (m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete)
-            }).ToArrayAsync(ct);
+            });
         var corrections = InboxTriageStore.ReadCorrections(cache, state) ?? new(StringComparer.Ordinal);
-        var messages = new List<BriefingMessage>(rows.Length);
-        foreach (var row in rows)
+        var messages = new List<BriefingMessage>();
+        await foreach (var m in rows.AsAsyncEnumerable().WithCancellation(ct))
         {
-            var m = row.Message;
-            if (InboxTriageStore.ReadTriage(cache, state.OwnerId, m, state.GrantRevision) is not { } triage) continue;
+            if (InboxTriageStore.ReadTriage(cache, state.OwnerId, m.MailboxAlias, m.ProviderMessageId, m.Triage,
+                state.GrantRevision) is not { } triage) continue;
             var stale = m.TriageStale || triage.Version != m.ContentVersion;
             var correction = corrections.GetValueOrDefault(m.ProviderMessageId);
             var actions = triage.Actions.Select(text => new BriefingAction(text,
                 correction?.DoneActions.Contains(text, StringComparer.Ordinal) == true)).ToList();
             actions.AddRange((correction?.DoneActions ?? []).Except(triage.Actions, StringComparer.Ordinal).Select(text => new BriefingAction(text, true)));
             var message = new BriefingMessage(m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject,
-                triage.Section, triage.Section, triage.Summary, triage.Why, actions, !stale && row.CanCleanUp, correction?.Keep == true)
+                triage.Section, triage.Section, triage.Summary, triage.Why, actions, !stale && m.CanCleanUp, correction?.Keep == true)
                 { Stale = stale, FolderName = m.FolderName };
             messages.Add(m.Attention is MailCategory.NotForMe or MailCategory.NeedsMe ? WithSavedAttention(message, m.Attention) : message);
         }

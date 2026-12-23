@@ -153,7 +153,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         var rows = await ThreadRows(db, alias, key).AsNoTracking().OrderBy(m => m.ProviderMessageId).ToArrayAsync(ct);
         return new(key, key[0] == 't' ? key[2..] : null, rows.Select(m =>
         {
-            var saved = ReadTriage(cache, owner, m, attempt.Grant);
+            var saved = ReadTriage(cache, owner, m.MailboxAlias, m.ProviderMessageId, m.Triage, attempt.Grant);
             return new TriageTarget(m.ProviderMessageId, m.ContentVersion, saved?.Fingerprint)
                 { FolderId = m.FolderId, FolderName = m.FolderName };
         }).ToArray());
@@ -280,10 +280,10 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
             && mailboxes.Any(a => a.Alias == s.MailboxAlias && a.Revision == s.GrantRevision));
     }
 
-    internal static SavedTriage? ReadTriage(ProtectedCache cache, Guid owner, InboxMessageRecord row, Guid grant)
+    internal static SavedTriage? ReadTriage(ProtectedCache cache, Guid owner, string alias, string messageId, string? triage, Guid grant)
     {
-        if (row.Triage is null || !ProtectedCache.TryUnprotect(cache.ForMailbox(owner, row.MailboxAlias,
-            "automatic-triage", row.ProviderMessageId), row.Triage, out var json)) return null;
+        if (triage is null || !ProtectedCache.TryUnprotect(cache.ForMailbox(owner, alias,
+            "automatic-triage", messageId), triage, out var json)) return null;
         return JsonSerializer.Deserialize<SavedTriage>(json!) is { } result && result.Grant == grant ? result : null;
     }
 
