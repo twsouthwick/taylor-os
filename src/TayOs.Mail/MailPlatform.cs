@@ -6,7 +6,7 @@ internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState a
     public IJobStateStore JobStore => jobs;
 
     public T? AccountMetadata<T>(string provider) where T : class =>
-        services.GetKeyedService<IAccountProvider>(provider)?.Metadata.Get<T>();
+        services.GetKeyedService<AccountProviderMetadata>(provider)?.Features.Get<T>();
 
     /// <summary>The owner's jobs, or every owner's on a system context.</summary>
     public IQueryable<JobState> Jobs(TayOsDbContextBase db) => jobs.Query(db);

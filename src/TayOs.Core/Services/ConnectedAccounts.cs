@@ -99,8 +99,6 @@ public sealed class AccountFeatureGrantRequirements(IReadOnlySet<Type> features)
 /// <summary>A copy of a feature collection that rejects changes.</summary>
 public sealed class ReadOnlyFeatureCollection : IFeatureCollection
 {
-    internal static readonly ReadOnlyFeatureCollection Empty = new(new FeatureCollection());
-
     private readonly Dictionary<Type, object> _features;
 
     public ReadOnlyFeatureCollection(IFeatureCollection features)

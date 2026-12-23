@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Plugins;
 
 namespace TayOs.Google;
 
@@ -19,7 +20,7 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
         CalendarLabel = "Google"
     };
 
-    public override IFeatureCollection Metadata { get; } = new ReadOnlyFeatureCollection(new FeatureCollection
+    internal static AccountProviderMetadata Metadata { get; } = new(new FeatureCollection
     {
         [typeof(MailThreadSource)] = ThreadSource,
         [typeof(MailCleanupFeature)] = Cleanup,

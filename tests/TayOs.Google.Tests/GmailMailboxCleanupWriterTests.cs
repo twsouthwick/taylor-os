@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Plugins;
 using TayOs.Services;
 using Xunit;
 
@@ -20,9 +21,9 @@ public sealed class GmailMailboxCleanupWriterTests
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
         using var client = new HttpClient(transport);
         using var host = GoogleTestServices.CreateBuilder().Build();
-        var provider = host.Services.GetRequiredKeyedService<IAccountProvider>(ConnectedAccountProviders.Google);
-        Assert.Equal("Gmail", provider.Metadata.Get<MailThreadSource>()?.Kind.Label);
-        var cleanup = Assert.IsType<MailCleanupFeature>(provider.Metadata.Get<MailCleanupFeature>());
+        var metadata = host.Services.GetRequiredKeyedService<AccountProviderMetadata>(ConnectedAccountProviders.Google).Features;
+        Assert.Equal("Gmail", metadata.Get<MailThreadSource>()?.Kind.Label);
+        var cleanup = Assert.IsType<MailCleanupFeature>(metadata.Get<MailCleanupFeature>());
         var destination = Assert.IsType<MailCleanupDestination>(cleanup.Destination(suggestion));
         Assert.Equal((id, label, cacheEffect), (destination.Id, destination.Label, destination.CacheEffect));
         Assert.Empty(transport.Requests);

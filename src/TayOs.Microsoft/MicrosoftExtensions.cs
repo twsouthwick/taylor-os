@@ -24,7 +24,8 @@ public static class MicrosoftExtensions
                 .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
                 .RemoveAllLoggers();
             // Mail.ReadWrite permits moves but never sending.
-            return tayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind, GraphAccountProvider.ReadConfiguration)
+            return tayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind,
+                    GraphAccountProvider.ReadConfiguration, GraphAccountProvider.Metadata)
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailRead,
                     [GraphAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
                     typeof(IMessageBodyFeature),                     typeof(IRawMessageFeature), typeof(IMessageLinkFeature))

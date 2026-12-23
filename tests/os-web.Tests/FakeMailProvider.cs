@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -365,11 +366,11 @@ internal sealed class FakeMailProvider
 }
 
 /// <summary>Binds the fake mailbox provider's accounts. The host runs the connect flow against <see cref="FakeMailProvider.OAuthEndpoints"/>.</summary>
-internal sealed class FakeAccountProvider(FakeMailProvider provider, string providerId) : IAccountProvider
+internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountProvider
 {
     public AccountProviderKind Kind { get; } = new("fake", "Fake");
 
-    public IFeatureCollection Metadata { get; } = new ReadOnlyFeatureCollection(new FeatureCollection
+    internal static AccountProviderMetadata MetadataFor(string providerId) => new(new FeatureCollection
     {
         [typeof(MailThreadSource)] = new MailThreadSource(providerId switch
         {
