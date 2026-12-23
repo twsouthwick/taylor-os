@@ -22,7 +22,7 @@ public sealed class DigestNewsJobHandlerTests
                 new(ArticleAvailability.FullArticle, "Signed in", new("Subscriber article", "Private full text.", null, null),
                     CredentialOrigin: "https://review.example"), Now.AddHours(-3))!,
             Full("https://city.example/bridge-update", "The bridge opens Friday.", 4),
-            Full("https://older.example/1", "The park is open.", 5)
+            Full("https://older.example/1", "The park is open. " + new string('\u00e9', 1_500), 5)
         ]);
         var agent = new FakeChat("""
             {"developments":[
@@ -46,8 +46,13 @@ public sealed class DigestNewsJobHandlerTests
         Assert.True(bridge.ConflictingReports);
         Assert.Equal(["a2", "a3", "a4"], bridge.Sources.Select(source => source.Id));
         Assert.Equal("https://review.example/bridge", Assert.Single(bridge.Sources, source => source.ExcerptOnly).Url);
-        Assert.All(result.Developments.SelectMany(item => item.Sources),
-            source => Assert.Matches("^[A-F0-9]{64}$", source.ContentHash));
+        Assert.Equal([
+            "F9D95D135AC76AD529C40833396F61E77B13922B802B6CFFEB209B336C7BAEEC",
+            "07DC1629A99550AFB73E396CC5A090138F9CF0DAC4B26834824B43DB6F9AEBB6",
+            "F9D95D135AC76AD529C40833396F61E77B13922B802B6CFFEB209B336C7BAEEC",
+            "8F2B17C9FD502E8E8184F1A8695F7CDB3D605750707E176676F25435AD6BE88B",
+            "7B3F70E742C1CDB884847F683211DDDBE83049F7C3749B92E60998E9A9532A49"
+        ], result.Developments.SelectMany(item => item.Sources).Select(source => source.ContentHash));
         var request = Assert.Single(agent.Runs).Options;
         Assert.Null(request.Tools);
         Assert.IsType<ChatResponseFormatJson>(request.ResponseFormat);
