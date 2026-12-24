@@ -49,11 +49,12 @@ public sealed class LayoutPrimitiveTests
         var section = full.Find("section");
         Assert.Equal("Jobs", section.GetAttribute("aria-label"));
         Assert.Equal(["pane-layout", "pane-layout--rail", "pane-layout--detail"], section.ClassList.ToArray());
-        Assert.Equal(["bar", "rail", "main", "detail"], section.Children.Select(child => child.TextContent).ToArray());
+        Assert.Equal(["bar", "rail", "main", "detail"], full.Find(".pane-layout__grid").Children
+            .Select(child => child.ClassList[0]["pane-layout__".Length..]).ToArray());
 
         var mainOnly = ui.Render<PaneLayout>(parameters => parameters.AddChildContent("main"));
         Assert.Equal(["pane-layout"], mainOnly.Find("section").ClassList.ToArray());
-        Assert.Single(mainOnly.Find("section").Children);
+        Assert.Single(mainOnly.Find(".pane-layout__grid").Children);
 
         var custom = ui.Render<PaneLayout>(parameters => parameters
             .Add(layout => layout.Rail, (RenderFragment)(b => b.AddContent(0, "rail")))

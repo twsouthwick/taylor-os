@@ -10,6 +10,8 @@ public sealed class TasksTab : ControlPane
     private PaneDestination? _destination;
 
     protected override string Badge => $"{Context.WorkItems.Count(item => !item.IsTerminal)} in flight";
+    protected override string RailSummary => _filter.Label();
+    protected override string DetailBackLabel => "Back to jobs";
 
     // Job logs can grow without changing the progress supplied by the dashboard.
     protected override void OnInitialized() => Watch(ChangeTopic.Jobs, () => Task.CompletedTask);
@@ -45,6 +47,7 @@ public sealed class TasksTab : ControlPane
                 new(visible, _selectedId, Handle<WorkItemProgress>(item =>
                 {
                     _selectedId = item.Id;
+                    ShowDetail();
                     return Task.CompletedTask;
                 })));
         yield return PaneControl.For<JobDetail, JobDetailData>("job-detail", PaneRegion.Detail,

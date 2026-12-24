@@ -1,8 +1,5 @@
 .pane-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "bar" "main";
-    gap: 1rem;
+    container: pane / inline-size;
     min-width: 0;
     padding: var(--panel-padding);
     border: 1px solid var(--line);
@@ -11,17 +8,25 @@
     overflow-wrap: anywhere;
 }
 
-.pane-layout--rail {
+.pane-layout__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "bar" "main";
+    gap: 1rem;
+    min-width: 0;
+}
+
+.pane-layout--rail > .pane-layout__grid {
     grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr);
     grid-template-areas: "bar bar" "rail main";
 }
 
-.pane-layout--detail {
+.pane-layout--detail > .pane-layout__grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
     grid-template-areas: "bar bar" "main detail";
 }
 
-.pane-layout--rail.pane-layout--detail {
+.pane-layout--rail.pane-layout--detail > .pane-layout__grid {
     grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr) minmax(0, 1.1fr);
     grid-template-areas: "bar bar bar" "rail main detail";
 }
@@ -33,7 +38,15 @@
 
 .pane-layout__rail {
     grid-area: rail;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
     min-width: 0;
+}
+
+.pane-layout__rail-toggle,
+.pane-layout__back {
+    display: none;
 }
 
 .pane-layout__main {
@@ -46,31 +59,126 @@
 
 .pane-layout__detail {
     grid-area: detail;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
     min-width: 0;
+    scroll-margin-block-start: 4.5rem;
 }
 
-@media (max-width: 64rem) {
-    .pane-layout--detail {
+.pane-layout__detail:focus {
+    outline: none;
+}
+
+.pane-layout__detail:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+/* Medium panes keep list and detail side by side and fold the rail into a toggle above them. */
+@container pane (max-width: 65.999rem) {
+    .pane-layout--rail.pane-layout--detail > .pane-layout__grid {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+        grid-template-areas: "bar bar" "rail rail" "main detail";
+    }
+
+    .pane-layout--rail.pane-layout--detail .pane-layout__rail-toggle {
+        display: flex;
+    }
+
+    .pane-layout--rail.pane-layout--detail .pane-layout__rail[data-open="false"] > .pane-layout__rail-content {
+        display: none;
+    }
+}
+
+/* Narrow panes stack one region at a time: concise rail access, then the list, or the selected item's detail. */
+@container pane (max-width: 47.999rem) {
+    .pane-layout__grid,
+    .pane-layout--rail > .pane-layout__grid,
+    .pane-layout--detail > .pane-layout__grid,
+    .pane-layout--rail.pane-layout--detail > .pane-layout__grid {
+        --pane-stacked: 1;
         grid-template-columns: minmax(0, 1fr);
-        grid-template-areas: "bar" "main" "detail";
-    }
-}
-
-@media (max-width: 72rem) {
-    .pane-layout--rail.pane-layout--detail {
-        grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr);
-        grid-template-areas: "bar bar" "rail main" "rail detail";
-    }
-}
-
-@media (max-width: 48rem) {
-    .pane-layout--rail,
-    .pane-layout--rail.pane-layout--detail {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-areas: "bar" "rail" "main";
-    }
-
-    .pane-layout--rail.pane-layout--detail {
         grid-template-areas: "bar" "rail" "main" "detail";
     }
+
+    .pane-layout--rail .pane-layout__rail-toggle,
+    .pane-layout__back {
+        display: flex;
+    }
+
+    .pane-layout--rail .pane-layout__rail[data-open="false"] > .pane-layout__rail-content {
+        display: none;
+    }
+
+    /* Nothing to read until an item is chosen; the list says how to choose one. */
+    .pane-layout__detail:has([data-state="no-selection"]) {
+        display: none;
+    }
+
+    .pane-layout__grid[data-list-detail="true"][data-view="list"] > .pane-layout__detail,
+    .pane-layout__grid[data-view="detail"] > .pane-layout__rail,
+    .pane-layout__grid[data-view="detail"] > .pane-layout__main {
+        display: none;
+    }
+}
+
+.pane-layout__rail-toggle,
+.pane-layout__back {
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.875rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface-muted);
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.pane-layout__rail-toggle {
+    justify-content: space-between;
+    width: 100%;
+}
+
+.pane-layout__rail-toggle::after {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-inline-end: 2px solid currentColor;
+    border-block-end: 2px solid currentColor;
+    transform: rotate(45deg);
+    margin-inline-start: auto;
+}
+
+.pane-layout__rail-toggle[aria-expanded="true"]::after {
+    transform: rotate(225deg);
+}
+
+.pane-layout__rail-label {
+    font-weight: 600;
+}
+
+.pane-layout__rail-summary {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pane-layout__back {
+    align-self: flex-start;
+}
+
+.pane-layout__back::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-inline-start: 2px solid currentColor;
+    border-block-end: 2px solid currentColor;
+    transform: rotate(45deg);
 }

@@ -30,6 +30,21 @@ public abstract class ControlPane : PaneComponent
     protected virtual string? CommandTitle => null;
     protected virtual string? CommandLabel => null;
     protected virtual PaneArrangement Arrangement => PaneArrangement.Stacked;
+
+    /// <summary>The current view or filter, shown on the rail's toggle when the pane is too narrow for the rail.</summary>
+    protected virtual string? RailSummary => null;
+
+    /// <summary>Names the button that returns from an item's detail to its list on narrow panes.</summary>
+    protected virtual string DetailBackLabel => "Back to list";
+
+    private int _detailRequest;
+
+    /// <summary>
+    /// Call when the user explicitly selects an item shown in <see cref="PaneRegion.Detail"/>. A narrow pane then shows the
+    /// detail in place of the list, moves focus to it and offers a way back that restores the list's scroll and focus;
+    /// a wide pane keeps the list and detail side by side.
+    /// </summary>
+    protected void ShowDetail() => _detailRequest++;
     protected abstract IEnumerable<PaneControl> DescribeControls();
 
     protected EventCallback Handle(Func<Task> handler) =>
@@ -101,6 +116,9 @@ public abstract class ControlPane : PaneComponent
         builder.AddComponentParameter(5, nameof(PaneControlShell.Controls), DescribeControls().ToArray());
         builder.AddComponentParameter(6, nameof(PaneControlShell.CommandTitle), CommandTitle);
         builder.AddComponentParameter(7, nameof(PaneControlShell.CommandLabel), CommandLabel);
+        builder.AddComponentParameter(8, nameof(PaneControlShell.RailSummary), RailSummary);
+        builder.AddComponentParameter(9, nameof(PaneControlShell.BackLabel), DetailBackLabel);
+        builder.AddComponentParameter(10, nameof(PaneControlShell.DetailRequest), _detailRequest);
         builder.CloseComponent();
     }
 

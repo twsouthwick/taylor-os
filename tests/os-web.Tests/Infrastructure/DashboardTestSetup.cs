@@ -16,6 +16,8 @@ internal static class DashboardTestSetup
         ui.Services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddPaneNotifications();
         ui.SetupCardPreferences();
+        // Panes lay out wide, keeping list and detail side by side.
+        ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         var module = ui.JSInterop.SetupModule("./dashboard-navigation.js");
         var client = module.SetupModule("connect", _ => true);
         client.Setup<DashboardShell.NavigationPreferences>("read").SetResult(new(narrow, collapsed));
