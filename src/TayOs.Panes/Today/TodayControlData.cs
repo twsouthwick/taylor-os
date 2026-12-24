@@ -16,7 +16,8 @@ public sealed record TodayNeedsYouData(PaneInboxToday? Inbox, bool Busy, DateTim
 
 public sealed record TodaySourcesData(TodayPaneFeatures Features, CalendarAccount[]? Accounts, PaneInboxToday? Inbox,
     IReadOnlyList<WorkItemProgress> Jobs, bool Busy, TodayTime Time, string? CalendarError, string? InboxError,
-    EventCallback<CalendarAccount> RefreshCalendar, EventCallback<PaneInboxMailbox> RefreshInbox);
+    EventCallback<CalendarAccount> RefreshCalendar, EventCallback<PaneInboxMailbox> RefreshInbox,
+    PaneButton? RefreshAll, string? Progress);
 
 public sealed record TodayRecommendationsData(IReadOnlyList<TodayRecommendationRow> Rows, PaneCardActions? Actions);
 

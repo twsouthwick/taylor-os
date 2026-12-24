@@ -13,6 +13,11 @@
     margin-bottom: 1rem;
 }
 
+.paper-toolbar > a {
+    display: inline-flex;
+    align-items: center;
+}
+
 .paper-layouts {
     display: flex;
     flex-wrap: wrap;
@@ -160,7 +165,7 @@
     clip-path: inset(50%);
 }
 
-@media (max-width: 42rem) {
+@media screen and (max-width: 48rem) {
     .paper-columns { grid-template-columns: minmax(0, 1fr); }
     .paper-column + .paper-column {
         border-inline-start: 0;
@@ -168,7 +173,15 @@
     }
 }
 
-.paper-toolbar ::deep .paper-curation {
+.paper-edition-tools {
+    display: grid;
+    gap: 0.75rem;
+    margin-block-start: 1.25rem;
+}
+
+.paper-edition-tools h2 { font-size: 1.125rem; margin: 0; }
+
+.paper-edition-tools ::deep .paper-curation {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -176,24 +189,27 @@
     flex-basis: 100%;
 }
 
-.paper-toolbar ::deep .paper-curation-status {
+.paper-edition-tools ::deep .paper-curation-status {
     margin: 0;
     font-size: 0.875rem;
 }
 
-.paper-toolbar ::deep .paper-schedule {
+.paper-edition-tools ::deep .paper-schedule {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 0.5rem 0.75rem;
     flex-basis: 100%;
+    min-inline-size: 0;
     margin: 0;
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--paper-rule, currentColor);
 }
 
-.paper-toolbar ::deep .paper-schedule legend { font-weight: 600; padding-inline: 0.25rem; }
-.paper-toolbar ::deep .paper-schedule-status { margin: 0; font-size: 0.875rem; flex-basis: 100%; }
+.paper-edition-tools ::deep .paper-schedule legend { font-weight: 600; padding-inline: 0.25rem; }
+.paper-edition-tools ::deep .paper-schedule-status { margin: 0; font-size: 0.875rem; flex-basis: 100%; }
+.paper-edition-tools ::deep .paper-schedule label { max-inline-size: 100%; }
+.paper-edition-tools ::deep .paper-schedule select { max-inline-size: 100%; }
 
 .paper-print-panel {
     max-width: 8.5in;
@@ -220,4 +236,25 @@
     background: var(--text);
     border-color: var(--text);
     color: var(--surface);
+}
+
+.paper-print-scroll-hint { display: none; }
+
+@media screen and (max-width: 57rem) {
+    .paper-print-scroll-hint { display: block; margin-block: 0.75rem 0; font-size: 0.875rem; }
+}
+
+@media screen and (max-width: 56rem), screen and (pointer: coarse) {
+    .paper-toolbar :is(a, button),
+    .paper-print-panel button,
+    .paper-edition-tools ::deep :is(button, select, input[type="time"], .paper-schedule-toggle) {
+        min-inline-size: 44px;
+        min-block-size: 44px;
+    }
+
+    .paper-edition-tools ::deep .paper-schedule-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
 }
