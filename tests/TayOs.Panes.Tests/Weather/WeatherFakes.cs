@@ -60,8 +60,13 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public List<TemperatureUnit> UnitWrites { get; } = [];
     public string? Query { get; private set; }
 
-    public Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<SavedWeatherPlace>>(Places.ToList());
+    public Func<Task>? ListGate { get; set; }
+
+    public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
+    {
+        if (ListGate is { } gate) await gate();
+        return Places.ToList();
+    }
 
     public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
     {

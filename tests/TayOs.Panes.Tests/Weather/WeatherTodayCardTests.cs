@@ -141,6 +141,31 @@ public sealed class WeatherTodayCardTests
     }
 
     [Fact]
+    public async Task AnUnavailableForecastStillShowsActiveAlertsAndFailedRefreshReadsArentRetried()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true))
+        {
+            ReadOverride = _ => Task.FromException<WeatherReport>(new WeatherUnavailableException()),
+            Alerts = WeatherFakes.Alerts(WeatherFakes.Alert("severe", AlertSeverity.Severe, WeatherFakes.Now.AddHours(2))),
+        };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(inputs, changes);
+        var card = Render(context);
+
+        Assert.Contains("temporarily unavailable", card.Find("[data-state=weather-today-unavailable]").TextContent);
+        Assert.Equal("Severe", card.Find(".weather-today__alert").GetAttribute("data-severity"));
+
+        // The refresh job's failed reads count as attempts; Today doesn't call the provider again for each notification.
+        inputs.Latest[WeatherFakes.Oregon.Id] = PlaceReadings.None with { WeatherFailed = true, AlertsFailed = true };
+        changes.Publish(OwnerId, WeatherPaneView.ReadingsChanged);
+        changes.Publish(OwnerId, WeatherPaneView.ReadingsChanged);
+        card.WaitForAssertion(() => Assert.NotNull(card.Find("[data-state=weather-today-unavailable]")));
+        Assert.Single(inputs.Reads);
+        Assert.Single(inputs.AlertReads);
+        Assert.Equal("Severe", card.Find(".weather-today__alert").GetAttribute("data-severity"));
+    }
+
+    [Fact]
     public async Task UnavailableAlertsDontHideTheForecast()
     {
         var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true))

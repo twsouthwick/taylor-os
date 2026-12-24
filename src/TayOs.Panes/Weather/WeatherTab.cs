@@ -18,7 +18,7 @@ public sealed class WeatherTab : ControlPane
 
     private IReadOnlyList<SavedWeatherPlace>? _places;
     private readonly Dictionary<long, PlaceWeather> _weather = [];
-    private long? _selectedId, _preferredId;
+    private long? _selectedId, _preferredId, _rememberedId;
     private int _loadVersion;
     private bool _restored, _loadFailed, _writing, _searching, _searchFailed, _unitSaving;
     private string? _writeError, _notice;
@@ -227,7 +227,11 @@ public sealed class WeatherTab : ControlPane
             yield return new PaneStateControl("weather-alerts-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
                 "Couldn't refresh weather alerts. Showing alerts from the last check that haven't expired.");
         if (alerts.Coverage == AlertCoverage.NotCovered)
+        {
+            yield return new PaneStateControl("weather-alerts-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
+                "Official alerts aren't available for this place. NWS alerts cover only the United States and its territories.");
             yield break;
+        }
         if (active.Count == 0)
         {
             yield return new PaneTextControl("weather-alerts-none", PaneRegion.Main,
@@ -258,7 +262,7 @@ public sealed class WeatherTab : ControlPane
         if (radar.Coverage == RadarCoverage.NotCovered)
         {
             yield return new PaneStateControl("weather-radar-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
-                "Radar and official alerts aren't available for this place. NOAA/NWS covers only the United States and its territories.");
+                "Radar isn't available for this place. NOAA/NWS radar covers only the United States and its territories.");
             yield break;
         }
 
@@ -371,9 +375,12 @@ public sealed class WeatherTab : ControlPane
             foreach (var place in places)
                 _weather.TryAdd(place.Location.Id, new());
 
+            // Without a default place, Weather opens on the Overview rather than a remembered place.
+            var remembered = places.Any(place => place.IsDefault) ? _rememberedId : null;
             var next = places.FirstOrDefault(place => place.Location.Id == _preferredId) ?? Selected
+                ?? places.FirstOrDefault(place => place.Location.Id == remembered)
                 ?? (selectDefault ? places.FirstOrDefault(place => place.IsDefault) : null);
-            _preferredId = null;
+            _preferredId = _rememberedId = null;
             if (_selectedId != next?.Location.Id)
                 Show(next);
             else if (_label == (previous?.Label ?? ""))
@@ -410,20 +417,36 @@ public sealed class WeatherTab : ControlPane
         if (Selected is { } selected) ReadMissing(selected);
     }
 
+    // A newer reading from the refresh job replaces the place's report, so a pending live read can't overwrite it later.
     private static void Apply(PlaceWeather weather, PlaceReadings latest)
     {
         if (latest.Weather is { } report && !ReferenceEquals(report, weather.Report))
+        {
+            weather.WeatherRequest = Supersede(weather.WeatherRequest);
             (weather.Report, weather.WeatherFailed) = (report, latest.WeatherFailed);
+        }
         else if (latest.WeatherFailed && weather.WeatherRequest is null)
             weather.WeatherFailed = true;
         if (latest.Alerts is { } alerts && !ReferenceEquals(alerts, weather.Alerts))
+        {
+            weather.AlertsRequest = Supersede(weather.AlertsRequest);
             (weather.Alerts, weather.AlertsFailed) = (alerts, latest.AlertsFailed);
+        }
         else if (latest.AlertsFailed && weather.AlertsRequest is null)
             weather.AlertsFailed = true;
         if (latest.Radar is { } radar && !ReferenceEquals(radar, weather.Radar))
+        {
+            weather.RadarRequest = Supersede(weather.RadarRequest);
             (weather.Radar, weather.RadarFailed) = (radar, latest.RadarFailed);
+        }
         else if (latest.RadarFailed && weather.RadarRequest is null)
             weather.RadarFailed = true;
+    }
+
+    private static CancellationTokenSource? Supersede(CancellationTokenSource? request)
+    {
+        request?.Cancel();
+        return null;
     }
 
     private void Show(SavedWeatherPlace? place)
@@ -469,10 +492,16 @@ public sealed class WeatherTab : ControlPane
     {
         try
         {
-            if (_places?.Any(place => place.IsDefault) == true && LastViewedKey is { } key
-                && long.TryParse(await Js.InvokeAsync<string?>("localStorage.getItem", Lifetime, key), out var id)
-                && _places?.FirstOrDefault(place => place.Location.Id == id) is { } place && id != _selectedId)
-                Show(place);
+            if (LastViewedKey is { } key
+                && long.TryParse(await Js.InvokeAsync<string?>("localStorage.getItem", Lifetime, key), out var id))
+            {
+                // Saved places may still be loading; the load then selects the remembered place.
+                if (_places is null)
+                    _rememberedId ??= id;
+                else if (_places.Any(place => place.IsDefault)
+                    && _places.FirstOrDefault(place => place.Location.Id == id) is { } place && id != _selectedId)
+                    Show(place);
+            }
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException
             or OperationCanceledException or TaskCanceledException)

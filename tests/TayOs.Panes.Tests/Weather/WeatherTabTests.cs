@@ -237,6 +237,39 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
+    public async Task TheLastViewedPlaceIsKeptUntilSavedPlacesFinishLoading()
+    {
+        var listed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inputs = new WeatherInputsFake(new(Oregon, null, true), new(Maine, null, false)) { ListGate = () => listed.Task };
+        await using var context = CreateContext(inputs);
+        context.JSInterop.Setup<string?>("localStorage.getItem", LastViewedKey).SetResult(Maine.Id.ToString());
+        var tab = Render(context);
+        Assert.Empty(tab.FindAll(".weather-tabs__tab"));
+
+        await tab.InvokeAsync(listed.SetResult);
+
+        tab.WaitForAssertion(() => Assert.Equal("Portland, Maine", SelectedTab(tab)));
+        Assert.Equal([Maine.Id], inputs.Reads);
+    }
+
+    [Fact]
+    public async Task ALiveReadThatFinishesAfterARefreshDoesNotReplaceTheRefreshedReading()
+    {
+        var live = new TaskCompletionSource<WeatherReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)) { ReadOverride = _ => live.Task };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+        Assert.NotNull(tab.Find("[data-state=weather-loading]"));
+
+        inputs.Latest[Oregon.Id] = PlaceReadings.None with { Weather = WeatherFakes.Report(Estimate with { Temperature = 21 }) };
+        SetJobs(tab, Job("refresh", WorkItemStatus.Running, "Refreshed 1 of 2 places."));
+        tab.WaitForAssertion(() => Assert.Equal("21 °C", tab.Find("[aria-labelledby=weather-conditions-title] dd").TextContent));
+        await tab.InvokeAsync(() => live.SetResult(WeatherFakes.Report(Estimate with { Temperature = 4 })));
+
+        Assert.Equal("21 °C", tab.Find("[aria-labelledby=weather-conditions-title] dd").TextContent);
+    }
+
+    [Fact]
     public async Task ALongPlaceNameIsTruncatedWithItsFullNameAvailable()
     {
         var label = new string('L', SavedWeatherPlace.MaxLabelLength);
@@ -544,7 +577,8 @@ public sealed class WeatherTabTests
         await using var context = CreateContext(inputs);
         var tab = Render(context);
 
-        Assert.Contains("United States", tab.Find("[data-state=weather-radar-no-coverage]").TextContent);
+        Assert.StartsWith("Radar isn't available", tab.Find("[data-state=weather-radar-no-coverage]").TextContent);
+        Assert.StartsWith("Official alerts aren't available", tab.Find("[data-state=weather-alerts-no-coverage]").TextContent);
         Assert.Empty(tab.FindAll("[aria-labelledby=weather-radar-title], [aria-labelledby=weather-alerts-title], .weather-alerts-none"));
         Assert.NotEmpty(tab.FindAll("[aria-labelledby=weather-forecast-title]"));
         Assert.Equal("Leeds, England, United Kingdom, default place", tab.Find(".weather-tabs__tab[aria-current=true]").GetAttribute("aria-label"));

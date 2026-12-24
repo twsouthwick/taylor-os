@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Weather;
@@ -99,14 +100,22 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
         var features = place.Features;
         var latest = features.Get<Module.ILatestWeatherFeature>()?.Read() ?? Module.LatestWeather.None;
         var now = clock.GetUtcNow();
+        // An unchanged reading maps to the same pane report, so the pane doesn't treat it as new (and restart radar playback).
         return new(
-            latest.Weather is { } weather && features.Get<Module.IForecastFeature>() is { } forecast ? ToPane(weather, forecast.Credit) : null,
+            latest.Weather is { } weather && features.Get<Module.IForecastFeature>() is { } forecast
+                ? _weatherReadings.GetValue(weather, report => ToPane(report, forecast.Credit)) : null,
             latest.WeatherFailed,
-            features.Get<Module.IAlertFeature>() is null ? AlertReport.NotCovered(now) : latest.Alerts is { } alerts ? ToPane(alerts) : null,
+            features.Get<Module.IAlertFeature>() is null ? AlertReport.NotCovered(now)
+                : latest.Alerts is { } alerts ? _alertReadings.GetValue(alerts, ToPane) : null,
             latest.AlertsFailed,
-            features.Get<Module.IRadarFeature>() is null ? RadarReport.NotCovered(now) : latest.Radar is { } radar ? ToPane(radar) : null,
+            features.Get<Module.IRadarFeature>() is null ? RadarReport.NotCovered(now)
+                : latest.Radar is { } radar ? _radarReadings.GetValue(radar, ToPane) : null,
             latest.RadarFailed);
     }
+
+    private readonly ConditionalWeakTable<Module.WeatherReport, WeatherReport> _weatherReadings = new();
+    private readonly ConditionalWeakTable<Module.AlertReport, AlertReport> _alertReadings = new();
+    private readonly ConditionalWeakTable<Module.RadarReport, RadarReport> _radarReadings = new();
 
     public async Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => (TemperatureUnit)await places.ReadUnitAsync(ct);
 
