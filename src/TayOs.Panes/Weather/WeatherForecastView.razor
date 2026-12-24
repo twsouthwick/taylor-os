@@ -17,40 +17,9 @@
     <WeatherHourlyStrip Hours="Model.Forecast.Hours" Zone="Zone" Unit="Model.Unit" Now="Model.Now" HeadingId="weather-hourly-title" />
 
     <h3 id="weather-daily-title">7-day outlook</h3>
-    @if (Model.Forecast.Days.Count == 0)
-    {
-        <p data-state="weather-daily-unavailable">The 7-day outlook is unavailable.</p>
-    }
-    else
-    {
-        <p class="weather-forecast__hint" aria-hidden="true">Scroll sideways for wind and sunrise →</p>
-        <div class="weather-forecast__scroll" tabindex="0" role="region" aria-labelledby="weather-daily-title">
-            <table class="weather-forecast__table">
-                <thead>
-                    <tr><th scope="col">Day</th><th scope="col">High</th><th scope="col">Low</th><th scope="col"><abbr title="Precipitation chance">Precip.</abbr></th><th scope="col">Wind</th><th scope="col">Gusts</th><th scope="col">Sunrise</th><th scope="col">Sunset</th></tr>
-                </thead>
-                <tbody>
-                    @foreach (var day in Model.Forecast.Days)
-                    {
-                        <tr @key="day.Date">
-                            <th scope="row"><time datetime="@day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@WeatherFormat.Day(day.Date)</time></th>
-                            <td>@WeatherFormat.Temperature(day.High, Model.Unit, whole: true)</td>
-                            <td>@WeatherFormat.Temperature(day.Low, Model.Unit, whole: true)</td>
-                            <td>@WeatherFormat.Percent(day.PrecipitationChance)</td>
-                            <td>@WeatherFormat.Wind(day.WindSpeed, Model.Unit)</td>
-                            <td>@WeatherFormat.Wind(day.WindGusts, Model.Unit)</td>
-                            <td>@Sun(day.Sunrise)</td>
-                            <td>@Sun(day.Sunset)</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    }
+    <WeatherDailyOutlook Days="Model.Forecast.Days" Zone="Zone" Unit="Model.Unit" Now="Model.Now" HeadingId="weather-daily-title" />
 </PaneCard>
 
 @code {
     private TimeZoneInfo Zone => Model.Forecast.TimeZone;
-
-    private string Sun(DateTimeOffset? time) => time is { } value ? WeatherFormat.Time(value, Zone) : WeatherFormat.Unavailable;
 }

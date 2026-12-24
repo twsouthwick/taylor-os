@@ -444,10 +444,11 @@ public sealed class WeatherTabTests
             ], WeatherFakes.HourCells(forecast));
         Assert.Equal("time", forecast.QuerySelector(".weather-hourly__hour")!.GetAttribute("aria-current"));
         Assert.Equal([
-                ["Tue 22 Dec", "12 °C", "4 °C", "60 %", "15 km/h", "35 km/h", "07:30", "16:30"],
-                ["Wed 23 Dec", "9 °C", "Unavailable", "Unavailable", "10 km/h", "25 km/h", "Unavailable", "Unavailable"],
-            ], Rows(forecast, "weather-daily-title"));
-        Assert.Contains("Scroll sideways", forecast.QuerySelector(".weather-forecast__hint")!.TextContent);
+                ["Today, Tue 22 Dec", "Condition unavailable", "Precipitation chance 60 %", "Low 4 °C", "High 12 °C", "Wind 15 km/h",
+                    "Gusts 35 km/h", "Sunrise 07:30", "Sunset 16:30"],
+                ["Wed 23 Dec", "Condition unavailable", "Precipitation chance Unavailable", "Low Unavailable", "High 9 °C", "Wind 10 km/h",
+                    "Gusts 25 km/h", "Sunrise Unavailable", "Sunset Unavailable"],
+            ], WeatherDailyOutlookTests.DayRows(forecast));
     }
 
     [Fact]
@@ -1071,10 +1072,6 @@ public sealed class WeatherTabTests
     private static Task SelectTab(IRenderedComponent<WeatherTab> tab, string name) => tab.InvokeAsync(() =>
         tab.FindAll(".weather-tabs__tab").Single(button => button.GetAttribute("aria-label")!.StartsWith(name, StringComparison.Ordinal))
             .ClickAsync(new()));
-
-    private static string[][] Rows(IElement forecast, string heading) =>
-        forecast.QuerySelectorAll($"[aria-labelledby={heading}] tbody tr")
-            .Select(row => row.Children.Select(cell => cell.TextContent.Trim()).ToArray()).ToArray();
 
     private static Task Button(IRenderedComponent<WeatherTab> tab, string name) => tab.InvokeAsync(() =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == name).ClickAsync(new()));

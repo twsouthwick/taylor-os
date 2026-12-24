@@ -1,0 +1,178 @@
+.weather-daily {
+    container-type: inline-size;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    list-style: none;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Phones: the name and sky, then the range, then the precipitation chance with the secondary details. */
+.weather-daily__day {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 1rem;
+    position: relative;
+    padding: 0.55rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+}
+
+.weather-daily__day[aria-current] {
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+}
+
+.weather-daily__name {
+    flex: none;
+    width: 5.75rem;
+}
+
+.weather-daily__sky {
+    flex: 1 1 0;
+}
+
+.weather-daily__temperatures {
+    order: 1;
+    flex-basis: 100%;
+}
+
+.weather-daily__precipitation,
+.weather-daily__details > div {
+    order: 2;
+    font-size: 0.85rem;
+}
+
+.weather-daily__details {
+    display: contents;
+}
+
+@container (min-width: 34rem) {
+    .weather-daily__day {
+        display: grid;
+        grid-template-columns: 6.5rem minmax(0, 1fr) 4.75rem minmax(13rem, 1.6fr);
+        grid-template-areas:
+            "name sky precipitation temperatures"
+            ". details details details";
+        gap: 0.3rem 0.6rem;
+    }
+
+    .weather-daily__name {
+        width: auto;
+    }
+
+    .weather-daily__precipitation {
+        justify-content: flex-end;
+        font-size: inherit;
+    }
+
+    .weather-daily__details {
+        display: flex;
+    }
+}
+
+.weather-daily__name {
+    grid-area: name;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.weather-daily__sky {
+    grid-area: sky;
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+.weather-daily__sky ::deep svg {
+    color: var(--accent);
+}
+
+.weather-daily__precipitation {
+    grid-area: precipitation;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    white-space: nowrap;
+}
+
+.weather-daily__precipitation > svg {
+    flex: none;
+    color: var(--accent);
+}
+
+.weather-daily__temperatures {
+    grid-area: temperatures;
+    display: grid;
+    grid-template-columns: 4.25rem minmax(2.5rem, 1fr) 4.25rem;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.weather-daily__low {
+    text-align: end;
+    color: var(--text-muted);
+}
+
+.weather-daily__high {
+    font-weight: 600;
+}
+
+.weather-daily__low,
+.weather-daily__high {
+    white-space: nowrap;
+}
+
+.weather-daily--unavailable {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 400;
+}
+
+.weather-daily__range {
+    position: relative;
+    height: 0.45rem;
+    border-radius: 999px;
+    background: var(--line);
+}
+
+/* The bar sits on the week's shared scale; a day with one temperature still shows a short, centred bar. */
+.weather-daily__bar {
+    --weather-width: max(calc(var(--weather-end) - var(--weather-start)), 0.45rem);
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: clamp(0%, calc((var(--weather-start) + var(--weather-end)) / 2 - var(--weather-width) / 2), calc(100% - var(--weather-width)));
+    width: var(--weather-width);
+    border-radius: 999px;
+    background: linear-gradient(to right, var(--weather-low), var(--weather-high));
+}
+
+.weather-daily__details {
+    grid-area: details;
+    flex-wrap: wrap;
+    gap: 0.1rem 1rem;
+    margin: 0;
+    font-size: 0.85rem;
+}
+
+.weather-daily__details > div {
+    white-space: nowrap;
+    color: var(--text-muted);
+}
+
+.weather-daily__details dt,
+.weather-daily__details dd {
+    display: inline;
+    margin: 0;
+}
+
+.weather-daily__details dd {
+    color: var(--text);
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
