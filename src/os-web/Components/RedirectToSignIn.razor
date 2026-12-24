@@ -2,6 +2,15 @@
 @inject TayOs.Services.OidcSignIn SignInSettings
 
 @code {
-    protected override void OnInitialized() =>
-        Navigation.NavigateTo(SignInSettings.ChallengePath.TrimStart('/'), forceLoad: true, replace: true);
+    protected override void OnInitialized()
+    {
+        var target = SignInSettings.ChallengePath.TrimStart('/');
+        var returnUrl = "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0];
+        if (returnUrl != "/")
+        {
+            target += $"?{TayOs.Services.OidcSignIn.ReturnUrlParameter}={Uri.EscapeDataString(returnUrl)}";
+        }
+
+        Navigation.NavigateTo(target, forceLoad: true, replace: true);
+    }
 }
