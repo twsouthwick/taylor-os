@@ -48,7 +48,7 @@ and [Copilot job handlers](../src/os-web/Data/README.md#copilot-job-handlers).
 |---|---|---|
 | Sign-in provider (confidential client, authorization code with PKCE) | `https://<taylor host>/signin-oidc` | `openid`, `email`, `profile`. Use a tenant-specific issuer. |
 | Microsoft Entra **Web** application | `https://<taylor host>/auth/accounts/graph/callback` | Selectable delegated `Mail.Read`, `Mail.ReadWrite`, `Calendars.Read`, `Calendars.ReadWrite`, `Tasks.Read`, and `Tasks.ReadWrite`; always `openid`, `profile`, `email`, `offline_access`. Microsoft To Do is opt-in for both work/school and personal accounts. Your tenant may require admin consent. |
-| Google **Web application** OAuth client | `https://<taylor host>/auth/accounts/google/callback` | Selectable `gmail.readonly` and `gmail.modify` (restricted) `calendar.readonly` (sensitive), and `tasks.readonly` and `tasks` (sensitive); always `openid`, `profile`, `email`. Enable the Gmail, Google Calendar and Google Tasks APIs. Public production use needs Google's restricted- and sensitive-scope verification. |
+| Google **Web application** OAuth client | `https://<taylor host>/auth/accounts/google/callback` | Selectable `gmail.readonly` and `gmail.modify` (restricted), `calendar.readonly` (sensitive), and `tasks.readonly` and `tasks` (sensitive); always `openid`, `profile`, `email`. Enable the Gmail, Google Calendar and Google Tasks APIs. Public production use needs Google's restricted- and sensitive-scope verification. |
 
 The callback origin must match `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` exactly, including any
 non-default port. Exclude callback query strings from proxy and access logs. The
