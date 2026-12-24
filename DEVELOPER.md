@@ -1111,7 +1111,8 @@ every saved place's forecast, alerts and radar. The module's `LatestWeatherLink`
 place's features to record the latest successful read or failure per owner and place in memory, and
 binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` after each place, and
 the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
-Readings don't survive a restart; the pane then reads live as before.
+A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
+survive a restart; the pane then reads live as before.
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.
 Curated editions stay in job results. The paper learns which calendar accounts lack read access through

@@ -105,6 +105,8 @@ public sealed class WeatherPaneSourceTests
         Assert.Equal(AlertCoverage.NotCovered, readings.Alerts!.Coverage);
         Assert.Equal(RadarCoverage.NotCovered, readings.Radar!.Coverage);
         await forecast.DidNotReceiveWithAnyArgs().ReadWeatherAsync(default);
+        // An unchanged reading maps to the same pane report.
+        Assert.Same(readings.Weather, (await inputs.ReadLatestAsync(Oregon, default)).Weather);
         Assert.Equal(PlaceReadings.None, await inputs.ReadLatestAsync(Oregon with { Id = 2 }, default));
     }
 

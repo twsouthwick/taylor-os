@@ -19,8 +19,17 @@ internal sealed class WeatherReadingStore(TimeProvider clock)
     private static readonly TimeSpan Retain = TimeSpan.FromDays(1);
     private readonly ConcurrentDictionary<(Guid Owner, long Place), Entry> _entries = new();
 
-    public LatestWeather Read(Guid owner, long place) =>
-        _entries.TryGetValue((owner, place), out var entry) ? entry.Latest : LatestWeather.None;
+    // Radar image URLs only last as long as the provider caches the frames, so an old radar reading isn't served; the
+    // reader then reads radar live.
+    private static readonly TimeSpan RadarRetain = TimeSpan.FromHours(1);
+
+    public LatestWeather Read(Guid owner, long place)
+    {
+        if (!_entries.TryGetValue((owner, place), out var entry)) return LatestWeather.None;
+        return entry.Latest.Radar is { } radar && clock.GetUtcNow() - radar.RetrievedAt > RadarRetain
+            ? entry.Latest with { Radar = null, RadarFailed = false }
+            : entry.Latest;
+    }
 
     public void Update(Guid owner, long place, Func<LatestWeather, LatestWeather> change)
     {

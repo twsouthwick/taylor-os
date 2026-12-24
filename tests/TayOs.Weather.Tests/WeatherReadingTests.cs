@@ -43,6 +43,23 @@ public sealed class WeatherReadingTests
     }
 
     [Fact]
+    public async Task AnHourOldRadarReadingIsNoLongerServed()
+    {
+        var clock = new FixedClock();
+        var root = Build(new FakeProviders(), new FakePlaces([new(Oregon, null, true)]), clock: clock);
+        var place = Assert.Single(await (await OpenAsync(root)).WeatherPlaces.ListAsync(default));
+        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>();
+        await place.Features.GetRequiredFeature<IRadarFeature>().ReadRadarAsync(default);
+        await place.Features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default);
+
+        clock.At = Now.AddMinutes(59);
+        Assert.NotNull(latest.Read().Radar);
+        clock.At = Now.AddMinutes(61);
+        Assert.Null(latest.Read().Radar);
+        Assert.NotNull(latest.Read().Weather);
+    }
+
+    [Fact]
     public async Task ARefreshReadsEveryPlaceAndTellsTheOwnerAsEachFinishes()
     {
         var providers = new FakeProviders();
@@ -99,12 +116,12 @@ public sealed class WeatherReadingTests
         return registration.RunAsync(scope, payload, context, default);
     }
 
-    private static ServiceProvider Build(FakeProviders providers, FakePlaces places, Publisher? changes = null)
+    private static ServiceProvider Build(FakeProviders providers, FakePlaces places, Publisher? changes = null, FixedClock? clock = null)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         WeatherTestUser.Register(builder.Services, places, new WeatherTestUser());
         builder.TayOs.AddWeather().AddFeatureProvider<IWeatherPlaceFeatureContext, FakeProviders.Link>();
-        builder.Services.AddLogging().AddSingleton(providers).AddSingleton<TimeProvider>(new FixedClock())
+        builder.Services.AddLogging().AddSingleton(providers).AddSingleton<TimeProvider>(clock ?? new FixedClock())
             .AddSingleton<IOwnerChangePublisher>(changes ?? new Publisher());
         return builder.Services.BuildServiceProvider();
     }
@@ -116,7 +133,9 @@ public sealed class WeatherReadingTests
 
     private sealed class FixedClock : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => Now;
+        public DateTimeOffset At { get; set; } = Now;
+
+        public override DateTimeOffset GetUtcNow() => At;
     }
 
     private sealed class Publisher : IOwnerChangePublisher

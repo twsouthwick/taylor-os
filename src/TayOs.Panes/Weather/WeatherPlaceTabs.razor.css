@@ -1,7 +1,4 @@
 .weather-tabs {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
     margin-inline: -0.25rem;
     padding: 0.25rem;
     border-block-end: 1px solid var(--line);
@@ -76,10 +73,6 @@
 }
 
 @media (max-width: 56rem) {
-    .weather-tabs {
-        inset-block-start: calc(3.3rem + env(safe-area-inset-top));
-    }
-
     .weather-tabs__tab {
         max-inline-size: 11rem;
     }
