@@ -1,6 +1,7 @@
 using System.Reflection;
 using TayOs.Models;
 using TayOs.Panes.Tests;
+using TayOs.Plugins;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using Xunit;
@@ -22,9 +23,22 @@ public sealed partial class ProviderBoundaryTests
             | BindingFlags.Instance | BindingFlags.Static;
         var violations = ProductionAssemblies().SelectMany(assembly => assembly.GetTypes()).SelectMany(type =>
             type.GetMembers(declared).Prepend(type)
-                .Where(member => retired.Contains(member.Name.Split('`', '.')[^1]))
+                .Where(member => retired.Contains(UnqualifiedMemberName(member.Name)))
                 .Select(member => $"{type.Assembly.GetName().Name}: {type.FullName} ({member.Name})"));
         Assert.Empty(violations);
+    }
+
+    [Theory]
+    [InlineData("IUserAccounts`1", "IUserAccounts")]
+    [InlineData("TayOs.Services.IProvider`1.BindFeatures", "BindFeatures")]
+    public void RetiredBindingNamesIgnoreQualificationAndGenericArity(string metadataName, string expected) =>
+        Assert.Equal(expected, UnqualifiedMemberName(metadataName));
+
+    private static string UnqualifiedMemberName(string name)
+    {
+        var unqualified = name.AsSpan(name.LastIndexOf('.') + 1);
+        var arity = unqualified.IndexOf('`');
+        return (arity < 0 ? unqualified : unqualified[..arity]).ToString();
     }
 
     [Fact]
@@ -49,7 +63,7 @@ public sealed partial class ProviderBoundaryTests
             violations.Select(violation => violation.Target).Order(StringComparer.Ordinal));
     }
 
-    private sealed class SharedChainFixture : IFeatureProvider<IUserFeatureContext>
+    private sealed class SharedChainFixture : IFeatureChain<IUserFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct) => ValueTask.CompletedTask;
 
@@ -71,7 +85,8 @@ public sealed partial class ProviderBoundaryTests
     {
         for (Type? current = type; current is not null; current = current.DeclaringType)
         {
-            if (Implements(current, typeof(IFeatureProvider<>)) || Implements(current, typeof(IFeatureHost)))
+            if (Implements(current, typeof(IFeatureProvider<>)) || Implements(current, typeof(IFeatureHost))
+                || Implements(current, typeof(IFeatureChain<>)))
                 return true;
         }
         return false;
