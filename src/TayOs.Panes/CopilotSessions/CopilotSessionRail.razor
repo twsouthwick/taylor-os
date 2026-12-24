@@ -1,11 +1,13 @@
 @inherits PaneControlComponent<CopilotSessionRailData>
 
-<PaneRail Label="Session filters">
-    <PaneRailSection Title="Show">
-        @foreach (var filter in CopilotSessionLabels.Filters)
-        {
-            <PaneRailItem @key="filter" Text="@filter.Label()" Count="@Model.Sessions.Count(s => filter.Matches(s))"
-                          Selected="@(filter == Model.Filter)" OnSelected="() => Model.FilterChanged.InvokeAsync(filter)" />
-        }
-    </PaneRailSection>
-</PaneRail>
+<div class="session-filters">
+    <PaneRail Label="Session filters">
+        <PaneRailSection Title="Show">
+            @foreach (var filter in CopilotSessionLabels.Filters)
+            {
+                <PaneRailItem @key="filter" Text="@filter.Label()" Count="@Model.Sessions.Count(s => filter.Matches(s))"
+                              Selected="@(filter == Model.Filter)" OnSelected="() => Model.FilterChanged.InvokeAsync(filter)" />
+            }
+        </PaneRailSection>
+    </PaneRail>
+</div>

@@ -6,8 +6,7 @@
   min-width: 0;
 }
 
-.agent-runs-view:focus-visible,
-.agent-runs-view ::deep .history-heading:focus-visible {
+.agent-runs-view:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: var(--radius-small);
@@ -19,10 +18,13 @@
   margin: 0;
   display: grid;
   gap: .5rem;
+  max-block-size: 36rem;
+  overflow-y: auto;
 }
 
 .agent-runs-view ::deep .run-list button {
   width: 100%;
+  min-block-size: 2.75rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: .25rem .75rem;
@@ -128,5 +130,7 @@
 }
 
 .agent-runs-view ::deep .run-output {
+  max-block-size: 20rem;
+  overflow: auto;
   white-space: pre-wrap;
 }

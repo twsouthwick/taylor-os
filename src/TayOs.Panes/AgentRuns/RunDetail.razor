@@ -5,11 +5,9 @@
     {
         <PaneDetail EmptyText="Select a run to see its status and result." />
     }
-    else
+    @if (Model.Queued)
     {
-        <div class="run-actions">
-            <button type="button" @onclick="Model.OnBack">Back to run history</button>
-        </div>
+        <PaneState Kind="PaneStateKind.Notice" State="run-queued">Agent run queued.</PaneState>
     }
     @if (Model.Failed)
     {
@@ -37,14 +35,6 @@
                 </dl>
                 <h4>Current outcome</h4>
                 <p role="status">@run.Message</p>
-                @if (detail.Result is { } result)
-                {
-                    @Output("Current result", result)
-                }
-                @if (detail.LastSuccessful is { } previous)
-                {
-                    @Output("Last successful result", previous)
-                }
                 @if (run.CanCancel)
                 {
                     <PaneActionConfirmation @key="run.Id" Label="Cancel run" AccessibleLabel="@($"Cancel run: {run.Definition ?? "Unknown definition"}")"
@@ -52,6 +42,14 @@
                         <PaneControlButton Button="@(new("Confirm cancellation", EventCallback.Factory.Create(this, () => Model.OnCancel.InvokeAsync(run.Id)))
                             { Kind = PaneActionKind.Destructive, Busy = Model.Cancelling })" />
                     </PaneActionConfirmation>
+                }
+                @if (detail.Result is { } result)
+                {
+                    @Output("Current result", result)
+                }
+                @if (detail.LastSuccessful is { } previous)
+                {
+                    @Output("Last successful result", previous)
                 }
             </ChildContent>
         </PaneDetail>
@@ -83,7 +81,7 @@
             {
                 <PaneState Kind="PaneStateKind.Notice" State="run-card-unavailable">The card couldn't be shown, so the text result is shown instead.</PaneState>
             }
-            <p class="run-output">@text</p>
+            <p class="run-output" tabindex="0">@text</p>
         }
         else
         {
