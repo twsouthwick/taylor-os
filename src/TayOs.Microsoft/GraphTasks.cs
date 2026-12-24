@@ -204,7 +204,7 @@ internal static class GraphTasks
         using var document = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
         foreach (var node in document.QuerySelectorAll("script, style, template, noscript, iframe, object, svg, [hidden]"))
             node.Remove();
-        foreach (var node in document.QuerySelectorAll("br, p, div, li, tr, blockquote"))
+        foreach (var node in document.QuerySelectorAll("br, p, div, li, tr, blockquote, h1, h2, h3, h4, h5, h6"))
             node.After(document.CreateTextNode("\n"));
         return document.Body?.TextContent.TrimEnd('\n') ?? "";
     }

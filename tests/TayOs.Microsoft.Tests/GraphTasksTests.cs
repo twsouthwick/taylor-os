@@ -32,7 +32,7 @@ public sealed class GraphTasksTests
             _ => Json(Page("""{"id":"personal","displayName":"Personal"}""")),
             _ => Json(Page($$$"""
                 {"id":"task-1","@odata.etag":"W/\"old\"","title":"Planner-free","status":"notStarted",
-                 "body":{"contentType":"html","content":"<p>First &amp; second<br><strong>next</strong></p><script>not notes</script>"},
+                 "body":{"contentType":"html","content":"<h1>Shopping</h1><p>First &amp; second<br><strong>next</strong></p><script>not notes</script>"},
                  "dueDateTime":{"dateTime":"{{{midnight}}}","timeZone":"Eastern Standard Time"}}
                 """, $"https://graph.microsoft.com{ListsPath}('work=')/tasks?$skiptoken=tasks")),
             _ => Json(Page("""
@@ -47,7 +47,7 @@ public sealed class GraphTasksTests
             task =>
             {
                 Assert.Equal(new TaskKey(List, "task-1"), task.Key);
-                Assert.Equal("First & second\nnext", task.Fields.Notes);
+                Assert.Equal("Shopping\nFirst & second\nnext", task.Fields.Notes);
                 Assert.True(task.Fields.Due is { } due && due is DateDue { Date: var date } && date == new DateOnly(2026, 8, 2));
                 Assert.False(task.IsCompleted);
                 Assert.Equal(Tag, task.Version);
