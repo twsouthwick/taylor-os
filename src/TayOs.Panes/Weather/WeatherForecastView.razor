@@ -14,32 +14,7 @@
     </p>
 
     <h3 id="weather-hourly-title">Next 48 hours</h3>
-    @if (Model.Forecast.Hours.Count == 0)
-    {
-        <p data-state="weather-hourly-unavailable">The hourly forecast is unavailable.</p>
-    }
-    else
-    {
-        <div class="weather-forecast__scroll weather-forecast__scroll--hourly" tabindex="0" role="region" aria-labelledby="weather-hourly-title">
-            <table class="weather-forecast__table">
-                <thead>
-                    <tr><th scope="col">Time</th><th scope="col">Temperature</th><th scope="col">Precipitation chance</th><th scope="col">Wind</th><th scope="col">Gusts</th></tr>
-                </thead>
-                <tbody>
-                    @foreach (var hour in Model.Forecast.Hours)
-                    {
-                        <tr @key="hour.Time">
-                            <th scope="row"><time datetime="@hour.Time.ToString("O", CultureInfo.InvariantCulture)">@WeatherFormat.Time(hour.Time, Zone, "ddd HH:mm")</time></th>
-                            <td>@WeatherFormat.Temperature(hour.Temperature, Model.Unit, whole: true)</td>
-                            <td>@WeatherFormat.Percent(hour.PrecipitationChance)</td>
-                            <td>@WeatherFormat.Wind(hour.WindSpeed, Model.Unit)</td>
-                            <td>@WeatherFormat.Wind(hour.WindGusts, Model.Unit)</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    }
+    <WeatherHourlyStrip Hours="Model.Forecast.Hours" Zone="Zone" Unit="Model.Unit" Now="Model.Now" HeadingId="weather-hourly-title" />
 
     <h3 id="weather-daily-title">7-day outlook</h3>
     <WeatherDailyOutlook Days="Model.Forecast.Days" Zone="Zone" Unit="Model.Unit" Now="Model.Now" HeadingId="weather-daily-title" />
