@@ -1,11 +1,3 @@
-.weather-radar__header {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-}
-
 .weather-radar__source {
     display: flex;
     align-items: baseline;
@@ -99,6 +91,20 @@
 .weather-radar__frame-button[aria-current="true"] {
     border-color: currentColor;
     font-weight: 700;
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .weather-radar__frame-button,
+    .weather-radar__controls > button {
+        min-inline-size: 44px;
+        min-block-size: 44px;
+    }
+
+    .weather-radar__credit a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+    }
 }
 
 .weather-radar__frame-button[data-frame-state="Unavailable"] {

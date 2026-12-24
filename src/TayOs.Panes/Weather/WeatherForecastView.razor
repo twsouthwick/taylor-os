@@ -20,7 +20,7 @@
     }
     else
     {
-        <div class="weather-forecast__scroll" tabindex="0" role="region" aria-labelledby="weather-hourly-title">
+        <div class="weather-forecast__scroll weather-forecast__scroll--hourly" tabindex="0" role="region" aria-labelledby="weather-hourly-title">
             <table class="weather-forecast__table">
                 <thead>
                     <tr><th scope="col">Time</th><th scope="col">Temperature</th><th scope="col">Precipitation chance</th><th scope="col">Wind</th><th scope="col">Gusts</th></tr>
@@ -48,6 +48,7 @@
     }
     else
     {
+        <p class="weather-forecast__hint" aria-hidden="true">Scroll sideways for wind and sunrise →</p>
         <div class="weather-forecast__scroll" tabindex="0" role="region" aria-labelledby="weather-daily-title">
             <table class="weather-forecast__table">
                 <thead>
