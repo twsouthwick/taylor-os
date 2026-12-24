@@ -11,6 +11,13 @@ internal partial class _20261224025951_DropSharedConnectedAccounts : Migration
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DELETE FROM public.account_connections AS connection_row
+            USING public.connected_accounts AS legacy
+            WHERE connection_row."OwnerId" = legacy."OwnerId"
+              AND connection_row."Alias" = legacy."ConnectionId";
+            """);
+
         migrationBuilder.DropTable(
             name: "connected_accounts");
     }

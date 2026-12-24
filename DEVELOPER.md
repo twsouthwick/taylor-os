@@ -1193,7 +1193,8 @@ matching, ciphertext protection, revision-fenced refresh and removal. The host r
 query for that provider. The binder accepts those grants without querying the store again.
 `IConnectedAccountState` concatenates provider projections into a composable query for modules;
 they get access, revision and cache generation, but not tokens. The migration from the old shared
-table does not copy grants; users reconnect their accounts.
+table removes the legacy connections and their dependent rows rather than copying grants; users
+reconnect their accounts.
 
 `user.Accounts.GetAsync(alias, ct)` binds an account
 from the current user's stored read/write access, with a token source that refreshes itself.

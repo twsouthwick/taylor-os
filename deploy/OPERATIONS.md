@@ -264,9 +264,9 @@ At startup, before it serves requests or starts background work, Taylor OS appli
 migrations under a PostgreSQL advisory lock and logs each one it applies. If a migration fails,
 the app exits without running against the old schema. There are no automatic down-migrations.
 
-The `DropSharedConnectedAccounts` migration intentionally discards grants from the former
-`connected_accounts` table. After this upgrade, users must reconnect their Google or Microsoft
-accounts in **Settings > Accounts**.
+The `DropSharedConnectedAccounts` migration intentionally discards legacy connected accounts,
+including grants and data tied to those connections by foreign keys. After this upgrade, users
+must reconnect their Google or Microsoft accounts in **Settings > Accounts**.
 
 ### One-time reset for pre-baseline databases
 
