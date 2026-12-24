@@ -14,9 +14,9 @@ using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
-using TayOs.Components.Panes.Workstreams;
 using TayOs.Services.News;
 using TayOs.Data;
 using TayOs.Models;
@@ -24,8 +24,11 @@ using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Tests.Infrastructure;
+using TayOs.Tasks;
 using TayOs.Weather;
 using Xunit;
+using QueuePaneView = TayOs.Components.Panes.Workstreams.TasksPaneView;
+using QueueTab = TayOs.Components.Panes.Workstreams.TasksTab;
 
 namespace TayOs.Tests;
 
@@ -36,7 +39,7 @@ public sealed class PaneViewRegistrationTests
     public void RegisteringPaneViewsRepeatedlyDoesNotDuplicateServicesOrPanes()
     {
         var services = new ServiceCollection();
-        AddModuleInputs(services, mail: true, calendar: true, news: true, agents: true);
+        AddModuleInputs(services, mail: true, calendar: true, news: true, agents: true, tasks: true);
 
         services.AddPaneViews();
         services.AddPaneViews();
@@ -46,8 +49,8 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(MailPaneView), typeof(NewsPaneView),
-                typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(TasksPaneView), typeof(AccountsPaneView)],
+            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+                typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(QueuePaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
@@ -56,6 +59,7 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(typeof(CopilotSessionsPaneSource), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)).ImplementationType);
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsDigestRuns));
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ITasksPaneInputs));
     }
 
     [Fact]
@@ -73,16 +77,16 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Theory]
-    [InlineData(true, true, true, true, true)]
-    [InlineData(true, false, false, false, false)]
-    [InlineData(false, true, false, true, true)]
-    [InlineData(false, false, true, false, false)]
-    [InlineData(false, false, false, false, false)]
-    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar, bool weather, bool news, bool agents)
+    [InlineData(true, true, true, true, true, true)]
+    [InlineData(true, false, false, false, false, false)]
+    [InlineData(false, true, false, true, true, false)]
+    [InlineData(false, false, true, false, false, true)]
+    [InlineData(false, false, false, false, false, false)]
+    public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar, bool weather, bool news, bool agents, bool tasks)
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        AddModuleInputs(context.Services, mail, calendar, news, agents);
+        AddModuleInputs(context.Services, mail, calendar, news, agents, tasks);
         if (weather)
             context.Services.AddSingleton(new WeatherOptions { Enabled = true });
         var services = context.Services.AddPaneViews();
@@ -92,6 +96,7 @@ public sealed class PaneViewRegistrationTests
         List<(string, string)> expectedTabs = [("today", "Today")];
         if (weather) expectedTabs.Add(("weather", "Weather"));
         if (calendar) expectedTabs.Add(("calendar", "Calendar"));
+        if (tasks) expectedTabs.Add(("tasks", "Tasks"));
         if (mail) expectedTabs.Add(("mail", "Mail"));
         if (news) expectedTabs.Add(("news", "News"));
         if (mail) expectedTabs.Add(("messages", "Messages"));
@@ -115,16 +120,18 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(calendar, services.Any(descriptor => descriptor.ServiceType == typeof(ICalendarPaneSource)));
         Assert.Equal(weather, services.Any(descriptor => descriptor.ServiceType == typeof(IWeatherPaneInputs)));
         Assert.Equal(news, services.Any(descriptor => descriptor.ServiceType == typeof(INewsDigestRuns)));
+        Assert.Equal(tasks, services.Any(descriptor => descriptor.ServiceType == typeof(ITasksPaneInputs)));
         Assert.Equal(news, context.Services.GetRequiredService<TodayPaneFeatures>().News);
 
         List<Type> expectedControllers = [typeof(TodayTab)];
         if (weather) expectedControllers.Add(typeof(WeatherTab));
         if (calendar) expectedControllers.Add(typeof(CalendarTab));
+        if (tasks) expectedControllers.Add(typeof(TasksTab));
         if (mail) expectedControllers.Add(typeof(MailTab));
         if (news) expectedControllers.Add(typeof(NewsTab));
         if (mail) expectedControllers.Add(typeof(MessagesTab));
         if (agents) expectedControllers.Add(typeof(AgentRunsTab));
-        expectedControllers.AddRange([typeof(CopilotSessionsTab), typeof(TasksTab), typeof(AccountsTab)]);
+        expectedControllers.AddRange([typeof(CopilotSessionsTab), typeof(QueueTab), typeof(AccountsTab)]);
         Assert.Equal(expectedControllers, tabs.Select(tab => tab.ControlPage.ControllerType));
         List<(string, PaneRegion)> expectedToday = [];
         if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
@@ -159,10 +166,12 @@ public sealed class PaneViewRegistrationTests
     [Theory]
     [InlineData("today", "Today")]
     [InlineData("queue", "Queue")]
+    [InlineData("tasks", "Tasks")]
     public async Task CanonicalPathOpensItsPaneEvenWhenItIsNotFirst(string path, string title)
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
+        context.Services.AddSingleton(Substitute.For<ITaskSnapshots>());
         context.Services.AddPaneViews();
         var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
         context.Services.GetRequiredService<NavigationManager>().NavigateTo(path);
@@ -171,9 +180,10 @@ public sealed class PaneViewRegistrationTests
             .Add(component => component.ShowActivePane, false));
 
         Assert.Equal(title, shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal($"./{path}", shell.Find("nav [aria-current=true]").GetAttribute("href"));
     }
 
-    private static void AddModuleInputs(IServiceCollection services, bool mail, bool calendar, bool news, bool agents)
+    private static void AddModuleInputs(IServiceCollection services, bool mail, bool calendar, bool news, bool agents, bool tasks)
     {
         if (mail)
         {
@@ -183,5 +193,6 @@ public sealed class PaneViewRegistrationTests
         if (calendar) services.AddSingleton(Substitute.For<ICalendarAgenda>());
         if (news) services.AddSingleton(Substitute.For<INewsSubscriptionStore>());
         if (agents) services.AddSingleton(Substitute.For<IAgentRunHistory>());
+        if (tasks) services.AddSingleton(Substitute.For<ITaskSnapshots>());
     }
 }

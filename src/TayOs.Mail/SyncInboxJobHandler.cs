@@ -15,7 +15,8 @@ internal sealed class SyncInboxJobHandler(
     ILogger<SyncInboxJobHandler> logger,
     ITransientFailureDetector failures,
     InboxTriageStore? triage = null,
-    MailFolderSync? folderSync = null) : IJobHandler<DashboardJobPayload>
+    MailFolderSync? folderSync = null,
+    SentMailSync? sentSync = null) : IJobHandler<DashboardJobPayload>
 {
     internal const int MaxPages = 200;
 
@@ -100,7 +101,21 @@ internal sealed class SyncInboxJobHandler(
                 case InboxWriteResult.LeaseLost:
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
             }
-            if (folders.Retry)
+
+            // Sent syncs from its own cursor for conversation threads only, then missing bodies are read in a bounded batch.
+            var extras = sentSync is null ? new MailExtrasSyncSummary(false, 0, false)
+                : await sentSync.SyncAsync(alias, account.Folders, account.MessageBodies, fence, context.Job.Id, ct);
+            switch (extras.Stopped)
+            {
+                case InboxWriteResult.ConnectionChanged:
+                    throw ConnectionChanged();
+                case InboxWriteResult.CancelRequested:
+                    await RecordCancellationAsync(alias, fence);
+                    throw new OperationCanceledException("The Inbox sync was cancelled.");
+                case InboxWriteResult.LeaseLost:
+                    throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
+            }
+            if (folders.Retry || extras.Retry)
             {
                 // The Inbox and the other folders were saved; the retry reads every folder from its saved cursor.
                 throw new TransientJobException("Some folders could not be synced. Sync will retry.", "folder_sync_failed");
@@ -109,7 +124,9 @@ internal sealed class SyncInboxJobHandler(
             var detail = $"{applied.Added} new, {applied.Updated} updated, {applied.Removed} removed" + (batch.CursorReset ? " after a full refresh" : "")
                 + (folders.Synced + folders.Failed == 0 ? ""
                     : $"; {folders.Synced} {(folders.Synced == 1 ? "folder" : "folders")} synced"
-                        + (folders.Failed > 0 ? $", {folders.Failed} failed" : ""));
+                        + (folders.Failed > 0 ? $", {folders.Failed} failed" : ""))
+                + (extras.SentSynced ? "; Sent synced" : "")
+                + (extras.BodiesSaved > 0 ? $"; {extras.BodiesSaved} message {(extras.BodiesSaved == 1 ? "text" : "texts")} saved" : "");
             return new JobOutcome(new JobResult([new TabSummary($"{context.Job.Id}-inbox", payload.Title, detail, null, payload.Source)], [], 1, 0),
                 "Inbox synced. No mailbox changes were made.");
         }

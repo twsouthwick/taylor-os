@@ -21,17 +21,48 @@ public sealed class AgentRunsTab : ControlPane
     private AgentSchedulesState? _schedules;
 
     private AgentRunsView _view;
+    private PaneDestination? _destination;
     private FocusRequest? _detailFocus;
     private FocusRequest? _privateFocus;
     private FocusRequest? _editorFocus;
 
     protected override string DetailBackLabel => "Back to run history";
+    protected override EventCallback DetailBack => Navigates
+        ? Bind(new PaneDestination(AgentRunsPaneView.PaneId), Navigation!.Navigate.InvokeAsync)
+        : default;
+
+    private bool Navigates => Navigation is { Navigate.HasDelegate: true };
 
     protected override Task OnInitializedAsync()
     {
         _history = new(Runs, Failures, Logger, Lifetime);
         Watch(ChangeTopic.Jobs, _history.ReloadAsync);
         return _history.LoadListAsync();
+    }
+
+    // The route only selects a run to read; it never starts, cancels or changes one.
+    protected override Task OnParametersSetAsync()
+    {
+        var destination = Navigation?.Current;
+        if (destination == _destination)
+        {
+            return Task.CompletedTask;
+        }
+
+        _destination = destination;
+        Guid? id = destination is { PaneId: AgentRunsPaneView.PaneId, ItemId: { } itemId } && Guid.TryParseExact(itemId, "D", out var parsed)
+            ? parsed
+            : null;
+        if (id is not { } run)
+        {
+            _history.Deselect();
+            CloseDetail();
+            return Task.CompletedTask;
+        }
+
+        _view = AgentRunsView.History;
+        ShowDetail();
+        return _history.Selected == run ? Task.CompletedTask : _history.SelectAsync(run);
     }
 
     protected override IEnumerable<PaneControl> DescribeControls()
@@ -69,6 +100,16 @@ public sealed class AgentRunsTab : ControlPane
             new(history.Page, history.Cursor is null, history.Selected,
                 Handle<Guid>(id =>
                 {
+                    // The route already selects this run, so only reopen its detail, such as after switching views.
+                    if (Navigates && history.Selected != id)
+                    {
+                        return Navigation!.Navigate.InvokeAsync(AgentRunsPaneView.Run(id));
+                    }
+                    if (history.Selected == id)
+                    {
+                        ShowDetail();
+                        return Task.CompletedTask;
+                    }
                     ShowDetail();
                     return history.SelectAsync(id);
                 }),
@@ -83,6 +124,7 @@ public sealed class AgentRunsTab : ControlPane
                 CancelNoticeKind = history.CancelNoticeKind,
                 OnRetry = Handle(history.RetryDetailAsync),
                 OnCancel = Handle<Guid>(history.CancelAsync),
+                OnBack = DetailBack,
             });
     }
 
@@ -251,7 +293,7 @@ public sealed class AgentRunsTab : ControlPane
         return Task.WhenAll(load, _private!.CopyAsync(copy));
     }
 
-    private Task FollowRunAsync(Guid run, bool queued)
+    private async Task FollowRunAsync(Guid run, bool queued)
     {
         if (_view != AgentRunsView.History)
         {
@@ -259,8 +301,16 @@ public sealed class AgentRunsTab : ControlPane
         }
         _view = AgentRunsView.History;
         ShowDetail();
-        return _history.FollowAsync(run, queued);
+        // Select first, so the route change for the same run keeps the queued notice.
+        var follow = _history.FollowAsync(run, queued);
+        if (Navigates)
+        {
+            await Navigation!.Navigate.InvokeAsync(AgentRunsPaneView.Run(run));
+        }
+        await follow;
     }
+
+    protected override void DisposeControls() => _history?.Dispose();
 
     private static Task Run(Action action)
     {

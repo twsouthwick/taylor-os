@@ -10,9 +10,11 @@ public sealed record MessagesRailData(MessagesView View, EventCallback<MessagesV
 public sealed record ThreadListData(IReadOnlyList<PaneMessageThread> Threads, IReadOnlyList<PaneMessageConnection> Connections,
     DateTimeOffset Now, string? SelectedKey, EventCallback<PaneMessageThread> OnSelected, string Label, string? Class = null);
 
+/// <param name="Messages">The conversation's saved messages, oldest first; null while they load or when they failed.</param>
 public sealed record ThreadDetailData(PaneMessageThread? Thread, PaneMessageConnection? Connection, DateTimeOffset Now,
     PaneDigestThread? Summary, IReadOnlyList<PaneActionItem> ActionItems, Func<PaneActionItem, bool> IsSaving,
-    EventCallback<(PaneActionItem Item, PaneActionItemState State)> OnStateChanged);
+    EventCallback<(PaneActionItem Item, PaneActionItemState State)> OnStateChanged,
+    IReadOnlyList<PaneThreadMessage>? Messages = null, bool MessagesFailed = false);
 
 public sealed record ActionItemListData(IReadOnlyList<PaneActionItem> Items, Func<PaneActionItem, bool> IsSaving,
     Func<string, bool> CanOpen, EventCallback<string> OnOpenThread,

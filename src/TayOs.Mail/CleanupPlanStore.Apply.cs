@@ -238,6 +238,11 @@ internal sealed partial class CleanupPlanStore
                     var removeAll = applied.CacheEffect == MailCleanupCacheEffect.RemoveAll;
                     await db.MailFolderMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId
                         && (m.FolderId == item.SourceFolderId || removeAll)).ExecuteDeleteAsync(ct);
+                    if (removeAll)
+                    {
+                        await db.SentMailMessages.Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId)
+                            .ExecuteDeleteAsync(ct);
+                    }
                 }
                 if (applied.CacheEffect == MailCleanupCacheEffect.RemoveSourceAndKeepOtherMemberships
                     && (await WatchedMailIndex.ReadAsync(db, plan.MailboxAlias, [messageId], ct))[messageId].FirstOrDefault() is { } remaining)
@@ -249,6 +254,7 @@ internal sealed partial class CleanupPlanStore
                     db.InboxMessages.Remove(row);
                 }
                 await db.SaveChangesAsync(ct);
+                await MessageBodyStore.PurgeOrphansAsync(db, plan.MailboxAlias, ct);
             }
         }
         await transaction.CommitAsync(ct);

@@ -15,6 +15,18 @@ public sealed record PaneMessages(IReadOnlyList<PaneMessageConnection> Connectio
     public static PaneMessages Empty { get; } = new([], []);
 }
 
+/// <summary>Whether a message's full text was saved. Anything but <see cref="Saved"/> shows a labeled preview instead.</summary>
+public enum PaneMessageBodyState { Saved, Pending, Failed, Unavailable }
+
+/// <summary>
+/// One saved message of a conversation. <paramref name="Body"/> is untrusted plain text, set only when
+/// <paramref name="BodyState"/> is <see cref="PaneMessageBodyState.Saved"/>; render it as text, never as markup.
+/// </summary>
+/// <param name="FromYou">The owner sent it.</param>
+/// <param name="BodyTruncated">Only the start of a long message was saved.</param>
+public sealed record PaneThreadMessage(string Sender, DateTimeOffset SentAt, bool FromYou, string Preview,
+    PaneMessageBodyState BodyState, string? Body = null, bool BodyTruncated = false);
+
 /// <summary>Reads the owner's recent conversations for the Messages pane. It never contacts or changes a provider.</summary>
 public interface IMessagesPaneSource
 {
@@ -28,6 +40,12 @@ public interface IMessagesPaneSource
     /// threads than the list shows). Keys that aren't the owner's synced conversations are left out.
     /// </summary>
     Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(IReadOnlyCollection<string> keys, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one conversation's saved messages, oldest first, from Taylor OS's copy only. Null when the owner has no such
+    /// conversation.
+    /// </summary>
+    Task<IReadOnlyList<PaneThreadMessage>?> ReadMessagesAsync(string key, CancellationToken ct);
 }
 
 /// <summary>A generated summary of one conversation. Subject and summary are untrusted and shown apart from messages.</summary>
