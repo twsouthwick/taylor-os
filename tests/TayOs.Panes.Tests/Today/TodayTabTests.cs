@@ -26,11 +26,11 @@ public sealed class TodayTabTests
     private static readonly TodayPaneFeatures BothSources = new(Mail: true, Calendar: true);
 
     [Theory]
-    [InlineData(true, true, "Refresh calendars and Inbox", "Synced 10 min ago")]
-    [InlineData(true, false, "Refresh Inbox", "Synced 5 min ago")]
-    [InlineData(false, true, "Refresh calendars", "Synced 10 min ago")]
-    [InlineData(false, false, null, null)]
-    public async Task ShowsAndRefreshesOnlyEnabledSources(bool mail, bool calendar, string? refreshLabel, string? freshness)
+    [InlineData(true, true, "Synced 10 min ago")]
+    [InlineData(true, false, "Synced 5 min ago")]
+    [InlineData(false, true, "Synced 10 min ago")]
+    [InlineData(false, false, null)]
+    public async Task ShowsAndRefreshesOnlyEnabledSources(bool mail, bool calendar, string? freshness)
     {
         var features = new TodayPaneFeatures(mail, calendar);
         var orchestrator = new FakeOrchestrator();
@@ -42,25 +42,32 @@ public sealed class TodayTabTests
             context.Services.AddPaneView<MailPaneView>();
         var tab = Render(context);
 
-        Assert.Equal("Open The Today Paper", tab.Find("a[href='today/paper']").TextContent);
+        Assert.Equal("Open The Today Paper", tab.Find("[role=toolbar] a[href='today/paper']").TextContent);
+        Assert.Empty(tab.FindAll("[role=toolbar] .today-sources-toggle, .today-refresh"));
         Assert.Equal(calendar, tab.FindAll("#today-now-next-heading").Count > 0);
         Assert.Equal(calendar, tab.FindAll("#today-agenda-heading").Count > 0);
         Assert.Equal(calendar, tab.FindAll("#today-week-heading").Count > 0);
         Assert.Equal(mail, tab.FindAll("#today-needs-you-heading").Count > 0);
         Assert.Equal(mail, tab.FindAll("#inbox-digest-title").Count > 0);
         Assert.Equal(mail && calendar, tab.FindAll("a[href='#today-needs-you-heading']").Count > 0);
+        Assert.Equal(calendar, tab.FindAll("a[href='#today-agenda-heading']").Count > 0);
         Assert.Equal(calendar ? 1 : 0, calendars.Reads.Count);
         Assert.Equal(mail ? 1 : 0, inbox.Reads.Count);
 
         if (features.HasSources)
         {
-            Assert.Equal(freshness, tab.Find(".today-sources-toggle").TextContent);
-            Assert.Equal(refreshLabel, tab.Find(".today-refresh").GetAttribute("aria-label"));
+            Assert.Contains(freshness!, tab.Find(".today-sources-toggle").TextContent);
             Assert.Empty(tab.FindAll("[data-state=today-empty]"));
             await ToggleSources(tab);
             Assert.Equal(calendar, tab.FindAll("#today-calendars-heading").Count > 0);
             Assert.Equal(mail, tab.FindAll("#today-inbox-heading").Count > 0);
-            await tab.Find(".today-refresh").ClickAsync(new());
+            if (mail && calendar)
+                await tab.Find("#today-sources .today-refresh").ClickAsync(new());
+            else
+            {
+                Assert.Empty(tab.FindAll(".today-refresh"));
+                await Button(tab, calendar ? "Refresh calendars for Alice Outlook" : "Refresh Inbox for Alice Gmail").ClickAsync(new());
+            }
         }
         else
         {
@@ -148,7 +155,8 @@ public sealed class TodayTabTests
             tab.FindAll("a").Single(link => link.TextContent == "Add read calendar access").GetAttribute("href"));
         Assert.Equal("/?accounts=change&account=gmail-1&addAccess=1",
             tab.FindAll("a").Single(link => link.TextContent == "Add read mail access").GetAttribute("href"));
-        Assert.True(tab.Find(".today-refresh").HasAttribute("disabled"));
+        await ToggleSources(tab);
+        Assert.Empty(tab.FindAll("#today-sources .today-refresh, #today-sources .pane-refresh"));
         Assert.Empty(orchestrator.Requests);
     }
 
@@ -459,6 +467,8 @@ public sealed class TodayTabTests
         var tab = Render(context, paneContext);
 
         await ToggleSources(tab);
+        Assert.Equal("Alice Outlook", tab.Find("fieldset:has(button[aria-label='Refresh calendars for Alice Outlook']) legend").TextContent);
+        Assert.Contains("Alice Gmail", tab.Find("fieldset:has(button[aria-label='Refresh Inbox for Alice Gmail']) legend").TextContent);
         await tab.InvokeAsync(() => Button(tab, "Refresh calendars for Alice Outlook").Click());
         await tab.InvokeAsync(() => Button(tab, "Refresh Inbox for Alice Gmail").Click());
 
@@ -493,10 +503,11 @@ public sealed class TodayTabTests
         await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox, orchestrator);
         var tab = Render(context, new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++)));
 
-        var refresh = tab.Find(".today-refresh");
-        Assert.Equal("Refresh calendars and Inbox", refresh.GetAttribute("aria-label"));
+        Assert.Empty(tab.FindAll("#today-sources, .today-refresh"));
+        await ToggleSources(tab);
+        var refresh = tab.Find("#today-sources .today-refresh");
+        Assert.Contains("Refresh all sources", refresh.TextContent);
         Assert.False(refresh.HasAttribute("disabled"));
-        Assert.Empty(tab.FindAll("#today-sources"));
         await tab.InvokeAsync(() => refresh.Click());
 
         Assert.Equal(1, jobsChanged);
@@ -512,8 +523,7 @@ public sealed class TodayTabTests
 
         refresh = tab.Find(".today-refresh");
         Assert.True(refresh.HasAttribute("disabled"));
-        Assert.Equal("Refreshing calendars and Inbox", refresh.GetAttribute("aria-label"));
-        Assert.Contains("Refreshing…", refresh.TextContent);
+        Assert.Contains("Refreshing sources…", refresh.TextContent);
         Assert.Equal("Refreshing 1 of 2 sources…", tab.Find(".today-refresh-progress").TextContent);
     }
 
@@ -526,6 +536,7 @@ public sealed class TodayTabTests
         await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox, orchestrator);
         var tab = Render(context, new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++)));
 
+        await ToggleSources(tab);
         await tab.InvokeAsync(() => tab.Find(".today-refresh").Click());
 
         Assert.Equal(1, jobsChanged);
@@ -563,13 +574,16 @@ public sealed class TodayTabTests
         var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
         await using (var fresh = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox))
         {
-            Assert.Equal("false", Render(fresh).Find(".today-refresh").GetAttribute("data-warning"));
+            var tab = Render(fresh);
+            await ToggleSources(tab);
+            Assert.Equal("false", tab.Find(".today-refresh").GetAttribute("data-warning"));
         }
 
         var failed = new FakeInbox(new PaneInboxToday([Gmail with { SyncFailed = true }], new(PaneInboxGroup.NeedsYou, 0, [])));
         await using (var stale = CreateContext(new FakeCalendars(Account(("work", "Work", []))), failed))
         {
             var tab = Render(stale);
+            await ToggleSources(tab);
             Assert.Equal("true", tab.Find(".today-refresh").GetAttribute("data-warning"));
             Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("data-warning"));
         }

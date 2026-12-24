@@ -1,7 +1,7 @@
 @inherits PaneControlComponent<StoryListData>
 
 <div class="story-list" role="list" aria-label="Stories">
-    <Virtualize TItem="NewsDigestEntry" Items="@(Model.Entries as ICollection<NewsDigestEntry> ?? Model.Entries.ToArray())" ItemSize="68" Context="entry">
+    <Virtualize TItem="NewsDigestEntry" Items="@(Model.Entries as ICollection<NewsDigestEntry> ?? Model.Entries.ToArray())" ItemSize="76" Context="entry">
         <div role="listitem" @key="(entry.SubscriptionId, entry.Key)">
             <StoryRow Entry="entry" Selected="@(Model.Selected == (entry.SubscriptionId, entry.Key))"
                       OnSelected="() => Model.OnSelected.InvokeAsync(entry)" />

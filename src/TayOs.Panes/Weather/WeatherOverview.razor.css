@@ -1,0 +1,188 @@
+.weather-overview__map {
+    position: relative;
+    container-type: inline-size;
+    isolation: isolate;
+    overflow: hidden;
+    aspect-ratio: 2;
+    border-radius: var(--radius-small);
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    touch-action: pan-y pinch-zoom;
+}
+
+.weather-overview__outline {
+    position: absolute;
+    height: auto;
+    max-width: none;
+    opacity: 0.66;
+    pointer-events: none;
+    user-select: none;
+}
+
+.weather-overview__pin {
+    display: grid;
+    position: absolute;
+    place-items: center;
+    transform: translate(-50%, -50%);
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--text);
+}
+
+.weather-overview__pin:is(:hover, :focus-visible) {
+    z-index: 1;
+}
+
+.weather-overview__dot {
+    display: grid;
+    place-items: center;
+    width: 1.2rem;
+    height: 1.2rem;
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--surface);
+    font-size: 0.75rem;
+    font-weight: 800;
+    box-shadow: 0 0 0 1px var(--text-muted);
+}
+
+.weather-overview__pin[data-alert-severity] .weather-overview__dot {
+    background: var(--warning);
+}
+
+.weather-overview__pin--cluster .weather-overview__dot {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+.weather-overview__pin:is([data-alert-severity="Severe"], [data-alert-severity="Extreme"]) .weather-overview__dot {
+    background: var(--danger);
+}
+
+.weather-overview__label {
+    position: absolute;
+    inset-block-end: calc(50% + 0.65rem);
+    left: 50%;
+    transform: translateX(-50%);
+    display: grid;
+    width: max-content;
+    max-width: min(9rem, 15cqi);
+    padding: 0.12rem 0.3rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    font-size: 0.72rem;
+    line-height: 1.2;
+}
+
+.weather-overview__pin[data-label-below] .weather-overview__label {
+    inset-block: calc(50% + 0.65rem) auto;
+}
+
+@container (max-width: 26rem) {
+    /* Phones show only temperatures; names are in each pin's accessible label and the list below. */
+    .weather-overview__label-name {
+        display: none;
+    }
+
+    .weather-overview__pin[data-label-side] .weather-overview__label {
+        inset-block: 50% auto;
+        left: calc(50% + 0.65rem);
+        transform: translateY(-50%);
+    }
+
+    .weather-overview__pin[data-label-side="left"] .weather-overview__label {
+        left: auto;
+        right: calc(50% + 0.65rem);
+    }
+}
+
+.weather-overview__label-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.weather-overview__label strong {
+    white-space: nowrap;
+}
+
+.weather-overview__places {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 0.5rem;
+    list-style: none;
+    padding: 0;
+}
+
+.weather-overview__place {
+    display: grid;
+    align-content: start;
+    gap: 0.15rem;
+    width: 100%;
+    height: 100%;
+    min-height: 44px;
+    padding: 0.5rem 0.65rem;
+    text-align: start;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--text);
+}
+
+.weather-overview__place:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.weather-overview__alert {
+    color: var(--warning);
+    font-weight: 600;
+}
+
+.weather-overview__alert:is([data-alert-severity="Severe"], [data-alert-severity="Extreme"]) {
+    color: var(--danger);
+}
+
+.weather-overview__cluster {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 0.5rem;
+    margin-block: 0.5rem 0;
+    list-style: none;
+    padding: 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.weather-overview__cluster-place {
+    display: grid;
+    gap: 0.1rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.4rem 0.6rem;
+    text-align: start;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--text);
+}
+
+.weather-overview__cluster-place:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .weather-overview__credit a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+    }
+}

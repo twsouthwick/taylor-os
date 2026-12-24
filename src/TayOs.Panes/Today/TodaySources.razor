@@ -1,17 +1,22 @@
 @inherits PaneControlComponent<TodaySourcesData>
 
 <section id="today-sources" aria-label="Sources" class="today-sources">
+    @if (Model.RefreshAll is not null || Model.Progress is not null)
+    {
+        <div class="today-sources__actions">
+            @if (Model.RefreshAll is { } action)
+            {
+                <PaneControlButton Button="action" />
+            }
+            @if (Model.Progress is { } progress)
+            {
+                <span class="today-refresh-progress" role="status">@progress</span>
+            }
+        </div>
+    }
     @if (Model.Features.Calendar)
     {
         <PaneCard Title="Calendars" HeadingId="today-calendars-heading" Collapsible>
-            <HeaderActions>
-                @foreach (var account in Model.Accounts ?? [])
-                {
-                    <PaneRefreshButton @key="account.Id" Label="@($"Refresh calendars for {account.Name}")" Disabled="Model.Busy"
-                                       Busy="@(TodayPaneState.LatestSync(Model.Jobs, CalendarJobKinds.SyncCalendar, account.Id) is { IsTerminal: false })"
-                                       OnClick="() => Model.RefreshCalendar.InvokeAsync(account)" />
-                }
-            </HeaderActions>
             <ChildContent>
             @if (Model.CalendarError is not null)
             {
@@ -26,9 +31,14 @@
                 <PaneCardList ListId="today-calendar-sources" Items="accounts" Context="visible">
                     @foreach (var account in visible)
                     {
+                        var job = TodayPaneState.LatestSync(Model.Jobs, CalendarJobKinds.SyncCalendar, account.Id);
                         <CalendarSource @key="account.Id" Account="account" Time="Model.Time"
-                                        Job="TodayPaneState.LatestSync(Model.Jobs, CalendarJobKinds.SyncCalendar, account.Id)"
-                                        MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Model.Jobs)" />
+                                        Job="job" MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Model.Jobs)">
+                            <Refresh>
+                                <PaneRefreshButton Label="@($"Refresh calendars for {account.Name}")" Disabled="Model.Busy"
+                                                   Busy="@(job is { IsTerminal: false })" OnClick="() => Model.RefreshCalendar.InvokeAsync(account)" />
+                            </Refresh>
+                        </CalendarSource>
                     }
                 </PaneCardList>
             }
@@ -42,15 +52,6 @@
     @if (Model.Features.Mail)
     {
         <PaneCard Title="Inbox refresh" HeadingId="today-inbox-heading" Collapsible>
-            <HeaderActions>
-                @foreach (var mailbox in Model.Inbox?.Mailboxes.Where(mailbox => mailbox.CanReadMail) ?? [])
-                {
-                    var active = TodayPaneState.LatestSync(Model.Jobs, MailJobKinds.SyncInbox, mailbox.Alias) is { IsTerminal: false };
-                    <PaneRefreshButton @key="mailbox.Alias" Label="@($"Refresh Inbox for {mailbox.DisplayName}")" Disabled="Model.Busy"
-                                       Tooltip="@(active ? $"Refreshing Inbox for {mailbox.DisplayName}…" : null)" Busy="active"
-                                       OnClick="() => Model.RefreshInbox.InvokeAsync(mailbox)" />
-                }
-            </HeaderActions>
             <ChildContent>
             @if (Model.InboxError is not null)
             {
@@ -65,7 +66,14 @@
                 <PaneCardList ListId="today-inbox-sources" Items="inbox.Mailboxes" Context="visible">
                     @foreach (var mailbox in visible)
                     {
-                        <InboxSource @key="mailbox.Alias" Mailbox="mailbox" Time="Model.Time" />
+                        var active = TodayPaneState.LatestSync(Model.Jobs, MailJobKinds.SyncInbox, mailbox.Alias) is { IsTerminal: false };
+                        <InboxSource @key="mailbox.Alias" Mailbox="mailbox" Time="Model.Time">
+                            <Refresh>
+                                <PaneRefreshButton Label="@($"Refresh Inbox for {mailbox.DisplayName}")" Disabled="Model.Busy"
+                                                   Tooltip="@(active ? $"Refreshing Inbox for {mailbox.DisplayName}…" : null)" Busy="active"
+                                                   OnClick="() => Model.RefreshInbox.InvokeAsync(mailbox)" />
+                            </Refresh>
+                        </InboxSource>
                     }
                 </PaneCardList>
             }

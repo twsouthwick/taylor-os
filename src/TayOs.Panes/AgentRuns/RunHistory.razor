@@ -1,7 +1,7 @@
 @inherits PaneControlComponent<RunHistoryData>
 
 <AgentRunsRegion Label="Run history">
-    <h3 class="history-heading" tabindex="-1" @ref="_heading">Run history</h3>
+    <h3 class="history-heading">Run history</h3>
     @if (Model.Page is { } page)
     {
         @if (page.Runs.Count == 0)
@@ -12,11 +12,11 @@
         }
         else
         {
-            <ul class="run-list" aria-label="Run history">
+            <ul class="run-list" aria-label="Run history" tabindex="0">
                 @foreach (var run in page.Runs)
                 {
                     <li @key="run.Id">
-                        <button type="button" @ref="_rows[run.Id]" data-run-id="@run.Id" aria-controls="agent-run-detail"
+                        <button type="button" data-run-id="@run.Id" aria-controls="agent-run-detail"
                                 aria-current="@(run.Id == Model.Selected ? "true" : null)"
                                 @onclick="() => Model.OnSelected.InvokeAsync(run.Id)">
                             <strong>@(run.Definition ?? "Unknown definition")</strong>
@@ -44,24 +44,3 @@
         </div>
     }
 </AgentRunsRegion>
-
-@code {
-    private readonly Dictionary<Guid, ElementReference> _rows = [];
-    private ElementReference _heading;
-
-    protected override void OnParametersSet()
-    {
-        foreach (var id in _rows.Keys.Where(id => Model.Page?.Runs.Any(run => run.Id == id) != true).ToArray())
-        {
-            _rows.Remove(id);
-        }
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (Model.Focus?.Take() == true)
-        {
-            await (Model.Selected is { } id && _rows.TryGetValue(id, out var row) ? row : _heading).FocusAsync();
-        }
-    }
-}

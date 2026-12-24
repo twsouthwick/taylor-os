@@ -36,13 +36,6 @@ public sealed class TodayTab : ControlPane
 
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
 
-    private string RefreshTarget => (Features.Calendar, Features.Mail) switch
-    {
-        (true, true) => "calendars and Inbox",
-        (true, false) => "calendars",
-        _ => "Inbox",
-    };
-
     protected override void OnInitialized()
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -130,49 +123,6 @@ public sealed class TodayTab : ControlPane
                 Pill = true,
             });
 
-        if (Features.HasSources)
-        {
-            var freshness = State.Freshness(work);
-            var sources = State.RefreshSources;
-            var active = SourceRefresh.ActiveCount(work, sources);
-            yield return new PaneButtonControl("toggle-sources", PaneRegion.CommandActions, new(freshness.Label, Handle(ToggleSourcesAsync))
-            {
-                AccessibleLabel = $"Sources: {freshness.Label}{(freshness.Warning ? " (refresh needed)" : "")}",
-                Class = "today-sources-toggle",
-                Pill = true,
-                Expanded = _showSources,
-                Controls = _showSources ? "today-sources" : null,
-                Warning = freshness.Warning,
-            });
-            if (active > 0)
-                yield return new PaneTextControl("refresh-progress", PaneRegion.CommandActions,
-                    $"Refreshing {active} of {SourceRefresh.Count(sources.Count, "source", "sources")}…", "today-refresh-progress", Announce: true);
-            yield return new PaneButtonControl("refresh-all", PaneRegion.CommandActions, new(active > 0 ? "Refreshing…" : "Refresh", Handle(RefreshAllAsync))
-            {
-                AccessibleLabel = $"{(active > 0 ? "Refreshing" : "Refresh")} {RefreshTarget}",
-                Icon = "↻",
-                Class = "today-refresh",
-                Kind = PaneActionKind.Refresh,
-                Busy = active > 0 && !State.CanRefreshAll(work),
-                Warning = freshness.Warning,
-                Disabled = !State.CanRefreshAll(work),
-            });
-        }
-
-        if (State.ZoneNotice is { } zoneNotice)
-            yield return new PaneStateControl("time-zone", PaneRegion.Intro, PaneStateKind.Notice, zoneNotice, new("Dismiss", Handle(DismissZoneNoticeAsync)));
-        if (State.Notice is { } notice)
-            yield return new PaneTextControl("today-notice", PaneRegion.Intro, notice, "today-notice", Announce: true);
-        if (_showSources)
-            yield return PaneControl.For<TodaySources, TodaySourcesData>("sources", PaneRegion.Intro,
-                new(Features, State.Accounts, State.Inbox, work, State.Working, State.Time, State.CalendarError, State.InboxError,
-                    Handle<CalendarAccount>(RefreshCalendarAsync), Handle<PaneInboxMailbox>(RefreshInboxAsync)));
-
-        var jobs = TodayJobSummary.From(work);
-        if (!Features.HasSources && !jobs.HasContent)
-            yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
-                "No jobs need attention and there are no recommendations.");
-
         var now = State.Now;
         var inbox = State.DisplayedInbox;
         var agenda = Features.Calendar ? State.CreateAgenda(now) : null;
@@ -180,18 +130,64 @@ public sealed class TodayTab : ControlPane
             || State.Accounts is { Length: > 0 } && State.Time.Zone is null;
 
         if (Features.Calendar)
-        {
             yield return PaneControl.For<TodayNowNextItem, TodayHighlights>("today-now-next", PaneRegion.Top,
                 new(agenda, now, State.Time, loadingAgenda, Features.Mail, inbox?.NeedsYou.Total));
+        if (Features.Mail)
+            yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>("today-needs-you", Features.Calendar ? PaneRegion.Primary : PaneRegion.Top,
+                new(inbox, State.Working, now, State.InboxError, State.DismissalError, State.UndoLabel, Handle(State.UndoDismissalAsync),
+                    Handle<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync), Handle<PaneDestination>(NavigateAsync)));
+
+        if (State.ZoneNotice is { } zoneNotice)
+            yield return new PaneStateControl("time-zone", PaneRegion.Top, PaneStateKind.Notice, zoneNotice, new("Dismiss", Handle(DismissZoneNoticeAsync)));
+        if (State.Notice is { } notice)
+            yield return new PaneTextControl("today-notice", PaneRegion.Top, notice, "today-notice", Announce: true);
+
+        if (Features.HasSources)
+        {
+            var freshness = State.Freshness(work);
+            var sources = State.RefreshSources;
+            var active = SourceRefresh.ActiveCount(work, sources);
+            var sourceLabel = freshness.Label == "Sources" ? "Sources" : $"Sources · {freshness.Label}";
+            yield return new PaneButtonControl("toggle-sources", PaneRegion.Top, new(sourceLabel, Handle(ToggleSourcesAsync))
+            {
+                AccessibleLabel = freshness.Warning ? $"{sourceLabel} (refresh needed)" : null,
+                Class = "today-sources-toggle",
+                Pill = true,
+                Expanded = _showSources,
+                Controls = _showSources ? "today-sources" : null,
+                Warning = freshness.Warning,
+            });
+            if (_showSources)
+            {
+                var refreshAll = sources.Count > 1
+                    ? new PaneButton(active > 0 ? "Refreshing sources…" : "Refresh all sources", Handle(RefreshAllAsync))
+                    {
+                        Icon = "↻",
+                        Class = "today-refresh",
+                        Kind = PaneActionKind.Refresh,
+                        Busy = active > 0,
+                        Warning = freshness.Warning,
+                        Disabled = !State.CanRefreshAll(work),
+                    }
+                    : null;
+                yield return PaneControl.For<TodaySources, TodaySourcesData>("sources", PaneRegion.Top,
+                    new(Features, State.Accounts, State.Inbox, work, State.Working, State.Time, State.CalendarError, State.InboxError,
+                        Handle<CalendarAccount>(RefreshCalendarAsync), Handle<PaneInboxMailbox>(RefreshInboxAsync), refreshAll,
+                        active > 0 ? $"Refreshing {active} of {SourceRefresh.Count(sources.Count, "source", "sources")}…" : null));
+            }
+        }
+
+        var jobs = TodayJobSummary.From(work);
+        if (!Features.HasSources && !jobs.HasContent)
+            yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
+                "No jobs need attention and there are no recommendations.");
+
+        if (Features.Calendar)
+        {
             yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>("today-agenda", PaneRegion.Main,
                 new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work), State.CalendarWarning(work),
                     Bind(new PaneDestination("calendar"), NavigateAsync), State.MissingCalendarAccess));
         }
-
-        if (Features.Mail)
-            yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>("today-needs-you", PaneRegion.Primary,
-                new(inbox, State.Working, now, State.InboxError, State.DismissalError, State.UndoLabel, Handle(State.UndoDismissalAsync),
-                    Handle<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync), Handle<PaneDestination>(NavigateAsync)));
 
         if (jobs.Attention.Count > 0)
             yield return new PaneListControl("today-job-attention", PaneRegion.Side, "Jobs need attention", "today-job-attention-heading",

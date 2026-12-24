@@ -1,14 +1,8 @@
-@using Microsoft.Extensions.Logging
-@using Microsoft.JSInterop
-@implements IAsyncDisposable
-@inject IJSRuntime JS
-@inject ILogger<AccountCard> Logger
-
 <li class="account-card">
     <div class="account-card__header">
         <div class="account-card__identity">
             <div class="account-card__title">
-                <h3 class="account-card__name" @ref="_name">@Account.DisplayName</h3>
+                <h3 class="account-card__name">@Account.DisplayName</h3>
                 <span class="account-card__provider">@Account.ProviderLabel</span>
             </div>
             <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas)</p>
@@ -69,9 +63,6 @@
     [Parameter] public EventCallback<AccountCalendarChange> OnCalendarChange { get; set; }
     [Parameter] public PaneViewContext? FolderContext { get; set; }
 
-    private ElementReference _name;
-    private IJSObjectReference? _module;
-    private string? _observedName;
     private bool ShowFolders => FolderContext is not null && Account.Access.HasFlag(ConnectedAccountAccess.MailRead);
 
     // The card header already states the current access, so this section only flags what needs action.
@@ -87,36 +78,4 @@
             { Calendars: var all } => $"{all.Count(calendar => !calendars.Excluded.Contains(calendar.Id))} of {all.Length} calendars",
         };
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (_observedName == Account.DisplayName)
-            return;
-        _observedName = Account.DisplayName;
-        try
-        {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/accounts.js");
-            await _module.InvokeVoidAsync("observeOverflow", _name);
-        }
-        catch (JSDisconnectedException)
-        {
-        }
-        catch (JSException ex)
-        {
-            Logger.LogWarning(ex, "Could not watch the account name for overflow.");
-        }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (_module is null)
-            return;
-        try
-        {
-            await _module.InvokeVoidAsync("unobserveOverflow", _name);
-            await _module.DisposeAsync();
-        }
-        catch (JSDisconnectedException)
-        {
-        }
-    }
 }

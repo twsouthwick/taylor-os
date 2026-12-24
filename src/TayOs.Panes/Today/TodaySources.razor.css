@@ -5,6 +5,14 @@
     align-items: start;
 }
 
+.today-sources__actions {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
 .today-sources ::deep .pane-card {
     gap: 0.875rem;
     padding: 1.125rem;

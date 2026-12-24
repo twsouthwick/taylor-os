@@ -1,5 +1,6 @@
 <fieldset class="today-source" @key="Account.Id">
     <legend>@Account.Name</legend>
+    @Refresh
     <p>@(Account.SyncedAt is { } synced ? $"Last successful refresh: {Time.Format(synced, "g")}" : "Not yet synced.")</p>
     @if (MissingStatus is not null)
     {
@@ -18,6 +19,8 @@
     [Parameter] public WorkItemProgress? Job { get; set; }
 
     [Parameter] public string? MissingStatus { get; set; }
+
+    [Parameter] public RenderFragment? Refresh { get; set; }
 
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
 }
