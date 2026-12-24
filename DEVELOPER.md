@@ -41,7 +41,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention, startup migration orchestration, the Data Protection key repository and EF readiness check registration. Exports no public types. |
 | `src/TayOs.Data.Postgres` | PostgreSQL operations (including atomic key inserts), model mappings, all production migrations and their design-time tooling, and the probe's PostgreSQL connection settings. The host selects it with `builder.TayOs.AddPostgres()`. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. Named for its vendor because it serves several modules. |
-| `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
+| `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail, calendar and Microsoft To Do features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its module because it serves only News. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
@@ -1390,9 +1390,10 @@ registered calendar write scopes that the grant doesn't allow, and otherwise rep
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as the Mail module's check of the grant revision, write access and confirmed preview before a move.
 
-On **Accounts**, **Add account** opens an inline provider and access chooser. Mail and Calendar offer
+On **Accounts**, **Add account** opens an inline provider and access chooser. Mail, Calendar and Tasks offer
 full, read-only, or off where supported, with exact scope names under **Technical details**.
-New connections start with all supported access selected; **Change access** uses the same chooser
+New connections start with supported access selected except for Tasks, which is opt-in.
+**Change access** uses the same chooser
 with the stored grant. Both start OAuth through an antiforgery-protected POST.
 The callback records only the selected access that the token response grants. If `scope` is omitted,
 the OAuth request stands in for the response. A write scope includes read in its own area. Earlier
@@ -1523,9 +1524,9 @@ To add a feature:
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an
    allowed grant and a missing scope or setting; don't treat a bound feature as permission.
 
-## Outlook requests
+## Microsoft Graph requests
 
-Outlook mail and calendar requests use the official Microsoft Graph .NET SDK through
+Outlook mail, calendar and Microsoft To Do requests use the official Microsoft Graph .NET SDK through
 `GraphSdkSession` in `src/TayOs.Microsoft`. It wraps the caller's typed
 `HttpClient` with one connected-account grant, sends the grant only to `https://graph.microsoft.com`,
 adds no SDK retry or redirect middleware, and fails a claims challenge instead of re-sending the
@@ -1534,6 +1535,11 @@ with `GraphSdkSession.Get` only after checking it with `IsGraphEndpoint`. `SendA
 results with the raw JSON root. `SendRawAsync` returns the response so an adapter can keep its own
 status mapping and JSON validation. SDK types stay in `TayOs.Microsoft`, out of the host, Core, Data and Panes.
 Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
+
+Microsoft To Do reads follow `/me/todo` continuation links only on the original collection path.
+A prepared write uses the Tasks module's owner-lock grant and revision fence and sends one request
+without retries. Edits and completion changes use the stored Graph ETag and only send changed
+fields. Task notes are plain text in Taylor OS; Graph receives edited notes as encoded HTML.
 
 Calendar paging follows the full Graph continuation URL unchanged after validating its host and
 collection path. Path and loop checks compare each path segment in a canonical escaping, so `=` and

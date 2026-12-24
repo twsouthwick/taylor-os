@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Plugins;
+using TayOs.Tasks;
 
 namespace TayOs.Providers.Microsoft;
 
@@ -8,6 +9,7 @@ public static class MicrosoftExtensions
 {
     internal const string CalendarClientName = "GraphCalendarProvider";
     internal const string CalendarWriteClientName = "GraphCalendarChanges";
+    internal const string TasksClientName = "GraphTasks";
     private const string ScopePrefix = "https://graph.microsoft.com/";
 
     extension(ITayOsBuilder tayOs)
@@ -22,6 +24,9 @@ public static class MicrosoftExtensions
             services.TryAddKeyedSingleton<IMailboxCleanupWriter, GraphMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
             // Calendar writes are sent once: no resilience retries, no redirects, and their own 25-second budget.
             services.AddHttpClient(CalendarWriteClientName, client => client.Timeout = TimeSpan.FromSeconds(25))
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+                .RemoveAllLoggers();
+            services.AddHttpClient(TasksClientName, client => client.Timeout = TimeSpan.FromSeconds(25))
                 .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
                 .RemoveAllLoggers();
             // Mail.ReadWrite permits moves but never sending.
@@ -39,6 +44,10 @@ public static class MicrosoftExtensions
                     [GraphAccountProvider.CalendarReadScope], typeof(ICalendarReadFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.CalendarWrite,
                     [GraphAccountProvider.CalendarWriteScope], typeof(ICalendarWriteFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.TasksRead,
+                    [GraphAccountProvider.TasksReadScope], typeof(ITaskReadFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.TasksWrite,
+                    [GraphAccountProvider.TasksWriteScope], typeof(ITaskWriteFeature))
                 .AddFeatureProvider<IAccountFeatureContext, GraphAccountFeatures>()
                 .AddProviderHttpClient(CalendarClientName);
         }
