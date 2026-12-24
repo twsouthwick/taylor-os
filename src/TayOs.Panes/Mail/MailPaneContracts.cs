@@ -14,10 +14,19 @@ public sealed record PaneInboxOverview(IReadOnlyList<PaneInboxMailbox> Mailboxes
 /// <summary>A message similar in meaning to another in the same mailbox. Sender and subject are untrusted provider text.</summary>
 public sealed record PaneSimilarMessage(string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc, double Similarity);
 
+/// <summary>A saved message and the Inbox folder it's in now.</summary>
+public sealed record PaneInboxSelection(PaneInboxGroup Group, PaneInboxMessage Message);
+
 public interface IMailPaneInbox : IPaneInboxActions
 {
     int PageSize { get; }
     Task<PaneInboxOverview> GetOverviewAsync(PaneInboxQuery query, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one saved message through the named mailbox, independent of filters and paging. Null when it's missing or the
+    /// mailbox can't read mail. Reads Taylor OS state only; it never marks mail read or calls the provider.
+    /// </summary>
+    Task<PaneInboxSelection?> GetMessageAsync(string alias, string messageId, CancellationToken ct);
 
     /// <summary>Whether the semantic Inbox index is configured, so "More like this" can be offered.</summary>
     bool SimilarityEnabled => false;

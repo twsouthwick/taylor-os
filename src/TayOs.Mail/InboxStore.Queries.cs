@@ -72,6 +72,21 @@ internal sealed partial class InboxStore
         return new InboxOverview(mailboxes, groups, needsYou);
     }
 
+    public async Task<InboxMessageView?> GetMessageAsync(string alias, string messageId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var message = InboxQueries.ReadableMessages(db, platform)
+            .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId);
+        foreach (var group in Enum.GetValues<InboxGroup>())
+        {
+            if ((await ReadGroupAsync(db, message, group, InboxSort.Newest, 1, ct)).Messages is [var view])
+            {
+                return view;
+            }
+        }
+        return null;
+    }
+
     public async Task<InboxToday> GetTodayAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);

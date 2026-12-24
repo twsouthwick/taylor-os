@@ -1,7 +1,17 @@
 @inherits PaneControlComponent<ReadingPaneData>
 
+@if (Model.Unavailable)
+{
+    <PaneDetail Title="Message unavailable" ActionsLabel="Message actions"
+                Actions="@(Model.OnBack.HasDelegate ? BackToMail : null)">
+        <p class="reading-unavailable" role="status">This message isn't available. It may have been removed, or its mailbox can no longer read mail.</p>
+    </PaneDetail>
+    return;
+}
+
 <PaneDetail Title="@(Message is null ? null : MailFormat.Subject(Message.Subject))" ActionsLabel="Message actions"
-            EmptyText="Select a message to see its details, Copilot summary and actions.">
+            EmptyText="@(Model.Loading ? "Loading message…" : "Select a message to see its details, Copilot summary and actions.")"
+            EmptyState="@(Model.Loading ? "loading" : "no-selection")">
     <Meta>
         @if (Message is not null)
         {
@@ -65,4 +75,6 @@
 
 @code {
     private PaneInboxMessage? Message => Model.Message;
+
+    private RenderFragment BackToMail => @<button type="button" @onclick="Model.OnBack">Back to Mail</button>;
 }

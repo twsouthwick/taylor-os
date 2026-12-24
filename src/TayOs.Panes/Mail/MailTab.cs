@@ -30,6 +30,13 @@ public sealed class MailTab : ControlPane
     private PaneDestination? _destination;
     private string? _briefingMailbox;
     private int _briefingVersion;
+    // A message opened from its link, read through its mailbox independently of the loaded folder pages.
+    private (string Alias, string MessageId)? _linkKey;
+    private PaneInboxSelection? _linked;
+    private bool _linkLoading;
+    private bool _linkDetailPending;
+    private CancellationTokenSource? _linkRead;
+    private int _linkVersion;
 
     protected override string CommandTitle => _view switch
     {
@@ -42,6 +49,9 @@ public sealed class MailTab : ControlPane
     protected override string CommandLabel => _view == MailView.WatchedFolder ? "Folder commands" : $"{CommandTitle} commands";
     protected override string? Badge => _view == MailView.Inbox ? $"{_inbox.Overview.NeedsYouTotal} need you" : null;
     protected override string DetailBackLabel => "Back to messages";
+    protected override EventCallback DetailBack => _linkKey is not null && Navigation is { Navigate.HasDelegate: true } navigation
+        ? Bind(new PaneDestination(MailPaneView.PaneId), navigation.Navigate.InvokeAsync)
+        : default;
     protected override string RailSummary => _view switch
     {
         MailView.Inbox when ShowsFolder => $"{MailInboxState.FolderTitle(_inbox.Folder)} · {MailboxName(_inbox.Filter.Mailbox)}",
@@ -59,15 +69,15 @@ public sealed class MailTab : ControlPane
         var mailboxes = _inbox.Overview.Mailboxes;
         yield return PaneControl.For<MailRail, MailRailData>("mail-navigation", PaneRegion.Rail,
             new(_inbox.Overview, _inbox.HasMailboxes, _view, _inbox.Folder,
-                Handle<PaneInboxGroup>(folder => Run(() => OpenFolder(folder))),
-                Handle<MailView>(view => Run(() => ShowView(view))),
+                Handle<PaneInboxGroup>(folder => LeaveLinkAfter(() => OpenFolder(folder))),
+                Handle<MailView>(view => LeaveLinkAfter(() => ShowView(view))),
                 mailboxes.Select(mailbox => new MailboxCardData(mailbox,
                     MailFormat.Freshness(mailbox, Time.GetUtcNow()), _session.IsActive(mailbox.Alias, MailJobKinds.SyncInbox),
                     _session.IsActive(mailbox.Alias, MailJobKinds.ClassifyMessages), _session.Busy.Contains(mailbox.Alias),
                     Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.SyncInbox)),
                     Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.ClassifyMessages)))).ToArray(),
                 _folders.Folders, _view == MailView.WatchedFolder ? _folders.Key : null,
-                Handle<MailFolderKey>(key => Run(() => { _folders.Open(key); _view = MailView.WatchedFolder; })))
+                Handle<MailFolderKey>(key => LeaveLinkAfter(() => { _folders.Open(key); ShowView(MailView.WatchedFolder); })))
             {
                 Filters = ShowsFolder ? new(mailboxes, _inbox.Filter, Handle(ApplyFiltersAsync)) : null,
             });
@@ -177,7 +187,18 @@ public sealed class MailTab : ControlPane
         var folder = _inbox.Folder;
         return PaneControl.For<MessageList, MailMessageListData>($"inbox-list-{folder}", PaneRegion.Main,
             new(folder, _inbox.Overview.Group(folder).Total, request => _inbox.ProvideMessagesAsync(folder, request),
-                _inbox.SelectedKey, Time.GetUtcNow(), _listRevision, Handle<PaneInboxMessage>(message => Run(() => SelectMessage(message)))));
+                _inbox.SelectedKey, Time.GetUtcNow(), _listRevision, Handle<PaneInboxMessage>(OpenMessageAsync)));
+    }
+
+    private Task OpenMessageAsync(PaneInboxMessage message)
+    {
+        var destination = PaneDestination.MailMessage(message.MailboxAlias, message.MessageId);
+        if (Navigation is { Navigate.HasDelegate: true } navigation && navigation.Current != destination)
+        {
+            return navigation.Navigate.InvokeAsync(destination);
+        }
+        SelectMessage(message);
+        return Task.CompletedTask;
     }
 
     private void SelectMessage(PaneInboxMessage message)
@@ -188,10 +209,16 @@ public sealed class MailTab : ControlPane
 
     private ReadingPaneData ReadingData()
     {
-        var selected = _inbox.Selected;
+        var linked = _linkKey is { } key && _inbox.SelectedKey == key;
+        var selected = _inbox.Selected ?? (linked && _linked is { } link ? (link.Group, link.Message) : null);
         if (selected is not { } current)
         {
-            return new(_inbox.Folder, null);
+            return new(_inbox.Folder, null)
+            {
+                Loading = linked && _linkLoading,
+                Unavailable = linked && !_linkLoading,
+                OnBack = DetailBack,
+            };
         }
 
         var message = current.Message;
@@ -234,6 +261,7 @@ public sealed class MailTab : ControlPane
         Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], ReloadAsync);
         Watch([MailChangeTopics.Folders(), ChangeTopic.Account()], _folders.ReloadAsync);
         await Task.WhenAll(_inbox.LoadAsync(Lifetime), _folders.ReloadAsync());
+        ShowLinkDetail();
     }
 
     protected override async Task OnParametersSetAsync()
@@ -250,19 +278,26 @@ public sealed class MailTab : ControlPane
         {
             await ReloadAsync();
         }
-        ApplyDestination();
+        await ApplyDestinationAsync();
     }
 
-    // A Needs you destination waits for a successful load, so a reload after a failure can still open its message.
-    private void ApplyDestination()
+    private async Task ApplyDestinationAsync()
     {
         var destination = Navigation?.Current;
-        if (destination == _destination || destination?.Section == "needs-you" && (!_inbox.Loaded || _inbox.LoadFailed))
+        if (destination == _destination)
         {
             return;
         }
 
         _destination = destination;
+        if (destination is { Section: null, Account: { } alias, ItemId: { } messageId })
+        {
+            await OpenLinkAsync(alias, messageId);
+            return;
+        }
+
+        var hadLink = _linkKey is not null;
+        ClearLink();
         switch (destination?.Section)
         {
             case "briefing":
@@ -275,15 +310,112 @@ public sealed class MailTab : ControlPane
                 break;
             case "needs-you":
                 OpenFolder(PaneInboxGroup.NeedsYou);
-                if (destination is { Account: { } alias, ItemId: { } id })
-                {
-                    var message = _inbox.Overview.Group(PaneInboxGroup.NeedsYou).Messages
-                        .FirstOrDefault(m => m.MailboxAlias == alias && m.MessageId == id);
-                    if (message is not null) SelectMessage(message);
-                    else _inbox.Message = "That message is no longer on the Needs you list.";
-                }
+                break;
+            case null when hadLink:
+                // Leaving a message's link, such as with Back, returns to the list without a selection.
+                _inbox.ClearSelection();
+                CloseDetail();
                 break;
         }
+    }
+
+    private async Task OpenLinkAsync(string alias, string messageId)
+    {
+        ShowView(MailView.Inbox);
+        _linkKey = (alias, messageId);
+        _linked = null;
+        _linkLoading = true;
+        _inbox.SelectKey(alias, messageId);
+        var found = await ReadLinkAsync();
+        if (_linkKey != (alias, messageId))
+        {
+            return;
+        }
+        if (found is not null)
+        {
+            _inbox.OpenFolder(found.Group);
+            _inbox.SelectKey(alias, messageId);
+        }
+        _linkDetailPending = true;
+        ShowLinkDetail();
+    }
+
+    // A narrow pane can only swap to the reading pane once it's shown, which waits for the first Inbox load. Parameters
+    // can be set again, and a link opened, while that load is still running.
+    private void ShowLinkDetail()
+    {
+        if (_linkDetailPending && ShowsFolder)
+        {
+            _linkDetailPending = false;
+            ShowDetail();
+        }
+    }
+
+    // Reads only through the named mailbox. A missing message, or one in a mailbox that can't read mail, is unavailable.
+    private async Task<PaneInboxSelection?> ReadLinkAsync()
+    {
+        if (_linkKey is not { } key)
+        {
+            return null;
+        }
+        if (!_session.SignedIn)
+        {
+            _linkLoading = false;
+            return null;
+        }
+        CancelLinkRead();
+        var read = _linkRead = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+        var version = ++_linkVersion;
+        PaneInboxSelection? found = null;
+        try
+        {
+            found = await Inbox.GetMessageAsync(key.Alias, key.MessageId, read.Token);
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Could not read a linked Inbox message.");
+        }
+        if (version != _linkVersion || read.IsCancellationRequested)
+        {
+            return null;
+        }
+        _linked = found;
+        _linkLoading = false;
+        return found;
+    }
+
+    private void ClearLink()
+    {
+        CancelLinkRead();
+        _linkKey = null;
+        _linked = null;
+        _linkLoading = false;
+        _linkDetailPending = false;
+    }
+
+    private void CancelLinkRead()
+    {
+        _linkRead?.Cancel();
+        _linkRead?.Dispose();
+        _linkRead = null;
+    }
+
+    protected override void DisposeControls() => CancelLinkRead();
+
+    // A view or folder change that hides the linked message leaves its link, so the address matches what's shown.
+    private Task LeaveLinkAfter(Action action)
+    {
+        action();
+        if (_linkKey is { } key && (_view != MailView.Inbox || _inbox.SelectedKey != key)
+            && Navigation is { Navigate.HasDelegate: true } navigation)
+        {
+            return navigation.Navigate.InvokeAsync(new PaneDestination(MailPaneView.PaneId));
+        }
+        return Task.CompletedTask;
     }
 
     private async Task ReloadAsync()
@@ -294,7 +426,8 @@ public sealed class MailTab : ControlPane
         }
         await _inbox.LoadAsync(Lifetime);
         _listRevision++;
-        ApplyDestination();
+        await ReadLinkAsync();
+        ShowLinkDetail();
         await RenderAsync();
     }
 

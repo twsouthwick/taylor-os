@@ -35,6 +35,9 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         Assert.False(await test.Inbox.SetHandledAsync(bobAlias, "bob-only", true, default));
         Assert.Empty(await aliceContent.ReadMessagesAsync(bobAlias, 10, default));
         Assert.Null(await aliceContent.ReadMessageAsync(bobAlias, "bob-only", default));
+        Assert.Null(await test.Inbox.GetMessageAsync(bobAlias, "shared-id", default));
+        Assert.Equal("Alice's message", (await test.Inbox.GetMessageAsync(aliceAlias, "shared-id", default))?.Subject);
+        Assert.Equal("Bob's message", (await test.Bob.GetRequiredService<IMailInbox>().GetMessageAsync(bobAlias, "shared-id", default))?.Subject);
         Assert.Null(await aliceContent.ReadThreadAsync(bobAlias, "bob-only", 10, default));
         Assert.Equal(["Alice's message"], (await aliceContent.ReadMessagesAsync(null, 10, default)).Select(m => m.Subject));
 
@@ -65,6 +68,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await test.SeedAsync(test.OwnerId, mailbox, Message("a", "Keep visible") with { ReceivedAt = receivedAt });
         await test.SeedAsync(test.OwnerId, calendarOnly, Message("b", "Hide after narrowing") with { ReceivedAt = receivedAt });
         Assert.Equal(2, (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Count);
+        Assert.NotNull(await test.Inbox.GetMessageAsync(calendarOnly, "b", default));
         var threadSource = test.Alice.GetRequiredService<IMessageThreadSource>();
         var before = await threadSource.ListRecentThreadsAsync(new(), default);
         var hiddenThread = Assert.Single(before.Threads, thread => thread.Connection.Alias == calendarOnly);
@@ -83,6 +87,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var content = test.Alice.GetRequiredService<IMailContentSource>();
         Assert.Empty(await content.ReadMessagesAsync(calendarOnly, 10, default));
         Assert.Null(await content.ReadMessageAsync(calendarOnly, "b", default));
+        Assert.Null(await test.Inbox.GetMessageAsync(calendarOnly, "b", default));
         var threads = await threadSource.ListRecentThreadsAsync(new(), default);
         Assert.Equal(mailbox, Assert.Single(threads.Connections).Alias);
         Assert.Equal(mailbox, Assert.Single(threads.Threads).Connection.Alias);
@@ -116,6 +121,10 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         Assert.Empty(dismissed.Group(InboxGroup.SuggestedCleanup).Messages);
         // Dismissing is Taylor OS state only; the message stays unread.
         Assert.False(Assert.Single(dismissed.Group(InboxGroup.LeftAlone).Messages).IsRead);
+        // A link reads the message in its current folder, whatever the overview's filters and paging.
+        var linked = await test.Inbox.GetMessageAsync(alias, "same", default);
+        Assert.Equal(InboxGroup.LeftAlone, linked?.Group);
+        Assert.False(linked!.IsRead);
         Assert.Empty(test.Provider.AttemptedWrites);
         if (notForMe)
         {

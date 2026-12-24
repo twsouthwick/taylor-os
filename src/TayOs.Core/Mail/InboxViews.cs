@@ -98,6 +98,12 @@ public interface IMailInbox
 {
     Task<InboxOverview> GetOverviewAsync(InboxQuery query, CancellationToken ct);
 
+    /// <summary>
+    /// Reads one saved message from the named mailbox, regardless of filters or paging. Null when the owner has no such
+    /// message or the mailbox can no longer read mail. Reads Taylor OS state only.
+    /// </summary>
+    Task<InboxMessageView?> GetMessageAsync(string alias, string messageId, CancellationToken ct);
+
     /// <summary>Marks or unmarks a message as handled. This is Taylor OS state only and never reaches the provider.</summary>
     Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct);
 
