@@ -44,16 +44,18 @@ public sealed class EndpointEmbeddingGeneratorTests
     }
 
     [Theory]
-    [InlineData("""{"data":[]}""")]
-    [InlineData("""{"data":[{"index":0,"embedding":[1]},{"index":1,"embedding":[1]}]}""")]
-    [InlineData("""{"data":[{"index":1,"embedding":[1]}]}""")]
-    [InlineData("""{"data":[{"index":0,"embedding":[]}]}""")]
-    public async Task UnexpectedVectorsAreRejected(string reply)
+    [InlineData("""{"data":[]}""", 1)]
+    [InlineData("""{"data":[{"index":0,"embedding":[1]},{"index":1,"embedding":[1]}]}""", 1)]
+    [InlineData("""{"data":[{"index":1,"embedding":[1]}]}""", 1)]
+    [InlineData("""{"data":[{"index":0,"embedding":[1]},{"index":0,"embedding":[1]}]}""", 2)]
+    [InlineData("""{"data":[{"index":0,"embedding":[]}]}""", 1)]
+    [InlineData("""{"data":[{"index":0,"embedding":[1e40]}]}""", 1)]
+    public async Task UnexpectedVectorsAreRejected(string reply, int inputCount)
     {
         using var endpoint = FakeEmbeddingEndpoint.Returning(reply);
         using var generator = new EndpointEmbeddingGenerator(new HttpClient(endpoint), Settings);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => generator.GenerateAsync(["first"]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => generator.GenerateAsync(Enumerable.Repeat("input", inputCount)));
     }
 
     [Fact]

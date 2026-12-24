@@ -123,24 +123,44 @@ internal sealed class EndpointEmbeddingGenerator(HttpClient http, EmbeddingSetti
         response.EnsureSuccessStatusCode();
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
             cancellationToken: cancellationToken);
-        var rows = document.RootElement.GetProperty("data").EnumerateArray().ToArray();
-        if (rows.Length != input.Length)
+        var rows = document.RootElement.GetProperty("data");
+        var count = rows.GetArrayLength();
+        if (count != input.Length)
         {
             throw new InvalidOperationException("Embedding provider returned an unexpected number of vectors.");
         }
-        if (!rows.Select(row => row.GetProperty("index").GetInt32()).Order()
-            .SequenceEqual(Enumerable.Range(0, rows.Length)))
+
+        var orderedRows = new JsonElement[count];
+        foreach (var row in rows.EnumerateArray())
         {
-            throw new InvalidOperationException("Embedding provider returned invalid vector indexes.");
+            var index = row.GetProperty("index").GetInt32();
+            if (index < 0 || index >= count || orderedRows[index].ValueKind != JsonValueKind.Undefined)
+            {
+                throw new InvalidOperationException("Embedding provider returned invalid vector indexes.");
+            }
+            orderedRows[index] = row;
         }
-        var results = new GeneratedEmbeddings<Embedding<float>>();
-        foreach (var row in rows.OrderBy(r => r.GetProperty("index").GetInt32()))
+
+        var results = new GeneratedEmbeddings<Embedding<float>>(count);
+        foreach (var row in orderedRows)
         {
-            var vector = row.GetProperty("embedding").EnumerateArray().Select(v => v.GetSingle()).ToArray();
-            if (vector.Length is < 1 or > 2000 || vector.Any(v => !float.IsFinite(v))
-                || (settings.Dimensions is int expected && vector.Length != expected))
+            var embedding = row.GetProperty("embedding");
+            var length = embedding.GetArrayLength();
+            if (length is < 1 or > 2000 || (settings.Dimensions is int expected && length != expected))
             {
                 throw new InvalidOperationException("Embedding provider returned invalid vector dimensions or values.");
+            }
+
+            var vector = new float[length];
+            var i = 0;
+            foreach (var element in embedding.EnumerateArray())
+            {
+                var value = element.GetSingle();
+                if (!float.IsFinite(value))
+                {
+                    throw new InvalidOperationException("Embedding provider returned invalid vector dimensions or values.");
+                }
+                vector[i++] = value;
             }
             results.Add(new Embedding<float>(vector));
         }
