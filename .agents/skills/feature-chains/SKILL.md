@@ -67,8 +67,10 @@ covered feature the grant doesn't allow, and markers and uncovered features stay
   `int.MaxValue` and remove read features, so a decorator never makes those sources readable.
 - Read followed sources with `user.Feeds` and `user.Feed(id)`; News's user link adds them with
   `AddKeyed` (through `features.AddFeed(source)`). Don't add a resolver service. After work that
-  follows or unfollows sources in a long-lived scope, call `ITayOsUserRefresh.RefreshAsync`; the
-  circuit already does before each inbound activity once the user's change token fires.
+  follows or unfollows sources in a long-lived scope, read with `user.ReadFeedsAsync(ct)` or
+  `user.ReadFeedAsync(id, ct)`, which rebind only the feed entries through `IUserFeedRefresh` once the
+  feed-source token fires. Accounts and weather places refresh their own entries the same way; never
+  rebuild the whole user.
 - Test a feed link with a fake `IFeedFeatureContext` run through `IFeatureChain<IFeedFeatureContext>`,
   or with `FeedSourceBinder` from a test scope; keep `FetchAsync`'s SSRF and credential checks.
 

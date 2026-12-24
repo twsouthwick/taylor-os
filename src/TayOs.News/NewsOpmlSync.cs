@@ -23,7 +23,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, FeedSourceBinder bi
         NewsOpmlSyncResult result;
         try
         {
-            var source = context.User.Feed(id);
+            var source = await context.User.ReadFeedAsync(id, ct);
             if (source is null)
             {
                 return ([], null, false);

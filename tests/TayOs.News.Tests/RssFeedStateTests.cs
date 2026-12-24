@@ -71,9 +71,13 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         Assert.Empty(await ReadRssStatesAsync(db));
         Assert.Single(await db.NewsEntries.ToListAsync());
         Assert.True(source.ChangeToken.HasChanged);
-        await user.ServiceProvider.GetRequiredService<ITayOsUserRefresh>().RefreshAsync(default);
-        Assert.Null(owned.Feed(id));
-        Assert.Empty(owned.Feeds);
+        // Until it's read again the entry stays; the read rebinds only feed entries and leaves the user's other features.
+        Assert.Same(source, owned.Feed(id));
+        var other = new object();
+        owned.Features.Set(other);
+        Assert.Empty(await owned.ReadFeedsAsync(default));
+        Assert.Null(await owned.ReadFeedAsync(id, default));
+        Assert.Same(other, owned.Features.Get<object>());
 
         Task<NewsRefreshOutcome?> SaveAsync(FeedItem item) => store.SaveAsync(new(owner, job.Id, job.LeaseToken),
             job.ExecutionId, id, read.StateUpdate, [item], new Dictionary<string, SourceArticle>(), null, false, default);
@@ -150,8 +154,8 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
 
         async Task<IFeedSource> ResolveAsync()
         {
-            await user.ServiceProvider.GetRequiredService<ITayOsUserRefresh>().RefreshAsync(default);
-            return Assert.IsAssignableFrom<IFeedSource>(user.ServiceProvider.GetRequiredService<ITayOsUser>().Feed(id));
+            return Assert.IsAssignableFrom<IFeedSource>(
+                await user.ServiceProvider.GetRequiredService<ITayOsUser>().ReadFeedAsync(id, default));
         }
     }
 

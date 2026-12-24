@@ -10,8 +10,7 @@ internal sealed class NewsRefreshJobHandler(
     NewsFetchCancellation cancellation,
     ITransientFailureDetector failures,
     NewsOpmlSync? opmlSync = null,
-    NewsPublisherCatalog? publishers = null,
-    ITayOsUserRefresh? userRefresh = null) : IJobHandler<NewsRefreshPayload>
+    NewsPublisherCatalog? publishers = null) : IJobHandler<NewsRefreshPayload>
 {
     internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
 
@@ -60,11 +59,6 @@ internal sealed class NewsRefreshJobHandler(
                         : result with { FailedSteps = result.FailedSteps + 1 };
                 }
                 ids = ids.Concat(listed).Distinct().ToArray();
-                // Rebind the user's sources, so the feeds the lists just followed are on the user.
-                if (userRefresh is not null)
-                {
-                    await userRefresh.RefreshAsync(ct);
-                }
                 await context.ReportAsync(context.Checkpoint + 1, Math.Max(context.Progress, 10),
                     $"Checked {lists.Length} OPML {(lists.Length == 1 ? "list" : "lists")}; {result.FailedSteps} failed.", result, ct);
             }
@@ -149,7 +143,8 @@ internal sealed class NewsRefreshJobHandler(
         var feedOrigin = previous.FeedAccess?.Origin;
         try
         {
-            var source = context.User.Feed(id);
+            // Rebinds the user's sources first if they changed, such as when a list just followed this feed.
+            var source = await context.User.ReadFeedAsync(id, ct);
             if (source is null || source.Features.Get<PausedFeedSource>() is not null)
             {
                 return null;

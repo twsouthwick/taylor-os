@@ -806,9 +806,7 @@ Inject `ITayOsUser` for the current owner's features, such as `user.Accounts` an
 platform builds it once per scope by running the `IUserFeatureContext` chain when the scope binds its
 owner: `CreateUserScopeAsync` (jobs, schedulers and other system-to-user hops), the HTTP request
 middleware, and the Blazor circuit handler before the circuit's components run. A circuit keeps the
-same user instance for its lifetime. Once the user's change token fires, `ITayOsUserRefresh.RefreshAsync`
-reruns the chain and swaps the rebuilt features into that instance; the circuit does this before its
-next inbound activity, and a job calls it after it changes the owner's sources. The chain never runs in a DI factory, so resolving `ITayOsUser` in a scope
+same user for its lifetime. The chain never runs in a DI factory, so resolving `ITayOsUser` in a scope
 that hasn't built it, such as a system scope, throws `InvalidOperationException`. Add user features
 with a link; see [Feature hosts and feature chains](#feature-hosts-and-feature-chains).
 
@@ -1122,8 +1120,11 @@ place of a credentialed feed. `IsPreview` is true for an unsaved source (an empt
 News's `IFeatureProvider<IUserFeatureContext>` link adds the owner's subscriptions and lists with
 `AddKeyed`, in one query for the sources and one for the feed credentials of the sources that need
 them. It resolves the credential store only then, so hosts without feed credentials never read one.
-The sources share a `ChangeTopic.FeedSources` token. A circuit rebinds them when it fires, and the
-refresh job calls `ITayOsUserRefresh` after its OPML lists follow new feeds. URL validation and
+The sources share a `ChangeTopic.FeedSources` token. In a long-lived scope such as a circuit or a
+job, read them with `await user.ReadFeedsAsync(ct)` or `await user.ReadFeedAsync(id, ct)`: once the
+token has fired, the user's `IUserFeedRefresh` rebinds only the feed entries first, leaving accounts,
+places and other features alone. The refresh job reads each feed this way, so feeds its OPML lists
+just followed are refreshed in the same run. URL validation and
 uploaded OPML (`FeedSourceBinder.ValidateFeedAsync` and `ReadUploadedOpmlAsync`) bind previews
 through the same chain without adding them to the user; previews read and write no stored provider
 state.

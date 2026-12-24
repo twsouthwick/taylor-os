@@ -133,22 +133,19 @@ public sealed class NewsOpmlSyncTests
         using var services = TestFeedSources.Services();
         var binder = TestFeedSources.Binder(test.Job.OwnerId, fetcher, services);
         var execution = await test.ExecutionAsync(binder);
-        var refreshUser = Substitute.For<ITayOsUserRefresh>();
+        var feedRefresh = Substitute.For<IUserFeedRefresh>();
+        execution.User.Features.Set(feedRefresh);
         var handler = new NewsRefreshJobHandler(refresh, Substitute.For<IArticleReader>(),
             Substitute.For<Microsoft.Extensions.Logging.ILogger<NewsRefreshJobHandler>>(), Substitute.For<INewsFetchCredentials>(),
             new NewsFetchCancellation(), Substitute.For<ITransientFailureDetector>(),
-            new NewsOpmlSync(test.Store, binder), userRefresh: refreshUser);
+            new NewsOpmlSync(test.Store, binder));
 
         await handler.RunAsync(new NewsRefreshPayload([], [test.ListId]), execution, default);
         var incomplete = JsonSerializer.Deserialize<NewsRefreshPayload>($$"""{"SubscriptionIds":["{{listed}}"]}""")!;
         await Assert.ThrowsAsync<JobFailedException>(() => handler.RunAsync(incomplete, execution, default));
 
-        Received.InOrder(() =>
-        {
-            test.Store.SaveAsync(test.Execution.Job.Lease, test.ListId, Arg.Any<NewsOpmlSyncResult>(), Arg.Any<CancellationToken>());
-            refreshUser.RefreshAsync(Arg.Any<CancellationToken>());
-            refresh.ReadAsync(listed, Arg.Any<CancellationToken>());
-        });
+        // The list and the feed it followed are both read through the user's refreshed feed entries.
+        await feedRefresh.Received(2).RefreshAsync(Arg.Any<CancellationToken>());
         await refresh.Received(1).ReadAsync(listed, Arg.Any<CancellationToken>());
         await test.Store.Received(1).ReadForSyncAsync(test.ListId, Arg.Any<CancellationToken>());
     }

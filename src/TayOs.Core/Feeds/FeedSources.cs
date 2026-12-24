@@ -86,3 +86,55 @@ public sealed record FeedValidators(string Url, string? ETag, DateTimeOffset? La
 public sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
     FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false,
     bool Authenticated = false, bool FromInternalFeed = false);
+
+/// <summary>
+/// Rebinds the user's feed source entries once their change token has fired, leaving every other user feature alone.
+/// News sets it on the user next to the entries.
+/// </summary>
+public interface IUserFeedRefresh
+{
+    Task RefreshAsync(CancellationToken ct);
+}
+
+public static class UserFeedExtensions
+{
+    private static string Key(Guid id) => id.ToString("N");
+
+    extension(ITayOsUser user)
+    {
+        /// <summary>The followed feeds and OPML lists bound when the scope opened, keyed by <see cref="IFeedSource.Id"/>.</summary>
+        public IReadOnlyList<IFeedSource> Feeds => user.Features.GetAll<IFeedSource>();
+
+        /// <summary>Returns a followed feed or OPML list bound when the scope opened, or null if the user doesn't follow it.</summary>
+        public IFeedSource? Feed(Guid id) => user.Features.GetKeyed<IFeedSource>(Key(id));
+
+        /// <summary>Rebinds invalidated feed entries before enumerating them in a long-lived scope.</summary>
+        public async Task<IReadOnlyList<IFeedSource>> ReadFeedsAsync(CancellationToken ct)
+        {
+            if (user.Features.Get<IUserFeedRefresh>() is { } refresh)
+            {
+                await refresh.RefreshAsync(ct);
+            }
+            return user.Feeds;
+        }
+
+        /// <summary>Rebinds invalidated feed entries before looking up a source in a long-lived scope.</summary>
+        public async Task<IFeedSource?> ReadFeedAsync(Guid id, CancellationToken ct)
+        {
+            if (user.Features.Get<IUserFeedRefresh>() is { } refresh)
+            {
+                await refresh.RefreshAsync(ct);
+            }
+            return user.Feed(id);
+        }
+    }
+
+    extension(IFeatureCollection features)
+    {
+        /// <summary>Adds a followed source as a keyed entry, where <c>user.Feeds</c> and <c>user.Feed(id)</c> find it.</summary>
+        public void AddFeed(IFeedSource source) => features.AddKeyed(Key(source.Id), source);
+
+        /// <summary>Removes a followed source's keyed entry.</summary>
+        public bool RemoveFeed(Guid id) => features.RemoveKeyed<IFeedSource>(Key(id));
+    }
+}
