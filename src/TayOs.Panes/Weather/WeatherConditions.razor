@@ -6,7 +6,7 @@
     @if (Model.Current is { } current)
     {
         <p class="weather-conditions__source">
-            Model estimates for <time datetime="@current.ModelTime.ToString("O", CultureInfo.InvariantCulture)">@ModelTime(current.ModelTime)</time>
+            As of <time datetime="@current.ModelTime.ToString("O", CultureInfo.InvariantCulture)">@ModelTime(current.ModelTime)</time>
             @if (Model.IsStale)
             {
                 <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
@@ -19,7 +19,6 @@
             @Reading("Humidity", WeatherFormat.Percent(current.Humidity))
             @Reading("Precipitation", WeatherFormat.Precipitation(current.Precipitation, Model.Unit))
         </dl>
-        <WeatherDataCredit Credit="Model.Credit" />
     }
 </PaneCard>
 
@@ -30,6 +29,6 @@
     </div>;
 
     private string ModelTime(DateTimeOffset time) => Model.TimeZone is { } zone
-        ? WeatherFormat.Time(time, zone, "ddd d MMM HH:mm") + " place time"
-        : time.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+        ? WeatherFormat.Time(time, zone)
+        : time.ToUniversalTime().ToString("HH:mm 'UTC'", CultureInfo.InvariantCulture);
 }

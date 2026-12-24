@@ -72,14 +72,6 @@
                     <span class="paper-weather">@weather</span>
                 }
             </div>
-            @if (PaperPrint.WeatherCredit(Edition) is { } credit)
-            {
-                <p class="paper-note paper-weather-credit">
-                    @if (WebUrl(credit.SourceUrl) is { } source) { <a href="@source">Weather data by @credit.Source</a> } else { <span>Weather data by @credit.Source</span> }
-                    <span> · </span>
-                    @if (WebUrl(credit.LicenceUrl) is { } licence) { <a href="@licence">@credit.Licence</a> } else { <span>@credit.Licence</span> }
-                </p>
-            }
             @foreach (var weatherNotice in PaperPrint.WeatherNotices(Edition))
             {
                 <p class="paper-zone-note">@weatherNotice.Text</p>
