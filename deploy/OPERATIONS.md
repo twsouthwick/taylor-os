@@ -401,11 +401,13 @@ Adaptive Card images are fetched by the app, only from approved sources, and the
 from the app's owner-authorized `/cards/images/{key}` endpoint rather than from the source. None are
 approved by default, so cards show alt text instead. To allow images, list hosts in
 `Cards__Images__AllowedHosts__0`, `Cards__Images__AllowedHosts__1`, … (`images.example.com` or
-`*.example.com`), or set `Cards__Images__ProxyUrl` to an `https` image proxy that takes the source as
-its `url` query parameter. The app fails to start if either setting is invalid. The app needs outbound
-HTTPS to those hosts, or to the proxy, which may be on a private network; other card image hosts must
-resolve to public addresses. Images are kept in a bounded process-local memory cache for up to an
-hour, not in PostgreSQL.
+`*.example.com`). Optionally set `Cards__Images__ProxyUrl` to an `https` image proxy that takes the
+source as its `url` query parameter; the app then fetches allowed sources through it. The proxy no
+longer makes unlisted hosts eligible, so a deployment that relied on `ProxyUrl` alone must now list its
+image hosts. The app fails to start if either setting is invalid. The app needs outbound HTTPS to the
+allowed hosts, or to the proxy, which may be on a private network; allowed hosts fetched directly must
+resolve to public addresses. Images are kept per owner in a bounded process-local memory cache for at
+most an hour, never longer than the source allows, and not in PostgreSQL.
 
 ## Rollout gates
 

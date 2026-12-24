@@ -3,9 +3,10 @@ using System.Collections.Immutable;
 namespace TayOs.Cards;
 
 /// <summary>
-/// Decides where the server may fetch a card image from, so a card can't load tracking pixels from arbitrary hosts. A
-/// source is fetched directly when its host is on the allow list, through the proxy when one is configured, and otherwise
-/// not at all. The browser only ever loads the cached copy from <see cref="ICardImageStore"/>.
+/// Decides whether and where the server may fetch a card image, so a card can't load tracking pixels from arbitrary
+/// hosts. Only sources whose host is on the allow list are eligible; they're fetched through the proxy when one is
+/// configured and directly otherwise. A proxy never makes an unlisted source eligible. The browser only ever loads the
+/// cached copy from <see cref="ICardImageStore"/>.
 /// </summary>
 public sealed class CardImagePolicy
 {
@@ -17,7 +18,7 @@ public sealed class CardImagePolicy
     public static CardImagePolicy BlockAll { get; } = new([]);
 
     /// <param name="allowedHosts">Host names such as <c>images.example.com</c>, or <c>*.example.com</c> for its subdomains.</param>
-    /// <param name="proxy">An <c>https</c> endpoint that receives the source as its <c>url</c> query parameter.</param>
+    /// <param name="proxy">An <c>https</c> endpoint that receives each approved source as its <c>url</c> query parameter.</param>
     public CardImagePolicy(IEnumerable<string> allowedHosts, Uri? proxy = null)
     {
         ArgumentNullException.ThrowIfNull(allowedHosts);
@@ -51,11 +52,11 @@ public sealed class CardImagePolicy
             return null;
 
         var host = source.IdnHost.ToLowerInvariant();
-        if (_hosts.Contains(host) || _suffixes.Any(suffix => host.EndsWith(suffix, StringComparison.Ordinal)))
-            return source;
+        if (!_hosts.Contains(host) && !_suffixes.Any(suffix => host.EndsWith(suffix, StringComparison.Ordinal)))
+            return null;
 
         if (_proxy is null)
-            return null;
+            return source;
 
         var separator = _proxy.Query.Length > 1 ? "&" : _proxy.Query.Length == 1 ? "" : "?";
         return new Uri(_proxy.AbsoluteUri + separator + "url=" + Uri.EscapeDataString(source.AbsoluteUri));

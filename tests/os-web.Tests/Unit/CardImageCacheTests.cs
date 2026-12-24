@@ -28,30 +28,37 @@ public sealed class CardImageCacheTests
     {
         var clock = new FakeTimeProvider();
         var transport = new Transport(_ => Image(Png, "image/png", maxAge: TimeSpan.FromMinutes(10)));
-        using var cache = Cache(transport, clock, new CardImagePolicy(["images.test"], new Uri("https://proxy.test/img")));
+        using var cache = Cache(transport, clock, new CardImagePolicy(["images.test"]));
+        using var proxyCache = Cache(transport, clock, new CardImagePolicy(["images.test"], new Uri("https://proxy.test/img")));
 
-        var direct = await cache.LoadAsync(new Uri("https://images.test/a.png"), default);
-        Assert.Equal(direct, await cache.LoadAsync(new Uri("https://images.test/a.png"), default));
-        var proxied = await cache.LoadAsync(new Uri("https://other.test/b.png"), default);
+        var direct = await cache.LoadAsync(Owner, new Uri("https://images.test/a.png"), default);
+        Assert.Equal(direct, await cache.LoadAsync(Owner, new Uri("https://images.test/a.png"), default));
+        var proxied = await proxyCache.LoadAsync(Owner, new Uri("https://images.test/b.png"), default);
+        Assert.Null(await proxyCache.LoadAsync(Owner, new Uri("https://other.test/b.png"), default));
         Assert.Null(await new CardImageCache(new HttpClient(transport), CardImagePolicy.BlockAll, clock,
-            NullLogger<CardImageCache>.Instance).LoadAsync(new Uri("https://images.test/a.png"), default));
+            NullLogger<CardImageCache>.Instance).LoadAsync(Owner, new Uri("https://images.test/a.png"), default));
 
-        Assert.Equal(["https://images.test/a.png", "https://proxy.test/img?url=https%3A%2F%2Fother.test%2Fb.png"],
+        Assert.Equal(["https://images.test/a.png", "https://proxy.test/img?url=https%3A%2F%2Fimages.test%2Fb.png"],
             transport.Requests.Select(uri => uri.AbsoluteUri));
         Assert.StartsWith(ICardImageStore.RoutePrefix + "/", direct);
         Assert.StartsWith(ICardImageStore.RoutePrefix + "/", proxied);
         Assert.DoesNotContain("images.test", direct);
-        var image = Assert.IsType<CardImageCache.CachedImage>(cache.Read(Key(direct)));
+        Assert.Null(cache.Read(Key(direct), Guid.NewGuid()));
+        var image = Assert.IsType<CardImageCache.CachedImage>(cache.Read(Key(direct), Owner));
         Assert.Equal(Png, image.Bytes);
         Assert.Equal("image/png", image.ContentType);
 
-        clock.Advance(TimeSpan.FromMinutes(11));
-        Assert.Null(cache.Read(Key(direct)));
-        Assert.NotEqual(direct, await cache.LoadAsync(new Uri("https://images.test/a.png"), default));
+        var other = await cache.LoadAsync(Guid.NewGuid(), new Uri("https://images.test/a.png"), default);
+        Assert.NotEqual(direct, other);
         Assert.Equal(3, transport.Requests.Count);
+
+        clock.Advance(TimeSpan.FromMinutes(11));
+        Assert.Null(cache.Read(Key(direct), Owner));
+        Assert.NotEqual(direct, await cache.LoadAsync(Owner, new Uri("https://images.test/a.png"), default));
+        Assert.Equal(4, transport.Requests.Count);
     }
 
-    public static TheoryData<string> Rejected => ["redirect", "status", "html", "svg", "too-large", "no-store"];
+    public static TheoryData<string> Rejected => ["redirect", "status", "html", "svg", "too-large", "no-store", "no-cache", "max-age=0"];
 
     [Theory]
     [MemberData(nameof(Rejected))]
@@ -65,18 +72,62 @@ public sealed class CardImageCacheTests
             "html" => Image("<html></html>"u8.ToArray(), "text/html"),
             "svg" => Image("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"u8.ToArray(), "image/svg+xml"),
             "too-large" => Image(new byte[CardImageCache.MaxImageBytes + 1], "image/png"),
-            _ => Image(Png, "image/png", noStore: true),
+            "no-store" => Image(Png, "image/png", noStore: true),
+            "no-cache" => Image(Png, "image/png", noCache: true),
+            _ => Image(Png, "image/png", maxAge: TimeSpan.Zero),
         });
         using var cache = Cache(transport, clock, new CardImagePolicy(["images.test"]));
         var source = new Uri("https://images.test/a.png");
 
-        Assert.Null(await cache.LoadAsync(source, default));
-        Assert.Null(await cache.LoadAsync(source, default));
+        Assert.Null(await cache.LoadAsync(Owner, source, default));
+        Assert.Null(await cache.LoadAsync(Owner, source, default));
         Assert.Single(transport.Requests);
 
         clock.Advance(CardImageCache.FailureLifetime + TimeSpan.FromSeconds(1));
-        Assert.Null(await cache.LoadAsync(source, default));
+        Assert.Null(await cache.LoadAsync(Owner, source, default));
         Assert.Equal(2, transport.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ShortMaxAgeIsAnUpperBoundOnReuse()
+    {
+        var clock = new FakeTimeProvider();
+        var transport = new Transport(_ => Image(Png, "image/png", maxAge: TimeSpan.FromSeconds(10)));
+        using var cache = Cache(transport, clock, new CardImagePolicy(["images.test"]));
+        var url = await cache.LoadAsync(Owner, new Uri("https://images.test/a.png"), default);
+
+        clock.Advance(TimeSpan.FromSeconds(11));
+        Assert.Null(cache.Read(Key(url), Owner));
+    }
+
+    [Fact]
+    public async Task PendingDownloadsAreBoundedAndQueueTimeCountsAgainstTheDeadline()
+    {
+        var clock = new FakeTimeProvider();
+        var release = new TaskCompletionSource();
+        var transport = new Transport(async (_, ct) =>
+        {
+            await release.Task.WaitAsync(ct);
+            return Image(Png, "image/png");
+        });
+        using var cache = Cache(transport, clock, new CardImagePolicy(["images.test"]));
+        using var gone = new CancellationTokenSource();
+
+        var pending = Enumerable.Range(0, CardImageCache.MaxPendingDownloads)
+            .Select(i => cache.LoadAsync(Owner, new Uri($"https://images.test/{i}.png"), gone.Token).AsTask()).ToArray();
+        Assert.Null(await cache.LoadAsync(Owner, new Uri("https://images.test/extra.png"), default));
+        gone.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending[0]);
+
+        // Downloads still queued behind the four running ones time out with them instead of lingering.
+        clock.Advance(CardImageCache.Timeout);
+        await Task.WhenAll(pending.Select(task => task.ContinueWith(_ => { }, TaskScheduler.Default)));
+        for (var i = 0; i < 100 && transport.Requests.Count < 4; i++)
+            await Task.Delay(10);
+        Assert.All(pending, task => Assert.True(task.IsCompleted));
+        Assert.InRange(transport.Requests.Count, 4, CardImageCache.MaxPendingDownloads - 1);
+        release.SetResult();
+        Assert.NotNull(await WaitForAsync(() => cache.LoadAsync(Owner, new Uri("https://images.test/next.png"), default).AsTask()));
     }
 
     [Fact]
@@ -86,7 +137,7 @@ public sealed class CardImageCacheTests
         using var cache = new CardImageCache(client, new CardImagePolicy(["127.0.0.1"]), TimeProvider.System,
             NullLogger<CardImageCache>.Instance);
 
-        Assert.Null(await cache.LoadAsync(new Uri("https://127.0.0.1/a.png"), default));
+        Assert.Null(await cache.LoadAsync(Owner, new Uri("https://127.0.0.1/a.png"), default));
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync("https://127.0.0.1/a.png"));
         Assert.IsType<DestinationBlockedException>(ex.InnerException);
     }
@@ -95,7 +146,7 @@ public sealed class CardImageCacheTests
     public async Task OnlyAnOwnerReadsCachedImagesAndUnknownKeysAreNotFound()
     {
         using var cache = Cache(new Transport(_ => Image(Png, "image/png")), TimeProvider.System, new CardImagePolicy(["images.test"]));
-        var url = await cache.LoadAsync(new Uri("https://images.test/a.png"), default);
+        var url = await cache.LoadAsync(Owner, new Uri("https://images.test/a.png"), default);
         await using var app = await StartAsync(cache);
 
         using var anonymous = app.GetTestClient();
@@ -105,7 +156,12 @@ public sealed class CardImageCacheTests
         using var nonOwnerResponse = await nonOwner.GetAsync(url);
         Assert.Equal(HttpStatusCode.Forbidden, nonOwnerResponse.StatusCode);
 
-        using var client = await SignInAsync(app, owner: true);
+        using var otherOwner = await SignInAsync(app, owner: true);
+        using var otherOwnerResponse = await otherOwner.GetAsync(url);
+        Assert.Equal(HttpStatusCode.NotFound, otherOwnerResponse.StatusCode);
+        Assert.Empty(await otherOwnerResponse.Content.ReadAsByteArrayAsync());
+
+        using var client = await SignInAsync(app, owner: true, Owner);
         using var hit = await client.GetAsync(url);
         Assert.Equal(HttpStatusCode.OK, hit.StatusCode);
         Assert.Equal("image/png", hit.Content.Headers.ContentType?.MediaType);
@@ -120,27 +176,48 @@ public sealed class CardImageCacheTests
         Assert.Equal(HttpStatusCode.NotFound, malformed.StatusCode);
     }
 
+    private static readonly Guid Owner = Guid.NewGuid();
+
+    private static async Task<string?> WaitForAsync(Func<Task<string?>> load)
+    {
+        string? url = null;
+        for (var i = 0; i < 100 && url is null; i++)
+        {
+            url = await load();
+            if (url is null)
+                await Task.Delay(10);
+        }
+        return url;
+    }
+
     private static Guid Key(string? url) => Guid.Parse(url![(ICardImageStore.RoutePrefix.Length + 1)..]);
 
     private static CardImageCache Cache(Transport transport, TimeProvider clock, CardImagePolicy policy) =>
         new(new HttpClient(transport), policy, clock, NullLogger<CardImageCache>.Instance);
 
-    private static HttpResponseMessage Image(byte[] bytes, string type, TimeSpan? maxAge = null, bool noStore = false)
+    private static HttpResponseMessage Image(byte[] bytes, string type, TimeSpan? maxAge = null, bool noStore = false,
+        bool noCache = false)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
         response.Content.Headers.ContentType = new MediaTypeHeaderValue(type);
-        response.Headers.CacheControl = new CacheControlHeaderValue { MaxAge = maxAge, NoStore = noStore };
+        response.Headers.CacheControl = new CacheControlHeaderValue { MaxAge = maxAge, NoStore = noStore, NoCache = noCache };
         return response;
     }
 
-    private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    private sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
+        public Transport(Func<HttpRequestMessage, HttpResponseMessage> respond)
+            : this((request, _) => Task.FromResult(respond(request)))
+        {
+        }
+
         public List<Uri> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            Requests.Add(request.RequestUri!);
-            return Task.FromResult(respond(request));
+            lock (Requests)
+                Requests.Add(request.RequestUri!);
+            return respond(request, ct);
         }
     }
 
@@ -167,16 +244,16 @@ public sealed class CardImageCacheTests
             policy => policy.RequireAuthenticatedUser().RequireAssertion(context => OwnerIdentity.GetOwnerId(context.User) is not null));
         var app = builder.Build();
         app.MapCardImages();
-        app.MapGet("/test/sign-in/{owner:bool}", (bool owner, HttpContext context) => context.SignInAsync(
-            new ClaimsPrincipal(new ClaimsIdentity(owner ? [new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString())] : [], scheme))));
+        app.MapGet("/test/sign-in/{owner:bool}", (bool owner, Guid? id, HttpContext context) => context.SignInAsync(
+            new ClaimsPrincipal(new ClaimsIdentity(owner ? [new Claim(OwnerIdentity.ClaimType, (id ?? Guid.NewGuid()).ToString())] : [], scheme))));
         await app.StartAsync();
         return app;
     }
 
-    private static async Task<HttpClient> SignInAsync(WebApplication app, bool owner)
+    private static async Task<HttpClient> SignInAsync(WebApplication app, bool owner, Guid? id = null)
     {
         var client = app.GetTestClient();
-        using var response = await client.GetAsync($"/test/sign-in/{owner}");
+        using var response = await client.GetAsync($"/test/sign-in/{owner}{(id is { } value ? $"?id={value}" : "")}");
         response.EnsureSuccessStatusCode();
         client.DefaultRequestHeaders.Add("Cookie", Assert.Single(response.Headers.GetValues("Set-Cookie")).Split(';')[0]);
         return client;

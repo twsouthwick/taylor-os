@@ -4,7 +4,7 @@
 @if (_state == ImageState.Loaded && _source is { } source)
 {
     <img class="card-image card-image--@Image.Size.ToString().ToLowerInvariant()" src="@source" alt="@Image.AltText"
-         loading="lazy" decoding="async" referrerpolicy="no-referrer" @onerror="() => _state = ImageState.Failed" />
+         loading="lazy" decoding="async" referrerpolicy="no-referrer" @onerror="RecoverAsync" />
 }
 else
 {
@@ -20,16 +20,38 @@ else
     private Uri? _resolvedFrom;
     private ImageState _state = ImageState.Blocked;
     private CancellationTokenSource? _loading;
+    private bool _recovered;
 
     protected override async Task OnParametersSetAsync()
     {
         if (_resolvedFrom == Image.Url)
             return;
 
+        (_source, _resolvedFrom, _recovered) = (null, Image.Url, false);
+        await LoadAsync();
+    }
+
+    // A lazy image can be requested after its cache entry expired. Ask once for a fresh URL before showing alt text.
+    private async Task RecoverAsync()
+    {
+        var failed = _source;
+        if (_recovered)
+        {
+            _state = ImageState.Failed;
+            return;
+        }
+
+        _recovered = true;
+        await LoadAsync();
+        if (_state == ImageState.Loaded && _source == failed)
+            _state = ImageState.Failed;
+    }
+
+    private async Task LoadAsync()
+    {
         _loading?.Cancel();
         _loading?.Dispose();
         _loading = null;
-        (_source, _resolvedFrom) = (null, Image.Url);
 
         // Without a configured policy and image store, no image loads. The browser only loads the store's same-origin copy.
         var policy = Services.GetService(typeof(CardImagePolicy)) as CardImagePolicy ?? CardImagePolicy.BlockAll;
@@ -40,6 +62,7 @@ else
         }
 
         _state = ImageState.Loading;
+        _source = null;
         var loading = _loading = new CancellationTokenSource();
         var url = Image.Url;
         try

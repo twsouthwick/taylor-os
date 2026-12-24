@@ -106,7 +106,7 @@ internal static class DashboardRegistration
 
         endpoints.MapGet($"{ICardImageStore.RoutePrefix}/{{key:guid}}", (Guid key, HttpContext context, CardImageCache images) =>
         {
-            if (images.Read(key) is not { } image)
+            if (OwnerIdentity.GetOwnerId(context.User) is not Guid owner || images.Read(key, owner) is not { } image)
             {
                 context.Response.Headers.CacheControl = "no-store";
                 return Results.NotFound();

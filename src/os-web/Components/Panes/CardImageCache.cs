@@ -10,15 +10,15 @@ namespace TayOs.Components.Panes;
 
 /// <summary>
 /// Fetches card images that <see cref="CardImagePolicy"/> approves and keeps validated bytes in a bounded memory cache
-/// under unguessable keys, so the dashboard serves them from <see cref="ICardImageStore.RoutePrefix"/>.
+/// under unguessable, owner-bound keys, so the dashboard serves them from <see cref="ICardImageStore.RoutePrefix"/>.
 /// </summary>
-internal sealed class CardImageCache : ICardImageStore, IDisposable
+internal sealed class CardImageCache : IDisposable
 {
     internal const string HttpClientName = "card-images";
     internal const int MaxImageBytes = 5 * 1024 * 1024;
     internal const long MaxCacheBytes = 64 * 1024 * 1024;
+    internal const int MaxPendingDownloads = 32;
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
-    internal static readonly TimeSpan MinLifetime = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan MaxLifetime = TimeSpan.FromHours(1);
     internal static readonly TimeSpan FailureLifetime = TimeSpan.FromMinutes(1);
     private const int MaxConcurrentDownloads = 4;
@@ -40,40 +40,58 @@ internal sealed class CardImageCache : ICardImageStore, IDisposable
         _failures = new(new MemoryCacheOptions { SizeLimit = 1024, Clock = new CacheClock(clock) });
     }
 
-    public async ValueTask<string?> LoadAsync(Uri source, CancellationToken ct)
+    /// <summary>
+    /// The same-origin URL of <paramref name="source"/>'s image for <paramref name="owner"/>, fetching it on a miss, or
+    /// <see langword="null"/> when it's blocked, ineligible, can't be fetched or the download queue is full.
+    /// </summary>
+    internal async ValueTask<string?> LoadAsync(Guid owner, Uri source, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (_policy.Resolve(source) is not { } address)
             return null;
 
-        var key = address.AbsoluteUri;
-        if (Find(key) is { } cached)
+        // Keys and cached bytes are bound to the owner, so a signed or owner-specific source never crosses owners.
+        var entry = $"{owner:N} {address.AbsoluteUri}";
+        if (Find(entry) is { } cached)
             return cached;
-        if (_failures.TryGetValue(key, out _))
+        if (_failures.TryGetValue(entry, out _))
             return null;
+        if (_inFlight.Count >= MaxPendingDownloads && !_inFlight.ContainsKey(entry))
+        {
+            _logger.LogWarning("Card image download queue is full.");
+            return null;
+        }
 
-        // One shared download per address. A caller's cancellation stops its wait, not the download others share.
-        var download = _inFlight.GetOrAdd(key, k => new(() => DownloadAsync(k, address)));
+        // One shared download per owner and address. A caller's cancellation stops its wait, not the bounded download.
+        var download = _inFlight.GetOrAdd(entry, e => new(() => DownloadAsync(e, owner, address)));
         return await download.Value.WaitAsync(ct);
     }
 
-    /// <summary>A cached image by its key, or <see langword="null"/> when it's unknown or expired. Never fetches.</summary>
-    internal CachedImage? Read(Guid key) => _images.TryGetValue(key, out CachedImage? image) ? image : null;
+    /// <summary>
+    /// The cached image for <paramref name="key"/> when <paramref name="owner"/> loaded it, or <see langword="null"/>
+    /// when it's unknown, expired or another owner's. Never fetches.
+    /// </summary>
+    internal CachedImage? Read(Guid key, Guid owner) =>
+        _images.TryGetValue(key, out CachedImage? image) && image?.Owner == owner ? image : null;
 
-    private string? Find(string address) =>
-        _sources.TryGetValue(address, out var key) && _images.TryGetValue(key, out CachedImage? _) ? Url(key) : null;
+    private string? Find(string entry) =>
+        _sources.TryGetValue(entry, out var key) && _images.TryGetValue(key, out CachedImage? _) ? Url(key) : null;
 
     private static string Url(Guid key) => $"{ICardImageStore.RoutePrefix}/{key:D}";
 
-    private async Task<string?> DownloadAsync(string key, Uri address)
+    private async Task<string?> DownloadAsync(string entry, Guid owner, Uri address)
     {
-        await _downloads.WaitAsync();
+        // The deadline includes time spent queued behind other downloads.
+        using var timeout = new CancellationTokenSource(Timeout, _clock);
+        var admitted = false;
         try
         {
-            if (Find(key) is { } filled)
+            await _downloads.WaitAsync(timeout.Token);
+            admitted = true;
+            timeout.Token.ThrowIfCancellationRequested();
+            if (Find(entry) is { } filled)
                 return filled;
 
-            using var timeout = new CancellationTokenSource(Timeout, _clock);
             using var request = new HttpRequestMessage(HttpMethod.Get, address);
             request.Headers.Accept.ParseAdd("image/png, image/jpeg, image/gif, image/webp");
             using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -83,57 +101,66 @@ internal sealed class CardImageCache : ICardImageStore, IDisposable
             if (response.Content.Headers.ContentType?.MediaType is not { } declared
                 || !declared.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The image source didn't return an image.");
+            if (Lifetime(response, _clock.GetUtcNow()) is not { } lifetime)
+            {
+                Fail(entry);
+                return null;
+            }
 
             var bytes = await BoundedContent.ReadAsync(response.Content, MaxImageBytes, timeout.Token)
                 ?? throw new InvalidDataException("The image exceeds the size limit.");
             var contentType = Sniff(bytes) ?? throw new InvalidDataException("The image isn't a supported raster format.");
-            if (Lifetime(response.Headers.CacheControl) is not { } lifetime)
-            {
-                Fail(key);
-                return null;
-            }
-
-            return Store(key, new CachedImage(bytes, contentType), lifetime);
+            return Store(entry, new CachedImage(owner, bytes, contentType), lifetime);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
         {
             _logger.LogWarning("Card image fetch failed ({FailureType}, status {Status}).",
                 ex.GetType().Name, (ex as HttpRequestException)?.StatusCode);
-            Fail(key);
+            Fail(entry);
             return null;
         }
         finally
         {
-            _downloads.Release();
-            _inFlight.TryRemove(key, out _);
+            if (admitted)
+                _downloads.Release();
+            _inFlight.TryRemove(entry, out _);
         }
     }
 
-    private string? Store(string address, CachedImage image, TimeSpan lifetime)
+    private string? Store(string entry, CachedImage image, TimeSpan lifetime)
     {
         var key = Guid.NewGuid();
-        var entry = new MemoryCacheEntryOptions { Size = image.Bytes.Length, AbsoluteExpirationRelativeToNow = lifetime };
+        var options = new MemoryCacheEntryOptions { Size = image.Bytes.Length, AbsoluteExpirationRelativeToNow = lifetime };
         // An older entry's eviction must not remove the lookup for a refreshed image.
-        entry.RegisterPostEvictionCallback((_, _, _, _) => _sources.TryRemove(new(address, key)));
-        _sources[address] = key;
-        _images.Set(key, image, entry);
-        if (Find(address) is { } url)
+        options.RegisterPostEvictionCallback((_, _, _, _) => _sources.TryRemove(new(entry, key)));
+        _sources[entry] = key;
+        _images.Set(key, image, options);
+        if (Find(entry) is { } url)
             return url;
 
         _logger.LogWarning("Card image cache is full.");
         return null;
     }
 
-    private void Fail(string address) =>
-        _failures.Set(address, true, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = FailureLifetime });
+    private void Fail(string entry) =>
+        _failures.Set(entry, true, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = FailureLifetime });
 
-    /// <summary>How long to keep an image, or <see langword="null"/> when its source forbids storing it.</summary>
-    internal static TimeSpan? Lifetime(CacheControlHeaderValue? cacheControl)
+    /// <summary>
+    /// How long the source lets the image be reused without revalidation, at most <see cref="MaxLifetime"/>, or
+    /// <see langword="null"/> when it forbids storing it or requires revalidation.
+    /// </summary>
+    internal static TimeSpan? Lifetime(HttpResponseMessage response, DateTimeOffset now)
     {
-        if (cacheControl is { NoStore: true })
+        var cacheControl = response.Headers.CacheControl;
+        if (cacheControl is { NoStore: true } or { NoCache: true })
             return null;
-        var maxAge = cacheControl?.MaxAge ?? MaxLifetime;
-        return maxAge < MinLifetime ? MinLifetime : maxAge > MaxLifetime ? MaxLifetime : maxAge;
+        if (response.Headers.Pragma.Any(pragma => string.Equals(pragma.Name, "no-cache", StringComparison.OrdinalIgnoreCase))
+            && cacheControl is null)
+            return null;
+
+        var fresh = cacheControl?.MaxAge
+            ?? (response.Content.Headers.Expires is { } expires ? expires - (response.Headers.Date ?? now) : MaxLifetime);
+        return fresh <= TimeSpan.Zero ? null : fresh < MaxLifetime ? fresh : MaxLifetime;
     }
 
     /// <summary>The media type of a PNG, JPEG, GIF or WebP image from its signature. SVG and other formats are rejected.</summary>
@@ -195,7 +222,13 @@ internal sealed class CardImageCache : ICardImageStore, IDisposable
         _downloads.Dispose();
     }
 
-    internal sealed record CachedImage(byte[] Bytes, string ContentType);
+    internal sealed record CachedImage(Guid Owner, byte[] Bytes, string ContentType);
+
+    /// <summary>The signed-in owner's view of the cache.</summary>
+    internal sealed class OwnerImages(CardImageCache cache, ICurrentUser user) : ICardImageStore
+    {
+        public ValueTask<string?> LoadAsync(Uri source, CancellationToken ct) => cache.LoadAsync(user.User.Id, source, ct);
+    }
 
     private sealed class CacheClock(TimeProvider clock) : ISystemClock
     {

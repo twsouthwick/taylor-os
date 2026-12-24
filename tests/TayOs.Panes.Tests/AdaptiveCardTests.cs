@@ -243,7 +243,7 @@ public sealed class AdaptiveCardTests
     {
         using var ui = new BunitContext();
         var store = new FakeImageStore();
-        ui.Services.AddSingleton(new CardImagePolicy(["images.test"], new Uri("https://proxy.test/img")));
+        ui.Services.AddSingleton(new CardImagePolicy(["images.test", "other.test"], new Uri("https://proxy.test/img")));
         ui.Services.AddSingleton<ICardImageStore>(store);
         var rendered = RenderPane(ui,
             Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed", ImageSize.Small)
@@ -266,6 +266,26 @@ public sealed class AdaptiveCardTests
 
         Assert.Equal("Proxied", Assert.Single(rendered.FindAll("img")).GetAttribute("alt"));
         Assert.Equal(["Allowed", "Missing"], rendered.FindAll(".card-image-alt[data-state=failed]").Select(alt => alt.TextContent));
+        Assert.Equal(4, store.Requests.Count);
+    }
+
+    [Fact]
+    public void AnExpiredLazyImageGetsOneFreshUrlBeforeFallingBack()
+    {
+        using var ui = new BunitContext();
+        var store = new FakeImageStore();
+        ui.Services.AddSingleton(new CardImagePolicy(["images.test"]));
+        ui.Services.AddSingleton<ICardImageStore>(store);
+        var rendered = RenderPane(ui, Card.Create().Image(new Uri("https://images.test/fresh.png"), "Radar").Build());
+
+        Assert.Equal("/cards/images/fresh-1", rendered.Find("img").GetAttribute("src"));
+        rendered.Find("img").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+        Assert.Equal("/cards/images/fresh-2", rendered.Find("img").GetAttribute("src"));
+        rendered.Find("img").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+
+        Assert.Empty(rendered.FindAll("img"));
+        Assert.Equal("failed", rendered.Find(".card-image-alt").GetAttribute("data-state"));
+        Assert.Equal(2, store.Requests.Count);
     }
 
     [Fact]
@@ -290,6 +310,7 @@ public sealed class AdaptiveCardTests
             {
                 "/a.png" => "/cards/images/a",
                 "/b.png" => "/cards/images/b",
+                "/fresh.png" => $"/cards/images/fresh-{Requests.Count}",
                 _ => (string?)null,
             });
         }
