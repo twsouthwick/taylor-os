@@ -1,5 +1,5 @@
-<PaneLayout Label="@Title" Rail="@OptionalRegion(PaneRegion.Rail, "Views and filters")"
-            Detail="@OptionalRegion(PaneRegion.Detail, "Details")">
+<PaneLayout Label="@Title" Rail="@OptionalRegion(PaneRegion.Rail, "Views and filters")" RailSummary="@RailSummary"
+            Detail="@OptionalRegion(PaneRegion.Detail)" BackLabel="@BackLabel" DetailRequest="@DetailRequest">
     <CommandBar>
         <PaneCommandBar Title="@(CommandTitle ?? Title)" Label="@CommandLabel" Badge="@Badge" Actions="@OptionalRegion(PaneRegion.CommandActions)">
             @OptionalRegion(PaneRegion.CommandInfo)
@@ -27,6 +27,9 @@
     [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
     [Parameter] public PaneArrangement Arrangement { get; set; }
     [Parameter, EditorRequired] public IReadOnlyList<PaneControl> Controls { get; set; } = [];
+    [Parameter] public string? RailSummary { get; set; }
+    [Parameter] public string BackLabel { get; set; } = "Back to list";
+    [Parameter] public int DetailRequest { get; set; }
 
     private ILookup<PaneRegion, PaneControl> _regions = default!;
 

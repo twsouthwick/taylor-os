@@ -49,11 +49,12 @@ public sealed class LayoutPrimitiveTests
         var section = full.Find("section");
         Assert.Equal("Jobs", section.GetAttribute("aria-label"));
         Assert.Equal(["pane-layout", "pane-layout--rail", "pane-layout--detail"], section.ClassList.ToArray());
-        Assert.Equal(["bar", "rail", "main", "detail"], section.Children.Select(child => child.TextContent).ToArray());
+        Assert.Equal(["bar", "rail", "main", "detail"], full.Find(".pane-layout__grid").Children
+            .Select(child => child.ClassList[0]["pane-layout__".Length..]).ToArray());
 
         var mainOnly = ui.Render<PaneLayout>(parameters => parameters.AddChildContent("main"));
         Assert.Equal(["pane-layout"], mainOnly.Find("section").ClassList.ToArray());
-        Assert.Single(mainOnly.Find("section").Children);
+        Assert.Single(mainOnly.Find(".pane-layout__grid").Children);
 
         var custom = ui.Render<PaneLayout>(parameters => parameters
             .Add(layout => layout.Rail, (RenderFragment)(b => b.AddContent(0, "rail")))
@@ -61,6 +62,22 @@ public sealed class LayoutPrimitiveTests
             .AddUnmatched("data-pane", "jobs"));
         Assert.Equal(["pane-layout", "pane-layout--rail", "jobs-pane"], custom.Find("section").ClassList.ToArray());
         Assert.Equal("jobs", custom.Find("section").GetAttribute("data-pane"));
+    }
+
+    [Fact]
+    public async Task DetailMarksOnlyTheIdlePlaceholderAsNoSelection()
+    {
+        await using var ui = new BunitContext();
+
+        var idle = ui.Render<PaneDetail>();
+        var loading = ui.Render<PaneDetail>(parameters => parameters
+            .Add(detail => detail.EmptyText, "Loading message…")
+            .Add(detail => detail.EmptyState, "loading"));
+
+        Assert.Equal("no-selection", idle.Find(".pane-detail__empty").GetAttribute("data-state"));
+        Assert.Null(idle.Find(".pane-detail__empty").GetAttribute("role"));
+        Assert.Equal("loading", loading.Find(".pane-detail__empty").GetAttribute("data-state"));
+        Assert.Equal("status", loading.Find(".pane-detail__empty").GetAttribute("role"));
     }
 
     [Fact]

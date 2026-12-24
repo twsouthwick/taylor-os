@@ -311,8 +311,12 @@ public sealed class TasksTabTests
     private static IRenderedComponent<TasksTab> Render(BunitContext ui, WorkItemProgress[] items) =>
         Render(ui, new PaneViewContext(items, null, default, default));
 
-    private static IRenderedComponent<TasksTab> Render(BunitContext ui, PaneViewContext context) =>
-        ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Title, "Queue").Add(tab => tab.Context, context));
+    private static IRenderedComponent<TasksTab> Render(BunitContext ui, PaneViewContext context)
+    {
+        // A wide pane: list and detail stay side by side.
+        ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
+        return ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Title, "Queue").Add(tab => tab.Context, context));
+    }
 
     private static string[] Titles(IRenderedComponent<TasksTab> rendered) =>
         rendered.FindAll(".job-row__title").Select(title => title.TextContent).ToArray();

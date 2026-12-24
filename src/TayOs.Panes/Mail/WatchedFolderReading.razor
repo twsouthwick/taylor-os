@@ -1,7 +1,8 @@
 @inherits PaneControlComponent<WatchedFolderReadingData>
 
 <PaneDetail Title="@(Model.Reading is { } reading ? MailFormat.Subject(reading.Message.Subject) : null)"
-            EmptyText="@(Model.Loading ? "Loading message…" : Model.Notice ?? "Select a message to read it.")">
+            EmptyText="@(Model.Loading ? "Loading message…" : Model.Notice ?? "Select a message to read it.")"
+            EmptyState="@(Model.Loading ? "loading" : Model.Notice is null ? "no-selection" : "notice")">
     <Meta>
         @if (Model.Reading is { Message: var message })
         {
