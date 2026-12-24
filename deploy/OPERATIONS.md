@@ -397,11 +397,15 @@ addresses; without that egress the request is reported as unknown or failed and 
 applies.
 PostgreSQL and Redis need no outbound access.
 
-Adaptive Card images load in the owner's browser, not from the app, and only from approved sources.
-None are approved by default, so cards show alt text instead. To allow images, list hosts in
+Adaptive Card images are fetched by the app, only from approved sources, and the browser loads them
+from the app's owner-authorized `/cards/images/{key}` endpoint rather than from the source. None are
+approved by default, so cards show alt text instead. To allow images, list hosts in
 `Cards__Images__AllowedHosts__0`, `Cards__Images__AllowedHosts__1`, … (`images.example.com` or
 `*.example.com`), or set `Cards__Images__ProxyUrl` to an `https` image proxy that takes the source as
-its `url` query parameter. The app fails to start if either setting is invalid.
+its `url` query parameter. The app fails to start if either setting is invalid. The app needs outbound
+HTTPS to those hosts, or to the proxy, which may be on a private network; other card image hosts must
+resolve to public addresses. Images are kept in a bounded process-local memory cache for up to an
+hour, not in PostgreSQL.
 
 ## Rollout gates
 
