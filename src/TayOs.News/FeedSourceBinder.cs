@@ -20,9 +20,14 @@ internal sealed class FeedSignInRequired
     private FeedSignInRequired() { }
 }
 
+/// <summary>Records the credential revision a source was bound with, so a save is fenced against that revision.</summary>
+internal sealed record NewsFeedBinding(Guid CredentialRevision);
+
 /// <summary>
 /// Creates feed sources and runs the <see cref="IFeedFeatureContext"/> chain for them, for the owner's followed sources
-/// and for unsaved previews. The platform binds the fetch to the owner, URL and current credential.
+/// and for unsaved previews. The platform binds the fetch to the owner, URL and current credential. After the chain,
+/// a paused source, or one whose required credential couldn't be read, is marked and left unreadable, so no link at
+/// any order can make it readable.
 /// </summary>
 internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetcher fetcher, IServiceProvider services)
 {
@@ -73,10 +78,19 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
         NewsRequestCredential? credential, bool paused, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> fetch,
         CancellationToken ct)
     {
+        source.Features.Set(new NewsFeedBinding(revision));
         if (services.GetService<IFeatureChain<IFeedFeatureContext>>() is { } chain)
         {
             await chain.AddFeaturesAsync(new NewsFeedContext(source, services, owner, revision, credentialRequired, credential,
-                paused, fetch), ct);
+                fetch), ct);
+        }
+        if (paused)
+        {
+            source.Features.MarkUnreadable(PausedFeedSource.Instance);
+        }
+        else if (credentialRequired && credential is null)
+        {
+            source.Features.MarkUnreadable(FeedSignInRequired.Instance);
         }
         return source;
     }
@@ -85,9 +99,9 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
         IChangeToken ChangeToken) : IFeedSource;
 }
 
-/// <summary>The context News creates for each source. Only News's own links read <see cref="Paused"/>.</summary>
+/// <summary>The context News creates for each source.</summary>
 internal sealed record NewsFeedContext(IFeedSource Host, IServiceProvider Services, Guid OwnerId, Guid CredentialRevision,
-    bool CredentialRequired, IFeedCredential? Credential, bool Paused,
+    bool CredentialRequired, IFeedCredential? Credential,
     Func<FeedValidators?, CancellationToken, Task<FeedResponse>> Fetch) : IFeedFeatureContext
 {
     public Task<FeedResponse> FetchAsync(FeedValidators? validators, CancellationToken ct) => Fetch(validators, ct);
@@ -96,46 +110,15 @@ internal sealed record NewsFeedContext(IFeedSource Host, IServiceProvider Servic
     public override string ToString() => $"{nameof(NewsFeedContext)} {{ {Host.Kind.Label} }}";
 }
 
-/// <summary>Leaves a paused source unreadable and marks it, after every provider and decorator link has run.</summary>
-internal sealed class PausedFeedSourceLink : IFeatureProvider<IFeedFeatureContext>
-{
-    public ValueTask AddFeaturesAsync(IFeedFeatureContext context, CancellationToken ct)
-    {
-        if (context is NewsFeedContext { Paused: true })
-        {
-            context.Host.Features.MarkUnreadable(PausedFeedSource.Instance);
-        }
-        return ValueTask.CompletedTask;
-    }
-}
-
-/// <summary>Leaves a source whose required credential couldn't be read unreadable, and marks it for sign-in.</summary>
-internal sealed class FeedSignInRequiredLink : IFeatureProvider<IFeedFeatureContext>
-{
-    public ValueTask AddFeaturesAsync(IFeedFeatureContext context, CancellationToken ct)
-    {
-        if (context is not NewsFeedContext { Paused: true } && context.CredentialRequired && context.Credential is null)
-        {
-            context.Host.Features.MarkUnreadable(FeedSignInRequired.Instance);
-        }
-        return ValueTask.CompletedTask;
-    }
-}
-
 internal static class FeedSourceLinks
 {
-    /// <summary>The marker links run after every provider and decorator link, so no later link restores a read feature.</summary>
-    internal const int MarkerOrder = int.MaxValue;
-
     extension(ITayOsBuilder tayOs)
     {
-        /// <summary>Registers News's feed source links and the link that adds the owner's followed sources to the user.</summary>
+        /// <summary>Registers News's feed source binder and the link that adds the owner's followed sources to the user.</summary>
         internal ITayOsBuilder AddNewsFeedSources()
         {
             tayOs.Builder.Services.TryAddScoped<FeedSourceBinder>();
-            return tayOs.AddFeatureProvider<IFeedFeatureContext, PausedFeedSourceLink>(MarkerOrder)
-                .AddFeatureProvider<IFeedFeatureContext, FeedSignInRequiredLink>(MarkerOrder)
-                .AddFeatureProvider<IUserFeatureContext, UserFeedsLink>();
+            return tayOs.AddFeatureProvider<IUserFeatureContext, UserFeedsLink>();
         }
     }
 

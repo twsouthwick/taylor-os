@@ -39,10 +39,10 @@ public sealed class FeedSourceLinksTests
     }
 
     [Fact]
-    public async Task APausedSourceIsMarkedAndBindsNoReadFeatureEvenIfALaterLinkAddsOne()
+    public async Task APausedSourceIsMarkedAndBindsNoReadFeatureEvenIfASameOrderLinkRegisteredAfterNewsAddsOne()
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("A paused source isn't fetched."));
-        await using var services = Services(tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, PrefixTitles>(order: 10));
+        await using var services = Services(tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, PrefixTitles>(order: int.MaxValue));
         await using var scope = services.CreateAsyncScope();
         var binder = TestFeedSources.Binder(Guid.NewGuid(), fetcher, scope.ServiceProvider);
 
@@ -60,7 +60,7 @@ public sealed class FeedSourceLinksTests
     public async Task ASourceWhoseRequiredCredentialCouldntBeReadIsMarkedForSignIn()
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Nothing is fetched."));
-        await using var services = Services(tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, PrefixTitles>(order: 10));
+        await using var services = Services(tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, PrefixTitles>(order: int.MaxValue));
         await using var scope = services.CreateAsyncScope();
         var binder = TestFeedSources.Binder(Guid.NewGuid(), fetcher, scope.ServiceProvider);
 

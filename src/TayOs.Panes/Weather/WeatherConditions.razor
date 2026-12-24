@@ -22,7 +22,7 @@
             @Reading("Humidity", WeatherFormat.Percent(current.Humidity))
             @Reading("Precipitation", WeatherFormat.Precipitation(current.Precipitation, Model.Unit))
         </dl>
-        <WeatherAttribution Model="false" Context="Context" />
+        <WeatherDataCredit Credit="Model.Credit" />
     }
 </PaneCard>
 

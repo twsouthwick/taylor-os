@@ -76,7 +76,7 @@ public sealed class NoaaRadarProviderTests
         var bytes = Png(visible: true);
         clients.FrameContent = () => new StreamContent(new GatedBody(bytes, started, release));
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
-        var provider = services.GetRequiredService<IRadarProvider>();
+        var provider = new TestWeather(services);
 
         var first = provider.ReadRadarAsync(40, -100, default);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -95,7 +95,7 @@ public sealed class NoaaRadarProviderTests
         var bytes = Png(visible: true);
         var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")], BaseMap = bytes };
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, clock);
-        var provider = services.GetRequiredService<IRadarProvider>();
+        var provider = new TestWeather(services);
         var cache = services.GetRequiredService<IRadarImageReader>();
         var report = await provider.ReadRadarAsync(40, -100, default);
         var frameKey = ImageKey(Assert.Single(report.Frames).Image);
@@ -123,14 +123,14 @@ public sealed class NoaaRadarProviderTests
     {
         var clients = new FakeClients { GlobalFeatures = [Feature(1, Now, "CONUS")] };
 
-        var report = await Provider(clients).ReadRadarAsync(51.5, -0.12, default);
+        var report = await Provider(clients).ReadRadarAsync(49.9, -97.14, default);
 
         Assert.Equal(RadarCoverage.NotCovered, report.Coverage);
         Assert.Empty(report.Frames);
         Assert.All(clients.Requests, uri => Assert.EndsWith("/query", uri.AbsolutePath));
 
         clients.GlobalFeatures = [];
-        await Assert.ThrowsAsync<RadarUnavailableException>(() => Provider(clients).ReadRadarAsync(51.5, -0.12, default));
+        await Assert.ThrowsAsync<RadarUnavailableException>(() => Provider(clients).ReadRadarAsync(49.9, -97.14, default));
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public sealed class NoaaRadarProviderTests
         };
 
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
-        var frame = Assert.Single((await services.GetRequiredService<IRadarProvider>().ReadRadarAsync(40, -100, default)).Frames);
+        var frame = Assert.Single((await new TestWeather(services).ReadRadarAsync(40, -100, default)).Frames);
 
         Assert.Equal(RadarFrameState.Precipitation, frame.State);
         Assert.Equal(bytes, services.GetRequiredService<IRadarImageReader>().ReadCachedPng(ImageKey(frame.Image))!.Value.ToArray());
@@ -225,8 +225,8 @@ public sealed class NoaaRadarProviderTests
         await Assert.ThrowsAsync<RadarUnavailableException>(() => Provider(clients).ReadRadarAsync(40, -100, default));
     }
 
-    private static IRadarProvider Provider(FakeClients clients, TimeProvider? clock = null) =>
-        WeatherTestServices.Resolve<IRadarProvider>(tayOs => tayOs.AddNoaa(), clients, clock ?? new FakeTimeProvider(Now));
+    private static TestWeather Provider(FakeClients clients, TimeProvider? clock = null) =>
+        WeatherTestServices.Resolve(tayOs => tayOs.AddNoaa(), clients, clock ?? new FakeTimeProvider(Now));
 
     private static Guid ImageKey(string? url)
     {

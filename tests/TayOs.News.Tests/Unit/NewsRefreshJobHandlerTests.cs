@@ -121,6 +121,30 @@ public sealed class NewsRefreshJobHandlerTests
     }
 
     [Fact]
+    public async Task AFeedReconnectedAfterItsEntryWasBoundIsSavedAgainstTheBoundRevision()
+    {
+        const string origin = "https://news.example.test";
+        var stale = Guid.NewGuid();
+        var current = Guid.NewGuid();
+        var connected = Feed with { FeedAccess = new(Guid.Empty, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false) };
+        // The entry was bound before the reconnect, when the old credential could no longer be read.
+        var test = new Harness { BoundAs = connected with { CredentialRevision = stale } };
+        test.SetFeed(test.FeedId, connected with { CredentialRevision = current });
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Nothing is fetched."));
+
+        await test.RunAsync(fetcher, test.FeedId);
+
+        // The store rejects the stale revision, so the newly connected credential isn't expired.
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
+            null, null, null, NewsCredentialStore.SignInReason, false,
+            Arg.Any<CancellationToken>(), new NewsRefreshAccess(stale, true, origin, null));
+        await test.Store.DidNotReceive().SaveAsync(Arg.Any<JobLease>(), Arg.Any<Guid>(), Arg.Any<Guid>(),
+            Arg.Any<IFeedStateUpdate?>(), Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+            Arg.Any<IReadOnlyDictionary<string, SourceArticle>?>(), Arg.Any<string?>(), Arg.Any<bool>(),
+            Arg.Any<CancellationToken>(), Arg.Is<NewsRefreshAccess?>(access => access != null && access.Revision == current));
+    }
+
+    [Fact]
     public async Task AReadableCredentialIsNotExpiredWhenNoProviderCanReadTheFeed()
     {
         const string origin = "https://news.example.test";
@@ -460,6 +484,8 @@ public sealed class NewsRefreshJobHandlerTests
         public bool IsPausedDuringResolution { get; set; }
         public NewsPublisherCatalog? Publishers { get; init; }
         public bool WithoutFeedProvider { get; init; }
+        /// <summary>The state the user's entry was bound from, when it differs from the stored state the handler reads.</summary>
+        public NewsRefreshState? BoundAs { get; init; }
 
         public Harness()
         {
@@ -490,7 +516,7 @@ public sealed class NewsRefreshJobHandlerTests
             var sources = new List<IFeedSource>();
             foreach (var id in feeds)
             {
-                if (_feeds.GetValueOrDefault(id) is not { } feed)
+                if ((id == FeedId && BoundAs is not null ? BoundAs : _feeds.GetValueOrDefault(id)) is not { } feed)
                 {
                     continue;
                 }

@@ -1,25 +1,26 @@
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Plugins;
+using TayOs.Services;
 using TayOs.Services.Weather;
 
 namespace TayOs.Weather;
 
-/// <summary>Reads the default place's forecast through whichever forecast provider is added, in the owner's unit.</summary>
-internal sealed class DailyWeatherReader(IWeatherPlaces places, IServiceProvider services) : IDailyWeather
+/// <summary>Reads the default place's forecast through its <see cref="IForecastFeature"/>, in the owner's unit.</summary>
+internal sealed class DailyWeatherReader(IWeatherPlaces places, ITayOsUser user) : IDailyWeather
 {
     public async Task<DailyWeather?> ReadAsync(DateOnly date, CancellationToken ct)
     {
-        var place = (await places.ListAsync(ct)).FirstOrDefault(saved => saved.IsDefault);
-        if (place is null)
+        var saved = (await places.ListAsync(ct)).FirstOrDefault(saved => saved.IsDefault);
+        if (saved is null)
             return null;
-        if (services.GetService<IWeatherProvider>() is not { } provider)
+        var place = await user.WeatherPlaces.GetAsync(saved.Location.Id, ct);
+        if (place?.Features.Get<IForecastFeature>() is not { } forecast)
             throw new DailyWeatherUnavailableException();
 
         WeatherReport report;
         try
         {
-            report = await provider.ReadWeatherAsync(place.Location.Latitude, place.Location.Longitude, ct);
+            report = await forecast.ReadWeatherAsync(ct);
         }
         catch (WeatherUnavailableException ex)
         {
@@ -28,8 +29,8 @@ internal sealed class DailyWeatherReader(IWeatherPlaces places, IServiceProvider
 
         var day = report.Forecast?.Days.FirstOrDefault(day => day.Date == date) ?? throw new DailyWeatherUnavailableException();
         var fahrenheit = await places.ReadUnitAsync(ct) == TemperatureUnit.Fahrenheit;
-        return new(place.Label ?? place.Location.City, date, InUnit(day.High, fahrenheit), InUnit(day.Low, fahrenheit),
-            day.PrecipitationChance, fahrenheit, report.RetrievedAt, provider.Credit);
+        return new(place.Name, date, InUnit(day.High, fahrenheit), InUnit(day.Low, fahrenheit),
+            day.PrecipitationChance, fahrenheit, report.RetrievedAt, forecast.Credit);
     }
 
     private static double? InUnit(double? celsius, bool fahrenheit) => fahrenheit ? celsius * 9 / 5 + 32 : celsius;

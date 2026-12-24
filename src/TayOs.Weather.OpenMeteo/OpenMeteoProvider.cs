@@ -6,12 +6,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using TayOs.Plugins;
+using TayOs.Services;
 using TayOs.Services.Weather;
 
 namespace TayOs.Weather.OpenMeteo;
 
 internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherRequestBudget budget, TimeProvider clock,
-    ILogger<OpenMeteoProvider> logger) : IWeatherProvider
+    ILogger<OpenMeteoProvider> logger) : IWeatherPlaceSearch
 {
     internal const string GeocodingClient = "weather-geocoding";
     internal const string ForecastClient = "weather-forecast";
@@ -202,11 +203,31 @@ internal sealed class WeatherRequestBudget(TimeProvider clock)
     }
 }
 
+/// <summary>Binds Open-Meteo's forecast to every place.</summary>
+internal sealed class OpenMeteoForecastLink(OpenMeteoProvider provider) : IFeatureProvider<IWeatherPlaceFeatureContext>
+{
+    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+    {
+        context.Host.Features.Set<IForecastFeature>(new Forecast(provider, context.Host.Latitude, context.Host.Longitude));
+        return ValueTask.CompletedTask;
+    }
+
+    private sealed class Forecast(OpenMeteoProvider provider, double latitude, double longitude) : IForecastFeature
+    {
+        public WeatherCredit Credit => provider.Credit;
+
+        public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct) => provider.ReadWeatherAsync(latitude, longitude, ct);
+    }
+}
+
 public static class OpenMeteoExtensions
 {
     extension(ITayOsBuilder builder)
     {
-        /// <summary>Adds Open-Meteo place search and forecasts as the <see cref="IWeatherProvider"/>.</summary>
+        /// <summary>
+        /// Adds Open-Meteo place search as the <see cref="IWeatherPlaceSearch"/>, and a link that gives every saved place an
+        /// <see cref="IForecastFeature"/> carrying Open-Meteo's credit, since its forecasts cover the whole globe.
+        /// </summary>
         public ITayOsBuilder AddOpenMeteo()
         {
             var services = builder.Builder.Services;
@@ -215,10 +236,11 @@ public static class OpenMeteoExtensions
 
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<WeatherRequestBudget>();
-            services.TryAddSingleton<IWeatherProvider, OpenMeteoProvider>();
+            services.TryAddSingleton<OpenMeteoProvider>();
+            services.TryAddSingleton<IWeatherPlaceSearch>(provider => provider.GetRequiredService<OpenMeteoProvider>());
             WeatherHttp.AddClient(services, OpenMeteoProvider.GeocodingClient, "Weather:GeocodingUrl", 128 * 1024);
             WeatherHttp.AddClient(services, OpenMeteoProvider.ForecastClient, "Weather:ForecastUrl", 128 * 1024);
-            return builder;
+            return builder.AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>();
         }
     }
 }

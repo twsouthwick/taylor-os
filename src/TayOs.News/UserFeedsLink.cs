@@ -33,12 +33,15 @@ internal sealed class UserFeedEntries(ITayOsUser user, IServiceProvider services
         await LoadAsync(ct);
     }
 
-    internal async Task LoadAsync(CancellationToken ct)
+    /// <summary>Rebinds the feed entries even if the change token hasn't fired yet, such as after another instance's change.</summary>
+    internal Task ReloadAsync(CancellationToken ct) => LoadAsync(ct, force: true);
+
+    internal async Task LoadAsync(CancellationToken ct, bool force = false)
     {
         await _gate.WaitAsync(ct);
         try
         {
-            if (_changed is { HasChanged: false })
+            if (!force && _changed is { HasChanged: false })
             {
                 return;
             }

@@ -141,17 +141,28 @@ internal sealed class NewsRefreshJobHandler(
         FeedInputException? error = null;
         var feedSignInRequired = false;
         var feedOrigin = previous.FeedAccess?.Origin;
+        var revision = previous.CredentialRevision;
         try
         {
             // Rebinds the user's sources first if they changed, such as when a list just followed this feed.
             var source = await context.User.ReadFeedAsync(id, ct);
+            if (source?.Features.Get<NewsFeedBinding>() is { } stale && stale.CredentialRevision != previous.CredentialRevision
+                && context.User.Features.Get<IUserFeedRefresh>() is UserFeedEntries entries)
+            {
+                // The feed was reconnected after its entry was bound, possibly on another instance whose change hasn't
+                // reached this scope's token yet.
+                await entries.ReloadAsync(ct);
+                source = context.User.Feed(id);
+            }
+            // Fence the save against the revision the source was actually bound with.
+            revision = source?.Features.Get<NewsFeedBinding>()?.CredentialRevision ?? revision;
             if (source is null || source.Features.Get<PausedFeedSource>() is not null)
             {
                 return null;
             }
-            if (source.Features.Get<IFeedEntriesFeature>() is { } entries)
+            if (source.Features.Get<IFeedEntriesFeature>() is { } read)
             {
-                response = await entries.ReadAsync(ct);
+                response = await read.ReadAsync(ct);
             }
             else if (source.Features.Get<FeedSignInRequired>() is not null)
             {
@@ -176,8 +187,8 @@ internal sealed class NewsRefreshJobHandler(
         var (articles, expiredOrigin) = error is null
             ? await ReadArticlesAsync(id, response?.Entries, previous, supported, ct) : (null, null);
         var fromInternalFeed = response?.FromInternalFeed == true;
-        var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired || fromInternalFeed
-            ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
+        var access = revision != Guid.Empty || feedSignInRequired || fromInternalFeed
+            ? new NewsRefreshAccess(revision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
         return await store.SaveAsync(context.Job.Lease, context.Job.ExecutionId, id, response?.StateUpdate,
             response?.Entries, articles, error?.Message, error?.IsTransient ?? false, ct, access);
     }

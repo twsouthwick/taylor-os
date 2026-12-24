@@ -73,11 +73,11 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         Assert.True(source.ChangeToken.HasChanged);
         // Until it's read again the entry stays; the read rebinds only feed entries and leaves the user's other features.
         Assert.Same(source, owned.Feed(id));
-        var other = new object();
-        owned.Features.Set(other);
+        var unrelated = new object();
+        owned.Features.Set(unrelated);
         Assert.Empty(await owned.ReadFeedsAsync(default));
         Assert.Null(await owned.ReadFeedAsync(id, default));
-        Assert.Same(other, owned.Features.Get<object>());
+        Assert.Same(unrelated, owned.Features.Get<object>());
 
         Task<NewsRefreshOutcome?> SaveAsync(FeedItem item) => store.SaveAsync(new(owner, job.Id, job.LeaseToken),
             job.ExecutionId, id, read.StateUpdate, [item], new Dictionary<string, SourceArticle>(), null, false, default);

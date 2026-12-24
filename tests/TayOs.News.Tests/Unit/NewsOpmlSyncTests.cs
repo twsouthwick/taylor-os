@@ -144,8 +144,8 @@ public sealed class NewsOpmlSyncTests
         var incomplete = JsonSerializer.Deserialize<NewsRefreshPayload>($$"""{"SubscriptionIds":["{{listed}}"]}""")!;
         await Assert.ThrowsAsync<JobFailedException>(() => handler.RunAsync(incomplete, execution, default));
 
-        // The list and the feed it followed are both read through the user's refreshed feed entries.
-        await feedRefresh.Received(2).RefreshAsync(Arg.Any<CancellationToken>());
+        // The list is read through the user's refreshed feed entries, so feeds it just followed are bound.
+        await feedRefresh.Received(1).RefreshAsync(Arg.Any<CancellationToken>());
         await refresh.Received(1).ReadAsync(listed, Arg.Any<CancellationToken>());
         await test.Store.Received(1).ReadForSyncAsync(test.ListId, Arg.Any<CancellationToken>());
     }
