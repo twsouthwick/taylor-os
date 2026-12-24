@@ -45,9 +45,11 @@ public sealed record WeatherAlertsControl(string Place, IReadOnlyList<WeatherAle
     public TimeZoneInfo? TimeZone { get; init; }
 }
 
-/// <summary>A radar report with the controller-owned frame selection and playback state.</summary>
-public sealed record WeatherRadarControl(string Place, RadarReport Report, int Frame, bool Playing,
-    EventCallback TogglePlayback, EventCallback<int> SelectFrame)
+/// <summary>
+/// A radar report for the saved place <paramref name="PlaceId"/>, shown as <paramref name="Place"/>. The view owns frame
+/// selection and its looping playback, which reset only when the place changes.
+/// </summary>
+public sealed record WeatherRadarControl(long PlaceId, string Place, RadarReport Report)
 {
     public TimeZoneInfo? TimeZone { get; init; }
     public bool IsStale { get; init; }
