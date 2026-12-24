@@ -36,7 +36,7 @@ public sealed class WeatherTodayCardTests
         Assert.Empty(card.FindAll("button"));
         var link = Assert.Single(card.FindAll("a"));
         Assert.Equal("Weather", link.TextContent);
-        Assert.Equal("./?pane=weather", link.GetAttribute("href"));
+        Assert.Equal("./weather", link.GetAttribute("href"));
     }
 
     [Theory]
@@ -186,7 +186,8 @@ public sealed class WeatherTodayCardTests
         var context = new BunitContext();
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
             .AddSingleton<TimeProvider>(clock ?? new(WeatherFakes.Now)).AddSingleton(Substitute.For<IPaneFailures>())
-            .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId));
+            .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId))
+            .AddSingleton(new PaneRoutes([new WeatherPaneView()]));
         return context;
     }
 }

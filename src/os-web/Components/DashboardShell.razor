@@ -1,8 +1,10 @@
 @using TayOs.Models
 @using TayOs.Components.Panes
 @using Microsoft.AspNetCore.Components.Sections
+@using Microsoft.AspNetCore.Components.Routing
 @implements IAsyncDisposable
 @inject NavigationManager Navigation
+@inject PaneRoutes PaneRoutes
 @inject IJSRuntime JS
 
 <PageTitle>Dashboard</PageTitle>
@@ -87,7 +89,8 @@ else
                     {
                         var selected = tab.Id == SelectedTabId;
                         <a class="@GetTabClass(selected)" href="@GetPaneHref(tab)"
-                           aria-current="@(selected ? "page" : null)">@tab.Title</a>
+                           aria-current="@(selected ? "page" : null)"
+                           @onclick:preventDefault="IsCurrentLocation(GetPaneHref(tab))">@tab.Title</a>
                     }
                 </div>
             }
@@ -117,9 +120,6 @@ else
     public IReadOnlyList<DashboardTab> Tabs { get; set; } = Array.Empty<DashboardTab>();
 
     [Parameter]
-    public string DefaultTabId { get; set; } = string.Empty;
-
-    [Parameter]
     public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = Array.Empty<WorkItemProgress>();
 
     [Parameter]
@@ -130,7 +130,7 @@ else
 
     private object? _activePaneKey;
     private string? _location;
-    private string? _requestedTabId;
+    private (string Location, PaneDestination Destination)? _pendingDestination;
     private PaneDestination _destination = new(string.Empty);
     private ElementReference _heading;
     private ElementReference _sidebar;
@@ -162,10 +162,11 @@ else
             var first = entry.First();
             var label = first.TabGroup ?? first.Title;
             var selected = entry.Any(tab => tab.Id == SelectedTabId);
-            <button @key="first.Id" type="button" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
-                    aria-label="@CompactLabel(label)" title="@CompactLabel(label)" @onclick="() => SelectDestination(new(first.Id))">
+            <a @key="first.Id" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
+               aria-label="@CompactLabel(label)" title="@CompactLabel(label)" href="@GetPaneHref(first)"
+               @onclick="CloseDrawerForNavigation" @onclick:preventDefault="IsCurrentLocation(GetPaneHref(first))">
                 @Entry(label, first.Icon)
-            </button>
+            </a>
         }
     </text>;
 
@@ -177,31 +178,32 @@ else
         ? "Live workspace"
         : $"{WorkItems.Count(x => x.Status == WorkItemStatus.Running)} running / {WorkItems.Count(x => x.Status == WorkItemStatus.Queued)} queued";
 
-    protected override void OnParametersSet()
+    protected override void OnInitialized() => Navigation.LocationChanged += LocationChanged;
+
+    protected override void OnParametersSet() => ApplyLocation();
+
+    private void LocationChanged(object? sender, LocationChangedEventArgs args) => _ = InvokeAsync(() =>
+    {
+        if (!_disposed)
+        {
+            ApplyLocation();
+            StateHasChanged();
+        }
+    });
+
+    private void ApplyLocation()
     {
         var previousTab = SelectedTabId;
-        var locationChanged = _location is not null && _location != Navigation.Uri;
-        _location = Navigation.Uri;
-
-        if (_activePaneKey != ActivePaneKey)
+        var location = Navigation.Uri;
+        var locationChanged = _location != location;
+        if (_activePaneKey != ActivePaneKey || locationChanged)
         {
+            _destination = _pendingDestination is { } pending && pending.Location == location
+                && _activePaneKey == ActivePaneKey ? pending.Destination
+                : PaneRoutes.Match(Navigation.ToBaseRelativePath(location)) ?? new(string.Empty);
+            _pendingDestination = null;
             _activePaneKey = ActivePaneKey;
-            _destination = new(SelectedTabId);
-        }
-
-        if (_requestedTabId != DefaultTabId)
-        {
-            _requestedTabId = DefaultTabId;
-            var requested = NormalizeDestination(new(DefaultTabId));
-            if (requested.PaneId != SelectedTabId)
-            {
-                _destination = requested;
-            }
-        }
-
-        if (CurrentTab is null)
-        {
-            _destination = new(Tabs.FirstOrDefault()?.Id ?? string.Empty);
+            _location = location;
         }
 
         if (locationChanged)
@@ -348,37 +350,36 @@ else
 
     private void SelectDestination(PaneDestination destination, bool focusHeading)
     {
-        destination = NormalizeDestination(destination);
-        if (Tabs.FirstOrDefault(tab => tab.Id == destination.PaneId) is { } tab)
+        if (PaneRoutes.Href(destination) is { } href)
         {
             CloseDrawerForNavigation();
             _focusHeading |= focusHeading;
-            if (SelectedTabId != tab.Id)
+            var location = Navigation.ToAbsoluteUri(href).AbsoluteUri;
+            if (location == Navigation.Uri)
             {
-                OnPaneChanged();
+                _destination = destination;
             }
-            _destination = destination;
-            var href = GetPaneHref(tab);
-            if (Navigation.ToAbsoluteUri(href).AbsoluteUri != Navigation.Uri)
+            else
             {
+                if (PaneRoutes.Match(Navigation.ToBaseRelativePath(location)) != destination)
+                    _pendingDestination = (location, destination);
                 Navigation.NavigateTo(href);
             }
         }
     }
 
-    private PaneDestination NormalizeDestination(PaneDestination destination) =>
-        Tabs.Any(tab => tab.Id == destination.PaneId)
-        || Tabs.FirstOrDefault(tab => tab.NavigationAlias == destination.PaneId) is not { } tab
-            ? destination : destination with { PaneId = tab.Id };
+    private string? GetPaneHref(DashboardTab tab) => PaneRoutes.Href(new(tab.Id));
 
-    private static string GetPaneHref(DashboardTab tab) =>
-        $"./?pane={Uri.EscapeDataString(tab.LinkId ?? tab.Id)}";
+    // Following a link to the current location would add a duplicate history entry.
+    private bool IsCurrentLocation(string? href) =>
+        href is not null && Navigation.ToAbsoluteUri(href).AbsoluteUri == Navigation.Uri;
 
     private static string GetTabClass(bool selected) => selected ? "tab-button active" : "tab-button";
 
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        Navigation.LocationChanged -= LocationChanged;
         try
         {
             if (_browser is { } browser)

@@ -1,7 +1,8 @@
 @inherits PaneControlComponent<JobDetailData>
 
-<PaneDetail Title="@Model.Item?.Title" EmptyText="Select a job to see its progress and outcome." ActionsLabel="Job actions"
-            Meta="@Meta" Actions="@(Model.Item is { CanRetry: true } ? Actions : null)">
+<PaneDetail Title="@Model.Item?.Title" EmptyText="@EmptyText"
+            EmptyState="@(Model.Loading ? "loading" : Model.HasSelection ? "notice" : "no-selection")" ActionsLabel="Job actions"
+            Meta="@(Model.Item is null ? null : Meta)" Actions="@(Model.Item is { CanRetry: true } ? Actions : null)">
     @if (Model.Item is { } item)
     {
         <p class="job-detail__message">@item.Message</p>
@@ -66,6 +67,9 @@
 
 @code {
     private readonly StoredCards _cards = new();
+
+    private string EmptyText => Model.Loading ? "Loading job…" : Model.HasSelection
+        ? "This job is unavailable." : "Select a job to see its progress and outcome.";
 
     protected override void OnParametersSet()
     {

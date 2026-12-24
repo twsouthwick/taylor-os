@@ -17,6 +17,7 @@ public sealed record PaneViewContext(
     Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? ReadJobLog = null,
     Guid? OwnerId = null)
 {
+    public Func<string, CancellationToken, Task<WorkItemProgress?>>? ReadJob { get; init; }
     public string? ChangeAccessAlias { get; init; }
     public ConnectedAccountAccess? AddAccess { get; init; }
 }

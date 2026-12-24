@@ -87,7 +87,6 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         var paneViews = ui.Services.GetRequiredService<PaneViewManager>();
         var tab = ui.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, paneViews.Compose(paneContext))
-            .Add(component => component.DefaultTabId, "today")
             .Add(component => component.WorkItems, paneContext.WorkItems));
         tab.WaitForAssertion(() =>
         {

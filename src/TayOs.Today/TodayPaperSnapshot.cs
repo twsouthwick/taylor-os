@@ -17,9 +17,39 @@ internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string Zone
             return null;
         if (snapshot.ValueKind != JsonValueKind.Object)
             throw new JsonException("A Today Paper snapshot must be an object.");
-        return snapshot.TryGetProperty(nameof(Sections), out _)
-            ? snapshot.Deserialize<TodayPaperSnapshot>()?.ToEdition()
+        return snapshot.TryGetProperty(nameof(Sections), out var sections)
+            ? snapshot.Deserialize<TodayPaperSnapshot>()?.WithStoredPaneIds(sections).ToEdition()
             : snapshot.Deserialize<LegacyTodayPaperSnapshot>()?.ToEdition();
+    }
+
+    // Editions saved before canonical pane paths stored each section's pane link as "./?pane={id}".
+    private TodayPaperSnapshot WithStoredPaneIds(JsonElement stored)
+    {
+        if (Sections is null || stored.ValueKind != JsonValueKind.Array)
+            return this;
+
+        var raw = stored.EnumerateArray().ToArray();
+        return this with
+        {
+            Sections = Sections.Select((section, index) =>
+                section.Descriptor.Display is { PaneId: null } display && index < raw.Length && StoredPaneId(raw[index]) is { } id
+                    ? section with { Descriptor = section.Descriptor with { Display = display with { PaneId = id } } }
+                    : section).ToArray(),
+        };
+    }
+
+    private static string? StoredPaneId(JsonElement section)
+    {
+        const string Query = "?pane=";
+        if (section.ValueKind != JsonValueKind.Object
+            || !section.TryGetProperty(nameof(PaperEditionSection.Descriptor), out var descriptor) || descriptor.ValueKind != JsonValueKind.Object
+            || !descriptor.TryGetProperty(nameof(PaperSectionDescriptor.Display), out var display) || display.ValueKind != JsonValueKind.Object
+            || !display.TryGetProperty("Link", out var link) || link.ValueKind != JsonValueKind.String
+            || link.GetString() is not { } value || value.IndexOf(Query, StringComparison.Ordinal) is not (>= 0 and var at))
+            return null;
+
+        var id = Uri.UnescapeDataString(value[(at + Query.Length)..].Split('&', '#')[0]);
+        return id.Length > 0 ? id : null;
     }
 
     public TodayPaperEdition ToEdition()

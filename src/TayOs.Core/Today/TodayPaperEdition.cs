@@ -47,7 +47,7 @@ public sealed record PaperSectionDescriptor(string Id, string Label, int Order,
     PaperSectionDisplay? Display = null);
 
 public sealed record PaperSectionDisplay(string Heading, string Kicker, string LeadLabel,
-    string Empty, string? Unselected = null, string? Link = null, string? LinkLabel = null);
+    string Empty, string? Unselected = null, string? PaneId = null, string? LinkLabel = null);
 
 public sealed record PaperEditionSection(PaperSectionDescriptor Descriptor, PaperSection<PaperStory> Content);
 

@@ -151,9 +151,9 @@ public sealed class TodayTabTests
         await using var context = CreateContext(calendars, inbox, orchestrator);
         var tab = Render(context);
 
-        Assert.Equal("/?accounts=change&account=mail-only&addAccess=2",
+        Assert.Equal("./accounts?accounts=change&account=mail-only&addAccess=2",
             tab.FindAll("a").Single(link => link.TextContent == "Add read calendar access").GetAttribute("href"));
-        Assert.Equal("/?accounts=change&account=gmail-1&addAccess=1",
+        Assert.Equal("./accounts?accounts=change&account=gmail-1&addAccess=1",
             tab.FindAll("a").Single(link => link.TextContent == "Add read mail access").GetAttribute("href"));
         await ToggleSources(tab);
         Assert.Empty(tab.FindAll("#today-sources .today-refresh, #today-sources .pane-refresh"));
