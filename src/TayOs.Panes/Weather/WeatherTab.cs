@@ -104,7 +104,7 @@ public sealed class WeatherTab : ControlPane
 
         if (_places is { Count: > 0 } tabs)
             yield return PaneControl.For<WeatherPlaceTabs, WeatherTabsControl>("weather-places", PaneRegion.Top,
-                new([.. tabs.Select(Tab)], _selectedId, Handle<long>(SelectTabAsync)));
+                new([.. tabs.Select(place => Tab(place, tabs))], _selectedId, Handle<long>(SelectTabAsync)));
         if (_loadFailed)
             yield return new PaneStateControl("weather-saved-unavailable", PaneRegion.Top, PaneStateKind.Error,
                 "Saved places are temporarily unavailable.", new("Try again", Handle(LoadSavedAsync)));
@@ -276,11 +276,11 @@ public sealed class WeatherTab : ControlPane
             });
     }
 
-    private WeatherPlaceTab Tab(SavedWeatherPlace place)
+    private WeatherPlaceTab Tab(SavedWeatherPlace place, IReadOnlyList<SavedWeatherPlace> places)
     {
         var active = _weather.TryGetValue(place.Location.Id, out var weather)
             ? ActiveAlerts(weather.Alerts, Clock.GetUtcNow()) : [];
-        return new(place.Location.Id, Name(place), place.Label is { } label ? $"{label} ({PlaceName(place.Location)})" : PlaceName(place.Location),
+        return new(place.Location.Id, TabName(place, places), place.Label is { } label ? $"{label} ({PlaceName(place.Location)})" : PlaceName(place.Location),
             place.IsDefault, active.Count, active.Count > 0 ? active.Max(alert => alert.Severity) : null);
     }
 
@@ -288,6 +288,16 @@ public sealed class WeatherTab : ControlPane
         report is null ? [] : [.. report.Alerts.Where(alert => alert.IsActive(now)).OrderByDescending(alert => alert.Severity)];
 
     private static string Name(SavedWeatherPlace place) => place.Label ?? PlaceName(place.Location);
+
+    // Tabs show the city alone and add the region only when another unlabeled place has the same city name.
+    private static string TabName(SavedWeatherPlace place, IReadOnlyList<SavedWeatherPlace> places)
+    {
+        if (place.Label is { } label) return label;
+        var location = place.Location;
+        var shared = places.Any(other => other.Label is null && other.Location.Id != location.Id
+            && string.Equals(other.Location.City, location.City, StringComparison.CurrentCultureIgnoreCase));
+        return shared && !string.IsNullOrWhiteSpace(location.Region) ? $"{location.City}, {location.Region}" : location.City;
+    }
 
     private static PaneControl Attribution(string id, PaneRegion region, bool geography) =>
         PaneControl.For<WeatherAttribution, bool>(id, region, geography);

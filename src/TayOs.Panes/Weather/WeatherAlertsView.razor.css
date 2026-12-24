@@ -84,7 +84,10 @@
 }
 
 @media (max-width: 56rem), (pointer: coarse) {
-    .weather-alerts__details summary,
+    .weather-alerts__details summary {
+        padding-block: 0.65rem;
+    }
+
     .weather-alerts__source a {
         display: inline-flex;
         align-items: center;

@@ -49,7 +49,7 @@ public sealed class WeatherTabTests
 
         Assert.Equal(Maine, Assert.Single(inputs.Places).Location);
         Assert.Equal(Maine.Id, Assert.Single(inputs.Reads));
-        Assert.Equal(["Portland, Maine, United States"], TabNames(tab));
+        Assert.Equal(["Portland"], TabNames(tab));
         Assert.Contains("Portland, Maine, United States", tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
     }
 
@@ -63,7 +63,7 @@ public sealed class WeatherTabTests
         await using var context = CreateContext(inputs);
         var tab = Render(context);
 
-        Assert.Equal(["Home", "Portland, Maine, United States", "Leeds, England, United Kingdom", "Anchorage, Alaska, United States"],
+        Assert.Equal(["Home", "Portland", "Leeds", "Anchorage"],
             TabNames(tab));
         Assert.Equal("Home", SelectedTab(tab));
         Assert.Equal("Home (Portland, Oregon, United States), default place", tab.FindAll(".weather-tabs__tab")[0].GetAttribute("aria-label"));
@@ -71,7 +71,7 @@ public sealed class WeatherTabTests
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Contains("View weather"));
 
         await SelectTab(tab, "Leeds");
-        Assert.Equal("Leeds, England, United Kingdom", SelectedTab(tab));
+        Assert.Equal("Leeds", SelectedTab(tab));
         Assert.Equal("3 °C", tab.Find("[aria-labelledby=weather-conditions-title] dd").TextContent);
 
         // Each place keeps its readings, so going back doesn't read it again.
@@ -112,7 +112,9 @@ public sealed class WeatherTabTests
         var saved = context.JSInterop.SetupVoid("localStorage.setItem", LastViewedKey, Oregon.Id.ToString());
         var tab = Render(context);
 
-        Assert.Equal("Portland, Maine, United States", SelectedTab(tab));
+        // Places that share a city name add the region to tell them apart.
+        Assert.Equal(["Portland, Oregon", "Portland, Maine"], TabNames(tab));
+        Assert.Equal("Portland, Maine", SelectedTab(tab));
         // The default isn't read first only to be replaced by the restored place.
         Assert.Equal([Maine.Id], inputs.Reads);
 
@@ -148,7 +150,7 @@ public sealed class WeatherTabTests
         await Button(tab, "Remove place");
         await Button(tab, "Confirm removal");
         Assert.Contains("Choose a place", tab.Find("[data-state=weather-choose-default]").TextContent);
-        Assert.Equal(["Portland, Maine, United States"], TabNames(tab));
+        Assert.Equal(["Portland"], TabNames(tab));
         Assert.False(Assert.Single(inputs.Places).IsDefault);
 
         await Button(tab, "Set as default");
