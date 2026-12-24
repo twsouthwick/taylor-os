@@ -1,6 +1,7 @@
 using System.Globalization;
 using AngleSharp.Dom;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -765,6 +766,102 @@ public sealed class WeatherTabTests
         }
     }
 
+    [Fact]
+    public async Task PlaceLinksRestoreTheLinkedPlaceThroughHistoryAndSurviveRenaming()
+    {
+        var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false), new(Leeds, null, false));
+        await using var context = CreateContext(inputs);
+        context.JSInterop.Setup<string?>("localStorage.getItem", LastViewedKey).SetResult(Leeds.Id.ToString());
+        var shell = new RoutedWeather(context, WeatherPaneView.Place(Maine.Id));
+
+        // The link wins over both the remembered and the default place, which aren't read.
+        Assert.Equal("Portland", SelectedTab(shell.Tab));
+        Assert.Equal([Maine.Id], inputs.Reads);
+
+        await SelectTab(shell.Tab, "Leeds");
+        Assert.Equal(WeatherPaneView.Place(Leeds.Id), shell.Navigations[^1]);
+        Assert.Equal("./weather/places/3", new PaneRoutes([new WeatherPaneView()]).Href(shell.Navigations[^1]));
+        shell.Go(shell.Navigations[^1]);
+        Assert.Equal("Leeds", SelectedTab(shell.Tab));
+
+        shell.Go(WeatherPaneView.Place(Maine.Id));
+        Assert.Equal("Portland", SelectedTab(shell.Tab));
+        shell.Go(new(WeatherPaneView.PaneId));
+        Assert.Equal("Home", SelectedTab(shell.Tab));
+        shell.Go(WeatherPaneView.Place(Leeds.Id));
+        Assert.Equal("Leeds", SelectedTab(shell.Tab));
+
+        // Renaming keeps the ID, so the same link still opens the place.
+        await shell.Tab.Find("#weather-place-label").InputAsync("Work");
+        await shell.Tab.Find("[aria-labelledby=weather-manage-title] form").SubmitAsync();
+        shell.Go(new(WeatherPaneView.PaneId));
+        shell.Go(WeatherPaneView.Place(Leeds.Id));
+        Assert.Equal("Work", SelectedTab(shell.Tab));
+
+        await shell.Tab.InvokeAsync(() => shell.Tab.Find("button[aria-label=Overview]").ClickAsync(new()));
+        Assert.Equal(new PaneDestination(WeatherPaneView.PaneId), shell.Navigations[^1]);
+        shell.Go(shell.Navigations[^1]);
+        Assert.Equal("Overview", SelectedTab(shell.Tab));
+        Assert.NotNull(shell.Tab.Find(".weather-overview__place"));
+    }
+
+    [Theory]
+    [InlineData("999")]
+    [InlineData("03")]
+    [InlineData("not-a-place")]
+    public async Task UnknownPlaceLinksShowTheUnavailableStateWithoutReadsOrWrites(string placeId)
+    {
+        var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Leeds, null, false));
+        await using var context = CreateContext(inputs);
+        var shell = new RoutedWeather(context, new(WeatherPaneView.PaneId, ItemId: placeId));
+
+        var state = shell.Tab.Find("[data-state=weather-place-unavailable]");
+        Assert.Contains("This place isn't available.", state.TextContent);
+        Assert.Null(SelectedTab(shell.Tab));
+        Assert.Empty(inputs.Reads);
+        Assert.Empty(shell.Tab.FindAll("[aria-labelledby=weather-manage-title], [aria-labelledby=weather-conditions-title], .weather-overview__place"));
+        Assert.Equal(2, inputs.Places.Count);
+
+        await shell.Tab.InvokeAsync(() => state.QuerySelector("button")!.ClickAsync(new()));
+        Assert.Equal(new PaneDestination(WeatherPaneView.PaneId), Assert.Single(shell.Navigations));
+        shell.Go(shell.Navigations[^1]);
+        Assert.Equal("Home", SelectedTab(shell.Tab));
+        Assert.Empty(shell.Tab.FindAll("[data-state=weather-place-unavailable]"));
+    }
+
+    [Fact]
+    public async Task ALinkWaitsForSavedPlacesAndANewerLinkReplacesItsPendingDetails()
+    {
+        var listed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var maine = new TaskCompletionSource<WeatherReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false), new(Leeds, null, false))
+        {
+            ListGate = () => listed.Task,
+            ReadOverride = location => location.Id == Maine.Id ? maine.Task
+                : Task.FromResult(WeatherFakes.Report(Estimate with { Temperature = location.Id })),
+        };
+        await using var context = CreateContext(inputs);
+        var shell = new RoutedWeather(context, WeatherPaneView.Place(Maine.Id));
+        Assert.Empty(shell.Tab.FindAll("[data-state=weather-place-unavailable]"));
+
+        await shell.Tab.InvokeAsync(listed.SetResult);
+        shell.Tab.WaitForAssertion(() => Assert.Equal("Portland", SelectedTab(shell.Tab)));
+        Assert.NotNull(shell.Tab.Find("[data-state=weather-loading]"));
+
+        shell.Go(WeatherPaneView.Place(Leeds.Id));
+        await shell.Tab.InvokeAsync(() => maine.SetResult(WeatherFakes.Report(Estimate with { Temperature = 40 })));
+        Assert.Equal("Leeds", SelectedTab(shell.Tab));
+        Assert.Equal("3 °C", shell.Tab.Find("[aria-labelledby=weather-conditions-title] dd").TextContent);
+
+        // Removing the linked place returns to Weather instead of leaving its link unavailable.
+        await Button(shell.Tab, "Remove place");
+        await Button(shell.Tab, "Confirm removal");
+        Assert.Equal(new PaneDestination(WeatherPaneView.PaneId), shell.Navigations[^1]);
+        Assert.Empty(shell.Tab.FindAll("[data-state=weather-place-unavailable]"));
+        shell.Go(shell.Navigations[^1]);
+        Assert.Equal("Home", SelectedTab(shell.Tab));
+    }
+
     private static WorkItemProgress Job(string id, WorkItemStatus status, string message = "") =>
         new(id, WeatherPaneView.RefreshSource, WeatherPaneView.RefreshTitle, status, 0, message, Now, [], [], WeatherPaneView.RefreshKind);
 
@@ -799,6 +896,27 @@ public sealed class WeatherTabTests
     private static IRenderedComponent<WeatherTab> Render(BunitContext context) => context.Render<WeatherTab>(parameters => parameters
         .Add(tab => tab.Title, "Weather")
         .Add(tab => tab.Context, new([], null, default, default, OwnerId: OwnerId)));
+
+    /// <summary>Stands in for the dashboard shell: records links the pane follows and applies history entries.</summary>
+    private sealed class RoutedWeather
+    {
+        private readonly IRenderedComponent<CascadingValue<PaneNavigation>> _root;
+        private readonly PaneViewContext _context = new([], null, default, default, OwnerId: OwnerId);
+
+        public RoutedWeather(BunitContext context, PaneDestination start) =>
+            _root = context.Render<CascadingValue<PaneNavigation>>(parameters => Set(parameters, start));
+
+        public List<PaneDestination> Navigations { get; } = [];
+
+        public IRenderedComponent<WeatherTab> Tab => _root.FindComponent<WeatherTab>();
+
+        public void Go(PaneDestination destination) => _root.Render(parameters => Set(parameters, destination));
+
+        private void Set(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, PaneDestination destination) =>
+            parameters.Add(cascade => cascade.Value, new PaneNavigation(destination,
+                    EventCallback.Factory.Create<PaneDestination>(this, Navigations.Add)))
+                .AddChildContent<WeatherTab>(child => child.Add(tab => tab.Title, "Weather").Add(tab => tab.Context, _context));
+    }
 
     private static BunitContext CreateContext(WeatherInputsFake inputs, FakeTimeProvider? clock = null,
         IAgentOrchestratorService? orchestrator = null)
