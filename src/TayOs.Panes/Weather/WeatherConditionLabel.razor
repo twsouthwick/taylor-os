@@ -1,0 +1,45 @@
+@using TayOs.Weather
+
+@{
+    var (label, path) = Presentation;
+}
+<span class="weather-condition">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="@path" />
+    </svg>
+    <span>@label</span>
+</span>
+
+@code {
+    [Parameter] public WeatherCondition? Condition { get; set; }
+    [Parameter] public bool? IsDay { get; set; }
+
+    private const string Cloud = "M6 14a3.5 3.5 0 0 1-.7-6.9 5 5 0 0 1 9.5-1.5A4.2 4.2 0 1 1 17 14Z";
+    private const string SmallCloud = "M9 20a3 3 0 0 1-.5-6 4.5 4.5 0 0 1 8.5-.5h1a3.25 3.25 0 0 1 0 6.5Z";
+    private const string SmallSun = "M2 10a4 4 0 1 1 8 0 M6 2v2m-5 2 2 2m6-2 2-2";
+    private const string SmallMoon = "M4 12a5.5 5.5 0 0 1 2-9 4.5 4.5 0 0 0 5 6";
+    private const string Snowflake = "M12 16v6m-2.6-4.5 5.2 3m0-3-5.2 3";
+
+    private (string Label, string Path) Presentation => (Condition, IsDay) switch
+    {
+        (WeatherCondition.Clear, false) => ("Clear night", "M20.5 14a8.5 8.5 0 0 1-10.2-10.5A8.5 8.5 0 1 0 20.5 14Z"),
+        (WeatherCondition.Clear, _) => ("Clear",
+            "M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"),
+        (WeatherCondition.MostlyClear, false) => ("Mostly clear night", SmallMoon + "M13 19a2.5 2.5 0 0 1 2-4h2a2 2 0 1 1 2 4Z"),
+        (WeatherCondition.MostlyClear, _) => ("Mostly clear", SmallSun + "M13 19a2.5 2.5 0 0 1 2-4h2a2 2 0 1 1 2 4Z"),
+        (WeatherCondition.PartlyCloudy, false) => ("Partly cloudy night", SmallMoon + SmallCloud),
+        (WeatherCondition.PartlyCloudy, _) => ("Partly cloudy", SmallSun + SmallCloud),
+        (WeatherCondition.Cloudy, _) => ("Cloudy", Cloud + "M6 17h12"),
+        (WeatherCondition.Fog, _) => ("Fog", Cloud + "M4 17h9m3 0h4M6 20h12"),
+        (WeatherCondition.Drizzle, _) => ("Drizzle", Cloud + "M9 17l-.5 1m5.5-1-.5 1m-2 1.5-.5 1"),
+        (WeatherCondition.FreezingDrizzle, _) => ("Freezing drizzle", Cloud + Snowflake + "M6 16l-.5 1m12-1-.5 1"),
+        (WeatherCondition.Rain, _) => ("Rain", Cloud + "M8 17l-2 4m7-4-2 4m7-4-2 4"),
+        (WeatherCondition.FreezingRain, _) => ("Freezing rain", Cloud + Snowflake + "M7 17l-2 4m14-4-2 4"),
+        (WeatherCondition.Snow, _) => ("Snow", Cloud + Snowflake),
+        (WeatherCondition.Showers, _) => ("Showers", Cloud + "M7 16l-1 2m7-2-1 2m7-2-1 2M9 19l-1 2m7-2-1 2"),
+        (WeatherCondition.Thunderstorm, _) => ("Thunderstorm", Cloud + "M13 14l-4 5h4l-2 3"),
+        (null, _) => ("Condition unavailable", "M5 12h14"),
+        _ => ("Unknown condition", "M8 8a4 4 0 1 1 6 3.5c-2 1.2-2 2.5-2 3m0 3.5h.01"),
+    };
+}

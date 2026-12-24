@@ -44,8 +44,9 @@ public sealed class WeatherPaneSourceTests
         radar.ReadRadarAsync(default).Returns(new Module.RadarReport(Now, Module.RadarCoverage.Covered,
             [new(Now, Module.RadarFrameState.Unavailable, null)], "/weather/radar/images/base"));
         weather.ReadWeatherAsync(default).Returns(new Module.WeatherReport(Now,
-            new(Now, 8, null, 10, 90, 0),
-            new(TimeZoneInfo.Utc, [new(Now, 8, 20, 10, null)], [new(new(2026, 12, 22), 9, 2, 40, 12, 30, Now, null)])));
+            new(Now, 8, null, 10, 90, 0) { Condition = Module.WeatherCondition.Clear, IsDay = true },
+            new(TimeZoneInfo.Utc, [new(Now, 8, 20, 10, null) { Condition = Module.WeatherCondition.Fog, IsDay = false }],
+                [new(new(2026, 12, 22), 9, 2, 40, 12, 30, Now, null) { Condition = Module.WeatherCondition.Rain }])));
         places.ReadUnitAsync(default).Returns(Module.TemperatureUnit.Fahrenheit);
 
         Assert.Equal(new WeatherAlert("a", "Winter Storm Warning", AlertSeverity.Severe, "Snow", "Multnomah", Now,
@@ -57,9 +58,18 @@ public sealed class WeatherPaneSourceTests
         weather.Credit.Returns(new TayOs.Services.Weather.WeatherCredit("Example", "https://example.com/", "CC0", "https://example.com/cc0"));
         var report = await inputs.ReadWeatherAsync(Oregon, default);
         Assert.Equal(new WeatherCredit("Example", "https://example.com/", "CC0", "https://example.com/cc0"), report.Credit);
-        Assert.Equal(new CurrentWeather(Now, 8, null, 10, 90, 0), report.Current);
-        Assert.Equal(new HourlyForecast(Now, 8, 20, 10, null), Assert.Single(report.Forecast!.Hours));
-        Assert.Equal(new DailyForecast(new(2026, 12, 22), 9, 2, 40, 12, 30, Now, null), Assert.Single(report.Forecast.Days));
+        Assert.Equal(new CurrentWeather(Now, 8, null, 10, 90, 0)
+        {
+            Condition = Module.WeatherCondition.Clear,
+            IsDay = true,
+        }, report.Current);
+        Assert.Equal(new HourlyForecast(Now, 8, 20, 10, null)
+        {
+            Condition = Module.WeatherCondition.Fog,
+            IsDay = false,
+        }, Assert.Single(report.Forecast!.Hours));
+        Assert.Equal(new DailyForecast(new(2026, 12, 22), 9, 2, 40, 12, 30, Now, null) { Condition = Module.WeatherCondition.Rain },
+            Assert.Single(report.Forecast.Days));
         Assert.Equal(TemperatureUnit.Fahrenheit, await inputs.ReadUnitAsync(default));
 
         weather.ReadWeatherAsync(default).ReturnsForAnyArgs<Module.WeatherReport>(_ => throw new Module.WeatherUnavailableException());
@@ -101,6 +111,8 @@ public sealed class WeatherPaneSourceTests
         var readings = await inputs.ReadLatestAsync(Oregon, default);
 
         Assert.Equal((Now, 8), (readings.Weather!.RetrievedAt, readings.Weather.Current!.Temperature));
+        Assert.Null(readings.Weather.Current.Condition);
+        Assert.Null(readings.Weather.Current.IsDay);
         Assert.Equal("Example", readings.Weather.Credit!.Source);
         Assert.Equal(AlertCoverage.NotCovered, readings.Alerts!.Coverage);
         Assert.Equal(RadarCoverage.NotCovered, readings.Radar!.Coverage);

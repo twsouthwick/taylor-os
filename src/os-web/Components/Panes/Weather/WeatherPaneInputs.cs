@@ -170,13 +170,17 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
         new(report.RetrievedAt,
             report.Current is { } current
                 ? new(current.ModelTime, current.Temperature, current.FeelsLike, current.WindSpeed, current.Humidity, current.Precipitation)
+                {
+                    Condition = current.Condition,
+                    IsDay = current.IsDay,
+                }
                 : null,
             report.Forecast is { } forecast
                 ? new(forecast.TimeZone,
                     [.. forecast.Hours.Select(hour => new HourlyForecast(hour.Time, hour.Temperature, hour.PrecipitationChance,
-                        hour.WindSpeed, hour.WindGusts))],
+                        hour.WindSpeed, hour.WindGusts) { Condition = hour.Condition, IsDay = hour.IsDay })],
                     [.. forecast.Days.Select(day => new DailyForecast(day.Date, day.High, day.Low, day.PrecipitationChance,
-                        day.WindSpeed, day.WindGusts, day.Sunrise, day.Sunset))])
+                        day.WindSpeed, day.WindGusts, day.Sunrise, day.Sunset) { Condition = day.Condition })])
                 : null)
         {
             Credit = new(credit.Source, credit.SourceUrl, credit.Licence, credit.LicenceUrl),
