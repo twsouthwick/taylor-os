@@ -60,7 +60,7 @@ internal sealed class MailFolderBrowsing(MailFolderStore store, MailAccounts acc
         }
         try
         {
-            if ((await accounts.ResolveAsync(folder.Alias, ct))?.RawMessages is not { } feature)
+            if ((await accounts.BindAsync(grant, ct))?.RawMessages is not { } feature)
             {
                 return await store.ReadPreviewAsync(folder, messageId, ct);
             }

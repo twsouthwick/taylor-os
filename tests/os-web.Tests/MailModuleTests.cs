@@ -79,7 +79,7 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         Assert.Equal(ConnectedAccountAccess.MailRead, (await accounts.GetGrantAsync(alias, default))!.Access);
         Assert.Null(await MoveFeatureAsync(test, alias));
         Assert.Equal("not-found", Read(await operations.ConfirmReviewAsync(prepared, alias, dryRun: true), "status"));
-        Assert.NotNull((await test.Bob.GetRequiredService<ITayOsUser>().Accounts.GetAsync(otherAlias, default))?.Cleanup);
+        Assert.NotNull((await test.Bob.GetRequiredService<ITayOsUser>().ReadAccountAsync(otherAlias, default))?.Cleanup);
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
@@ -147,7 +147,7 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     }
 
     private static async Task<IMailMoveFeature?> MoveFeatureAsync(InboxDatabaseTest test, string alias) =>
-        (await test.Alice.GetRequiredService<IUserAccounts>().GetAsync(alias, default))?.Features.Get<IMailMoveFeature>();
+        (await test.Alice.GetRequiredService<ITayOsUser>().ReadAccountAsync(alias, default))?.Features.Get<IMailMoveFeature>();
 
     private static string Read(string json, string property) =>
         JsonDocument.Parse(json).RootElement.GetProperty(property).GetString()!;

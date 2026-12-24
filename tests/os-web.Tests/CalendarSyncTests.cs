@@ -2,7 +2,6 @@ using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Hosting;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -36,7 +35,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await using var database = await postgres.CreateEmptyAsync();
         await using var model = services.BuildServiceProvider();
         var plugins = model.GetServices<IDbModelBuilderPlugin>().ToArray();
-        var factory = database.CreateContextFactory(plugins);
+        var faults = new FaultInterceptor();
+        var factory = database.CreateContextFactory(plugins, [faults]);
         await PostgresTestDatabase.ApplyMigrationsAsync(factory, services);
         var contexts = new OwnerContexts(factory);
         var signals = new JobSignals();
@@ -88,19 +88,9 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountProviders.Graph)!, fake, writes: true));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google,
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountProviders.Google)!, fake));
-        builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks();
-        services.AddScoped<ITayOsUser>(sp =>
-        {
-            var features = new FeatureCollection();
-            features.Set<IUserAccounts>(sp.GetRequiredService<ConnectedAccountResolver>());
-            var user = Substitute.For<ITayOsUser>();
-            user.Id.Returns(sp.GetRequiredService<ICurrentUser>().User.Id);
-            user.Features.Returns(features);
-            return user;
-        });
+        builder.TayOs.AddUserFeatures().AddConnectedAccountResolver().UseFakeAccountLinks();
         await using var provider = services.BuildServiceProvider();
         AccountConnections connections(Guid owner) => provider.For<AccountConnections>(owner);
-        ICalendarPaneSource calendars(Guid owner) => provider.For<ICalendarPaneSource>(owner);
         var owner = await CreateOwnerAsync();
         var currentUser = new TestCurrentUser(owner);
         var currentContexts = new UserDbContextFactory(currentUser, contexts.Factory);
@@ -112,6 +102,11 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var gmailAlias = await ConnectAsync(owner, ConnectedAccountProviders.Google, "gmail");
         var googleOwner = await CreateOwnerAsync();
         var googleAlias = await ConnectAsync(googleOwner, ConnectedAccountProviders.Google, "google-calendar", MailAndCalendar);
+        await using var ownerScope = await provider.CreateUserScopeAsync(owner);
+        await using var otherScope = await provider.CreateUserScopeAsync(other);
+        await using var googleScope = await provider.CreateUserScopeAsync(googleOwner);
+        ICalendarPaneSource calendars(Guid id) =>
+            (id == owner ? ownerScope : id == other ? otherScope : googleScope).ServiceProvider.GetRequiredService<ICalendarPaneSource>();
         var googleMailbox = fake.Seed(googleOwner, "google-calendar", "Synthetic Google");
         var mailbox = fake.Seed(owner, "outlook", "Synthetic Outlook");
         var secondMailbox = fake.Seed(owner, "second-outlook", "Second Outlook");
@@ -209,11 +204,22 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("Other owner", Assert.Single(Assert.Single(Assert.Single(await calendars(other).ReadAsync(default))
             .Snapshot!.Calendars).Events).Title);
 
+        // Reconnecting after the job reads the revision but before it binds must not ask for another reconnect.
+        await QueueAsync(owner, graphAlias);
+        faults.ArmBefore(sql => sql.Contains("FROM microsoft.accounts", StringComparison.Ordinal)
+            && sql.Contains("\"ProtectedTokens\"", StringComparison.Ordinal) && sql.Contains("LIMIT 2", StringComparison.Ordinal),
+            async () =>
+            {
+                var accounts = connections(owner);
+                var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Graph, graphAlias, default);
+                Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
+                    new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
+                    access: GraphMailAndCalendar));
+            });
+        var superseded = await Assert.ThrowsAsync<JobFailedException>(RunNextAsync);
+        Assert.Equal("calendar_connection_changed", superseded.ErrorCode);
+
         // Reconnecting bumps the cache generation: the old agenda is unreachable, while settings and freshness stay.
-        var target = await connections(owner).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, graphAlias, default);
-        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
-            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            access: GraphMailAndCalendar));
         var reconnected = await ReadCalendarAccountAsync(graphAlias);
         Assert.Null(reconnected.Snapshot);
         Assert.Equal(now, reconnected.SyncedAt);
@@ -243,7 +249,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
         Assert.Equal(ConnectedAccountAccess.MailRead,
-            Assert.Single(await connections(owner).ListAsync(default), a => a.Alias == secondAlias).Access);
+            Assert.Single(await connections(owner).LoadAllAsync(default), a => a.ConnectionId == secondAlias).Access);
         Assert.DoesNotContain(await calendars(owner).ReadAsync(default), account => account.Id == secondAlias);
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, secondAlias));
 
@@ -264,8 +270,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             Assert.Equal("connected", await connections(id).SaveAsync(providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
                 access: capabilities ?? (providerName == ConnectedAccountProviders.Graph ? GraphMailAndCalendar : ConnectedAccountAccess.MailRead)));
-            return Assert.Single(await connections(id).ListAsync(default),
-                a => a.Provider == providerName && a.DisplayName == subject).Alias;
+            return Assert.Single(await connections(id).GetStore(providerName).LoadAllAsync(default),
+                a => a.DisplayName == subject).ConnectionId;
         }
 
         AgentOrchestrator JobsFor(Guid id) => provider.For<AgentOrchestrator>(id);

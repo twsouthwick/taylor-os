@@ -537,7 +537,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
             Tokens("restored"), default, ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite));
         var toRemove = await PrepareAsync(test, test.OwnerId, first);
         Assert.Equal(provider, await accounts.RemoveAsync(first, default));
-        Assert.DoesNotContain(await accounts.ListAsync(default), a => a.Alias == first);
+        Assert.Null(await test.Alice.GetRequiredService<ITayOsUser>().ReadAccountAsync(first, default));
         await AssertPreviewAsync(test, test.OwnerId, toRemove, exists: false);
         await AssertPreviewAsync(test, test.OwnerId, secondPreview, exists: true);
         await AssertPreviewAsync(test, test.OtherOwnerId, bobsPreview, exists: true);

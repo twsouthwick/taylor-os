@@ -34,7 +34,11 @@ internal sealed class SyncInboxJobHandler(
             {
                 throw new JobFailedException("mail_read_access_required", "Add read mail access for this account before syncing its Inbox.");
             }
-            var account = await accounts.ResolveAsync(alias, ct);
+            var (account, binding) = await accounts.BindGrantAsync(grant, ct);
+            if (binding == AccountGrantBindingStatus.RevisionChanged)
+            {
+                throw ConnectionChanged();
+            }
             var changes = account?.Inbox ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
             var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(alias, grant.Revision, ct);
@@ -68,7 +72,7 @@ internal sealed class SyncInboxJobHandler(
             {
                 case InboxWriteResult.ConnectionChanged:
                     // Read with a superseded grant; the next attempt reads with the current one.
-                    throw new TransientJobException("The account was reconnected during sync. Sync will retry.", "connection_changed");
+                    throw ConnectionChanged();
                 case InboxWriteResult.CancelRequested:
                     await RecordCancellationAsync(alias, fence);
                     throw new OperationCanceledException("The Inbox sync was cancelled.");
@@ -89,7 +93,7 @@ internal sealed class SyncInboxJobHandler(
             switch (folders.Stopped)
             {
                 case InboxWriteResult.ConnectionChanged:
-                    throw new TransientJobException("The account was reconnected during sync. Sync will retry.", "connection_changed");
+                    throw ConnectionChanged();
                 case InboxWriteResult.CancelRequested:
                     await RecordCancellationAsync(alias, fence);
                     throw new OperationCanceledException("The Inbox sync was cancelled.");
@@ -151,6 +155,9 @@ internal sealed class SyncInboxJobHandler(
             throw;
         }
     }
+
+    private static TransientJobException ConnectionChanged() =>
+        new("The account was reconnected during sync. Sync will retry.", "connection_changed");
 
     private static async Task<InboxSyncBatch> ReadAsync(IInboxChangesFeature inboxChanges, string? cursor, bool reset, bool entireInbox,
         CancellationToken ct)

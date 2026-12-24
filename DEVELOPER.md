@@ -1260,15 +1260,27 @@ they get access, revision and cache generation, but not tokens. The migration fr
 table removes the legacy connections and their dependent rows rather than copying grants; users
 reconnect their accounts.
 
-`user.Accounts.GetAsync(alias, ct)` binds an account
-from the current user's stored read/write access, with a token source that refreshes itself.
-It never caches or shares accounts, so each call reads only that user's grant. A job that has
-already read the grant, and fences its own writes on that grant's revision, binds it with the
-internal `IConnectedAccountBinder.BindAsync(grant, ct)` instead of reading it again; so does a grant
-from `LoadAllAsync`. Either way binding makes no further reads.
+The platform's user link loads the scoped owner's readable grants once per registered provider
+when the scope opens and binds each under its alias. Hosts without readable grants don't resolve
+the binder or its OAuth settings. `user.Accounts` lists the bound entries and `user.Account(alias)`
+looks up one. A later user link can add or remove an entry, or replace it in place with `SetKeyed<T>`.
+An unavailable provider is recorded separately (`user.IsAccountProviderUnavailable(alias)`) so it
+can still be disconnected in Accounts. Unreadable grants are skipped. `account.Access` describes
+the granted access for display, not authorization.
 
-Binding builds the account (alias, provider kind and display name) with an empty, writable `Features`
-and runs the `IAccountFeatureContext` chain. The context gives links the grant's `Access` and
+In a circuit, `await user.ReadAccountsAsync(ct)` or `await user.ReadAccountAsync(alias, ct)`
+reconciles connections on the next read after an account change. A reconnect or setting change
+rebinds the affected entry, leaving unaffected entries and the user in place. A newly connected
+or removed account updates the list. User links that replace an entry own their replacement;
+use an account-chain decorator for a customization that should run again on each bind.
+Jobs that fence their work on a revision use
+`IConnectedAccountRevisions.BindAsync(alias, revision, ct)` instead of the scope's entry. It reads
+the matching stored grant, then passes it to `IConnectedAccountBinder` without another grant query.
+It reports a changed revision separately from a missing grant or unavailable provider. The scope and
+job paths both use the same account chain and its scope filter.
+
+Binding builds the account (alias, provider kind and display name) with writable `Features` and
+runs the `IAccountFeatureContext` chain. The context gives links the grant's `Access` and
 `Revision`, the account's `Tokens` and `Http` client, `IsCurrentClient`, `Allows(Type)` and
 `ProviderRow<TRow>()`, which returns the provider's own row only when `TRow` is its type. Row types are
 internal to their provider, so only the owning provider's links can read provider fields such as the

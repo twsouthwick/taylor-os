@@ -39,15 +39,14 @@ internal static class TestUsers
         new(job, scope.GetRequiredService<ITayOsUser>(), registration.Connection, leases, logger);
 
     /// <summary>A user with <paramref name="owner"/>'s ID whose features are the given accounts and feed sources.</summary>
-    public static ITayOsUser Features(Guid owner, IUserAccounts? accounts = null, IEnumerable<IFeedSource>? feeds = null)
+    public static ITayOsUser Features(Guid owner, IEnumerable<IConnectedAccount>? accounts = null, IEnumerable<IFeedSource>? feeds = null)
     {
         var user = Substitute.For<ITayOsUser>();
         var features = new FeatureCollection();
-        features.Set(accounts ?? Substitute.For<IUserAccounts>());
+        foreach (var account in accounts ?? [])
+            features.AddKeyed(account.Alias, account);
         foreach (var feed in feeds ?? [])
-        {
             features.AddFeed(feed);
-        }
         user.Id.Returns(owner);
         user.Features.Returns(features);
         user.ChangeToken.Returns(new CancellationChangeToken(CancellationToken.None));
@@ -61,7 +60,7 @@ internal static class TestUsers
         return services;
     }
 
-    public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IUserAccounts? accounts = null) =>
+    public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IEnumerable<IConnectedAccount>? accounts = null) =>
         services.AddSingleton(Features(owner, accounts));
 
     /// <summary>Opens a user scope for <paramref name="owner"/> and builds its user, as a job would; the caller disposes it.</summary>

@@ -10,10 +10,10 @@ internal sealed class ConnectedAccountAccessGaps(ITayOsUser user, ConnectedAccou
     : IConnectedAccountAccessGaps
 {
     public async Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingAsync(ConnectedAccountAccess access, CancellationToken ct) =>
-        [.. (await user.Accounts.ListAsync(ct))
+        [.. (await user.ReadAccountsAsync(ct))
             .Where(account => !account.Access.HasFlag(access)
-                && settings.Find(account.Provider) is not null
-                && scopes.Supported(account.Provider).HasFlag(access))
+                && settings.Find(account.Provider.Id) is not null
+                && scopes.Supported(account.Provider.Id).HasFlag(access))
             .Select(account => new ConnectedAccountAccessGap(account.Alias, account.DisplayName, access))];
 }
 

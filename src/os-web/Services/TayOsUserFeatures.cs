@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Primitives;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Plugins;
 
 namespace TayOs.Services;
@@ -14,34 +16,109 @@ internal static class TayOsUserFeatures
         public ITayOsBuilder AddUserFeatures()
         {
             builder.Builder.Services.AddTayOsUserHost();
-            return builder.AddFeatureProvider<IUserFeatureContext, PlatformFeatures>();
+            return builder;
         }
     }
+}
 
-    /// <summary>Adds the user's connected accounts until they become keyed entries on the user.</summary>
-    private sealed class PlatformFeatures : IFeatureProvider<IUserFeatureContext>
+internal sealed class UserAccountLink(AccountConnections connections) : IFeatureProvider<IUserFeatureContext>
+{
+    public async ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+        if (!connections.HasProviders)
+            return;
+
+        var entries = new UserAccountEntries(context.Host, connections, context.Services);
+        await entries.RefreshAsync(ct);
+        context.Host.Features.Set<IUserAccountRefresh>(entries);
+    }
+}
+
+/// <summary>Reconciles persisted accounts on demand without rerunning the user chain or replacing unchanged entries.</summary>
+internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections connections, IServiceProvider services)
+    : IUserAccountRefresh
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private IChangeToken? _changed;
+
+    public async Task RefreshAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
         {
-            var features = context.Host.Features;
-            if (context.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ConnectedAccountResolver)))
+            if (_changed is { HasChanged: false } && !_entries.Values.Any(entry => entry.Changed.HasChanged))
+                return;
+
+            var changes = services.GetRequiredService<IOwnerChanges>();
+            var changed = changes.Watch(ChangeTopic.Account());
+            var grants = await connections.LoadAllAsync(ct);
+            var next = new Dictionary<string, Entry>(StringComparer.Ordinal);
+            foreach (var grant in grants)
             {
-                features.Set<IUserAccounts>(new UserAccounts(context.Services));
+                var alias = grant.ConnectionId;
+                if (_entries.TryGetValue(alias, out var existing) && !existing.Changed.HasChanged && existing.Revision == grant.Revision)
+                {
+                    next.Add(alias, existing);
+                    continue;
+                }
+
+                var accountChanged = changes.Watch(ChangeTopic.Account(alias));
+                // The aggregate watch covers aliases that weren't known before the query.
+                if (changed.HasChanged)
+                    accountChanged = new CompositeChangeToken([accountChanged, changed]);
+                // Hosts without readable grants don't need the binder or its OAuth settings.
+                var binder = services.GetRequiredService<IConnectedAccountBinder>();
+                var account = await binder.BindAsync(grant, accountChanged, ct);
+                var unavailable = account is null
+                    ? new AccountProviderUnavailable(alias, grant.Provider, grant.DisplayName ?? grant.Provider, grant.Access)
+                    : null;
+                next.Add(alias, new(grant.Revision, accountChanged, account, unavailable));
             }
-            return ValueTask.CompletedTask;
+
+            foreach (var (alias, entry) in _entries)
+            {
+                if (next.ContainsKey(alias))
+                    continue;
+                if (ReferenceEquals(user.Account(alias), entry.Account))
+                    user.Features.RemoveKeyed<IConnectedAccount>(alias);
+                user.Features.RemoveKeyed<AccountProviderUnavailable>(alias);
+            }
+            foreach (var (alias, entry) in next)
+            {
+                _entries.TryGetValue(alias, out var previous);
+                if (ReferenceEquals(entry, previous))
+                    continue;
+
+                var current = user.Account(alias);
+                if (ReferenceEquals(current, previous?.Account))
+                {
+                    // Other user links may replace or remove our entry. Leave their choice in place.
+                    if (entry.Account is { } account)
+                    {
+                        if (current is null)
+                            user.Features.AddKeyed(alias, account);
+                        else
+                            user.Features.SetKeyed(alias, account);
+                    }
+                    else if (current is not null)
+                        user.Features.RemoveKeyed<IConnectedAccount>(alias);
+                }
+
+                if (entry.Unavailable is { } unavailable)
+                    user.Features.SetKeyed(alias, unavailable);
+                else
+                    user.Features.RemoveKeyed<AccountProviderUnavailable>(alias);
+            }
+
+            _entries = next;
+            _changed = changed;
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
-    // Hosts can open user scopes without account OAuth settings, so the resolver is created on first use, not when the user is built.
-    private sealed class UserAccounts(IServiceProvider services) : IUserAccounts
-    {
-        private ConnectedAccountResolver Accounts => field ??= services.GetRequiredService<ConnectedAccountResolver>();
-
-        public Task<IReadOnlyList<ConnectedAccountSummary>> ListAsync(CancellationToken ct) => Accounts.ListAsync(ct);
-
-        public Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct) => Accounts.GetAsync(alias, ct);
-
-        public Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(string alias, CancellationToken ct) =>
-            Accounts.ResolveAsync(alias, ct);
-    }
+    private sealed record Entry(Guid Revision, IChangeToken Changed, IConnectedAccount? Account, AccountProviderUnavailable? Unavailable);
 }

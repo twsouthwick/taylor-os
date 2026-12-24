@@ -35,27 +35,33 @@ internal static class AccountsPaneInputs
 
         public async Task<PaneAccount[]> ListAsync(CancellationToken ct)
         {
-            var accounts = await user.Accounts.ListAsync(ct);
-            return accounts.Select(account =>
+            var accounts = await user.ReadAccountsAsync(ct);
+            var bound = accounts.Select(account =>
             {
-                var provider = _providers.GetValueOrDefault(account.Provider);
-                var changeAccess = provider is null ? null : $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider}/reconnect/{account.Alias}";
-                return new PaneAccount(account.Alias, account.DisplayName, settings.Label(account.Provider), changeAccess,
+                var provider = _providers.GetValueOrDefault(account.Provider.Id);
+                var changeAccess = provider is null ? null : $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider.Id}/reconnect/{account.Alias}";
+                return new PaneAccount(account.Alias, account.DisplayName, account.Provider.Label, changeAccess,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, provider);
-            }).ToArray();
+            });
+            var unavailable = user.Features.GetAll<AccountProviderUnavailable>()
+                .Where(account => user.Account(account.Alias) is null)
+                .Select(account => new PaneAccount(account.Alias, account.DisplayName,
+                    settings.Kind(account.ProviderId)?.Label ?? account.ProviderId, null,
+                    $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null));
+            return [.. bound, .. unavailable];
         }
     }
 
     private sealed class AccountFolderTree(ITayOsUser user) : IAccountFolderTree
     {
         public async Task<IReadOnlyList<MailFolder>?> ListSnapshotAsync(string alias, CancellationToken ct) =>
-            (await user.Accounts.GetAsync(alias, ct))?.Folders is { } folders ? await folders.ListTreeAsync(ct) : null;
+            (await user.ReadAccountAsync(alias, ct))?.Folders is { } folders ? await folders.ListTreeAsync(ct) : null;
 
         public async Task<IReadOnlySet<string>> FindAncestorsAsync(string alias, IReadOnlySet<string> watched, IReadOnlySet<string> roots,
             CancellationToken ct)
         {
             HashSet<string> branches = new(StringComparer.Ordinal);
-            if (watched.IsSubsetOf(roots) || (await user.Accounts.GetAsync(alias, ct))?.Folders is not { } folders)
+            if (watched.IsSubsetOf(roots) || (await user.ReadAccountAsync(alias, ct))?.Folders is not { } folders)
                 return branches;
 
             var known = new Dictionary<string, MailFolder?>(StringComparer.Ordinal);

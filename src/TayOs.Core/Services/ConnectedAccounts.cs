@@ -2,6 +2,7 @@ using System.Collections;
 // From the Microsoft.Extensions.Features package, not the ASP.NET Core framework.
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
+using TayOs.Accounts;
 using TayOs.Calendar;
 using TayOs.Mail;
 
@@ -43,7 +44,7 @@ public interface IFeatureHost
 }
 
 /// <summary>
-/// One owner's connected account, bound for one job or request. <see cref="IFeatureHost.Features"/> holds what the account
+/// One owner's connected account, bound in the owner's scope. <see cref="IFeatureHost.Features"/> holds what the account
 /// can do; a feature is present only when the provider supports it, its scopes were granted and the owner's settings allow
 /// it. Feature presence is a snapshot, not an authorization check: writes still check the grant when they commit. The
 /// <see cref="IFeatureHost.ChangeToken"/> fires when the account is reconnected or disconnected or its settings change, such
@@ -64,6 +65,7 @@ public static class ConnectedAccountExtensions
 {
     extension(IConnectedAccount account)
     {
+        public ConnectedAccountAccess Access => account.Features.Get<AccountAccess>()?.Granted ?? ConnectedAccountAccess.None;
         public IInboxChangesFeature? Inbox => account.Features.Get<IInboxChangesFeature>();
         public IMailFoldersFeature? Folders => account.Features.Get<IMailFoldersFeature>();
         public IConversationFeature? Conversations => account.Features.Get<IConversationFeature>();
@@ -85,6 +87,9 @@ public static class ConnectedAccountExtensions
             source.Features.Get<AccountFeatureDenials>()?.Features.Contains(typeof(TFeature)) == true;
     }
 }
+
+/// <summary>The access granted when an account was bound, for display rather than authorization.</summary>
+public sealed record AccountAccess(ConnectedAccountAccess Granted);
 
 /// <summary>The features a link denied for an account with <c>Deny&lt;TFeature&gt;()</c>. It is set only when a link denied one.</summary>
 public sealed class AccountFeatureDenials(IReadOnlySet<Type> features)
