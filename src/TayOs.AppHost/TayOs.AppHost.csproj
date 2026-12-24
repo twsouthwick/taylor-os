@@ -13,8 +13,11 @@
     <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.Redis" Version="17.0.2" />
-    <PackageReference Include="MessagePack" Version="4.1.1" />
+    <PackageReference Include="MessagePack" Version="4.1.2" />
     <!-- GHSA-r5w3-c3gf-w53h: remove once Aspire requires YamlDotNet 18.1.2 or later. -->
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
+    <PackageReference Include="Polly.Core" Version="8.9.1" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
