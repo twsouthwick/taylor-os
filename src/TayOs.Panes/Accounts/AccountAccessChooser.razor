@@ -22,15 +22,41 @@ else
                     <label @key="area.Access">
                         <input type="checkbox" name="access" value="@((int)area.Access)" checked="@_selected.HasFlag(area.Access)"
                                @onchange="args => SetAccess(area.Access, args.Value is true)" />
-                        <span>@(area.Label ?? AccountAccessText.Label(area.Access))</span>
-                        <code>@string.Join(", ", area.Scopes)</code>
+                        <span class="account-access__label">@(area.Label ?? AccountAccessText.Label(area.Access))</span>
+                        @Scopes(area.Scopes)
                     </label>
                 }
             </div>
-            <p>Always requested for sign-in: <code>@string.Join(", ", Provider.SignInScopes)</code></p>
+            <div class="account-access__sign-in">
+                <span>Always requested for sign-in:</span>
+                @Scopes(Provider.SignInScopes)
+            </div>
         </fieldset>
         <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">Continue to @Provider.Label</button>
     </form>;
+
+    // Each scope stays whole; a long one can only wrap after a "." or "/" separator, never mid-word.
+    private static RenderFragment Scopes(IEnumerable<string> scopes) => @<span class="account-access__scopes">
+        @foreach (var scope in scopes)
+        {
+            <code>@foreach (var part in ScopeParts(scope))
+            {@part<wbr />}</code>
+        }
+    </span>;
+
+    private static IEnumerable<string> ScopeParts(string scope)
+    {
+        var start = 0;
+        for (var i = 0; i < scope.Length; i++)
+        {
+            if (scope[i] is '.' or '/' && i + 1 < scope.Length)
+            {
+                yield return scope[start..(i + 1)];
+                start = i + 1;
+            }
+        }
+        yield return scope[start..];
+    }
 
     [Parameter, EditorRequired] public AccountProvider Provider { get; set; } = default!;
     [Parameter, EditorRequired] public string Action { get; set; } = "";

@@ -33,6 +33,27 @@ public sealed class AccountsComponentTests
         Assert.False(chooser.Find("button").HasAttribute("disabled"));
     }
 
+    [Fact]
+    public async Task AccessChooserKeepsLabelsPrimaryAndScopesWhole()
+    {
+        await using var context = CreateContext();
+        var chooser = context.Render<AccountAccessChooser>(parameters => parameters
+            .Add(form => form.Provider, AccountsTabTests.Gmail)
+            .Add(form => form.Action, "/fake/connect")
+            .Add(form => form.Label, "Connect")
+            .Add(form => form.Initial, ConnectedAccountAccess.MailRead));
+
+        var read = chooser.Find("label:has(input[value='1'])");
+        Assert.Equal("Read mail", read.QuerySelector(".account-access__label")?.TextContent);
+        var scope = Assert.Single(read.QuerySelectorAll(".account-access__scopes code"));
+        Assert.Equal("https://www.googleapis.com/auth/gmail.readonly", scope.TextContent);
+        // Line breaks are only offered after separators, so no scope name breaks mid-word.
+        Assert.Equal(["https:/", "/", "www.", "googleapis.", "com/", "auth/", "gmail.", "readonly"],
+            scope.ChildNodes.Where(node => node.NodeType == AngleSharp.Dom.NodeType.Text).Select(node => node.TextContent));
+        Assert.Equal(["openid", "profile", "email"],
+            chooser.FindAll(".account-access__sign-in code").Select(code => code.TextContent));
+    }
+
     [Theory]
     [InlineData(AccountActionKind.Primary, "button-primary")]
     [InlineData(AccountActionKind.Danger, "account-action__danger")]
@@ -81,7 +102,8 @@ public sealed class AccountsComponentTests
         Assert.Collection(card.FindAll(".account-section"),
             access =>
             {
-                Assert.Equal("Mail read + move · Calendar read", access.QuerySelector(".account-section__summary")?.TextContent);
+                Assert.Equal("Change access", access.QuerySelector(".account-section__title")?.TextContent);
+                Assert.Null(access.QuerySelector(".account-section__summary"));
                 Assert.True(access.QuerySelector(".account-section__body")?.HasAttribute("hidden"));
                 Assert.NotNull(access.QuerySelector(".account-section__body form[action='/fake/reconnect/work']"));
             },

@@ -29,7 +29,7 @@
             @if (Account.ChangeAccessAction is { } changeAction && Account.Provider is { } accountProvider)
             {
                 <AccountCardSection Alias="@Account.Alias" Section="access" Title="Change access"
-                                    Summary="@(Account.NeedsReconnect ? "Reconnect required" : AccountAccessText.Compact(Account.Access, Account.Provider?.Areas))"
+                                    Summary="@AccessSummary"
                                     Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)">
                     <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="accountProvider" Action="@changeAction"
                                           Label="Change access" Initial="@(Account.Access | (Account.AddAccess ?? 0))" Inline />
@@ -72,6 +72,10 @@
     private IJSObjectReference? _module;
     private string? _observedName;
     private bool ShowFolders => FolderContext is not null && Account.Access.HasFlag(ConnectedAccountAccess.MailRead);
+
+    // The card header already states the current access, so this section only flags what needs action.
+    private string? AccessSummary => Account.NeedsReconnect ? "Reconnect required"
+        : Account.AddAccess.HasValue ? "More access requested" : null;
 
     private string CalendarSummary(CalendarAccount calendars) => CalendarError is not null
         ? "Couldn't save the last change"

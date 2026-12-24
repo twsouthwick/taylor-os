@@ -8,8 +8,13 @@
     <h4 class="account-section__heading">
         <button type="button" id="@HeaderId" class="account-section__header" aria-expanded="@(_body.Expanded ? "true" : "false")"
                 aria-controls="@BodyId" disabled="@(!_body.Ready)" @onclick="ToggleAsync">
-            <span class="account-section__title">@Title</span>
-            <span class="account-section__summary">@Summary</span>
+            <span class="account-section__label">
+                <span class="account-section__title">@Title</span>
+                @if (!string.IsNullOrEmpty(Summary))
+                {
+                    <span class="account-section__summary">@Summary</span>
+                }
+            </span>
             <span class="account-section__chevron" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
                      stroke-linecap="round" stroke-linejoin="round" focusable="false">

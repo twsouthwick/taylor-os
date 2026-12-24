@@ -355,7 +355,7 @@ public sealed class AccountsTabTests
         }
     }
 
-    private sealed class FakeCalendars(CalendarAccount[] accounts) : ICalendarPaneSource
+    internal sealed class FakeCalendars(CalendarAccount[] accounts) : ICalendarPaneSource
     {
         public bool Result { get; init; } = true;
         public int ReadFailures { get; set; }
