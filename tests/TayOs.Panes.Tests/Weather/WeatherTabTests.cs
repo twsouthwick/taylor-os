@@ -862,6 +862,36 @@ public sealed class WeatherTabTests
         Assert.Equal("Home", SelectedTab(shell.Tab));
     }
 
+    [Fact]
+    public async Task SavingOrRemovingDoesNotOverrideANewerLink()
+    {
+        var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Leeds, null, false));
+        await using var context = CreateContext(inputs);
+        var shell = new RoutedWeather(context, WeatherPaneView.Place(Leeds.Id));
+        Assert.Equal("Leeds", SelectedTab(shell.Tab));
+
+        await shell.Tab.Find("#weather-query").InputAsync("Portland");
+        await shell.Tab.Find("#weather-query").Closest("form")!.SubmitAsync();
+        var reload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        inputs.ListGate = () => reload.Task;
+        var save = shell.Tab.InvokeAsync(() => shell.Tab.Find("button[aria-label='Save Portland, Maine, United States']").ClickAsync(new()));
+        shell.Go(WeatherPaneView.Place(Oregon.Id));
+        await shell.Tab.InvokeAsync(reload.SetResult);
+        await save;
+        Assert.Empty(shell.Navigations);
+        Assert.Equal("Home", SelectedTab(shell.Tab));
+
+        shell.Go(WeatherPaneView.Place(Leeds.Id));
+        reload = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Button(shell.Tab, "Remove place");
+        var remove = Button(shell.Tab, "Confirm removal");
+        shell.Go(WeatherPaneView.Place(Oregon.Id));
+        await shell.Tab.InvokeAsync(reload.SetResult);
+        await remove;
+        Assert.Empty(shell.Navigations);
+        Assert.Equal("Home", SelectedTab(shell.Tab));
+    }
+
     private static WorkItemProgress Job(string id, WorkItemStatus status, string message = "") =>
         new(id, WeatherPaneView.RefreshSource, WeatherPaneView.RefreshTitle, status, 0, message, Now, [], [], WeatherPaneView.RefreshKind);
 

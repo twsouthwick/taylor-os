@@ -498,8 +498,8 @@ public sealed class WeatherTab : ControlPane
         if (_places?.FirstOrDefault(place => place.Location.Id == id) is not { } place) return;
         if (id != _selectedId) Show(place);
         ReadMissing(place);
-        await SaveLastViewedAsync(id);
         if (Navigator is { } navigator) await navigator.Navigate.InvokeAsync(WeatherPaneView.Place(id));
+        await SaveLastViewedAsync(id);
     }
 
     private async Task ShowOverviewAsync()
@@ -531,6 +531,7 @@ public sealed class WeatherTab : ControlPane
         {
             _routed = true;
             _routeId = WeatherPaneView.TryParsePlaceId(item, out var id) ? id : null;
+            _preferredId = null;
             next = _places?.FirstOrDefault(place => place.Location.Id == _routeId);
         }
         else
@@ -735,6 +736,7 @@ public sealed class WeatherTab : ControlPane
 
     private async Task SaveAsync(WeatherLocation location)
     {
+        var origin = _destination;
         var saved = false;
         await WriteAsync(async () =>
         {
@@ -754,9 +756,15 @@ public sealed class WeatherTab : ControlPane
             }
         });
         // The new place is shown, so its link replaces the one in the address bar.
-        if (saved && _selectedId == location.Id && Navigator is { } navigator)
-            await navigator.Navigate.InvokeAsync(WeatherPaneView.Place(location.Id));
+        if (saved && _selectedId == location.Id)
+            await NavigateFromAsync(origin, WeatherPaneView.Place(location.Id));
     }
+
+    // Follows up an action only while the pane is open and nothing has navigated since it started.
+    private Task NavigateFromAsync(PaneDestination? origin, PaneDestination destination) =>
+        !Lifetime.IsCancellationRequested && _destination == origin && Navigator is { } navigator
+            ? navigator.Navigate.InvokeAsync(destination)
+            : Task.CompletedTask;
 
     private async Task SetUnitAsync(TemperatureUnit unit)
     {
@@ -799,6 +807,7 @@ public sealed class WeatherTab : ControlPane
     private async Task RemoveAsync(SavedWeatherPlace place)
     {
         var id = place.Location.Id;
+        var origin = _destination;
         var leaveLink = false;
         await UpdateAsync(async () =>
         {
@@ -812,8 +821,8 @@ public sealed class WeatherTab : ControlPane
         }, !place.IsDefault ? "Place removed."
             : _places?.Count == 1 ? "Default place removed. Save another place to set a new default."
             : "Default place removed.");
-        if (leaveLink && Navigator is { } navigator)
-            await navigator.Navigate.InvokeAsync(new PaneDestination(WeatherPaneView.PaneId));
+        if (leaveLink)
+            await NavigateFromAsync(origin, new PaneDestination(WeatherPaneView.PaneId));
     }
 
     private Task UpdateAsync(Func<Task<bool>> update, string success) => WriteAsync(async () =>
