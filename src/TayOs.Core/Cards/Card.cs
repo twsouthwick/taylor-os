@@ -66,8 +66,8 @@ public sealed record TextRun(string Text)
 }
 
 /// <summary>
-/// An image from an <c>https</c> source. It loads only when <see cref="CardImagePolicy"/> allows its host or routes it
-/// through a proxy; otherwise, or if it fails to load, its <see cref="AltText"/> is shown instead.
+/// An image from an <c>https</c> source. The host serves approved images; blocked or failed images show
+/// their <see cref="AltText"/> instead.
 /// </summary>
 public sealed record Image(Uri Url, string AltText, ImageSize Size = ImageSize.Auto) : CardElement;
 

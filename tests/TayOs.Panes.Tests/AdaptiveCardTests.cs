@@ -227,7 +227,7 @@ public sealed class AdaptiveCardTests
     }
 
     [Fact]
-    public void ImagesWithoutAnAllowingPolicyShowAltTextAndLoadNothing()
+    public void ImagesWithoutHostLinksShowAltTextAndLoadNothing()
     {
         using var ui = new BunitContext();
         var rendered = RenderPane(ui, Parse("""{"type":"Image","url":"https://tracker.test/pixel.gif","altText":"Sales chart"}"""));
@@ -239,25 +239,35 @@ public sealed class AdaptiveCardTests
     }
 
     [Fact]
-    public void AllowedAndProxiedImagesLoadAndBrokenOnesFallBackToAltText()
+    public void OnlySameOriginImageLinksRenderAndBrokenOnesFallBackToAltText()
     {
         using var ui = new BunitContext();
-        ui.Services.AddSingleton(new CardImagePolicy(["images.test"], new Uri("https://proxy.test/img")));
+        var source = new Uri("https://images.test/a.png?token=not-for-the-browser");
+        var key = Guid.NewGuid();
+        ui.Services.AddSingleton<ICardImageLinks>(new TestImageLinks(source, key));
         var rendered = RenderPane(ui,
-            Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed", ImageSize.Small)
-                .Image(new Uri("https://other.test/b.png"), "Proxied").Build());
+            Card.Create().Image(source, "Allowed", ImageSize.Small)
+                .Image(new Uri("https://other.test/b.png"), "Blocked").Build());
 
-        var images = rendered.FindAll("img.card-image");
-        Assert.Equal(("https://images.test/a.png", "Allowed", "no-referrer"),
-            (images[0].GetAttribute("src"), images[0].GetAttribute("alt"), images[0].GetAttribute("referrerpolicy")));
-        Assert.Contains("card-image--small", images[0].ClassList);
-        Assert.Equal("https://proxy.test/img?url=https%3A%2F%2Fother.test%2Fb.png", images[1].GetAttribute("src"));
+        var image = Assert.Single(rendered.FindAll("img.card-image"));
+        Assert.Equal(($"/card-images/{key:D}", "Allowed", "lazy", "no-referrer"),
+            (image.GetAttribute("src"), image.GetAttribute("alt"), image.GetAttribute("loading"), image.GetAttribute("referrerpolicy")));
+        Assert.Contains("card-image--small", image.ClassList);
+        Assert.Equal("Blocked", rendered.Find(".card-image-alt[data-state=blocked]").TextContent);
+        Assert.DoesNotContain("images.test", rendered.Markup);
+        Assert.DoesNotContain("not-for-the-browser", rendered.Markup);
+        Assert.DoesNotContain("other.test", rendered.Markup);
 
-        images[0].TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+        image.TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
 
-        Assert.Equal("Proxied", Assert.Single(rendered.FindAll("img")).GetAttribute("alt"));
-        var alt = rendered.Find(".card-image-alt");
+        Assert.Empty(rendered.FindAll("img"));
+        var alt = rendered.Find(".card-image-alt[data-state=failed]");
         Assert.Equal(("Allowed", "failed"), (alt.TextContent, alt.GetAttribute("data-state")));
+    }
+
+    private sealed class TestImageLinks(Uri approved, Guid key) : ICardImageLinks
+    {
+        public Guid? Register(Uri source) => source == approved ? key : null;
     }
 
     private static RecordingHandler AddHandler(BunitContext ui, Guid owner, bool wait = false)

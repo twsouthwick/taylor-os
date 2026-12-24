@@ -397,11 +397,22 @@ addresses; without that egress the request is reported as unknown or failed and 
 applies.
 PostgreSQL and Redis need no outbound access.
 
-Adaptive Card images load in the owner's browser, not from the app, and only from approved sources.
-None are approved by default, so cards show alt text instead. To allow images, list hosts in
-`Cards__Images__AllowedHosts__0`, `Cards__Images__AllowedHosts__1`, … (`images.example.com` or
-`*.example.com`), or set `Cards__Images__ProxyUrl` to an `https` image proxy that takes the source as
-its `url` query parameter. The app fails to start if either setting is invalid.
+### Adaptive Card images
+
+The dashboard serves approved images from Taylor OS, not from the source in the owner's browser.
+Existing `Cards__Images__AllowedHosts__0`, `Cards__Images__AllowedHosts__1`, … entries still list
+trusted hosts (`images.example.com` or `*.example.com`, matching subdomains only). Allow HTTPS
+egress on port 443 from the app to those hosts. Private destinations and all redirects are blocked.
+Remove `Cards__Images__ProxyUrl`: Taylor OS ignores it and warns at startup. To migrate a proxy-only
+setup, explicitly list the original image hosts you trust; don't allowlist an arbitrary URL proxy.
+Without any allowed hosts, cards show alt text. Invalid host entries fail startup.
+
+The server accepts PNG, JPEG, GIF and WebP up to 2 MiB and 4096 pixels per dimension. Responses that
+disallow reuse (such as `no-store`, `no-cache`, `private`, expired responses, or responses with `Vary`)
+are unavailable. Each instance keeps at most 256 links and 16 MiB of image bytes in memory, and
+serves cached bytes for at most ten minutes after fetching, less when the source requires it. Unfetched links expire after
+30 minutes. No bytes are stored in PostgreSQL or the browser cache. If running multiple replicas,
+keep the owner's image requests on the same instance as the dashboard that issued the links.
 
 ## Rollout gates
 

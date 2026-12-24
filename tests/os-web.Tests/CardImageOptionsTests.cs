@@ -2,7 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TayOs.Cards;
-using TayOs.Components.Panes;
+using TayOs.Components.Cards;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -13,21 +13,22 @@ public sealed class CardImageOptionsTests
     [Fact]
     public void BindsTheImagePolicyFromConfigurationAndBlocksEverythingByDefault()
     {
-        Assert.Null(Policy([]).Resolve(new Uri("https://images.example.com/a.png")));
+        var source = new Uri("https://images.example.com/a.png");
+        Assert.Null(Policy([]).Resolve(source));
+        Assert.Null(Policy(new() { ["Cards:Images:ProxyUrl"] = "https://proxy.example.com/img" }).Resolve(source));
 
         var policy = Policy(new()
         {
             ["Cards:Images:AllowedHosts:0"] = "images.example.com",
             ["Cards:Images:ProxyUrl"] = "https://proxy.example.com/img",
         });
-        Assert.Equal("https://images.example.com/a.png", policy.Resolve(new Uri("https://images.example.com/a.png"))?.AbsoluteUri);
-        Assert.StartsWith("https://proxy.example.com/img?url=", policy.Resolve(new Uri("https://other.test/b.png"))?.AbsoluteUri);
+        Assert.Equal(source, policy.Resolve(source));
+        Assert.Null(policy.Resolve(new Uri("https://other.test/b.png")));
     }
 
     [Theory]
     [InlineData("Cards:Images:AllowedHosts:0", "https://images.example.com/")]
-    [InlineData("Cards:Images:ProxyUrl", "http://proxy.example.com/")]
-    [InlineData("Cards:Images:ProxyUrl", "/img")]
+    [InlineData("Cards:Images:AllowedHosts:0", "*")]
     public void RejectsInvalidImageSettings(string key, string value) =>
         Assert.Throws<OptionsValidationException>(() => Policy(new() { [key] = value }));
 
@@ -36,6 +37,7 @@ public sealed class CardImageOptionsTests
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
         services.AddCardImages();
-        return services.BuildServiceProvider().GetRequiredService<CardImagePolicy>();
+        using var provider = services.BuildServiceProvider();
+        return provider.GetRequiredService<CardImagePolicy>();
     }
 }

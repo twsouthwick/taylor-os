@@ -1,19 +1,20 @@
 @inject IServiceProvider Services
 
-@if (_source is { } source && !_failed)
+@if (_key is { } key && !_failed)
 {
-    <img class="card-image card-image--@Image.Size.ToString().ToLowerInvariant()" src="@source.AbsoluteUri" alt="@Image.AltText"
-         loading="lazy" decoding="async" referrerpolicy="no-referrer" @onerror="() => _failed = true" />
+    <img @key="key" class="card-image card-image--@Image.Size.ToString().ToLowerInvariant()"
+         src="@($"{ICardImageLinks.RoutePrefix}/{key:D}")" alt="@Image.AltText"
+         loading="lazy" decoding="async" referrerpolicy="no-referrer" @onerror="() => MarkFailed(key)" />
 }
 else
 {
-    <p class="card-image-alt" data-state="@(_source is null ? "blocked" : "failed")">@Image.AltText</p>
+    <p class="card-image-alt" data-state="@(_key is null ? "blocked" : "failed")">@Image.AltText</p>
 }
 
 @code {
     [Parameter, EditorRequired] public Image Image { get; set; } = default!;
 
-    private Uri? _source;
+    private Guid? _key;
     private Uri? _resolvedFrom;
     private bool _failed;
 
@@ -22,8 +23,13 @@ else
         if (_resolvedFrom == Image.Url)
             return;
 
-        // Without a configured policy, no image loads.
-        var policy = Services.GetService(typeof(CardImagePolicy)) as CardImagePolicy ?? CardImagePolicy.BlockAll;
-        (_source, _resolvedFrom, _failed) = (policy.Resolve(Image.Url), Image.Url, false);
+        var links = Services.GetService(typeof(ICardImageLinks)) as ICardImageLinks;
+        (_key, _resolvedFrom, _failed) = (links?.Register(Image.Url), Image.Url, false);
+    }
+
+    private void MarkFailed(Guid key)
+    {
+        if (_key == key)
+            _failed = true;
     }
 }

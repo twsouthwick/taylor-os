@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using TayOs.Components.Panes;
 using TayOs.Data;
 
 namespace TayOs.Services;
@@ -52,7 +53,8 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             options.SlidingExpiration = false;
             options.Events.OnRedirectToLogin = context =>
             {
-                if (context.Request.Path.StartsWithSegments("/_blazor"))
+                if (context.Request.Path.StartsWithSegments("/_blazor")
+                    || context.Request.Path.StartsWithSegments(ICardImageLinks.RoutePrefix))
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 }
@@ -61,6 +63,15 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
                     context.Response.Redirect(context.RedirectUri);
                 }
 
+                return Task.CompletedTask;
+            };
+            var redirectToAccessDenied = options.Events.OnRedirectToAccessDenied;
+            options.Events.OnRedirectToAccessDenied = context =>
+            {
+                if (!context.Request.Path.StartsWithSegments(ICardImageLinks.RoutePrefix))
+                    return redirectToAccessDenied(context);
+
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return Task.CompletedTask;
             };
             options.Events.OnValidatePrincipal = context =>

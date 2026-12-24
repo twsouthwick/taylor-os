@@ -1,23 +1,18 @@
 using System.Collections.Immutable;
+using TayOs.Services;
 
 namespace TayOs.Cards;
 
 /// <summary>
-/// Decides where a card image may load from, so a card can't load tracking pixels from arbitrary hosts. A source loads
-/// directly when its host is on the allow list, through the proxy when one is configured, and otherwise not at all.
+/// Allows only configured HTTPS image sources. The server must also check the resolved addresses when it connects.
 /// </summary>
 public sealed class CardImagePolicy
 {
     private readonly ImmutableHashSet<string> _hosts;
     private readonly ImmutableArray<string> _suffixes;
-    private readonly Uri? _proxy;
-
-    /// <summary>Loads no images; every card image shows its alt text.</summary>
-    public static CardImagePolicy BlockAll { get; } = new([]);
 
     /// <param name="allowedHosts">Host names such as <c>images.example.com</c>, or <c>*.example.com</c> for its subdomains.</param>
-    /// <param name="proxy">An <c>https</c> endpoint that receives the source as its <c>url</c> query parameter.</param>
-    public CardImagePolicy(IEnumerable<string> allowedHosts, Uri? proxy = null)
+    public CardImagePolicy(IEnumerable<string> allowedHosts)
     {
         ArgumentNullException.ThrowIfNull(allowedHosts);
         var hosts = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
@@ -33,33 +28,24 @@ public sealed class CardImagePolicy
                 hosts.Add(host);
         }
 
-        if (proxy is not null && (!CardActionRules.IsAllowedUrl(proxy) || proxy.Fragment.Length > 0))
-            throw new ArgumentException("The image proxy must be an absolute https URL without credentials or a fragment.", nameof(proxy));
-
-        (_hosts, _suffixes, _proxy) = (hosts.ToImmutable(), suffixes.ToImmutable(), proxy);
+        (_hosts, _suffixes) = (hosts.ToImmutable(), suffixes.ToImmutable());
     }
 
-    /// <summary>The address to load <paramref name="source"/> from, or <see langword="null"/> when it's blocked.</summary>
+    /// <summary>The normalized upstream address to fetch on the server, or <see langword="null"/> when it's blocked.</summary>
     public Uri? Resolve(Uri source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        if (!CardActionRules.IsAllowedUrl(source))
+        if (!CardActionRules.IsAllowedUrl(source) || !source.IsDefaultPort || source.IsLoopback
+            || !PublicDestinationPolicy.TryNormalize(source, requireHttps: true, out var target))
             return null;
 
-        var host = source.IdnHost.ToLowerInvariant();
-        if (_hosts.Contains(host) || _suffixes.Any(suffix => host.EndsWith(suffix, StringComparison.Ordinal)))
-            return source;
-
-        if (_proxy is null)
-            return null;
-
-        var separator = _proxy.Query.Length > 1 ? "&" : _proxy.Query.Length == 1 ? "" : "?";
-        return new Uri(_proxy.AbsoluteUri + separator + "url=" + Uri.EscapeDataString(source.AbsoluteUri));
+        var host = target.IdnHost.ToLowerInvariant();
+        return _hosts.Contains(host) || _suffixes.Any(suffix => host.EndsWith(suffix, StringComparison.Ordinal)) ? target : null;
     }
 
     private static string? Normalize(string? host) =>
         !string.IsNullOrWhiteSpace(host) && Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4
             && Uri.TryCreate("https://" + host, UriKind.Absolute, out var uri) && uri.Host.Length > 0
-            ? uri.IdnHost.ToLowerInvariant()
+            ? uri.IdnHost.TrimEnd('.').ToLowerInvariant()
             : null;
 }

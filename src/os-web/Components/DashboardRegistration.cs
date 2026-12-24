@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
+using TayOs.Components.Cards;
 using TayOs.Components.Panes;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
@@ -70,6 +71,7 @@ internal static class DashboardRegistration
             app.MapConnectedAccounts();
             app.MapCopilotSessionExport(OwnerIdentity.Policy);
             app.MapRadarImages();
+            app.MapCardImages();
             app.MapRazorComponents<App>()
                 .AddInteractiveServerRenderMode(options =>
                     options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)

@@ -346,28 +346,26 @@ public sealed class CardParserTests
 
     [Theory]
     [InlineData("https://images.example.com/a.png", "https://images.example.com/a.png")]
-    [InlineData("https://IMAGES.example.com:8443/a.png", "https://images.example.com:8443/a.png")]
+    [InlineData("https://IMAGES.example.com./a.png#fragment", "https://images.example.com/a.png")]
     [InlineData("https://cdn.trusted.test/a.png", "https://cdn.trusted.test/a.png")]
-    [InlineData("https://trusted.test/a.png", "https://proxy.test/img?k=1&url=https%3A%2F%2Ftrusted.test%2Fa.png")]
-    [InlineData("https://images.example.com.evil.test/a.png", "https://proxy.test/img?k=1&url=https%3A%2F%2Fimages.example.com.evil.test%2Fa.png")]
+    [InlineData("https://trusted.test/a.png", null)]
+    [InlineData("https://images.example.com.other.test/a.png", null)]
+    [InlineData("https://images.example.com:8443/a.png", null)]
     [InlineData("http://images.example.com/a.png", null)]
-    public void ImagePolicyAllowsListedHostsAndProxiesTheRest(string source, string? expected)
+    [InlineData("https://localhost/a.png", null)]
+    [InlineData("https://169.254.169.254/a.png", null)]
+    public void ImagePolicyApprovesOnlyPublicHttpsCandidatesFromListedHosts(string source, string? expected)
     {
-        var policy = new CardImagePolicy(["images.example.com", "*.trusted.test"], new Uri("https://proxy.test/img?k=1"));
+        var policy = new CardImagePolicy(["images.example.com", "*.trusted.test", "localhost", "169.254.169.254"]);
         Assert.Equal(expected, policy.Resolve(new Uri(source))?.AbsoluteUri);
     }
 
     [Fact]
-    public void ImagePolicyBlocksUnlistedHostsWithoutAProxyAndRejectsBadConfiguration()
+    public void ImagePolicyIsDefaultDenyAndRejectsBadHostConfiguration()
     {
-        Assert.Null(CardImagePolicy.BlockAll.Resolve(new Uri("https://example.com/pixel.gif")));
-        Assert.Null(new CardImagePolicy(["images.example.com"]).Resolve(new Uri("https://tracker.test/pixel.gif")));
-        Assert.Equal("https://proxy.test/?url=https%3A%2F%2Fa.test%2F",
-            new CardImagePolicy([], new Uri("https://proxy.test/")).Resolve(new Uri("https://a.test/"))!.AbsoluteUri);
-
+        Assert.Null(new CardImagePolicy([]).Resolve(new Uri("https://example.com/pixel.gif")));
         Assert.Throws<ArgumentException>(() => new CardImagePolicy(["https://example.com/"]));
         Assert.Throws<ArgumentException>(() => new CardImagePolicy(["*"]));
-        Assert.Throws<ArgumentException>(() => new CardImagePolicy([], new Uri("http://proxy.test/")));
     }
 
     private static string Actions(string actions) => $$"""{"type":"ActionSet","actions":[{{actions}}]}""";
