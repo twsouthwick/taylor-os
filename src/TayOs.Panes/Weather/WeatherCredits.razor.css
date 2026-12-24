@@ -1,0 +1,16 @@
+.weather-credits {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
+
+.weather-credits h3 { font-size: inherit; margin: 0; }
+.weather-credits ul { list-style: none; margin: 0; padding: 0; }
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .weather-credits a {
+        display: inline-flex;
+        align-items: center;
+        min-inline-size: 44px;
+        min-block-size: 44px;
+    }
+}

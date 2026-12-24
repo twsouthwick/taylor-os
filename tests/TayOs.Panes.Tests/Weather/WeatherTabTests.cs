@@ -44,7 +44,8 @@ public sealed class WeatherTabTests
             tab.FindAll("[aria-labelledby=weather-results-title] li strong").Select(result => result.TextContent.Trim()));
         Assert.Empty(inputs.Places);
         Assert.Empty(inputs.Reads);
-        Assert.NotEmpty(tab.FindAll("a[href='https://www.geonames.org/']"));
+        Assert.Single(tab.FindAll("a[href='https://www.geonames.org/']"));
+        Assert.Single(tab.FindAll($"a[href='{WeatherFakes.OpenMeteo.LicenceUrl}']"));
 
         await tab.Find("button[aria-label='Save Portland, Maine, United States']").ClickAsync(new());
 
@@ -332,7 +333,7 @@ public sealed class WeatherTabTests
         Assert.NotNull(tab.Find(".pane-controls__top .weather-tabs"));
         Assert.Empty(tab.FindAll(".pane-controls__side > *, .pane-controls__primary > *"));
         Assert.Equal(["weather-alerts-title", "weather-conditions-title", "weather-forecast-title", "weather-radar-title",
-                "weather-manage-title", "weather-units-title", "weather-search-title"],
+                "weather-manage-title", "weather-units-title", "weather-search-title", "weather-credits-title"],
             tab.FindAll(".pane-controls__main [id$='-title']").Select(heading => heading.Id)
                 .Where(id => id is not ("weather-hourly-title" or "weather-daily-title" or "weather-results-title")));
         var manage = tab.Find("[aria-labelledby=weather-manage-title]");
@@ -392,11 +393,11 @@ public sealed class WeatherTabTests
         var tab = Render(context);
         var conditions = () => tab.Find("[aria-labelledby=weather-conditions-title]");
 
-        Assert.Contains("Model estimates", conditions().TextContent);
+        Assert.Contains("As of 07:15", conditions().TextContent);
+        Assert.DoesNotContain("Model estimates", conditions().TextContent);
         Assert.Equal(Estimate.ModelTime.ToString("O"), conditions().QuerySelector("time")?.GetAttribute("datetime"));
         Assert.Equal(["10 °C", "Unavailable", "8 km/h", "91 %", "0 mm"],
             conditions().QuerySelectorAll("dd").Select(reading => reading.TextContent));
-        Assert.NotNull(conditions().QuerySelector("a[href='https://open-meteo.com/']"));
         Assert.DoesNotContain("Stale", conditions().TextContent);
 
         clock.Advance(TimeSpan.FromMinutes(15));
@@ -411,7 +412,7 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
-    public async Task ForecastShowsPlaceTimesMissingValuesAndSource()
+    public async Task ForecastShowsPlaceTimesAndMissingValues()
     {
         var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true));
         await using var context = CreateContext(inputs);
@@ -426,24 +427,56 @@ public sealed class WeatherTabTests
                 ["Tue 22 Dec", "12 °C", "4 °C", "60 %", "15 km/h", "35 km/h", "07:30", "16:30"],
                 ["Wed 23 Dec", "9 °C", "Unavailable", "Unavailable", "10 km/h", "25 km/h", "Unavailable", "Unavailable"],
             ], Rows(forecast, "weather-daily-title"));
-        Assert.NotNull(forecast.QuerySelector("a[href='https://open-meteo.com/']"));
         Assert.Contains("Scroll sideways", forecast.QuerySelector(".weather-forecast__hint")!.TextContent);
     }
 
     [Fact]
-    public async Task TheReportsOwnCreditIsShownWithItsConditionsAndForecast()
+    public async Task OneBlockAfterTheSearchResultsCreditsEachDisplayedSource()
     {
-        var credit = new WeatherCredit("Example Weather", "https://weather.example.com/", "CC0", "https://example.com/licence");
-        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)) { Report = WeatherFakes.Report() with { Credit = credit } };
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true))
+        {
+            Alerts = WeatherFakes.Alerts(WeatherFakes.Alert("warn", AlertSeverity.Severe, Now.AddHours(1))),
+        };
         await using var context = CreateContext(inputs);
         var tab = Render(context);
 
-        foreach (var view in new[] { "weather-conditions-title", "weather-forecast-title" })
+        Assert.Empty(tab.FindAll("a[href='https://www.geonames.org/']"));
+        await tab.Find("#weather-query").InputAsync("Portland");
+        await tab.Find("[aria-labelledby=weather-search-title] form").SubmitAsync();
+
+        var credits = Assert.Single(tab.FindAll("[aria-labelledby=weather-credits-title]"));
+        (string Text, string? Url)[] expected =
+        [
+            ("Weather data by Open-Meteo.com", WeatherFakes.OpenMeteo.SourceUrl),
+            ("CC BY 4.0", WeatherFakes.OpenMeteo.LicenceUrl),
+            ("Alerts from the National Weather Service", "https://www.weather.gov/documentation/services-web-api"),
+            ("Radar and base map from NOAA/NWS", "https://www.weather.gov/gis/cloudgiswebservices"),
+            ("Geocoding API", "https://open-meteo.com/en/docs/geocoding-api"),
+            ("GeoNames", "https://www.geonames.org/"),
+        ];
+        Assert.Equal(expected, credits.QuerySelectorAll("a").Select(link => (link.TextContent, link.GetAttribute("href"))));
+        foreach (var (_, url) in expected)
+            Assert.Single(tab.FindAll($"a[href='{url}']"));
+        Assert.True(tab.Markup.IndexOf("weather-results-title", StringComparison.Ordinal)
+            < tab.Markup.IndexOf("weather-credits-title", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task APlaceOutsideTheUsShowsOnlyItsOwnForecastProviderAndLicence()
+    {
+        var credit = new WeatherCredit("Example Weather", "https://weather.example.com/", "CC0", "https://example.com/licence");
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Leeds, null, true))
         {
-            var card = tab.Find($"[aria-labelledby={view}]");
-            Assert.Equal("Weather data by Example Weather", card.QuerySelector("a[href='https://weather.example.com/']")?.TextContent);
-            Assert.Null(card.QuerySelector("a[href='https://open-meteo.com/']"));
-        }
+            Report = WeatherFakes.Report() with { Credit = credit },
+            Alerts = new(Now, AlertCoverage.NotCovered, []),
+            Radar = new(Now, RadarCoverage.NotCovered, [], null),
+        };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+
+        var credits = Assert.Single(tab.FindAll("[aria-labelledby=weather-credits-title]"));
+        Assert.Equal(["Weather data by Example Weather", "CC0"], credits.QuerySelectorAll("a").Select(link => link.TextContent));
+        Assert.Equal([credit.SourceUrl, credit.LicenceUrl], tab.FindAll("a").Select(link => link.GetAttribute("href")));
     }
 
     [Fact]
@@ -514,7 +547,6 @@ public sealed class WeatherTabTests
         Assert.Equal(["07:40", "07:45", "07:50"], radar().QuerySelectorAll(".weather-radar__frames button").Select(b => b.TextContent.Trim()));
         Assert.Equal("true", radar().QuerySelector("button[aria-label='Show radar at 07:50']")?.GetAttribute("aria-current"));
         Assert.Contains("Precipitation intensity", radar().QuerySelector("figure")!.TextContent);
-        Assert.NotNull(radar().QuerySelector("a[href='https://www.weather.gov/gis/cloudgiswebservices']"));
         Assert.Empty(radar().QuerySelectorAll("[data-state]"));
 
         await tab.Find("button[aria-label='Show radar at 07:45, no precipitation']").ClickAsync(new());

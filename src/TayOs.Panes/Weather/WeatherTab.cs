@@ -121,28 +121,47 @@ public sealed class WeatherTab : ControlPane
         if (_places is { Count: 0 })
             yield return new PaneStateControl("weather-saved-empty", PaneRegion.Main, PaneStateKind.Empty,
                 "No saved places yet. Search for a city or postal code to add one.");
+        var now = Clock.GetUtcNow();
+        WeatherCredit[] forecasts = [];
+        var showAlertsCredit = false;
+        var showRadarCredit = false;
         if (Selected is { } selected && _weather.TryGetValue(selected.Location.Id, out var weather))
         {
-            foreach (var control in PlaceControls(selected, weather))
+            var active = ActiveAlerts(weather.Alerts, now);
+            foreach (var control in PlaceControls(selected, weather, active, now))
                 yield return control;
+
+            if (weather.Report is { Credit: { } credit } report && (report.Current is not null || report.Forecast is not null))
+                forecasts = [credit];
+            showAlertsCredit = weather.Alerts?.Coverage == AlertCoverage.Covered && (!weather.AlertsFailed || active.Count > 0);
+            showRadarCredit = weather.Radar?.Coverage == RadarCoverage.Covered;
         }
         else if (_places is { Count: > 0 } available)
         {
             yield return PaneControl.For<WeatherOverview, WeatherOverviewControl>("weather-overview", PaneRegion.Main,
                 new([.. available.Select(place => OverviewPlace(place, available))], Handle<long>(SelectTabAsync)));
+            forecasts = [.. available.Select(place => _weather[place.Location.Id].Report)
+                .Where(report => report?.Current?.Temperature is not null)
+                .Select(report => report?.Credit).OfType<WeatherCredit>().Distinct()];
+            showAlertsCredit = available.Any(place => ActiveAlerts(_weather[place.Location.Id].Alerts, now).Count > 0);
         }
 
         foreach (var control in SettingsControls())
             yield return control;
+        var showSearchCredit = !_searching && !_searchFailed && _results is { Count: > 0 };
+        if (forecasts.Length > 0 || showAlertsCredit || showRadarCredit || showSearchCredit)
+            yield return PaneControl.For<WeatherCredits, WeatherCreditsControl>("weather-credits", PaneRegion.Main,
+                new(forecasts, showAlertsCredit, showRadarCredit, showSearchCredit));
     }
 
-    private IEnumerable<PaneControl> PlaceControls(SavedWeatherPlace selected, PlaceWeather weather)
+    private IEnumerable<PaneControl> PlaceControls(SavedWeatherPlace selected, PlaceWeather weather, IReadOnlyList<WeatherAlert> active,
+        DateTimeOffset now)
     {
         var current = weather.Report?.Current;
         var forecast = weather.Report?.Forecast;
         var zone = forecast?.TimeZone;
 
-        foreach (var control in AlertControls(selected, weather, zone))
+        foreach (var control in AlertControls(selected, weather, zone, active, now))
             yield return control;
 
         if (weather.WeatherRequest is not null && weather.Report is null)
@@ -158,13 +177,13 @@ public sealed class WeatherTab : ControlPane
                 "Couldn't refresh. Showing the last available estimates.");
 
         yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
-            new(Name(selected), current, current is not null && Clock.GetUtcNow() - current.ModelTime >= StaleAfter)
+            new(Name(selected), current, current is not null && now - current.ModelTime >= StaleAfter)
             {
-                Unit = _unit, TimeZone = zone, Credit = weather.Report?.Credit,
+                Unit = _unit, TimeZone = zone,
             });
         if (forecast is not null && weather.Report is { } report)
             yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
-                new(forecast, report.RetrievedAt, Clock.GetUtcNow() - report.RetrievedAt >= StaleAfter, _unit) { Credit = report.Credit });
+                new(forecast, report.RetrievedAt, now - report.RetrievedAt >= StaleAfter, _unit));
         else if (weather.Report is not null)
             yield return new PaneStateControl("weather-forecast-unavailable", PaneRegion.Main, PaneStateKind.Notice,
                 "The forecast is unavailable for this place.");
@@ -204,14 +223,12 @@ public sealed class WeatherTab : ControlPane
                             Disabled = _writing || saved || _places is null,
                         }]);
                 }).ToArray());
-        yield return Attribution("weather-search-credit", PaneRegion.Main, geography: true);
     }
 
-    private IEnumerable<PaneControl> AlertControls(SavedWeatherPlace selected, PlaceWeather weather, TimeZoneInfo? zone)
+    private static IEnumerable<PaneControl> AlertControls(SavedWeatherPlace selected, PlaceWeather weather, TimeZoneInfo? zone,
+        IReadOnlyList<WeatherAlert> active, DateTimeOffset now)
     {
-        var now = Clock.GetUtcNow();
         var alerts = weather.Alerts;
-        var active = ActiveAlerts(alerts, now);
         // After a failed read, an empty list would read as an all-clear, so show the feed as unavailable instead.
         if (alerts is null || weather.AlertsFailed && alerts.Coverage == AlertCoverage.Covered && active.Count == 0)
         {
@@ -297,7 +314,7 @@ public sealed class WeatherTab : ControlPane
         var active = ActiveAlerts(weather.Alerts, now);
         return new(place.Location, TabName(place, places), FullName(place), WeatherFormat.Temperature(current?.Temperature, _unit),
             current?.Temperature is not null && now - current.ModelTime >= StaleAfter,
-            active.Count > 0 ? active[0].Severity : null, weather.Report?.Credit);
+            active.Count > 0 ? active[0].Severity : null);
     }
 
     private static IReadOnlyList<WeatherAlert> ActiveAlerts(AlertReport? report, DateTimeOffset now) =>
@@ -317,9 +334,6 @@ public sealed class WeatherTab : ControlPane
             && string.Equals(other.Location.City, location.City, StringComparison.CurrentCultureIgnoreCase));
         return shared && !string.IsNullOrWhiteSpace(location.Region) ? $"{location.City}, {location.Region}" : location.City;
     }
-
-    private static PaneControl Attribution(string id, PaneRegion region, bool geography) =>
-        PaneControl.For<WeatherAttribution, bool>(id, region, geography);
 
     private static string PlaceName(WeatherLocation location) => string.Join(", ",
         new[] { location.City, location.Region, location.Country }

@@ -87,12 +87,6 @@
     .weather-alerts__details summary {
         padding-block: 0.65rem;
     }
-
-    .weather-alerts__source a {
-        display: inline-flex;
-        align-items: center;
-        min-block-size: 44px;
-    }
 }
 
 .visually-hidden {

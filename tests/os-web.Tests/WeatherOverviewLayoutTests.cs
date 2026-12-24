@@ -117,7 +117,7 @@ public sealed class WeatherOverviewLayoutTests : IAsyncLifetime
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var places = Places.Select(place => new WeatherOverviewPlace(
             new(place.Id, place.City, place.Region, place.Country, place.Latitude, place.Longitude), place.Label,
-            $"{place.Label} ({place.City})", place.Temperature, false, place.Alert, null)).ToArray();
+            $"{place.Label} ({place.City})", place.Temperature, false, place.Alert)).ToArray();
         var overview = ui.Render<WeatherOverview>(parameters => parameters
             .Add(p => p.Context, new PaneViewContext([], null, default, default))
             .Add(p => p.Model, new WeatherOverviewControl(places, EventCallback<long>.Empty)));

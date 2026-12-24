@@ -247,6 +247,34 @@ public sealed class TodayPaperCurationTests
     }
 
     [Fact]
+    public void APreviouslySavedEditionStillReadsItsForecastWhenTheSnapshotIncludesCredit()
+    {
+        using var snapshot = System.Text.Json.JsonDocument.Parse("""
+            {
+              "PreparedAt": "2026-12-21T16:00:00Z", "ZoneId": "America/Los_Angeles", "Sections": [],
+              "Weather": {
+                "Items": [{
+                  "Place": "Home", "Date": "2026-12-21", "High": 54, "Low": 41, "PrecipitationChance": 40,
+                  "Fahrenheit": true, "RetrievedAt": "2026-12-21T15:55:00Z",
+                  "Credit": {"Source": "Open-Meteo.com", "SourceUrl": "https://open-meteo.com/", "Licence": "CC BY 4.0",
+                             "LicenceUrl": "https://creativecommons.org/licenses/by/4.0/"}
+                }],
+                "Notices": []
+              }
+            }
+            """);
+        var result = new JobResult([], [], 1, 0)
+        {
+            Sections = new() { [TodayPaperSnapshot.SectionName] = snapshot.RootElement },
+        };
+
+        var edition = TodayPaperSnapshot.ReadEdition(result);
+        Assert.NotNull(edition);
+        Assert.Equal(new DailyWeather("Home", new(2026, 12, 21), 54, 41, 40, true, edition.PreparedAt.AddMinutes(-5)),
+            Assert.Single(edition.Weather.Items));
+    }
+
+    [Fact]
     public async Task CurationLabelsProviderFailuresAndFailsVisiblyOnInvalidModelOutput()
     {
         var edition = CurationEdition(out var proofs, out _);
@@ -318,8 +346,7 @@ public sealed class TodayPaperCurationTests
             Arg.Any<CancellationToken>());
     }
 
-    private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5),
-        new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"));
+    private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5));
 
     private static TodayPaperSource Source(IServiceProvider services) =>
         new(services, services.GetServices<ITodayPaperContributor>(), new TodayPaperFailures(new TransientDatabaseFailureDetector()),

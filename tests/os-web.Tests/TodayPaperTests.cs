@@ -17,7 +17,6 @@ using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services.News;
 using TayOs.Services;
-using TayOs.Services.Weather;
 using TayOs.Tests.Fakes;
 using TayOs.Testing.Plugin;
 using TayOs.Today;
@@ -143,11 +142,10 @@ public sealed class TodayPaperTests
     }
 
     [Fact]
-    public async Task TheMastheadShowsTheForecastOnScreenAndInPrintAndOnlyAFailedForecastIsExplained()
+    public async Task TheMastheadShowsTheForecastWithoutCreditsOnScreenAndInPrint()
     {
         var empty = new TodayPaperEdition(Now, Pacific, null, new([], []), new([], []), new([], []), null);
-        var forecast = empty with { Weather = new([new("Home", new(2026, 12, 21), 54.4, 40.6, 40, true, Now,
-            new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"))], []) };
+        var forecast = empty with { Weather = new([new("Home", new(2026, 12, 21), 54.4, 40.6, 40, true, Now)], []) };
         var quiet = empty with { Weather = new([], [new(PaperSourceState.Missing, "No default weather place is saved.")]) };
         var failed = empty with { Weather = new([], [new(PaperSourceState.Failed, "The weather forecast could not be loaded.")]) };
         await using var ui = CreatePaperContext();
@@ -157,11 +155,8 @@ public sealed class TodayPaperTests
         const string line = "Home · High 54°F · Low 41°F · 40% chance of precipitation";
         Assert.Equal(line, paper.Find(".paper-edition-line .paper-weather").TextContent);
         Assert.Equal(line, paper.Find(".print-edition-line .print-weather").TextContent);
-        Assert.Equal(["https://open-meteo.com/", "https://creativecommons.org/licenses/by/4.0/"],
-            paper.FindAll(".paper-masthead .paper-weather-credit a").Select(link => link.GetAttribute("href")));
-        Assert.Equal("Weather data by Open-Meteo.com", paper.Find(".paper-weather-credit a").TextContent);
-        Assert.Equal("Weather data by Open-Meteo.com (open-meteo.com) · CC BY 4.0 (creativecommons.org/licenses/by/4.0)",
-            paper.Find(".print-masthead .print-weather-credit").TextContent);
+        Assert.DoesNotContain("Weather data by", paper.Markup, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("CC BY", paper.Markup, StringComparison.OrdinalIgnoreCase);
 
         var missing = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, quiet));
         Assert.Empty(missing.FindAll(".paper-weather, .print-weather"));

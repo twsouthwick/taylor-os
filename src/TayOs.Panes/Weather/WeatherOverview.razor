@@ -87,10 +87,6 @@
             </li>
         }
     </ul>
-    @foreach (var credit in Model.Places.Select(place => place.Credit).OfType<WeatherCredit>().Distinct())
-    {
-        <WeatherDataCredit Credit="credit" />
-    }
 </PaneCard>
 
 @code {

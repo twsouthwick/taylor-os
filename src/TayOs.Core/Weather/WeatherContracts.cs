@@ -3,10 +3,10 @@ namespace TayOs.Services.Weather;
 /// <summary>
 /// The forecast for one date at the owner's default weather place. Temperatures are already in the owner's unit:
 /// Fahrenheit when <paramref name="Fahrenheit"/> is set, otherwise Celsius. <paramref name="PrecipitationChance"/> is the
-/// percentage chance of any precipitation. Show <paramref name="Credit"/> wherever the forecast appears.
+/// percentage chance of any precipitation. Forecast attribution is shown in the Weather pane.
 /// </summary>
 public sealed record DailyWeather(string Place, DateOnly Date, double? High, double? Low, double? PrecipitationChance,
-    bool Fahrenheit, DateTimeOffset RetrievedAt, WeatherCredit Credit);
+    bool Fahrenheit, DateTimeOffset RetrievedAt);
 
 /// <summary>
 /// The attribution a forecast provider's terms require: "Weather data by <paramref name="Source"/>" linked to
