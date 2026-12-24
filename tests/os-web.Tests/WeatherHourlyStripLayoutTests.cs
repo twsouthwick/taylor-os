@@ -72,6 +72,7 @@ public sealed class WeatherHourlyStripLayoutTests : IAsyncLifetime
         Assert.Equal(Cases.Select(c => c.Case), layout.Strips.Select(strip => strip.Case));
         foreach (var strip in layout.Strips.Where(strip => strip.Case != "empty"))
         {
+            Assert.NotNull(strip.Region);
             Assert.True(strip.Region.Right <= strip.Card.Right + 0.5, $"{strip.Case}: the strip leaves its card at {width} px.");
             Assert.Equal("hidden", strip.OverflowY);
             Assert.True(strip.ScrollHeight <= strip.ClientHeight, $"{strip.Case}: the strip scrolls vertically at {width} px.");
