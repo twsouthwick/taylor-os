@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.AgentRuns;
+using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
 using TayOs.Components.Panes.Workstreams;
@@ -16,7 +17,7 @@ namespace TayOs.Tests;
 public sealed class PaneRoutesTests
 {
     private const string Id = "1ee95a70-e599-4e86-84bf-e2a4374fc8af";
-    private readonly PaneRoutes _routes = new([new TodayPaneView(), new TasksPaneView()]);
+    private readonly PaneRoutes _routes = new([new TodayPaneView(), new TasksPaneView(), new MailPaneView()]);
 
     [Theory]
     [InlineData("", "today", null)]
@@ -30,6 +31,33 @@ public sealed class PaneRoutesTests
         Assert.Equal(destination, _routes.Match(path));
         Assert.Equal(id is null ? pane == "today" ? "/app/today" : "/app/queue" : $"/app/queue/jobs/{id}",
             new Uri(new Uri("https://taylor.example/app/"), _routes.Href(destination)!).AbsolutePath);
+    }
+
+    [Theory]
+    [InlineData("18c2f0a9b3e4d5f6", "18c2f0a9b3e4d5f6")]
+    [InlineData("AAMkAGI2TG93AAA=/x+y==", "AAMkAGI2TG93AAA=/x+y==")]
+    [InlineData("<CAF=synthetic@mail.example>", "<CAF=synthetic@mail.example>")]
+    public void MailMessageKeysRoundTripProviderIdsAsOneOpaqueSegment(string messageId, string expectedId)
+    {
+        const string Alias = "0f6b1c2d3e4f40a1b2c3d4e5f6a7b8c9";
+        var destination = PaneDestination.MailMessage(Alias, messageId);
+        var href = _routes.Href(destination)!;
+        var segments = href.Split('/');
+        Assert.Equal([".", "mail", "accounts", Alias, "messages"], segments[..5]);
+        Assert.Equal(6, segments.Length);
+        Assert.DoesNotContain(messageId, href);
+        Assert.Equal(PaneDestination.MailMessage(Alias, expectedId), _routes.Match(href[2..]));
+
+        // The same provider ID in another mailbox has its own path.
+        Assert.NotEqual(href, _routes.Href(PaneDestination.MailMessage("another", messageId)));
+    }
+
+    [Fact]
+    public void MailViewsWithoutAMessageOpenTheMailPane()
+    {
+        Assert.Equal("./mail", _routes.Href(PaneDestination.MailNeedsYou()));
+        Assert.Equal("./mail", _routes.Href(PaneDestination.MailBriefing("gmail-1")));
+        Assert.Equal(new PaneDestination("mail"), _routes.Match("mail"));
     }
 
     [Theory]
@@ -54,7 +82,11 @@ public sealed class PaneRoutesTests
     [Theory]
     [InlineData("workstreams")]
     [InlineData("overview")]
-    [InlineData("mail")]
+    [InlineData("mail/accounts/gmail-1/messages")]
+    [InlineData("mail/accounts/gmail-1/messages/YWJj=")]
+    [InlineData("mail/accounts/gmail-1/messages/YWJ")]
+    [InlineData("mail/accounts/gmail-1/messages/_w")]
+    [InlineData("mail/messages/YWJj")]
     [InlineData("today/paper")]
     [InlineData("settings")]
     [InlineData("queue/jobs")]

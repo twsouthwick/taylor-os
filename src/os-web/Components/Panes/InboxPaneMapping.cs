@@ -12,8 +12,10 @@ internal static class InboxPaneMapping
             { CanReadMail = mailbox.CanReadMail };
 
     internal static PaneInboxPage ToPanePage(InboxGroupPage page, PaneInboxGroup group) =>
-        new(group, page.Total, page.Messages.Select(message => new PaneInboxMessage(message.MailboxAlias, message.MessageId,
-            message.Sender, message.Subject, message.ReceivedAtUtc, message.IsRead, message.HandledAtUtc,
-            message.Rationale, message.StatusLabel, message.ThreadCount, message.LeftAloneReason)
-            { ContentVersion = message.ContentVersion, FolderName = message.FolderName }).ToArray());
+        new(group, page.Total, page.Messages.Select(ToPaneMessage).ToArray());
+
+    internal static PaneInboxMessage ToPaneMessage(InboxMessageView message) =>
+        new(message.MailboxAlias, message.MessageId, message.Sender, message.Subject, message.ReceivedAtUtc, message.IsRead,
+            message.HandledAtUtc, message.Rationale, message.StatusLabel, message.ThreadCount, message.LeftAloneReason)
+        { ContentVersion = message.ContentVersion, FolderName = message.FolderName };
 }

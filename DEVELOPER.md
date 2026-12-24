@@ -646,7 +646,11 @@ segment, and bind each placeholder with a typed `PaneRouteParameter`. For exampl
 `PaneDestination.ItemId`, [`WeatherPaneView`](src/TayOs.Panes/Weather/WeatherPaneView.cs) binds
 `places/{placeId}` to a saved place's canonical numeric ID, and
 [`AgentRunsPaneView`](src/TayOs.Panes/AgentRuns/AgentRunsPaneView.cs) binds `runs/{runId}` to a
-run's GUID. Use `PaneNavigation.Navigate` for interactive selection or
+run's GUID. Bind provider IDs that can contain `/`, `+` or `=` as an opaque key:
+[`MailPaneView`](src/TayOs.Panes/Mail/MailPaneView.cs) binds
+`accounts/{accountAlias}/messages/{messageKey}`, where the key is the message ID as unpadded base64url
+and only the canonical key matches. A destination without an `ItemId`, such as a view or section,
+links to the pane's own path. Use `PaneNavigation.Navigate` for interactive selection or
 `PaneRoutes.Href` for an app-relative anchor; don't build detail URLs by concatenation or use
 query parameters for selection. Route shapes may not overlap each other or host endpoints.
 Resolve selections independently of filters and list pages through the pane's owner-scoped read

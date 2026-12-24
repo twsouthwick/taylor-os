@@ -106,7 +106,8 @@ public sealed class PaneRoutes
                 return $"./{pane.RouteSegment}/{string.Join('/', segments)}";
         }
 
-        return pane.DetailRoutes.Count == 0 || destination == new PaneDestination(pane.Id)
+        // A view or section without an item opens the pane's canonical path; the shell keeps the destination in memory.
+        return pane.DetailRoutes.Count == 0 || destination.ItemId is null
             ? $"./{pane.RouteSegment}"
             : null;
     }

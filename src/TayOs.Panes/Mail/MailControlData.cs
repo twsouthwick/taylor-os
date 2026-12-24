@@ -39,6 +39,15 @@ public sealed record ReadingPaneData(PaneInboxGroup Group, PaneInboxMessage? Mes
     public EventCallback OnKeepSender { get; init; }
     public EventCallback OnToggleSimilar { get; init; }
     public PaneCardActions? CardActions { get; init; }
+
+    /// <summary>A linked message is being read from its mailbox.</summary>
+    public bool Loading { get; init; }
+
+    /// <summary>A linked message is missing or its mailbox can't read it.</summary>
+    public bool Unavailable { get; init; }
+
+    /// <summary>Returns from an unavailable message to the Mail list.</summary>
+    public EventCallback OnBack { get; init; }
 }
 
 public sealed record CleanupMailboxData(PaneInboxMailbox Mailbox, MailCleanupState State,

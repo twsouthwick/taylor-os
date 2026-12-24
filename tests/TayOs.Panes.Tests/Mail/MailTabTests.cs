@@ -204,40 +204,106 @@ public sealed class MailTabTests
     }
 
     [Fact]
-    public async Task NeedsYouDestinationSelectsTheMessageInTheRequestedMailbox()
+    public async Task AMessageLinkReadsThroughItsMailboxIndependentOfTheLoadedFolder()
     {
-        var message = Message("same", "Personal version", "Reply");
-        await using var context = CreateContext(new FakeInbox(Overview((PaneInboxGroup.NeedsYou,
-            [message with { MailboxAlias = "outlook-1", Subject = "Work version" }, message]))));
-        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
-            new(PaneDestination.MailNeedsYou(message.MailboxAlias, message.MessageId), default)));
+        var personal = Message("same", "Personal version", "Reply");
+        var work = personal with { MailboxAlias = "outlook-1", Subject = "Work version", IsRead = false };
+        // Neither message is on a loaded page, and the list is filtered to another folder.
+        var visible = Message("other", "Visible", "Reply");
+        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [visible])))
+        {
+            Messages = { [(personal.MailboxAlias, personal.MessageId)] = new(PaneInboxGroup.NeedsYou, personal),
+                [(work.MailboxAlias, work.MessageId)] = new(PaneInboxGroup.LeftAlone, work),
+                [(visible.MailboxAlias, visible.MessageId)] = new(PaneInboxGroup.NeedsYou, visible) }
+        };
+        await using var context = CreateContext(inbox);
+        var navigation = new NavigationHarness(context, PaneDestination.MailMessage(work.MailboxAlias, work.MessageId));
+
+        var tab = navigation.Render();
+
+        Assert.Equal("Work version", tab.Find(".pane-detail__header h3").TextContent);
+        Assert.Equal("page", RailItem(tab, "Left alone").GetAttribute("aria-current"));
+        Assert.Equal([("outlook-1", "same")], inbox.Lookups);
+        Assert.Empty(inbox.Handled);
+
+        // Browser Back to the list clears the selection; Forward reopens the message.
+        navigation.Go(new PaneDestination(MailPaneView.PaneId));
+        Assert.NotNull(tab.Find("[data-state=no-selection]"));
+        navigation.Go(PaneDestination.MailMessage(work.MailboxAlias, work.MessageId));
+        Assert.Equal("Work version", tab.Find(".pane-detail__header h3").TextContent);
+
+        // Choosing another folder leaves the link so the address matches what's shown.
+        ShowFolder(tab, PaneInboxGroup.NeedsYou);
+        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
+
+        // Selecting a row navigates to its link.
+        tab.FindAll(".message-row").Single(row => row.QuerySelector(".row-subject")!.TextContent == "Visible").Click();
+        Assert.Equal(PaneDestination.MailMessage(Gmail.Alias, "other"), navigation.Current);
+        Assert.Equal("Visible", tab.Find(".pane-detail__header h3").TextContent);
+    }
+
+    [Fact]
+    public async Task MissingOrInaccessibleLinkedMessagesShowOneUnavailableStateAndRecover()
+    {
+        var message = Message("retry", "Recovered request", "Reply");
+        var unavailable = true;
+        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [])))
+        {
+            Lookup = key => unavailable ? throw new TimeoutException()
+                : key == (message.MailboxAlias, message.MessageId) ? new(PaneInboxGroup.NeedsYou, message) : null
+        };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(inbox, changes: changes);
+        var navigation = new NavigationHarness(context, PaneDestination.MailMessage("outlook-1", message.MessageId));
+        var tab = navigation.Render();
+        Assert.Equal("Message unavailable", tab.Find(".pane-detail__header h3").TextContent);
+        var unavailableText = tab.Find(".pane-detail").TextContent;
+
+        // The same ID in another mailbox is never used in its place, and a failed read looks the same.
+        unavailable = false;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox(message.MailboxAlias)));
+        Assert.Equal(unavailableText, tab.Find(".pane-detail").TextContent);
+        Assert.All(inbox.Lookups, lookup => Assert.Equal("outlook-1", lookup.Alias));
+
+        navigation.Go(PaneDestination.MailMessage(message.MailboxAlias, message.MessageId));
+        tab.WaitForAssertion(() => Assert.Equal("Recovered request", tab.Find(".pane-detail__header h3").TextContent));
+
+        navigation.Go(PaneDestination.MailMessage(message.MailboxAlias, "missing"));
+        Assert.Equal(unavailableText, tab.Find(".pane-detail").TextContent);
+        await PaneButton(tab, "Back to Mail").ClickAsync(new());
+        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
+        Assert.Empty(inbox.Handled);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALinkedMessageTheLookupCanNoLongerReadIsUnavailableEvenWhenCached(bool readableMailboxes)
+    {
+        // The overview still has the message, but it was removed or its mailbox lost read access since.
+        var cached = Message("gone", "Cached subject", "Reply");
+        var mailboxes = readableMailboxes ? new[] { Gmail } : [Gmail with { CanReadMail = false }];
+        await using var context = CreateContext(new FakeInbox(Overview([(PaneInboxGroup.NeedsYou, [cached])], mailboxes)));
+        var navigation = new NavigationHarness(context, PaneDestination.MailMessage(cached.MailboxAlias, cached.MessageId));
+
+        var tab = navigation.Render();
+
+        Assert.Equal("Message unavailable", tab.Find(".pane-detail__header h3").TextContent);
+        Assert.DoesNotContain("Cached subject", tab.Find("[aria-label=Details]").TextContent);
+        await PaneButton(tab, "Back to Mail").ClickAsync(new());
+        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
+    }
+
+    [Fact]
+    public async Task NeedsYouDestinationOpensTheFolderWithoutASelection()
+    {
+        await using var context = CreateContext(new FakeInbox(Overview((PaneInboxGroup.LeftAlone, [Message("a", "Lunch", "Left alone")]))));
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value, new(PaneDestination.MailNeedsYou(), default)));
 
         var tab = Render(context);
 
         Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
-        Assert.Equal("Personal version", tab.Find(".pane-detail__header h3").TextContent);
-    }
-
-    [Fact]
-    public async Task NeedsYouDestinationSelectsTheMessageAfterInboxRecovery()
-    {
-        var message = Message("retry", "Recovered request", "Reply");
-        var overview = Overview((PaneInboxGroup.NeedsYou, [message]));
-        var unavailable = true;
-        var inbox = new FakeInbox(overview) { Respond = _ => unavailable ? throw new TimeoutException() : overview };
-        var changes = new FakeOwnerChanges(OwnerId);
-        await using var context = CreateContext(inbox, changes: changes);
-        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
-            new(PaneDestination.MailNeedsYou(message.MailboxAlias, message.MessageId), default)));
-        var tab = Render(context);
-        Assert.Contains("could not be refreshed", tab.Markup);
-        Assert.DoesNotContain("no longer on the Needs you list", tab.Markup);
-
-        // The watch's poll fallback, or the next Inbox change, retries the failed load.
-        unavailable = false;
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox(message.MailboxAlias)));
-
-        tab.WaitForAssertion(() => Assert.Equal("Recovered request", tab.Find(".pane-detail__header h3").TextContent));
+        Assert.NotNull(tab.Find("[data-state=no-selection]"));
     }
 
     [Fact]
@@ -1269,8 +1335,42 @@ public sealed class MailTabTests
                 ? new SavedFolderReading(message, "<img src=x onerror=alert(1)> Your December invoice is ready.", false) : null);
     }
 
+    /// <summary>Plays the dashboard shell: each navigation becomes the pane's current destination.</summary>
+    private sealed class NavigationHarness(BunitContext context, PaneDestination start)
+    {
+        private IRenderedComponent<CascadingValue<PaneNavigation>>? _root;
+
+        public PaneDestination Current { get; private set; } = start;
+
+        public IRenderedComponent<MailTab> Render()
+        {
+            _root = context.Render<CascadingValue<PaneNavigation>>(Parameters);
+            return _root.FindComponent<MailTab>();
+        }
+
+        public void Go(PaneDestination destination)
+        {
+            Current = destination;
+            _root!.Render(Parameters);
+        }
+
+        private void Parameters(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters) =>
+            parameters.Add(c => c.Value, new PaneNavigation(Current, EventCallback.Factory.Create<PaneDestination>(this, Go)))
+                .AddChildContent<MailTab>(child => child.Add(p => p.Title, "Mail").Add(p => p.Context, PaneContext()));
+    }
+
     private sealed class FakeInbox(PaneInboxOverview overview, Exception? failure = null) : IMailPaneInbox
     {
+        public Dictionary<(string Alias, string MessageId), PaneInboxSelection> Messages { get; } = [];
+        public Func<(string Alias, string MessageId), PaneInboxSelection?>? Lookup { get; init; }
+        public List<(string Alias, string MessageId)> Lookups { get; } = [];
+
+        public Task<PaneInboxSelection?> GetMessageAsync(string alias, string messageId, CancellationToken ct)
+        {
+            Lookups.Add((alias, messageId));
+            return Task.FromResult(Lookup is { } lookup ? lookup((alias, messageId)) : Messages.GetValueOrDefault((alias, messageId)));
+        }
+
         public int PageSize => 25;
         public Func<PaneInboxQuery, PaneInboxOverview>? Respond { get; init; }
         public Queue<TaskCompletionSource<PaneInboxOverview>>? Pending { get; init; }

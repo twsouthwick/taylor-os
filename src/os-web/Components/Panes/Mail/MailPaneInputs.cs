@@ -62,14 +62,21 @@ internal static class MailPaneInputs
             var result = await store.GetOverviewAsync(new InboxQuery(query.Mailbox, query.Search, query.UnreadOnly,
                 sort, query.Limits.ToDictionary(pair => ToStoreGroup(pair.Key), pair => pair.Value)), ct);
             return new(result.Mailboxes.Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray(),
-                result.Groups.Select(page => ToPanePage(page, page.Group switch
-                {
-                    InboxGroup.NeedsYou => PaneInboxGroup.NeedsYou,
-                    InboxGroup.SuggestedCleanup => PaneInboxGroup.SuggestedCleanup,
-                    InboxGroup.LeftAlone => PaneInboxGroup.LeftAlone,
-                    _ => throw new InvalidOperationException($"Unknown Inbox group: {page.Group}.")
-                })).ToArray(), result.NeedsYouTotal);
+                result.Groups.Select(page => ToPanePage(page, ToPaneGroup(page.Group))).ToArray(), result.NeedsYouTotal);
         }
+
+        public async Task<PaneInboxSelection?> GetMessageAsync(string alias, string messageId, CancellationToken ct) =>
+            await store.GetMessageAsync(alias, messageId, ct) is { } message
+                ? new(ToPaneGroup(message.Group), ToPaneMessage(message))
+                : null;
+
+        private static PaneInboxGroup ToPaneGroup(InboxGroup group) => group switch
+        {
+            InboxGroup.NeedsYou => PaneInboxGroup.NeedsYou,
+            InboxGroup.SuggestedCleanup => PaneInboxGroup.SuggestedCleanup,
+            InboxGroup.LeftAlone => PaneInboxGroup.LeftAlone,
+            _ => throw new InvalidOperationException($"Unknown Inbox group: {group}.")
+        };
 
         public Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct) =>
             store.SetHandledAsync(alias, messageId, handled, ct);

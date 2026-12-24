@@ -79,7 +79,9 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
         Folder = group;
     }
 
-    public void Select(PaneInboxMessage message) => SelectedKey = (message.MailboxAlias, message.MessageId);
+    public void Select(PaneInboxMessage message) => SelectKey(message.MailboxAlias, message.MessageId);
+
+    public void SelectKey(string alias, string messageId) => SelectedKey = (alias, messageId);
 
     public void ClearSelection() => SelectedKey = null;
 
