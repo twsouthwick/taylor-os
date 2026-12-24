@@ -1114,7 +1114,60 @@ metadata only.
 Outside Development, the app also requires `DataProtection__CertificatePath` (and usually
 `DataProtection__CertificatePassword`) to encrypt the Data Protection key ring stored in PostgreSQL.
 
+## Feature hosts and feature chains
+
+An `IFeatureHost` exposes its `Features` and a `ChangeToken`. A host creator runs
+`IFeatureChain<TContext>.AddFeaturesAsync(context, ct)` from `TayOs.Plugins` before handing out
+the host. Core's covariant `IFeatureContext<THost>` exposes a read-only `Host` and the
+`Services` for that host's scope. A link implements Core's contravariant `IFeatureProvider<TContext>`
+and changes only `context.Host.Features`. The host does not expose its setup context. In
+particular, account grants and token sources and feed credentials stay in their contexts;
+features capture only what they need.
+
+Each host gets one fixed context. These are the context contracts for the migration, not types
+introduced by the primitives alone:
+
+| Context | Host | Additional read-only setup |
+| --- | --- | --- |
+| `IUserFeatureContext` | `ITayOsUser` | None |
+| `IAccountFeatureContext` | `IConnectedAccount` | `Grant`, `Tokens`, `Http`, `IsCurrentClient`, `Allows(Type)` |
+| `IFeedFeatureContext` | `IFeedSource` | `CredentialRevision`, `CredentialRequired`, `Credential`, `FetchAsync` |
+| `IWeatherPlaceFeatureContext` | `IWeatherPlace` | None |
+
+Register an internal link from its owning module or provider's `Add<Area>()` or
+`Add<Provider>()` extension: `tayOs.AddFeatureProvider<TContext, TProvider>(order: 0)`.
+Provider links decide whether the host applies to them; shared code does not switch on
+provider or module IDs. Links are resolved from `context.Services` and can inject scoped
+dependencies. The chain awaits one link before resolving the next; an exception stops it.
+Compatible base-context links also run, including links for `IFeatureContext<IFeatureHost>`.
+Links run in ascending order, preserving registration order for ties. The first registration
+of a context/provider pair wins. Providers bind at `0`. Use a positive order for an override
+or decorator: read the earlier feature with `Features.Get<T>()`, then replace it with
+`Features.Set<T>(replacement)` or remove it with `Features.Set<T>(null)`. The platform grant
+scope filter runs last when account binding moves to the chain.
+
+`AddKeyed<T>(key, item)` adds an entry by feature type and ordinal string key and rejects
+duplicates. Use `TryAddKeyed<T>` to leave an existing entry alone, `RemoveKeyed<T>` to remove
+one, `GetKeyed<T>` to look one up (null if missing), and `GetAll<T>()` for an insertion-order
+snapshot. Different types may use the same key. Removing and re-adding puts the entry last.
+The planned user accessors `user.Accounts`, `user.Feeds` and `user.WeatherPlaces` read the
+corresponding keyed entries. Long-lived scopes rebuild an entry when its `ChangeToken` fires.
+
+Test a link with a fake context, a fresh `FeatureCollection` and a real test DI scope. Seed
+the earlier feature when testing an override. For behavior that depends on multiple links,
+register them on a test `ITayOsBuilder`, run the chain, and assert the resulting features.
+Cover missing or inapplicable features and use fake grants, tokens and HTTP dependencies;
+do not use a real mailbox.
+
+Chain-built hosts keep writable feature collections. **Feature presence is not authorization.**
+Write paths still check the grant, revision and required approval at commit time. Until each
+host migrates, its existing binding API and read-only behavior remain unchanged; see the
+[feature-chains skill](.agents/skills/feature-chains/SKILL.md) for migration status.
+
 ## Connected accounts and features
+
+See [Feature hosts and feature chains](#feature-hosts-and-feature-chains) for the shared
+primitives and the account binding migration.
 
 A connected account is an `IConnectedAccount` (`src/TayOs.Core/Services/ConnectedAccounts.cs`): its
 owner-scoped `Alias`, its `Provider` (an `AccountProviderKind` with the stored ID and display label),
@@ -1169,6 +1222,10 @@ Messages take their names from the account's `AccountProviderKind`: `Label` for 
 provider ID.
 
 ### Adding a provider assembly
+
+For a host that has migrated, add a provider link as described in
+[Feature hosts and feature chains](#feature-hosts-and-feature-chains). Use the existing
+binding contracts below until that host migrates.
 
 Create the provider as a class library referencing `TayOs.Core` and `TayOs.Plugins`
 (plus any necessary provider SDK packages). Name it `TayOs.<Area>.<Source>` when it serves one module,
