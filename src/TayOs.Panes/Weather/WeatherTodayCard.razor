@@ -57,7 +57,10 @@
             <p class="weather-today__source">
                 <small>
                     Updated <time datetime="@report.RetrievedAt.ToString("O", CultureInfo.InvariantCulture)">@Retrieved(report)</time>
-                    · <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>
+                    @if (report.Credit is { } credit)
+                    {
+                        <span> · <a href="@credit.SourceUrl">Weather data by @credit.Source</a></span>
+                    }
                 </small>
                 @if (Clock.GetUtcNow() - report.RetrievedAt >= WeatherTab.StaleAfter)
                 {

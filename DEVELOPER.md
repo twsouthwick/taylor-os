@@ -1093,7 +1093,9 @@ foreign key to a News table.
 The host adapts the module's contracts to the Weather pane's own types in `WeatherPaneSource`. It searches
 through `IWeatherPlaceSearch` and reads a saved place's forecast, radar and alerts from the features on
 `user.WeatherPlaces`; a place without radar or alerts reads as not covered, as it did when the provider
-reported no coverage. See [weather place links](#weather-place-links).
+reported no coverage. The forecast feature's credit travels on the pane's report, so the conditions,
+forecast and Today card credit whichever provider served it. Saved places that can't load read as
+unavailable. See [weather place links](#weather-place-links).
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.
 Curated editions stay in job results. The paper learns which calendar accounts lack read access through

@@ -53,6 +53,6 @@ internal sealed class TestWeather(IServiceProvider services)
     public async Task<AlertReport> ReadAlertsAsync(double latitude, double longitude, CancellationToken ct) =>
         await (await Feature<IAlertFeature>(latitude, longitude)).ReadAlertsAsync(ct);
 
-    private async Task<T> Feature<T>(double latitude, double longitude) =>
+    private async Task<T> Feature<T>(double latitude, double longitude) where T : notnull =>
         (await WeatherTestServices.PlaceAsync(services, latitude, longitude)).Features.GetRequiredFeature<T>();
 }

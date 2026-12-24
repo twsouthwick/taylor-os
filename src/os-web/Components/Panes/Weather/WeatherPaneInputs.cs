@@ -7,10 +7,11 @@ namespace TayOs.Components.Panes.Weather;
 
 /// <summary>
 /// Adapts the weather module's places, place search and the features on the user's saved places to the pane's own
-/// contracts. A place without radar or alerts reads as not covered.
+/// contracts. A place without radar or alerts reads as not covered. When the saved places can't be loaded, each read is
+/// unavailable, like a provider failure.
 /// </summary>
 internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWeatherPlaceSearch search, ITayOsUser owner,
-    ICurrentUser user, IOwnerChangePublisher changes, TimeProvider clock) : IWeatherPaneInputs
+    ICurrentUser user, IOwnerChangePublisher changes, TimeProvider clock, IPaneFailures failures) : IWeatherPaneInputs
 {
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
         (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
@@ -31,13 +32,15 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
 
     public async Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct)
     {
+        Module.IForecastFeature feature;
         Module.WeatherReport report;
         try
         {
-            report = await ((await PlaceAsync(location, ct))?.Features.Get<Module.IForecastFeature>()
-                ?? throw new Module.WeatherUnavailableException()).ReadWeatherAsync(ct);
+            feature = (await PlaceAsync(location, ct))?.Features.Get<Module.IForecastFeature>()
+                ?? throw new Module.WeatherUnavailableException();
+            report = await feature.ReadWeatherAsync(ct);
         }
-        catch (Module.WeatherUnavailableException)
+        catch (Exception ex) when (ex is Module.WeatherUnavailableException or SavedPlacesUnavailableException)
         {
             throw new WeatherUnavailableException();
         }
@@ -52,7 +55,10 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
                         hour.WindSpeed, hour.WindGusts))],
                     [.. forecast.Days.Select(day => new DailyForecast(day.Date, day.High, day.Low, day.PrecipitationChance,
                         day.WindSpeed, day.WindGusts, day.Sunrise, day.Sunset))])
-                : null);
+                : null)
+        {
+            Credit = new(feature.Credit.Source, feature.Credit.SourceUrl, feature.Credit.Licence, feature.Credit.LicenceUrl),
+        };
     }
 
     public async Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct)
@@ -64,7 +70,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
                 ? await radar.ReadRadarAsync(ct)
                 : Module.RadarReport.NotCovered(clock.GetUtcNow());
         }
-        catch (Module.RadarUnavailableException)
+        catch (Exception ex) when (ex is Module.RadarUnavailableException or SavedPlacesUnavailableException)
         {
             throw new RadarUnavailableException();
         }
@@ -83,7 +89,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
                 ? await alerts.ReadAlertsAsync(ct)
                 : Module.AlertReport.NotCovered(clock.GetUtcNow());
         }
-        catch (Module.AlertsUnavailableException)
+        catch (Exception ex) when (ex is Module.AlertsUnavailableException or SavedPlacesUnavailableException)
         {
             throw new AlertsUnavailableException();
         }
@@ -127,8 +133,21 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
         return true;
     }
 
-    private Task<Module.IWeatherPlace?> PlaceAsync(WeatherLocation location, CancellationToken ct) =>
-        owner.WeatherPlaces.GetAsync(location.Id, ct);
+    /// <summary>The saved place's host. Failing to load saved places reads as the provider being unavailable.</summary>
+    private async Task<Module.IWeatherPlace?> PlaceAsync(WeatherLocation location, CancellationToken ct)
+    {
+        try
+        {
+            return await owner.WeatherPlaces.GetAsync(location.Id, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException
+            && (failures.IsTransient(ex) || failures.IsSavedDataUnavailable(ex)))
+        {
+            throw new SavedPlacesUnavailableException(ex);
+        }
+    }
+
+    private sealed class SavedPlacesUnavailableException(Exception inner) : Exception("Saved weather places are unavailable.", inner);
 
     private static WeatherLocation ToPane(Module.WeatherLocation location) =>
         new(location.Id, location.City, location.Region, location.Country, location.Latitude, location.Longitude);

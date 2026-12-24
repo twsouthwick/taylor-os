@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Components.Panes;
 using TayOs.Components.Panes.Weather;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -53,7 +54,9 @@ public sealed class WeatherPaneSourceTests
         var radarReport = await inputs.ReadRadarAsync(Oregon, default);
         Assert.Equal((RadarCoverage.Covered, "/weather/radar/images/base"), (radarReport.Coverage, radarReport.BaseMap));
         Assert.Equal(new RadarFrame(Now, RadarFrameState.Unavailable, null), Assert.Single(radarReport.Frames));
+        weather.Credit.Returns(new TayOs.Services.Weather.WeatherCredit("Example", "https://example.com/", "CC0", "https://example.com/cc0"));
         var report = await inputs.ReadWeatherAsync(Oregon, default);
+        Assert.Equal(new WeatherCredit("Example", "https://example.com/", "CC0", "https://example.com/cc0"), report.Credit);
         Assert.Equal(new CurrentWeather(Now, 8, null, 10, 90, 0), report.Current);
         Assert.Equal(new HourlyForecast(Now, 8, 20, 10, null), Assert.Single(report.Forecast!.Hours));
         Assert.Equal(new DailyForecast(new(2026, 12, 22), 9, 2, 40, 12, 30, Now, null), Assert.Single(report.Forecast.Days));
@@ -85,6 +88,19 @@ public sealed class WeatherPaneSourceTests
     }
 
     [Fact]
+    public async Task SavedPlacesThatCantLoadAreUnavailableAndCancellationPropagates()
+    {
+        var (inputs, _, _, _, _) = Inputs(new InvalidOperationException("database down"));
+
+        await Assert.ThrowsAsync<WeatherUnavailableException>(() => inputs.ReadWeatherAsync(Oregon, default));
+        await Assert.ThrowsAsync<RadarUnavailableException>(() => inputs.ReadRadarAsync(Oregon, default));
+        await Assert.ThrowsAsync<AlertsUnavailableException>(() => inputs.ReadAlertsAsync(Oregon, default));
+
+        var (cancelled, _, _, _, _) = Inputs(new OperationCanceledException());
+        await Assert.ThrowsAsync<OperationCanceledException>(() => cancelled.ReadWeatherAsync(Oregon, default));
+    }
+
+    [Fact]
     public async Task SavedPlaceChangesNotifyTheOwnerOnlyWhenTheyChangeSomething()
     {
         var (inputs, places, _, _, changes) = Inputs();
@@ -104,7 +120,7 @@ public sealed class WeatherPaneSourceTests
     private static readonly Guid Owner = Guid.Parse("6d1c9a39-bc64-4a5f-9b4d-0b8b9ad3a1c2");
 
     private static (WeatherPaneSource, Module.IWeatherPlaces, Module.IWeatherPlaceSearch, Module.IWeatherPlace,
-        IOwnerChangePublisher) Inputs()
+        IOwnerChangePublisher) Inputs(Exception? loadFailure = null)
     {
         var places = Substitute.For<Module.IWeatherPlaces>();
         var search = Substitute.For<Module.IWeatherPlaceSearch>();
@@ -113,11 +129,15 @@ public sealed class WeatherPaneSourceTests
         var saved = Substitute.For<Module.IUserWeatherPlaces>();
         saved.GetAsync(Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns((Module.IWeatherPlace?)null);
         saved.GetAsync(Oregon.Id, Arg.Any<CancellationToken>()).Returns(place);
+        if (loadFailure is not null)
+            saved.GetAsync(Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns<Module.IWeatherPlace?>(_ => throw loadFailure);
+        var failures = Substitute.For<IPaneFailures>();
+        failures.IsSavedDataUnavailable(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is InvalidOperationException);
         var owner = Substitute.For<ITayOsUser>();
         owner.Features.Returns(new FeatureCollection());
         owner.Features.Set(saved);
         var changes = Substitute.For<IOwnerChangePublisher>();
-        return (new(places, search, owner, new TestCurrentUser(Owner), changes, new FakeTimeProvider(Now)), places, search, place,
+        return (new(places, search, owner, new TestCurrentUser(Owner), changes, new FakeTimeProvider(Now), failures), places, search, place,
             changes);
     }
 }
