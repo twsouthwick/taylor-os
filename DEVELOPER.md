@@ -617,8 +617,8 @@ one could regress.
 
 ## Dashboard panes
 
-The shell remembers the browser's compact pane list preference. On narrow screens, the active
-pane and its drawer switcher stay visible while the workspace scrolls. The pane that supplies
+The shell remembers the browser's compact pane list preference. On narrow screens, a sticky chip
+shows the active pane and opens the navigation drawer. The pane that supplies
 the work queue sets `ShowsWorkQueue` on its descriptor to make the shell's job status a link.
 For transient action feedback, inject the circuit-scoped
 `PaneNotifications` service and call `ShowAsync` with a `PaneNotification`. A notification can

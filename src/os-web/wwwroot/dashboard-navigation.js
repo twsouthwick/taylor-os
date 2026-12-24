@@ -1,7 +1,7 @@
 const storageKey = "tayos.dashboard.pane-list-collapsed";
 
 export function connect(dotnet, sidebar) {
-    const media = matchMedia("(max-width: 56rem)");
+    const media = matchMedia("(width < 56rem)");
     const list = sidebar.querySelector(".tab-bar");
     const onChange = (event) => {
         dotnet.invokeMethodAsync("SetNarrowLayout", event.matches, list.contains(document.activeElement))
@@ -21,10 +21,10 @@ export function connect(dotnet, sidebar) {
     const prepareDrawer = (event) => {
         if (media.matches && list.hidden && event.target.closest(".pane-list-toggle")) {
             const port = scrollport.getBoundingClientRect();
-            const bar = sidebar.getBoundingClientRect();
-            if (port.bottom - bar.bottom < bar.height * 1.5) {
+            const switcher = sidebar.getBoundingClientRect();
+            if (port.bottom - switcher.bottom < switcher.height * 1.5) {
                 // Pin the switcher first if the masthead leaves too little room for the drawer.
-                scrollport.scrollTop += bar.top - port.top;
+                scrollport.scrollTop += switcher.top - port.top;
             }
             fitDrawer();
         }
