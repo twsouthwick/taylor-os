@@ -38,7 +38,7 @@
   <PropertyGroup>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Jobs'">Microsoft.EntityFrameworkCore.Relational</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.AI'">Microsoft.Agents.AI;Microsoft.Copilot.SDK;Microsoft.Extensions.AI</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data'">Microsoft.EntityFrameworkCore.Relational</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data'">Microsoft.EntityFrameworkCore.Relational;Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Data.Postgres'">Npgsql.EntityFrameworkCore.PostgreSQL;Pgvector.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Design</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Agents'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Features;Microsoft.Extensions.Options.ConfigurationExtensions</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'">Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core</TayOsAllowedPackages>

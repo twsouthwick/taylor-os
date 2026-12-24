@@ -30,4 +30,8 @@ internal sealed class PostgresPlatformOperations : IPlatformDatabaseOperations
     public bool IsUniqueViolation(DbUpdateException exception, string constraintName) =>
         exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } failure
         && failure.ConstraintName == constraintName;
+
+    public int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml) =>
+        db.Database.ExecuteSql(
+            $"INSERT INTO data_protection_keys (\"FriendlyName\", \"Xml\") VALUES ({friendlyName}, {xml}) ON CONFLICT (\"FriendlyName\") DO NOTHING");
 }

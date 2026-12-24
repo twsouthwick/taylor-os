@@ -37,8 +37,8 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Weather.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Implements Core's `IRadarProvider` and `IAlertProvider`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNoaa()`. Each weather provider applies the same outbound HTTP policy to its named clients, covered by `WeatherHttpPolicyTests`. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces, and the contracts a module's providers implement live with them (such as the weather provider contracts in `TayOs.Weather`). Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
-| `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention and startup migration orchestration. Exports no public types. |
-| `src/TayOs.Data.Postgres` | PostgreSQL operations, model mappings, all production migrations and their design-time tooling, readiness and the Data Protection key repository. The host selects it with `builder.TayOs.AddPostgres()`. |
+| `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention, startup migration orchestration, the Data Protection key repository and EF readiness check registration. Exports no public types. |
+| `src/TayOs.Data.Postgres` | PostgreSQL operations (including atomic key inserts), model mappings, all production migrations and their design-time tooling, and the probe's PostgreSQL connection settings. The host selects it with `builder.TayOs.AddPostgres()`. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. Named for its vendor because it serves several modules. |
 | `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its module because it serves only News. |
@@ -916,10 +916,10 @@ exact nearest-neighbor search.
 
 ### Health, telemetry, and HTTP policy
 
-The web host exposes anonymous, status-only `/alive` and `/health` endpoints. `/alive` only
-checks the process. `/health` checks that the web host can connect to PostgreSQL (after startup
-migrations). It doesn't call identity or data providers or depend on the optional Redis cache. The
-AppHost uses `/health` for resource readiness.
+The web host exposes anonymous, status-only `/alive` and `/health` endpoints. `/alive` only checks
+the process. After startup migrations, `/health` uses the built-in EF Core context check to test
+PostgreSQL connectivity on a dedicated, unpooled connection. It doesn't call identity or data
+providers or depend on the optional Redis cache. The AppHost uses `/health` for resource readiness.
 
 The Aspire dashboard receives inbound HTTP traces and HTTP-duration and .NET runtime metrics when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Request telemetry includes only the method, static route

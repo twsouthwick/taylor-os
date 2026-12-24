@@ -5,9 +5,9 @@ using Microsoft.AspNetCore.DataProtection.Repositories;
 
 namespace TayOs.Data;
 
-internal static class PostgresDataProtection
+internal static class DatabaseDataProtection
 {
-    public static void AddPostgresDataProtection(
+    public static void AddDatabaseDataProtection(
         this IServiceCollection services,
         IConfiguration configuration,
         bool isDevelopment)
@@ -20,7 +20,7 @@ internal static class PostgresDataProtection
             if (!isDevelopment)
             {
                 throw new InvalidOperationException(
-                    "DataProtection:CertificatePath is required outside Development to encrypt the PostgreSQL key ring.");
+                    "DataProtection:CertificatePath is required outside Development to encrypt the database key ring.");
             }
 
             // Development keeps ASP.NET's default per-user key ring (DPAPI-protected on Windows), so saved tokens and
@@ -42,7 +42,7 @@ internal static class PostgresDataProtection
 
         dataProtection.ProtectKeysWithCertificate(certificate);
         services.AddTaylorOsExecutionScopes();
-        services.AddSingleton<IXmlRepository>(sp => new PostgresXmlRepository(sp.GetRequiredService<IServiceScopeFactory>()));
+        services.AddSingleton<IXmlRepository>(sp => new DatabaseXmlRepository(sp.GetRequiredService<IServiceScopeFactory>()));
         services.AddOptions<KeyManagementOptions>()
             .Configure<IXmlRepository>((options, repository) => options.XmlRepository = repository);
     }
