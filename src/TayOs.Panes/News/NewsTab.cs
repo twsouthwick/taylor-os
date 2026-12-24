@@ -72,7 +72,8 @@ public sealed class NewsTab : ControlPane
         var feedRefresh = owner is not null && _view.Kind is NewsViewKind.Stories or NewsViewKind.Subscriptions;
         var notices = new NewsNoticesData(_state.Status, _state.Error, feedRefresh ? _state.ActiveRefresh : null,
             feedRefresh ? _state.LatestRefresh : null);
-        yield return PaneControl.For<NewsNotices, NewsNoticesData>("news-notices", PaneRegion.Top, notices) with
+        var noticeRegion = _view.Kind == NewsViewKind.Subscriptions ? PaneRegion.CommandInfo : PaneRegion.Top;
+        yield return PaneControl.For<NewsNotices, NewsNoticesData>("news-notices", noticeRegion, notices) with
         {
             Visible = notices is not { Status: null, Error: null, ActiveRefresh: null, LatestRefresh: null },
         };

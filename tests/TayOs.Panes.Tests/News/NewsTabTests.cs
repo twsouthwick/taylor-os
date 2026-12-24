@@ -437,16 +437,20 @@ public sealed class NewsTabTests
     {
         var store = new FakeSubscriptions([Daily], []) { EditResult = NewsEditResult.Conflict };
         await using var context = CreateContext(store);
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
         var tab = Render(context);
         await SelectFeed(tab, "Daily feed");
 
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
         await tab.InvokeAsync(() => Button(tab, "Edit subscription").Click());
         await tab.InvokeAsync(() => tab.Find(".news-edit-form input[maxlength='256'][required]").Change("Renamed"));
         await tab.InvokeAsync(() => tab.Find(".news-edit-form input[type=checkbox]").Change(true));
         await tab.InvokeAsync(() => Button(tab, "Save changes").Click());
 
         Assert.Equal((OwnerId, Daily.Id, Daily.Version, "Renamed", "Reading", true), Assert.Single(store.Edits));
-        Assert.Contains("This feed changed in another tab", tab.Find("[role=status]").TextContent);
+        Assert.Contains("This feed changed in another tab", tab.Find(".pane-layout__bar [role=status]").TextContent);
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent == "Save changes");
     }
 
