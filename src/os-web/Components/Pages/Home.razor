@@ -32,7 +32,7 @@
         <p role="status">@error</p>
     }
     <DashboardShell Tabs="@Tabs" WorkItems="@_jobs.WorkItems"
-                    ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_jobs.Owner is not null)" />
+                    ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_jobs.Owner is not null && !_visibilityPending)" />
 }
 
 @code {
@@ -63,6 +63,8 @@
     private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _readJobLog;
     private IDisposable? _featureWatch;
     private IReadOnlySet<string>? _hiddenPanes;
+    // Holds the active pane back until the owner's first visibility read, so a hidden default never renders.
+    private bool _visibilityPending;
     private int _visibilityVersion;
 
     private IReadOnlyList<DashboardTab> Tabs
@@ -145,6 +147,7 @@
         _featureWatch?.Dispose();
         _featureWatch = null;
         _hiddenPanes = null;
+        _visibilityPending = false;
         return true;
     }
 
@@ -153,6 +156,7 @@
         if (_jobs.Owner is not { } owner || Services.GetService<ITayOsUser>() is not { } user || user.Id != owner.Id)
             return Task.CompletedTask;
 
+        _visibilityPending = true;
         _featureWatch = ChangeToken.OnChange(() => user.ChangeToken, () => _ = InvokeAsync(async () =>
         {
             try
@@ -182,6 +186,11 @@
         }
         catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
         {
+        }
+        finally
+        {
+            if (!owner.Token.IsCancellationRequested && _visibilityVersion == version)
+                _visibilityPending = false;
         }
     }
 
