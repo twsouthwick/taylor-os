@@ -251,8 +251,10 @@ so update the Google registration if you change `Web:HttpsPort`.
 In Entra, match the authority to the registration's supported account types: a tenant GUID for
 that organization's tenant, `organizations` for work/school accounts across tenants,
 `consumers` for personal Microsoft accounts, or `common` for a registration allowing both work/school
-and personal accounts. Use delegated `Mail.Read`, `Calendars.Read` and `Calendars.ReadWrite` plus the OpenID profile
-and offline consent scopes, not application permissions. Your tenant's consent policy may
+and personal accounts. Use delegated scopes, not application permissions: mail uses `Mail.Read` or
+`Mail.ReadWrite`, calendar uses `Calendars.Read` or `Calendars.ReadWrite`, and Microsoft To Do uses
+`Tasks.Read` or `Tasks.ReadWrite`. Sign-in to the connected account uses `openid`, `profile`, `email`
+and `offline_access`. Your tenant's consent policy may
 require an administrator to approve the app.
 
 In Google Cloud, enable the Gmail API and the Google Calendar API, configure the OAuth consent screen and declared scopes,
@@ -263,7 +265,8 @@ For public production use, `gmail.readonly` is a **restricted** scope: complete 
 including a security assessment when storing or transmitting restricted data as required by
 Google. Calendar sync also requests `calendar.readonly`, a **sensitive** scope: declare it on the consent
 screen, and complete Google's sensitive-scope verification for public production use. Taylor OS only reads
-Google calendars; it never imports into or clears them.
+Google calendars; it never imports into or clears them. To enable Google Tasks, enable the Google
+Tasks API and declare the sensitive `tasks.readonly` and `tasks` scopes for the access levels you offer.
 
 The **Move mail** option requires Outlook `Mail.ReadWrite` or Gmail `gmail.modify` (also restricted).
 Declare the scope in the provider registration and consent screen. It allows preparation of cleanup
@@ -285,9 +288,10 @@ settings if the user wants to revoke access there too.
 
 Each provider declares the read and write scopes its features need with `AddAccountScopes`.
 Under **Accounts**, use **Add account** to choose a provider and its access. **Technical details**
-shows the exact scopes. The chooser starts with all supported access selected. At least one area
-must be selected; write includes read for that area. Google supports mail read and move, and
-calendar read only. Outlook also supports calendar changes. A calendar-only grant doesn't sync mail.
+shows the exact scopes. The chooser starts with supported access selected except for Tasks, which
+is opt-in. At least one area must be selected; write includes read for that area. Both providers
+support mail read and move, and Tasks read and change. Google calendar access is read-only; Outlook
+also offers calendar write access. A calendar-only grant doesn't sync mail.
 Taylor OS records the selected access that the token response grants. Some providers let the owner
 decline individual scopes; the connection is saved if any usable access remains.
 **Change access** starts with the stored grant. Setting an area to Off stops Taylor OS from using it even

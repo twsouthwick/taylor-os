@@ -29,7 +29,9 @@ Never run two orchestrators. Never take over a live orchestrator unless the user
 
 Check `backlog`, `issuesInFlight` and the recorded workstreams before creating another workstream. For a new one, use `delivery_board_record` with a stable `id`, `title`, `issues` (required), `status: "queued"` and `next`. Arrival doesn't change priority; compare it with the rest of the work at the next check-in.
 
-Every PR must reference its issue (`Closes #N`, or `Part of #N` for partial work) so the board can link them and surface untracked work.
+Every PR must reference its issue (`Closes #N`, or `Part of #N` for partial work). The board
+discovers closing references automatically. For a non-closing reference, also record the PR number
+in the workstream's `prs` list.
 
 ## 3. Start the work
 
