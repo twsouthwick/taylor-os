@@ -39,7 +39,7 @@ Every PR must reference its issue (`Closes #N`, or `Part of #N` for partial work
   - The confirmed decisions, kept separate from your suggestions.
   - Instructions to follow the `pr-delivery` skill and to report back only at milestones or blockers.
 - Right after creating the session, record it: `delivery_board_record` with `sessionId`, `sessionName`, `status: "active"` and `next`.
-- Run independent work in parallel. Serialize work that edits the same hot files (solution, Dockerfile, project files, EF migrations, the same pane or feature folder). Record the queued item as `status: "waiting"` with the reason in `next`.
+- Run independent work in parallel. Serialize work that edits the same hot files (solution, container workflow, project files, EF migrations, the same pane or feature folder). Record the queued item as `status: "waiting"` with the reason in `next`.
 
 ## 4. Keep it moving
 
