@@ -14,6 +14,26 @@ export function connect(dotnet, sidebar) {
         }
     };
     const scrollport = sidebar.closest(".app-shell");
+    const fitDrawer = () => {
+        const space = scrollport.getBoundingClientRect().bottom - sidebar.getBoundingClientRect().bottom;
+        sidebar.style.setProperty("--drawer-space", `${space}px`);
+    };
+    const prepareDrawer = (event) => {
+        if (media.matches && list.hidden && event.target.closest(".pane-list-toggle")) {
+            const port = scrollport.getBoundingClientRect();
+            const bar = sidebar.getBoundingClientRect();
+            if (port.bottom - bar.bottom < bar.height * 1.5) {
+                // Pin the switcher first if the masthead leaves too little room for the drawer.
+                scrollport.scrollTop += bar.top - port.top;
+            }
+            fitDrawer();
+        }
+    };
+    const fitOpenDrawer = () => {
+        if (media.matches && !list.hidden) {
+            fitDrawer();
+        }
+    };
     let bottom = scrollport.getBoundingClientRect().bottom;
     const keepFocusVisible = new ResizeObserver(() => {
         const nextBottom = scrollport.getBoundingClientRect().bottom;
@@ -25,11 +45,15 @@ export function connect(dotnet, sidebar) {
             }
         }
         bottom = nextBottom;
+        fitOpenDrawer();
     });
     keepFocusVisible.observe(scrollport);
+    keepFocusVisible.observe(sidebar);
     media.addEventListener("change", onChange);
     document.addEventListener("focusin", closeOutsideDrawer);
     document.addEventListener("pointerdown", closeOutsideDrawer);
+    sidebar.addEventListener("click", prepareDrawer);
+    scrollport.addEventListener("scroll", fitOpenDrawer, { passive: true });
 
     return {
         read() {
@@ -58,6 +82,8 @@ export function connect(dotnet, sidebar) {
             media.removeEventListener("change", onChange);
             document.removeEventListener("focusin", closeOutsideDrawer);
             document.removeEventListener("pointerdown", closeOutsideDrawer);
+            sidebar.removeEventListener("click", prepareDrawer);
+            scrollport.removeEventListener("scroll", fitOpenDrawer);
             keepFocusVisible.disconnect();
         }
     };

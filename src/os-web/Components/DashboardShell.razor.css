@@ -183,6 +183,7 @@ a.tab-button {
     display: grid;
     gap: 1rem;
     min-width: 0;
+    isolation: isolate;
 }
 
 .dashboard-shell ::deep .tab-section {
@@ -323,7 +324,7 @@ a.tab-button {
         inset-block-start: calc(100% + 0.25rem);
         inset-inline-end: 0;
         inline-size: min(21rem, 100%);
-        max-block-size: min(60cqh, calc(100cqh - var(--pane-nav-offset) - 0.75rem));
+        max-block-size: min(60cqh, max(0px, calc(var(--drawer-space, 100cqh) - 0.75rem)));
         overscroll-behavior-block: contain;
         gap: 0.25rem;
         padding: 0.375rem;
@@ -342,5 +343,4 @@ a.tab-button {
     .tab-bar .tab-button {
         min-block-size: 2.75rem;
     }
-
 }

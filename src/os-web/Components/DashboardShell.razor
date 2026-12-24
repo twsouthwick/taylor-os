@@ -228,7 +228,14 @@ else
             else if (_scrollToStart && _browser is { } browser)
             {
                 _scrollToStart = false;
-                await browser.InvokeVoidAsync("scrollToStart", _heading);
+                try
+                {
+                    await browser.InvokeVoidAsync("scrollToStart", _heading);
+                }
+                catch (JSDisconnectedException)
+                {
+                    // There is no browser to scroll after the circuit disconnects.
+                }
             }
         }
 
