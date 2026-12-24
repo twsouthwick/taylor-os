@@ -239,6 +239,8 @@ public sealed class PaneViewCompositionTests
         Assert.DoesNotContain(browser.Invocations, invocation => invocation.Identifier == "save");
 
         await shell.Find(".pane-list-toggle").ClickAsync(new());
+        Assert.True(shell.Find("#pane-list [aria-current=true]").HasAttribute("blazor:onclick:preventDefault"));
+        Assert.False(shell.Find("#pane-list a:not([aria-current])").HasAttribute("blazor:onclick:preventDefault"));
         await shell.Find("#pane-list [aria-current=true]").ClickAsync(new());
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);

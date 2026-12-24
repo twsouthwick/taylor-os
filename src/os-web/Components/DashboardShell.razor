@@ -89,7 +89,8 @@ else
                     {
                         var selected = tab.Id == SelectedTabId;
                         <a class="@GetTabClass(selected)" href="@GetPaneHref(tab)"
-                           aria-current="@(selected ? "page" : null)">@tab.Title</a>
+                           aria-current="@(selected ? "page" : null)"
+                           @onclick:preventDefault="IsCurrentLocation(GetPaneHref(tab))">@tab.Title</a>
                     }
                 </div>
             }
@@ -163,7 +164,7 @@ else
             var selected = entry.Any(tab => tab.Id == SelectedTabId);
             <a @key="first.Id" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
                aria-label="@CompactLabel(label)" title="@CompactLabel(label)" href="@GetPaneHref(first)"
-               @onclick="CloseDrawerForNavigation">
+               @onclick="CloseDrawerForNavigation" @onclick:preventDefault="IsCurrentLocation(GetPaneHref(first))">
                 @Entry(label, first.Icon)
             </a>
         }
@@ -368,6 +369,10 @@ else
     }
 
     private string? GetPaneHref(DashboardTab tab) => PaneRoutes.Href(new(tab.Id));
+
+    // Following a link to the current location would add a duplicate history entry.
+    private bool IsCurrentLocation(string? href) =>
+        href is not null && Navigation.ToAbsoluteUri(href).AbsoluteUri == Navigation.Uri;
 
     private static string GetTabClass(bool selected) => selected ? "tab-button active" : "tab-button";
 
