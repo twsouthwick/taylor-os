@@ -284,12 +284,13 @@ objects or revoking the grant remotely. The Accounts tab links to the provider's
 settings if the user wants to revoke access there too.
 
 Each provider declares the read and write scopes its features need with `AddAccountScopes`.
-**Accounts** shows the exact scopes and starts with all supported areas selected. At least one area
+Under **Accounts**, use **Add account** to choose a provider and its access. **Technical details**
+shows the exact scopes. The chooser starts with all supported access selected. At least one area
 must be selected; write includes read for that area. Google supports mail read and move, and
 calendar read only. Outlook also supports calendar changes. A calendar-only grant doesn't sync mail.
 Taylor OS records the selected access that the token response grants. Some providers let the owner
 decline individual scopes; the connection is saved if any usable access remains.
-**Change access** starts with the stored grant. Unticking an area stops Taylor OS from using it even
+**Change access** starts with the stored grant. Setting an area to Off stops Taylor OS from using it even
 if the provider retains past consent. To revoke consent there too, follow the provider permissions
 link. Existing grants keep their prior access without reconnecting, including move access for
 accounts that previously had cleanup enabled.

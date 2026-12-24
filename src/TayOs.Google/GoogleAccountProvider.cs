@@ -17,6 +17,7 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
     internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Google, ThreadSource.Kind.Label)
     {
         Service = "Google",
+        AccountTypeHint = "Google account",
         CalendarLabel = "Google"
     };
 

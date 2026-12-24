@@ -1,14 +1,49 @@
-@inherits PaneControlComponent<IReadOnlyList<AccountProvider>>
+@inherits PaneControlComponent<ConnectAccountActions.Data>
 
-@if (Model.Count == 0)
-{
-    <span class="connect-actions__none">No providers are configured for new connections.</span>
-}
-else
-{
-    @foreach (var provider in Model)
+<section id="@Model.SectionId" class="connect-account" aria-labelledby="@($"{Model.SectionId}-heading")">
+    <div class="connect-account__header">
+        <h3 id="@($"{Model.SectionId}-heading")">Add an account</h3>
+        <button type="button" class="connect-account__cancel" @onclick="Model.Cancel">Cancel</button>
+    </div>
+    <fieldset class="connect-account__providers">
+        <legend>Step 1 · Choose a provider</legend>
+        <div class="connect-account__tiles">
+            @foreach (var provider in Model.Providers)
+            {
+                var selected = _provider?.ConnectAction == provider.ConnectAction;
+                <label @key="provider.ConnectAction" class="connect-account__tile">
+                    <input type="radio" name="connect-provider" value="@provider.ConnectAction" checked="@selected"
+                           @onchange="() => _provider = provider" />
+                    <span class="connect-account__badge" aria-hidden="true">@provider.Label.FirstOrDefault()</span>
+                    <span>
+                        <strong>@provider.Label</strong>
+                        @if (provider.AccountTypeHint is { } hint)
+                        {
+                            <small>@hint</small>
+                        }
+                    </span>
+                    <span class="connect-account__indicator" aria-hidden="true">@(selected ? "●" : "○")</span>
+                </label>
+            }
+        </div>
+    </fieldset>
+    @if (_provider is { } chosen)
     {
-        <AccountAccessChooser @key="provider.ConnectAction" Provider="provider" Action="@provider.ConnectAction"
-                              Label="@($"Connect {provider.Label}")" Initial="@ConnectedAccountAccess.All" />
+        <AccountAccessChooser @key="chosen.ConnectAction" Provider="chosen" Action="@chosen.ConnectAction"
+                              Initial="@(chosen.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access))"
+                              AddingAccount />
     }
+    else
+    {
+        <p class="connect-account__prompt">Choose a provider to set its access.</p>
+    }
+</section>
+
+@code {
+    public sealed record Data(string SectionId, IReadOnlyList<AccountProvider> Providers, EventCallback Cancel);
+
+    private AccountProvider? _provider;
+
+    protected override void OnInitialized() =>
+        _provider = Model.Providers.Count == 1 ? Model.Providers[0] : null;
 }

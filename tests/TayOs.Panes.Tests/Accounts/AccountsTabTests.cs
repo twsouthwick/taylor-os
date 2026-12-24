@@ -18,44 +18,81 @@ public sealed class AccountsTabTests
     internal static readonly AccountProvider Outlook = new("Outlook", "/fake/connect/outlook",
         [new(ConnectedAccountAccess.MailRead, ["Mail.Read"]), new(ConnectedAccountAccess.MailWrite, ["Mail.ReadWrite"]),
          new(ConnectedAccountAccess.CalendarRead, ["Calendars.Read"]), new(ConnectedAccountAccess.CalendarWrite, ["Calendars.ReadWrite"])],
-        ["openid", "profile", "email", "offline_access"]);
+        ["openid", "profile", "email", "offline_access"])
+        { SignInService = "Microsoft", AccountTypeHint = "Microsoft personal or work account" };
     internal static readonly AccountProvider Gmail = new("Gmail", "/fake/connect/gmail",
         [new(ConnectedAccountAccess.MailRead, ["https://www.googleapis.com/auth/gmail.readonly"]),
          new(ConnectedAccountAccess.MailWrite, ["https://www.googleapis.com/auth/gmail.modify"]),
          new(ConnectedAccountAccess.CalendarRead, ["https://www.googleapis.com/auth/calendar.readonly"])],
-        ["openid", "profile", "email"], "https://myaccount.google.com/connections");
+        ["openid", "profile", "email"], "https://myaccount.google.com/connections")
+        { SignInService = "Google", AccountTypeHint = "Google account" };
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task DisconnectedOwnerCanConnectOnlyToConfiguredProviders(int count)
+    {
+        await using var component = CreateContext(new FakeAccounts([.. new[] { Outlook, Gmail }.Take(count)], []));
+        var tab = Render(component);
+
+        Assert.Contains("No accounts connected.", tab.Markup);
+        Assert.Empty(tab.FindAll("form"));
+        if (count == 0)
+        {
+            Assert.Empty(tab.FindAll(".pane-command-bar button"));
+            Assert.Contains("No providers are configured", tab.Markup);
+            return;
+        }
+
+        await tab.Find("[data-state=no-accounts] button").ClickAsync(new());
+        Assert.Equal("true", tab.Find(".pane-command-bar button").GetAttribute("aria-expanded"));
+        Assert.Equal(count, tab.FindAll("#add-account input[name=connect-provider]").Count);
+        if (count > 1)
+        {
+            Assert.Empty(tab.FindAll("#add-account input[name=connect-provider][checked]"));
+            Assert.Empty(tab.FindAll("form"));
+            await tab.Find($"input[name=connect-provider][value='{Gmail.ConnectAction}']").ChangeAsync(Gmail.ConnectAction);
+            AssertPost(tab, Gmail.ConnectAction, "Continue to Google sign-in");
+            Assert.Equal(["4", "2"], SelectedChoices(tab, $"form[action='{Gmail.ConnectAction}']"));
+            Assert.Empty(tab.FindAll("input[name=calendarAccess][value='8']"));
+            await tab.Find($"input[name=connect-provider][value='{Outlook.ConnectAction}']").ChangeAsync(Outlook.ConnectAction);
+        }
+        Assert.Equal(Outlook.ConnectAction, tab.Find("input[name=connect-provider][checked]").GetAttribute("value"));
+        Assert.Contains("Microsoft personal or work account", tab.Find("#add-account").TextContent);
+        AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
+        Assert.Equal(["4", "8"], SelectedChoices(tab, "#add-account"));
+
+        await tab.Find("#add-account button[type=button]").ClickAsync(new());
+        Assert.Empty(tab.FindAll("#add-account, form"));
+        Assert.Equal("false", tab.Find(".pane-command-bar button").GetAttribute("aria-expanded"));
+    }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task DisconnectedOwnerCanConnectOnlyToConfiguredProviders(bool configured)
+    public async Task ConnectPostsOnlyTheSelectedAreaChoices(bool narrowMail)
     {
-        var source = new FakeAccounts(configured ? [Outlook, Gmail] : [], []);
-        await using var component = CreateContext(source);
-
+        await using var component = CreateContext(new FakeAccounts([Outlook], []));
         var tab = Render(component);
+        await tab.Find(".pane-command-bar button").ClickAsync(new());
+        var mail = narrowMail ? "1" : "0";
+        var calendar = narrowMail ? "0" : "2";
+        await tab.Find($"input[name=mailAccess][value='{mail}']").ChangeAsync(mail);
+        await tab.Find($"input[name=calendarAccess][value='{calendar}']").ChangeAsync(calendar);
 
-        Assert.Contains("No accounts connected.", tab.Markup);
-        Assert.Empty(tab.FindAll(".account-card"));
-        if (configured)
-        {
-            AssertPost(tab, Outlook.ConnectAction, "Continue to Outlook");
-            AssertPost(tab, Gmail.ConnectAction, "Continue to Gmail");
-            Assert.Equal(4, tab.FindAll($"form[action='{Outlook.ConnectAction}'] input[name=access][checked]").Count);
-            Assert.Equal(3, tab.FindAll($"form[action='{Gmail.ConnectAction}'] input[name=access][checked]").Count);
-            Assert.Contains("Mail.ReadWrite", tab.Find($"form[action='{Outlook.ConnectAction}']").TextContent);
-            Assert.Contains("offline_access", tab.Find($"form[action='{Outlook.ConnectAction}']").TextContent);
-            Assert.Contains("https://www.googleapis.com/auth/gmail.modify", tab.Find($"form[action='{Gmail.ConnectAction}']").TextContent);
-            Assert.DoesNotContain("Change calendar", tab.Find($"form[action='{Gmail.ConnectAction}']").TextContent);
-            Assert.Equal(2, tab.FindAll("form").Count);
-            Assert.DoesNotContain("No providers are configured", tab.Markup);
-        }
-        else
-        {
-            Assert.Empty(tab.FindAll("form"));
-            Assert.Contains("No providers are configured", tab.Markup);
-        }
+        Assert.Equal([mail, calendar], SelectedChoices(tab, "#add-account"));
+        Assert.False(tab.Find("#add-account button[type=submit]").HasAttribute("disabled"));
+        AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
+        await tab.Find($"input[name={(narrowMail ? "mailAccess" : "calendarAccess")}][value='0']").ChangeAsync("0");
+        Assert.True(tab.Find("#add-account button[type=submit]").HasAttribute("disabled"));
+        Assert.Contains("Choose at least one kind of access", tab.Find("#add-account [role=status]").TextContent);
     }
+
+    internal static IEnumerable<string?> SelectedChoices<T>(IRenderedComponent<T> tab, string selector)
+        where T : Microsoft.AspNetCore.Components.IComponent =>
+        tab.FindAll($"{selector} :is(input[name=mailAccess], input[name=calendarAccess])[checked]")
+            .Select(input => input.GetAttribute("value"));
 
     [Fact]
     public async Task ConnectedOwnerCanChangeAccessForAnEnabledAccountAndRemoveEitherAccount()
@@ -87,11 +124,10 @@ public sealed class AccountsTabTests
                 Assert.Contains("Mail: none · Calendar: read", card.TextContent);
                 Assert.Single(card.QuerySelectorAll("form"));
             });
-        AssertPost(tab, "/fake/reconnect/personal", "Continue to Gmail");
-        Assert.Equal("1", Assert.Single(tab.FindAll("form[action='/fake/reconnect/personal'] input[name=access][checked]")).GetAttribute("value"));
+        AssertPost(tab, "/fake/reconnect/personal", "Continue to Google sign-in");
+        Assert.Equal(["1", "0"], SelectedChoices(tab, "form[action='/fake/reconnect/personal']"));
         AssertPost(tab, "/fake/remove/personal", "Remove");
         AssertPost(tab, "/fake/remove/work", "Remove");
-        AssertPost(tab, Gmail.ConnectAction, "Continue to Gmail");
         Assert.DoesNotContain("No accounts connected.", tab.Markup);
     }
 
@@ -123,7 +159,7 @@ public sealed class AccountsTabTests
 
         var chooser = Assert.Single(tab.FindAll("[data-section=access] .account-section__body:not([hidden])"));
         Assert.Equal("/fake/reconnect/personal", chooser.QuerySelector("form")?.GetAttribute("action"));
-        Assert.Equal(["1", "2"], chooser.QuerySelectorAll("input[name=access][checked]").Select(input => input.GetAttribute("value")));
+        Assert.Equal(["1", "2"], SelectedChoices(tab, "[data-section=access] .account-section__body:not([hidden])"));
     }
 
     [Theory]

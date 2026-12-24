@@ -1240,8 +1240,10 @@ registered calendar write scopes that the grant doesn't allow, and otherwise rep
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as the Mail module's check of the grant revision, write access and confirmed preview before a move.
 
-The **Accounts** chooser lists the exact scopes per access area before an antiforgery POST starts OAuth.
-New connections start with all registered areas selected; **Change access** starts with the stored grant.
+On **Accounts**, **Add account** opens an inline provider and access chooser. Mail and Calendar offer
+full, read-only, or off where supported, with exact scope names under **Technical details**.
+New connections start with all supported access selected; **Change access** uses the same chooser
+with the stored grant. Both start OAuth through an antiforgery-protected POST.
 The callback records only the selected access that the token response grants. If `scope` is omitted,
 the OAuth request stands in for the response. A write scope includes read in its own area. Earlier
 provider consent never expands a narrower selection. Replacing a grant invalidates previews and prepared
