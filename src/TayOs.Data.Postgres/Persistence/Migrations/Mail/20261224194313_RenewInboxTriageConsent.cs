@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Postgres.Persistence.Migrations.Mail;
 
 /// <inheritdoc />
-public partial class _20261224194313_RenewInboxTriageConsent : Migration
+internal partial class _20261224194313_RenewInboxTriageConsent : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

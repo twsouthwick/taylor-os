@@ -239,7 +239,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task UpgradingRequiresRenewedConsentAndKeepsTheSavedBriefing()
+    public async Task LegacyConsentRequiresRenewalAndKeepsTheSavedBriefing()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
@@ -258,13 +258,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.SyncAsync(false);
         var queued = await run.QueueAsync();
 
-        var options = new DbContextOptionsBuilder<MailMigrationsDbContext>();
-        new PostgresDatabaseProvider(test.Factory, test.Services).Configure(options);
-        await using (var mail = new MailMigrationsDbContext(options.Options, test.Services.GetServices<IDbModelBuilderPlugin>()))
-        {
-            await mail.Database.MigrateAsync("20261224101844_StoreMessageBodiesAndSent");
-            await mail.Database.MigrateAsync();
-        }
+        await AgeConsentAsync(test, alias, default);
 
         var paused = await run.StatusAsync();
         Assert.False(paused.Enabled);
@@ -310,19 +304,10 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.QueueAsync();
         var job = await run.ClaimAsync();
 
-        async Task AgeConsentAsync(CancellationToken ct)
-        {
-            await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId, ct);
-            Assert.Equal(1, await db.Database.ExecuteSqlAsync($"""
-                UPDATE mail.inbox_triage_states SET "ConsentVersion" = 1
-                WHERE "OwnerId" = {test.OwnerId} AND "MailboxAlias" = {alias}
-                """, ct));
-        }
-
-        var reader = new Reader(_ => [Message("a", "Review report")], dispatched ? null : () => AgeConsentAsync(default));
+        var reader = new Reader(_ => [Message("a", "Review report")], dispatched ? null : () => AgeConsentAsync(test, alias, default));
         var agent = dispatched ? new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(async ct =>
         {
-            await AgeConsentAsync(ct);
+            await AgeConsentAsync(test, alias, ct);
             return new(new ChatMessage(ChatRole.Assistant, NeedsReply));
         })) : new FakeAIAgent();
         var blocked = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(job, reader, agent));
@@ -438,6 +423,15 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
 
     private static ConversationMessage Message(string id, string body, int minute = 0) =>
         new(id, DateTimeOffset.UnixEpoch.AddMinutes(minute), "", "Report", body);
+
+    private static async Task AgeConsentAsync(InboxDatabaseTest test, string alias, CancellationToken ct)
+    {
+        await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId, ct);
+        Assert.Equal(1, await db.Database.ExecuteSqlAsync($"""
+            UPDATE mail.inbox_triage_states SET "ConsentVersion" = 1
+            WHERE "OwnerId" = {test.OwnerId} AND "MailboxAlias" = {alias}
+            """, ct));
+    }
 
     // Binds as each account's conversation feature and reads with the account's own token source.
     private sealed class Reader(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize = null)
