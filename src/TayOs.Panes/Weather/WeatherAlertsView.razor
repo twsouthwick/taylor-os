@@ -1,47 +1,48 @@
 @using System.Globalization
 @inherits PaneControlComponent<WeatherAlertsControl>
 
-<PaneCard Title="Weather alerts" HeadingId="weather-alerts-title">
-    <div class="weather-alerts__header">
-        <p class="weather-alerts__source">
-            Checked <time datetime="@Iso(Model.RetrievedAt)">@Format(Model.RetrievedAt, "ddd d MMM HH:mm")</time>@(Model.TimeZone is null ? "" : " · times are place time")
-        </p>
-        <button type="button" class="button-secondary" disabled="@Model.Loading" @onclick="Model.Refresh">Refresh alerts</button>
-    </div>
-
-    @if (Model.Alerts.Count == 0)
-    {
-        <p data-state="weather-alerts-none">No active alerts for @Model.Place.</p>
-    }
-    else
-    {
-        <ul class="weather-alerts__list">
-            @foreach (var alert in Model.Alerts)
-            {
-                <li @key="alert.Id" class="weather-alerts__alert" data-severity="@alert.Severity">
-                    <h3 class="weather-alerts__event">
-                        <span>@alert.Event</span>
-                        <StatusChip Tone="Tone(alert.Severity)">@Severity(alert.Severity)</StatusChip>
-                    </h3>
-                    @if (!string.IsNullOrWhiteSpace(alert.Headline))
+<section class="weather-alerts" aria-labelledby="weather-alerts-title">
+    <h3 id="weather-alerts-title" class="weather-alerts__title">
+        @(Model.Alerts.Count == 1 ? "Active alert" : $"{Model.Alerts.Count} active alerts") for @Model.Place
+    </h3>
+    <ul class="weather-alerts__list">
+        @foreach (var alert in Model.Alerts)
+        {
+            <li @key="alert.Id" class="weather-alerts__alert" data-severity="@alert.Severity">
+                <h4 class="weather-alerts__event">
+                    <span>@alert.Event</span>
+                    <StatusChip Tone="Tone(alert.Severity)">@Severity(alert.Severity)</StatusChip>
+                </h4>
+                <p class="weather-alerts__when">@When(alert)</p>
+                @if (!string.IsNullOrWhiteSpace(alert.Headline))
+                {
+                    <p class="weather-alerts__headline">@alert.Headline</p>
+                }
+                <details class="weather-alerts__details">
+                    <summary>Details<span class="visually-hidden"> for @alert.Event</span></summary>
+                    @if (!string.IsNullOrWhiteSpace(alert.Description))
                     {
-                        <p class="weather-alerts__headline">@alert.Headline</p>
+                        <p class="weather-alerts__text">@alert.Description</p>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(alert.Instruction))
+                    {
+                        <p class="weather-alerts__text"><strong>What to do:</strong> @alert.Instruction</p>
                     }
                     <dl class="weather-alerts__facts">
-                        @if (alert.Effective is { } effective)
+                        @if (Start(alert) is { } start)
                         {
                             <dt>Effective</dt>
-                            <dd><time datetime="@Iso(effective)">@Format(effective, "ddd d MMM HH:mm")</time></dd>
+                            <dd><time datetime="@Iso(start)">@Format(start)</time></dd>
                         }
                         @if (alert.Expires is { } expires)
                         {
                             <dt>Expires</dt>
-                            <dd><time datetime="@Iso(expires)">@Format(expires, "ddd d MMM HH:mm")</time></dd>
+                            <dd><time datetime="@Iso(expires)">@Format(expires)</time></dd>
                         }
                         @if (alert.Ends is { } ends && ends != alert.Expires)
                         {
                             <dt>Ends</dt>
-                            <dd><time datetime="@Iso(ends)">@Format(ends, "ddd d MMM HH:mm")</time></dd>
+                            <dd><time datetime="@Iso(ends)">@Format(ends)</time></dd>
                         }
                         @if (!string.IsNullOrWhiteSpace(alert.Area))
                         {
@@ -51,29 +52,17 @@
                         <dt>Issued by</dt>
                         <dd><a href="@alert.IssuerLink" rel="noopener noreferrer" target="_blank">@alert.Issuer</a></dd>
                     </dl>
-                    @if (!string.IsNullOrWhiteSpace(alert.Description) || !string.IsNullOrWhiteSpace(alert.Instruction))
-                    {
-                        <details class="weather-alerts__details">
-                            <summary>Details</summary>
-                            @if (!string.IsNullOrWhiteSpace(alert.Description))
-                            {
-                                <p class="weather-alerts__text">@alert.Description</p>
-                            }
-                            @if (!string.IsNullOrWhiteSpace(alert.Instruction))
-                            {
-                                <p class="weather-alerts__text"><strong>What to do:</strong> @alert.Instruction</p>
-                            }
-                        </details>
-                    }
-                </li>
-            }
-        </ul>
-    }
-    <small class="weather-alerts__credit">
-        <a href="https://www.weather.gov/documentation/services-web-api">Alerts from the National Weather Service</a>
-        <span> · United States and territories only</span>
-    </small>
-</PaneCard>
+                </details>
+            </li>
+        }
+    </ul>
+    <p class="weather-alerts__source">
+        <small>
+            Checked <time datetime="@Iso(Model.RetrievedAt)">@Format(Model.RetrievedAt)</time>
+            · <a href="https://www.weather.gov/documentation/services-web-api">Alerts from the National Weather Service</a>
+        </small>
+    </p>
+</section>
 
 @code {
     private static string Severity(AlertSeverity severity) => severity == AlertSeverity.Unknown ? "Severity unknown" : severity.ToString();
@@ -85,9 +74,21 @@
         _ => StatusTone.Neutral,
     };
 
-    private string Format(DateTimeOffset time, string format) => Model.TimeZone is { } zone
-        ? WeatherFormat.Time(time, zone, format)
-        : time.ToUniversalTime().ToString(format, CultureInfo.InvariantCulture) + " UTC";
+    private static DateTimeOffset? Start(WeatherAlert alert) => alert.Effective;
+
+    /// <summary>When the alert starts and ends, in words: "Until Tue 22 Dec 11:00" or "From … until …".</summary>
+    private string When(WeatherAlert alert)
+    {
+        var end = alert.Ends ?? alert.Expires;
+        var until = end is { } time ? $"until {Format(time)}" : "until further notice";
+        return Start(alert) is { } start && start > Model.Now
+            ? $"From {Format(start)} {until}"
+            : $"In effect {until}";
+    }
+
+    private string Format(DateTimeOffset time) => Model.TimeZone is { } zone
+        ? WeatherFormat.Time(time, zone, "ddd d MMM HH:mm")
+        : time.ToUniversalTime().ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture) + " UTC";
 
     private static string Iso(DateTimeOffset time) => time.ToString("O", CultureInfo.InvariantCulture);
 }

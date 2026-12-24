@@ -1,34 +1,35 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
+using TayOs.Services;
 
 namespace TayOs.Components.Panes.Weather;
 
 public sealed class WeatherTab : ControlPane
 {
     [Inject] private IWeatherPaneInputs Inputs { get; set; } = default!;
+    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
+    [Inject] private IJSRuntime Js { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<WeatherTab> Logger { get; set; } = default!;
 
     private IReadOnlyList<SavedWeatherPlace>? _places;
+    private readonly Dictionary<long, PlaceWeather> _weather = [];
     private long? _selectedId, _preferredId;
     private int _loadVersion;
-    private bool _loadFailed, _writing, _searching, _searchFailed, _weatherFailed, _unitSaving;
+    private bool _restored, _loadFailed, _writing, _searching, _searchFailed, _unitSaving;
     private string? _writeError, _notice;
     private string _query = "", _label = "";
     private IReadOnlyList<WeatherLocation>? _results;
-    private WeatherReport? _report;
     private TemperatureUnit _unit;
-    private CancellationTokenSource? _weatherRequest;
-    private RadarReport? _radar;
-    private CancellationTokenSource? _radarRequest, _playback;
-    private bool _radarFailed;
+    private CancellationTokenSource? _playback;
     private int _radarFrame;
-    private AlertReport? _alerts;
-    private CancellationTokenSource? _alertsRequest;
-    private bool _alertsFailed;
+    private RadarReport? _radarShown;
+    private WorkItemProgress? _queuedRefresh;
+    private string? _refreshFingerprint;
 
     private SavedWeatherPlace? Selected => _places?.FirstOrDefault(place => place.Location.Id == _selectedId);
 
@@ -36,21 +37,74 @@ public sealed class WeatherTab : ControlPane
     internal static readonly TimeSpan RadarDelayedAfter = TimeSpan.FromMinutes(30);
     internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(700);
 
-    protected override PaneArrangement Arrangement => PaneArrangement.Overview;
+    /// <summary>One saved place's latest readings and the live reads in flight for it.</summary>
+    private sealed class PlaceWeather
+    {
+        public WeatherReport? Report;
+        public bool WeatherFailed;
+        public CancellationTokenSource? WeatherRequest;
+        public AlertReport? Alerts;
+        public bool AlertsFailed;
+        public CancellationTokenSource? AlertsRequest;
+        public RadarReport? Radar;
+        public bool RadarFailed;
+        public CancellationTokenSource? RadarRequest;
+
+        public void Cancel()
+        {
+            WeatherRequest?.Cancel();
+            AlertsRequest?.Cancel();
+            RadarRequest?.Cancel();
+        }
+    }
+
+    protected override string? RailSummary => Selected is { } selected ? Name(selected) : null;
 
     protected override async Task OnInitializedAsync()
     {
         Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged], LoadSavedAsync);
+        Watch(WeatherPaneView.ReadingsChanged, LoadReadingsAsync);
+        _refreshFingerprint = RefreshFingerprint();
         await LoadSavedAsync();
     }
 
-    protected override void OnAfterRender(bool firstRender)
+    protected override async Task OnParametersSetAsync()
     {
-        if (firstRender) _ = UpdateFreshnessAsync();
+        // A refresh that changes state may have updated places this scope didn't hear about, such as after a reconnect.
+        if (_queuedRefresh is { } queued && Context.WorkItems.Any(job => job.Id == queued.Id)) _queuedRefresh = null;
+        var fingerprint = RefreshFingerprint();
+        if (fingerprint == _refreshFingerprint) return;
+        _refreshFingerprint = fingerprint;
+        if (_places is not null) await LoadReadingsAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _ = UpdateFreshnessAsync();
+        await RestoreLastViewedAsync();
     }
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
+        var refresh = ActiveRefresh;
+        if (refresh is not null)
+            yield return new PaneTextControl("weather-refresh-progress", PaneRegion.CommandActions,
+                refresh.Status == WorkItemStatus.Queued ? "Refresh queued…" : $"Refreshing… {refresh.Message}".TrimEnd(),
+                "weather-refresh-progress", Announce: true);
+        if (_places is { Count: > 0 })
+            yield return new PaneButtonControl("weather-refresh", PaneRegion.CommandActions,
+                new(refresh is null ? "Refresh" : "Refreshing…", Handle(RefreshAsync))
+                {
+                    AccessibleLabel = "Refresh weather, alerts and radar for all saved places",
+                    Icon = "↻",
+                    Kind = PaneActionKind.Refresh,
+                    Busy = refresh is not null,
+                });
+
+        if (_places is { Count: > 0 } tabs)
+            yield return PaneControl.For<WeatherPlaceTabs, WeatherTabsControl>("weather-places", PaneRegion.Top,
+                new([.. tabs.Select(place => Tab(place, tabs))], _selectedId, Handle<long>(SelectTabAsync)));
         if (_loadFailed)
             yield return new PaneStateControl("weather-saved-unavailable", PaneRegion.Top, PaneStateKind.Error,
                 "Saved places are temporarily unavailable.", new("Try again", Handle(LoadSavedAsync)));
@@ -58,38 +112,87 @@ public sealed class WeatherTab : ControlPane
             yield return new PaneStateControl("weather-write-error", PaneRegion.Top, PaneStateKind.Error, error);
         if (_notice is { } notice)
             yield return new PaneStateControl("weather-write-notice", PaneRegion.Top, PaneStateKind.Notice, notice);
+        if (refresh is null && LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Reconnect } failed)
+            yield return new PaneStateControl("weather-refresh-failed", PaneRegion.Top, PaneStateKind.Error,
+                $"Couldn't refresh weather. {failed.Message}".TrimEnd());
 
         if (_places is null && !_loadFailed)
-            yield return new PaneStateControl("weather-saved-loading", PaneRegion.Primary, PaneStateKind.Loading, "Loading saved places…");
+            yield return new PaneStateControl("weather-saved-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading saved places…");
         if (_places is { Count: 0 })
-            yield return new PaneStateControl("weather-saved-empty", PaneRegion.Primary, PaneStateKind.Empty, "No saved places yet. Search for a city or postal code to add one.");
-        if (_places is { Count: > 0 } places)
+            yield return new PaneStateControl("weather-saved-empty", PaneRegion.Main, PaneStateKind.Empty,
+                "No saved places yet. Search for a city or postal code to add one.");
+        if (_places is { Count: > 0 } available && !available.Any(place => place.IsDefault))
+            yield return new PaneStateControl("weather-choose-default", PaneRegion.Main, PaneStateKind.Notice,
+                "No default place is set. Choose a place and select Set as default.");
+
+        if (Selected is { } selected && _weather.TryGetValue(selected.Location.Id, out var weather))
         {
-            yield return new PaneListControl("weather-saved", PaneRegion.Primary, "Saved places", "weather-saved-title",
-                places.Select(place => new PaneListRow(place.Location.Id, place.Label ?? place.Location.City,
-                    PlaceName(place.Location), Status: place.IsDefault ? new("Default", StatusTone.Accent) : null,
-                    Actions: [new("View weather", Bind(place, SelectAsync))
-                    {
-                        AccessibleLabel = $"View weather for {place.Label ?? PlaceName(place.Location)}",
-                        Disabled = place.Location.Id == _selectedId,
-                    }])).ToArray());
-            yield return Attribution("weather-saved-credit", PaneRegion.Primary, geography: true);
+            foreach (var control in PlaceControls(selected, weather))
+                yield return control;
         }
 
-        yield return PaneControl.For<WeatherUnitPicker, WeatherUnitControl>("weather-units", PaneRegion.Side,
+        foreach (var control in SettingsControls())
+            yield return control;
+    }
+
+    private IEnumerable<PaneControl> PlaceControls(SavedWeatherPlace selected, PlaceWeather weather)
+    {
+        var current = weather.Report?.Current;
+        var forecast = weather.Report?.Forecast;
+        var zone = forecast?.TimeZone;
+
+        foreach (var control in AlertControls(selected, weather, zone))
+            yield return control;
+
+        if (weather.WeatherRequest is not null && weather.Report is null)
+            yield return new PaneStateControl("weather-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading weather…");
+        else if (weather.Report is not null && current is null)
+            yield return new PaneStateControl("weather-unavailable", PaneRegion.Main, PaneStateKind.Notice,
+                "Current conditions are unavailable for this place.");
+        else if (weather.Report is null && weather.WeatherFailed)
+            yield return new PaneStateControl("weather-unavailable", PaneRegion.Main, PaneStateKind.Notice,
+                "Weather is temporarily unavailable for this place. Try Refresh shortly.");
+        else if (weather.WeatherFailed)
+            yield return new PaneStateControl("weather-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
+                "Couldn't refresh. Showing the last available estimates.");
+
+        yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
+            new(Name(selected), current, current is not null && Clock.GetUtcNow() - current.ModelTime >= StaleAfter)
+            {
+                Unit = _unit, TimeZone = zone, Credit = weather.Report?.Credit,
+            });
+        if (forecast is not null && weather.Report is { } report)
+            yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
+                new(forecast, report.RetrievedAt, Clock.GetUtcNow() - report.RetrievedAt >= StaleAfter, _unit) { Credit = report.Credit });
+        else if (weather.Report is not null)
+            yield return new PaneStateControl("weather-forecast-unavailable", PaneRegion.Main, PaneStateKind.Notice,
+                "The forecast is unavailable for this place.");
+        foreach (var control in RadarControls(selected, weather, zone))
+            yield return control;
+        yield return PaneControl.For<WeatherPlaceEditor, WeatherEditorControl>("weather-edit-place", PaneRegion.Main,
+            new(selected.Location.Id, Name(selected), _label, _writing || _loadFailed, selected.IsDefault,
+                Handle<string>(label => { _label = label; return Task.CompletedTask; }),
+                Bind(selected.Location.Id, RenameAsync),
+                Bind(selected.Location.Id, id => UpdateAsync(() => Inputs.SetDefaultAsync(id, Lifetime), "Default place updated.")),
+                Bind(selected, RemoveAsync)));
+    }
+
+    private IEnumerable<PaneControl> SettingsControls()
+    {
+        yield return PaneControl.For<WeatherUnitPicker, WeatherUnitControl>("weather-units", PaneRegion.Main,
             new(_unit, _unitSaving || _places is null, Handle<TemperatureUnit>(SetUnitAsync)));
-        yield return PaneControl.For<WeatherPlaceSearch, WeatherSearchControl>("weather-search", PaneRegion.Side,
+        yield return PaneControl.For<WeatherPlaceSearch, WeatherSearchControl>("weather-search", PaneRegion.Main,
             new(_query, _searching, Handle<string>(query => { _query = query; return Task.CompletedTask; }), Handle(SearchAsync)));
         if (_searchFailed)
-            yield return new PaneStateControl("weather-search-error", PaneRegion.Side, PaneStateKind.Error,
+            yield return new PaneStateControl("weather-search-error", PaneRegion.Main, PaneStateKind.Error,
                 "Place search is temporarily unavailable. Try again shortly.");
         else if (_searching)
-            yield return new PaneStateControl("weather-searching", PaneRegion.Side, PaneStateKind.Loading, "Searching places…");
+            yield return new PaneStateControl("weather-searching", PaneRegion.Main, PaneStateKind.Loading, "Searching places…");
         else if (_results is { Count: 0 })
-            yield return new PaneStateControl("weather-no-results", PaneRegion.Side, PaneStateKind.Notice, "No places found. Try a different city or postal code.");
+            yield return new PaneStateControl("weather-no-results", PaneRegion.Main, PaneStateKind.Notice,
+                "No places found. Try a different city or postal code.");
         else if (_results is { Count: > 0 } results)
-        {
-            yield return new PaneListControl("weather-search-results", PaneRegion.Side, "Choose a search result", "weather-results-title",
+            yield return new PaneListControl("weather-search-results", PaneRegion.Main, "Choose a search result", "weather-results-title",
                 results.Select(location =>
                 {
                     var saved = _places?.Any(place => place.Location.Id == location.Id) == true;
@@ -100,114 +203,104 @@ public sealed class WeatherTab : ControlPane
                             Disabled = _writing || saved || _places is null,
                         }]);
                 }).ToArray());
-            yield return Attribution("weather-search-credit", PaneRegion.Side, geography: true);
-        }
-
-        if (_places is { Count: > 0 } available && !available.Any(place => place.IsDefault))
-            yield return new PaneStateControl("weather-choose-default", PaneRegion.Main, PaneStateKind.Notice,
-                "No default place is set. Choose a saved place and select Set as default.");
-
-        if (Selected is not { } selected)
-            yield break;
-
-        var current = _report?.Current;
-        var forecast = _report?.Forecast;
-        if (_weatherRequest is not null)
-            yield return new PaneStateControl("weather-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading weather…");
-        else if (current is null)
-            yield return new PaneStateControl("weather-unavailable", PaneRegion.Main, PaneStateKind.Notice,
-                "Current conditions are unavailable for this place.");
-        else if (_weatherFailed)
-            yield return new PaneStateControl("weather-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
-                "Couldn't refresh. Showing the last available estimates.");
-
-        yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
-            new(selected.Label ?? PlaceName(selected.Location), current,
-                current is not null && Clock.GetUtcNow() - current.ModelTime >= StaleAfter,
-                _weatherRequest is not null, Bind(selected, ReadWeatherAsync))
-            {
-                Unit = _unit, TimeZone = forecast?.TimeZone, Credit = _report?.Credit,
-            });
-        foreach (var control in AlertControls(selected, forecast?.TimeZone))
-            yield return control;
-        foreach (var control in RadarControls(selected, forecast?.TimeZone))
-            yield return control;
-        if (forecast is not null && _report is { } report)
-            yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
-                new(forecast, report.RetrievedAt, Clock.GetUtcNow() - report.RetrievedAt >= StaleAfter, _unit) { Credit = report.Credit });
-        else if (_report is not null && _weatherRequest is null)
-            yield return new PaneStateControl("weather-forecast-unavailable", PaneRegion.Main, PaneStateKind.Notice,
-                "The forecast is unavailable for this place.");
-        yield return PaneControl.For<WeatherPlaceEditor, WeatherEditorControl>("weather-edit-place", PaneRegion.Main,
-            new(selected.Location.Id, selected.Label ?? PlaceName(selected.Location), _label, _writing || _loadFailed, selected.IsDefault,
-                Handle<string>(label => { _label = label; return Task.CompletedTask; }),
-                Bind(selected.Location.Id, RenameAsync),
-                Bind(selected.Location.Id, id => UpdateAsync(() => Inputs.SetDefaultAsync(id, Lifetime), "Default place updated.")),
-                Bind(selected, RemoveAsync)));
+        yield return Attribution("weather-search-credit", PaneRegion.Main, geography: true);
     }
 
-    private IEnumerable<PaneControl> AlertControls(SavedWeatherPlace selected, TimeZoneInfo? zone)
+    private IEnumerable<PaneControl> AlertControls(SavedWeatherPlace selected, PlaceWeather weather, TimeZoneInfo? zone)
     {
         var now = Clock.GetUtcNow();
-        var active = _alerts?.Alerts.Where(alert => alert.IsActive(now)).ToArray() ?? [];
-        // After a failed refresh, an empty list would read as an all-clear, so show the feed as unavailable instead.
-        if (_alerts is null || _alertsFailed && _alerts.Coverage == AlertCoverage.Covered && active.Length == 0)
+        var alerts = weather.Alerts;
+        var active = ActiveAlerts(alerts, now);
+        // After a failed read, an empty list would read as an all-clear, so show the feed as unavailable instead.
+        if (alerts is null || weather.AlertsFailed && alerts.Coverage == AlertCoverage.Covered && active.Count == 0)
         {
-            if (_alertsRequest is not null)
+            if (weather.AlertsRequest is not null)
                 yield return new PaneStateControl("weather-alerts-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading weather alerts…");
-            else if (_alertsFailed)
+            else if (weather.AlertsFailed)
                 yield return new PaneStateControl("weather-alerts-unavailable", PaneRegion.Main, PaneStateKind.Notice,
-                    "Weather alerts are temporarily unavailable. Try again shortly.",
-                    new("Try again", Bind(selected, ReadAlertsAsync)) { AccessibleLabel = "Try loading weather alerts again" });
+                    "Weather alerts are temporarily unavailable. Try Refresh shortly.");
             yield break;
         }
 
-        if (_alertsFailed)
+        if (weather.AlertsFailed)
             yield return new PaneStateControl("weather-alerts-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
                 "Couldn't refresh weather alerts. Showing alerts from the last check that haven't expired.");
-        if (_alerts.Coverage == AlertCoverage.NotCovered)
+        if (alerts.Coverage == AlertCoverage.NotCovered)
         {
             yield return new PaneStateControl("weather-alerts-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
-                "Official weather alerts aren't available for this place. NWS alerts cover only the United States and its territories.");
+                "Official alerts aren't available for this place. NWS alerts cover only the United States and its territories.");
+            yield break;
+        }
+        if (active.Count == 0)
+        {
+            yield return new PaneTextControl("weather-alerts-none", PaneRegion.Main,
+                $"No active alerts for {Name(selected)}.", "weather-alerts-none");
             yield break;
         }
 
         yield return PaneControl.For<WeatherAlertsView, WeatherAlertsControl>("weather-alerts", PaneRegion.Main,
-            new(selected.Label ?? PlaceName(selected.Location), active,
-                _alerts.RetrievedAt, _alertsRequest is not null, Bind(selected, ReadAlertsAsync)) { TimeZone = zone });
+            new(Name(selected), active, alerts.RetrievedAt, now) { TimeZone = zone });
     }
 
-    private IEnumerable<PaneControl> RadarControls(SavedWeatherPlace selected, TimeZoneInfo? zone)
+    private IEnumerable<PaneControl> RadarControls(SavedWeatherPlace selected, PlaceWeather weather, TimeZoneInfo? zone)
     {
-        var retry = new PaneButton("Try again", Bind(selected, ReadRadarAsync));
-        if (_radar is null)
+        var radar = weather.Radar;
+        if (radar is null)
         {
-            if (_radarRequest is not null)
+            if (weather.RadarRequest is not null)
                 yield return new PaneStateControl("weather-radar-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading radar…");
-            else if (_radarFailed)
+            else if (weather.RadarFailed)
                 yield return new PaneStateControl("weather-radar-unavailable", PaneRegion.Main, PaneStateKind.Notice,
-                    "Radar is temporarily unavailable. Try again shortly.", retry);
+                    "Radar is temporarily unavailable. Try Refresh shortly.");
             yield break;
         }
 
-        if (_radarFailed)
+        if (weather.RadarFailed)
             yield return new PaneStateControl("weather-radar-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
                 "Couldn't refresh radar. Showing the last available frames.");
-        if (_radar.Coverage == RadarCoverage.NotCovered)
+        if (radar.Coverage == RadarCoverage.NotCovered)
         {
             yield return new PaneStateControl("weather-radar-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
                 "Radar isn't available for this place. NOAA/NWS radar covers only the United States and its territories.");
             yield break;
         }
 
-        var latest = _radar.Frames.Count > 0 ? _radar.Frames[^1].CapturedAt : (DateTimeOffset?)null;
+        if (!ReferenceEquals(_radarShown, radar))
+        {
+            StopPlayback();
+            _radarShown = radar;
+            _radarFrame = Math.Max(0, radar.Frames.Count - 1);
+        }
+        var latest = radar.Frames.Count > 0 ? radar.Frames[^1].CapturedAt : (DateTimeOffset?)null;
         yield return PaneControl.For<WeatherRadarView, WeatherRadarControl>("weather-radar", PaneRegion.Main,
-            new(selected.Label ?? PlaceName(selected.Location), _radar, _radarFrame, _playback is not null,
-                _radarRequest is not null, Handle(TogglePlaybackAsync), Handle<int>(SelectFrameAsync), Bind(selected, ReadRadarAsync))
+            new(Name(selected), radar, _radarFrame, _playback is not null, Handle(TogglePlaybackAsync), Handle<int>(SelectFrameAsync))
             {
                 TimeZone = zone,
                 IsStale = latest is { } time && Clock.GetUtcNow() - time >= RadarDelayedAfter,
             });
+    }
+
+    private WeatherPlaceTab Tab(SavedWeatherPlace place, IReadOnlyList<SavedWeatherPlace> places)
+    {
+        var active = _weather.TryGetValue(place.Location.Id, out var weather)
+            ? ActiveAlerts(weather.Alerts, Clock.GetUtcNow()) : [];
+        return new(place.Location.Id, TabName(place, places), place.Label is { } label ? $"{label} ({PlaceName(place.Location)})" : PlaceName(place.Location),
+            place.IsDefault, active.Count, active.Count > 0 ? active.Max(alert => alert.Severity) : null);
+    }
+
+    private static IReadOnlyList<WeatherAlert> ActiveAlerts(AlertReport? report, DateTimeOffset now) =>
+        report is null ? [] : [.. report.Alerts.Where(alert => alert.IsActive(now)).OrderByDescending(alert => alert.Severity)];
+
+    private static string Name(SavedWeatherPlace place) => place.Label ?? PlaceName(place.Location);
+
+    // Tabs show the city alone and add the region only when another unlabeled place has the same city name.
+    private static string TabName(SavedWeatherPlace place, IReadOnlyList<SavedWeatherPlace> places)
+    {
+        if (place.Label is { } label) return label;
+        var location = place.Location;
+        var shared = places.Any(other => other.Label is null && other.Location.Id != location.Id
+            && string.Equals(other.Location.City, location.City, StringComparison.CurrentCultureIgnoreCase));
+        return shared && !string.IsNullOrWhiteSpace(location.Region) ? $"{location.City}, {location.Region}" : location.City;
     }
 
     private static PaneControl Attribution(string id, PaneRegion region, bool geography) =>
@@ -216,6 +309,34 @@ public sealed class WeatherTab : ControlPane
     private static string PlaceName(WeatherLocation location) => string.Join(", ",
         new[] { location.City, location.Region, location.Country }
             .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase));
+
+    private IEnumerable<WorkItemProgress> RefreshJobs => Context.WorkItems
+        .Where(job => job.Kind == WeatherPaneView.RefreshKind)
+        .Concat(_queuedRefresh is { } queued && Context.WorkItems.All(job => job.Id != queued.Id) ? [queued] : []);
+
+    private WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
+
+    private WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
+
+    private string RefreshFingerprint() => string.Join(';', Context.WorkItems.Where(job => job.Kind == WeatherPaneView.RefreshKind)
+        .Select(job => $"{job.Id}:{job.Status}:{job.PercentComplete}"));
+
+    private async Task RefreshAsync()
+    {
+        if (ActiveRefresh is not null) return;
+        _writeError = null;
+        try
+        {
+            _queuedRefresh = await Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
+                WeatherPaneView.RefreshSource, WeatherPaneView.RefreshTitle, Kind: WeatherPaneView.RefreshKind), Lifetime);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
+        {
+            Logger.LogWarning("Cannot queue a weather refresh ({FailureType}).", ex.GetType().Name);
+            if (!Lifetime.IsCancellationRequested) _writeError = "Couldn't start a weather refresh. Try again.";
+        }
+    }
 
     private async Task LoadSavedAsync()
     {
@@ -227,22 +348,26 @@ public sealed class WeatherTab : ControlPane
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
 
             _unit = unit;
-
             var previous = Selected;
             _places = places;
             _loadFailed = false;
+            foreach (var removed in _weather.Keys.Where(id => places.All(place => place.Location.Id != id)).ToArray())
+            {
+                _weather[removed].Cancel();
+                _weather.Remove(removed);
+            }
+            foreach (var place in places)
+                _weather.TryAdd(place.Location.Id, new());
+
             var next = places.FirstOrDefault(place => place.Location.Id == _preferredId) ?? Selected
-                ?? places.FirstOrDefault(place => place.IsDefault);
+                ?? places.FirstOrDefault(place => place.IsDefault) ?? places.FirstOrDefault();
             _preferredId = null;
             if (_selectedId != next?.Location.Id)
-            {
-                if (next is not null)
-                    await SelectAsync(next);
-                else
-                    ClearSelection();
-            }
+                Show(next);
             else if (_label == (previous?.Label ?? ""))
                 _label = next?.Label ?? "";
+
+            await LoadReadingsAsync();
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (IsStoreFailure(ex))
@@ -252,35 +377,128 @@ public sealed class WeatherTab : ControlPane
         }
     }
 
-    private void ClearSelection()
+    /// <summary>Applies each place's latest readings, then reads the selected place directly for whatever it still lacks.</summary>
+    private async Task LoadReadingsAsync()
     {
-        _weatherRequest?.Cancel();
-        _weatherRequest = null;
-        _report = null;
-        _weatherFailed = false;
-        _radarRequest?.Cancel();
-        _radarRequest = null;
-        StopPlayback();
-        _radar = null;
-        _radarFailed = false;
-        _radarFrame = 0;
-        _alertsRequest?.Cancel();
-        _alertsRequest = null;
-        _alerts = null;
-        _alertsFailed = false;
-        _selectedId = null;
-        _label = "";
+        if (_places is not { } places) return;
+        foreach (var place in places)
+        {
+            PlaceReadings latest;
+            try
+            {
+                latest = await Inputs.ReadLatestAsync(place.Location, Lifetime);
+            }
+            catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            if (!_weather.TryGetValue(place.Location.Id, out var weather)) continue;
+            Apply(weather, latest);
+        }
+        if (Selected is { } selected) ReadMissing(selected);
     }
 
-    private Task SelectAsync(SavedWeatherPlace place)
+    // A newer reading from the refresh job replaces the place's report, so a pending live read can't overwrite it later.
+    private static void Apply(PlaceWeather weather, PlaceReadings latest)
     {
-        ClearSelection();
-        _selectedId = place.Location.Id;
-        _label = place.Label ?? "";
-        // Radar and alerts are independent: each renders when it arrives and never delays current weather or the forecast.
-        _ = ReadInBackgroundAsync(() => ReadAlertsAsync(place));
-        _ = ReadInBackgroundAsync(() => ReadRadarAsync(place));
-        return ReadWeatherAsync(place);
+        if (latest.Weather is { } report && !ReferenceEquals(report, weather.Report))
+        {
+            weather.WeatherRequest = Supersede(weather.WeatherRequest);
+            (weather.Report, weather.WeatherFailed) = (report, latest.WeatherFailed);
+        }
+        else if (latest.WeatherFailed && weather.WeatherRequest is null)
+            weather.WeatherFailed = true;
+        if (latest.Alerts is { } alerts && !ReferenceEquals(alerts, weather.Alerts))
+        {
+            weather.AlertsRequest = Supersede(weather.AlertsRequest);
+            (weather.Alerts, weather.AlertsFailed) = (alerts, latest.AlertsFailed);
+        }
+        else if (latest.AlertsFailed && weather.AlertsRequest is null)
+            weather.AlertsFailed = true;
+        if (latest.Radar is { } radar && !ReferenceEquals(radar, weather.Radar))
+        {
+            weather.RadarRequest = Supersede(weather.RadarRequest);
+            (weather.Radar, weather.RadarFailed) = (radar, latest.RadarFailed);
+        }
+        else if (latest.RadarFailed && weather.RadarRequest is null)
+            weather.RadarFailed = true;
+    }
+
+    private static CancellationTokenSource? Supersede(CancellationTokenSource? request)
+    {
+        request?.Cancel();
+        return null;
+    }
+
+    private void Show(SavedWeatherPlace? place)
+    {
+        StopPlayback();
+        _radarShown = null;
+        _selectedId = place?.Location.Id;
+        _label = place?.Label ?? "";
+    }
+
+    private async Task SelectTabAsync(long id)
+    {
+        if (_places?.FirstOrDefault(place => place.Location.Id == id) is not { } place) return;
+        if (id != _selectedId) Show(place);
+        ReadMissing(place);
+        await SaveLastViewedAsync(id);
+    }
+
+    /// <summary>
+    /// Reads the place's forecast, alerts and radar directly when it has no reading of that kind yet. Each renders when it
+    /// arrives; none delays the others.
+    /// </summary>
+    private void ReadMissing(SavedWeatherPlace place)
+    {
+        if (!_restored || !_weather.TryGetValue(place.Location.Id, out var weather)) return;
+        if (weather.Report is null && weather.WeatherRequest is null && !weather.WeatherFailed)
+            _ = ReadInBackgroundAsync(() => ReadWeatherAsync(place, weather));
+        if (weather.Alerts is null && weather.AlertsRequest is null && !weather.AlertsFailed)
+            _ = ReadInBackgroundAsync(() => ReadAlertsAsync(place, weather));
+        if (weather.Radar is null && weather.RadarRequest is null && !weather.RadarFailed)
+            _ = ReadInBackgroundAsync(() => ReadRadarAsync(place, weather));
+    }
+
+    private string? LastViewedKey => Context.OwnerId is { } owner ? $"tayos.weather.place.{owner:N}" : null;
+
+    private async Task RestoreLastViewedAsync()
+    {
+        try
+        {
+            if (LastViewedKey is { } key
+                && long.TryParse(await Js.InvokeAsync<string?>("localStorage.getItem", Lifetime, key), out var id))
+            {
+                // Saved places may still be loading; the load then selects the remembered place.
+                if (_places is null)
+                    _preferredId ??= id;
+                else if (_places.FirstOrDefault(place => place.Location.Id == id) is { } place && id != _selectedId)
+                    Show(place);
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException
+            or OperationCanceledException or TaskCanceledException)
+        {
+            Logger.LogDebug("Could not restore the last viewed weather place ({FailureType}).", ex.GetType().Name);
+        }
+        _restored = true;
+        if (Lifetime.IsCancellationRequested) return;
+        if (Selected is { } selected) ReadMissing(selected);
+        StateHasChanged();
+    }
+
+    private async Task SaveLastViewedAsync(long id)
+    {
+        if (LastViewedKey is not { } key) return;
+        try
+        {
+            await Js.InvokeVoidAsync("localStorage.setItem", Lifetime, key, id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or TaskCanceledException)
+        {
+            Logger.LogDebug("Could not save the last viewed weather place ({FailureType}).", ex.GetType().Name);
+        }
     }
 
     private async Task ReadInBackgroundAsync(Func<Task> read)
@@ -289,63 +507,57 @@ public sealed class WeatherTab : ControlPane
         if (!Lifetime.IsCancellationRequested) StateHasChanged();
     }
 
-    private async Task ReadAlertsAsync(SavedWeatherPlace place)
-    {
-        if (place.Location.Id != _selectedId) return;
-
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
-        _alertsRequest?.Cancel();
-        _alertsRequest = request;
-        _alertsFailed = false;
-        StateHasChanged();
-        try
-        {
-            var report = await Inputs.ReadAlertsAsync(place.Location, request.Token);
-            if (!request.IsCancellationRequested) _alerts = report;
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (Exception ex)
+    private Task ReadAlertsAsync(SavedWeatherPlace place, PlaceWeather weather) => ReadAsync(
+        () => weather.AlertsRequest, request => weather.AlertsRequest = request,
+        ct => Inputs.ReadAlertsAsync(place.Location, ct), report => (weather.Alerts, weather.AlertsFailed) = (report, false),
+        ex =>
         {
             if (ex is not AlertsUnavailableException)
                 Logger.LogWarning("Cannot read weather alerts ({FailureType}).", ex.GetType().Name);
-            if (!request.IsCancellationRequested) _alertsFailed = true;
-        }
-        finally
-        {
-            if (ReferenceEquals(_alertsRequest, request)) _alertsRequest = null;
-        }
-    }
+            weather.AlertsFailed = true;
+            return true;
+        });
 
-    private async Task ReadRadarAsync(SavedWeatherPlace place)
-    {
-        if (place.Location.Id != _selectedId) return;
-
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
-        _radarRequest?.Cancel();
-        _radarRequest = request;
-        _radarFailed = false;
-        StateHasChanged();
-        try
-        {
-            var report = await Inputs.ReadRadarAsync(place.Location, request.Token);
-            if (!request.IsCancellationRequested)
-            {
-                StopPlayback();
-                // A successful refresh starts a new image load attempt even when the URLs are unchanged.
-                _radar = report with { };
-                _radarFrame = Math.Max(0, report.Frames.Count - 1);
-            }
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (Exception ex)
+    private Task ReadRadarAsync(SavedWeatherPlace place, PlaceWeather weather) => ReadAsync(
+        () => weather.RadarRequest, request => weather.RadarRequest = request,
+        // A successful read starts a new image load attempt even when the URLs are unchanged.
+        ct => Inputs.ReadRadarAsync(place.Location, ct), report => (weather.Radar, weather.RadarFailed) = (report with { }, false),
+        ex =>
         {
             if (ex is not RadarUnavailableException)
                 Logger.LogWarning("Cannot read radar ({FailureType}).", ex.GetType().Name);
-            if (!request.IsCancellationRequested) _radarFailed = true;
+            weather.RadarFailed = true;
+            return true;
+        });
+
+    private Task ReadWeatherAsync(SavedWeatherPlace place, PlaceWeather weather) => ReadAsync(
+        () => weather.WeatherRequest, request => weather.WeatherRequest = request,
+        ct => Inputs.ReadWeatherAsync(place.Location, ct), report => (weather.Report, weather.WeatherFailed) = (report, false),
+        ex =>
+        {
+            if (ex is not WeatherUnavailableException) return false;
+            weather.WeatherFailed = true;
+            return true;
+        });
+
+    /// <summary>Runs one live read for a place, discarding it if a newer read replaces it or the pane closes.</summary>
+    private async Task ReadAsync<T>(Func<CancellationTokenSource?> current, Action<CancellationTokenSource?> track,
+        Func<CancellationToken, Task<T>> read, Action<T> succeeded, Func<Exception, bool> failed)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+        current()?.Cancel();
+        track(request);
+        StateHasChanged();
+        try
+        {
+            var report = await read(request.Token);
+            if (!request.IsCancellationRequested) succeeded(report);
         }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception ex) when (!request.IsCancellationRequested && failed(ex)) { }
         finally
         {
-            if (ReferenceEquals(_radarRequest, request)) _radarRequest = null;
+            if (ReferenceEquals(current(), request)) track(null);
         }
     }
 
@@ -353,7 +565,7 @@ public sealed class WeatherTab : ControlPane
     {
         if (_playback is not null)
             StopPlayback();
-        else if (_radar is { Frames.Count: > 1 })
+        else if (_radarShown is { Frames.Count: > 1 })
         {
             _playback = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
             _ = PlayAsync(_playback.Token);
@@ -364,7 +576,7 @@ public sealed class WeatherTab : ControlPane
     private Task SelectFrameAsync(int frame)
     {
         StopPlayback();
-        if (_radar is { } radar && frame >= 0 && frame < radar.Frames.Count) _radarFrame = frame;
+        if (_radarShown is { } radar && frame >= 0 && frame < radar.Frames.Count) _radarFrame = frame;
         return Task.CompletedTask;
     }
 
@@ -382,37 +594,12 @@ public sealed class WeatherTab : ControlPane
             while (await timer.WaitForNextTickAsync(ct))
                 await InvokeAsync(() =>
                 {
-                    if (ct.IsCancellationRequested || _radar is not { Frames.Count: > 1 } radar) return;
+                    if (ct.IsCancellationRequested || _radarShown is not { Frames.Count: > 1 } radar) return;
                     _radarFrame = (_radarFrame + 1) % radar.Frames.Count;
                     StateHasChanged();
                 });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-    }
-
-    private async Task ReadWeatherAsync(SavedWeatherPlace place)
-    {
-        if (place.Location.Id != _selectedId) return;
-
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
-        _weatherRequest?.Cancel();
-        _weatherRequest = request;
-        _weatherFailed = false;
-        StateHasChanged();
-        try
-        {
-            var report = await Inputs.ReadWeatherAsync(place.Location, request.Token);
-            if (!request.IsCancellationRequested) _report = report;
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (WeatherUnavailableException)
-        {
-            if (!request.IsCancellationRequested) _weatherFailed = true;
-        }
-        finally
-        {
-            if (ReferenceEquals(_weatherRequest, request)) _weatherRequest = null;
-        }
     }
 
     private async Task SearchAsync()

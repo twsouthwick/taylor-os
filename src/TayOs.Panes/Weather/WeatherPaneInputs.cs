@@ -13,6 +13,22 @@ public interface IWeatherPaneInputs
     Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
     Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct);
     Task<AlertReport> ReadAlertsAsync(WeatherLocation location, CancellationToken ct);
+
+    /// <summary>
+    /// The place's latest readings from a refresh or an earlier read, without calling a provider. A place outside radar or
+    /// alert coverage reads as not covered.
+    /// </summary>
+    Task<PlaceReadings> ReadLatestAsync(WeatherLocation location, CancellationToken ct);
+}
+
+/// <summary>
+/// A saved place's latest readings. A failed flag means the last read failed and the report, if any, is from before it.
+/// Null reports haven't been read yet.
+/// </summary>
+public sealed record PlaceReadings(WeatherReport? Weather, bool WeatherFailed, AlertReport? Alerts, bool AlertsFailed,
+    RadarReport? Radar, bool RadarFailed)
+{
+    public static PlaceReadings None { get; } = new(null, false, null, false, null, false);
 }
 
 public sealed record WeatherLocation(long Id, string City, string? Region, string? Country, double Latitude, double Longitude);

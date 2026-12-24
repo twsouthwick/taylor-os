@@ -1,9 +1,6 @@
-.weather-conditions__header {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.75rem;
+.weather-conditions__place {
+    margin: 0.4rem 0 0;
+    overflow-wrap: anywhere;
 }
 
 .weather-conditions__source {

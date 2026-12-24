@@ -1,0 +1,36 @@
+@inherits PaneControlComponent<WeatherTabsControl>
+
+<nav class="weather-tabs" aria-label="Saved places">
+    <ul class="weather-tabs__list">
+        @foreach (var place in Model.Places)
+        {
+            var selected = place.Id == Model.Selected;
+            <li @key="place.Id">
+                <button type="button" class="weather-tabs__tab" aria-current="@(selected ? "true" : null)" title="@place.FullName"
+                        aria-label="@Label(place)" data-alert-severity="@place.AlertSeverity"
+                        @onclick="() => Model.Select.InvokeAsync(place.Id)">
+                    <span class="weather-tabs__name">@place.Name</span>
+                    @if (place.IsDefault)
+                    {
+                        <span class="weather-tabs__default" aria-hidden="true">Default</span>
+                    }
+                    @if (place.ActiveAlerts > 0)
+                    {
+                        <span class="weather-tabs__alert" aria-hidden="true">⚠</span>
+                    }
+                </button>
+            </li>
+        }
+    </ul>
+</nav>
+
+@code {
+    private static string Label(WeatherPlaceTab place) => place.FullName
+        + (place.IsDefault ? ", default place" : "")
+        + place.ActiveAlerts switch
+        {
+            0 => "",
+            1 => ", 1 active alert",
+            var count => $", {count} active alerts",
+        };
+}
