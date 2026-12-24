@@ -23,6 +23,7 @@ public sealed record PaneAccount(string Alias, string DisplayName, string Provid
     ConnectedAccountAccess Access, AccountProvider? Provider = null)
 {
     public ConnectedAccountAccess? AddAccess { get; init; }
+    public AccountSetupContext? Setup { get; init; }
 
     /// <summary>The account's latest job asked the owner to reconnect it.</summary>
     public bool NeedsReconnect { get; init; }

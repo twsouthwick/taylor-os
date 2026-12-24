@@ -5,6 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.Today;
 using TayOs.Models;
 using TayOs.Services;
 using Xunit;
@@ -15,6 +17,7 @@ namespace TayOs.Panes.Tests.Accounts;
 public sealed class AccountsTabTests
 {
     private static readonly Guid OwnerId = Guid.NewGuid();
+    private static readonly PaneRoutes Routes = new([new AccountsPaneView(), new CalendarPaneView(), new TodayPaneView()]);
     internal static readonly AccountProvider Outlook = new("Outlook", "/fake/connect/outlook",
         [new(ConnectedAccountAccess.MailRead, ["Mail.Read"]), new(ConnectedAccountAccess.MailWrite, ["Mail.ReadWrite"]),
          new(ConnectedAccountAccess.CalendarRead, ["Calendars.Read"]), new(ConnectedAccountAccess.CalendarWrite, ["Calendars.ReadWrite"])],
@@ -45,9 +48,9 @@ public sealed class AccountsTabTests
             return;
         }
 
-        Assert.Empty(tab.FindAll("[data-state=no-accounts] button"));
-        await tab.Find(".pane-command-bar button[data-action=primary]").ClickAsync(new());
-        Assert.Equal("true", tab.Find(".pane-command-bar button").GetAttribute("aria-expanded"));
+        Assert.Equal("./accounts/add", tab.Find(".pane-command-bar a[data-action=primary]").GetAttribute("href"));
+        tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
+        component.JSInterop.VerifyFocusAsyncInvoke();
         Assert.Equal(count, tab.FindAll("#add-account input[name=connect-provider]").Count);
         if (count > 1)
         {
@@ -64,9 +67,7 @@ public sealed class AccountsTabTests
         AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
         Assert.Equal(["4", "8"], SelectedChoices(tab, "#add-account"));
 
-        await tab.Find("#add-account button[type=button]").ClickAsync(new());
-        Assert.Empty(tab.FindAll("#add-account, form"));
-        Assert.Equal("false", tab.Find(".pane-command-bar button").GetAttribute("aria-expanded"));
+        Assert.Equal("./accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
     }
 
     [Theory]
@@ -75,8 +76,7 @@ public sealed class AccountsTabTests
     public async Task ConnectPostsOnlyTheSelectedAreaChoices(bool narrowMail)
     {
         await using var component = CreateContext(new FakeAccounts([Outlook], []));
-        var tab = Render(component);
-        await tab.Find(".pane-command-bar button").ClickAsync(new());
+        var tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
         var mail = narrowMail ? "1" : "0";
         var calendar = narrowMail ? "0" : "2";
         await tab.Find($"input[name=mailAccess][value='{mail}']").ChangeAsync(mail);
@@ -163,6 +163,84 @@ public sealed class AccountsTabTests
         var chooser = Assert.Single(tab.FindAll("[data-section=access] .account-section__body:not([hidden])"));
         Assert.Equal("/fake/reconnect/personal", chooser.QuerySelector("form")?.GetAttribute("action"));
         Assert.Equal(["1", "2"], SelectedChoices(tab, "[data-section=access] .account-section__body:not([hidden])"));
+    }
+
+    [Fact]
+    public async Task ContextualAddFiltersProvidersAndKeepsExistingChangeAccessSeparate()
+    {
+        var mailOnly = Gmail with { Areas = Gmail.Areas.Where(area => area.Access == ConnectedAccountAccess.MailRead).ToArray() };
+        var saved = new PaneAccount("work", "Synthetic work account", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+            ConnectedAccountAccess.MailRead, Outlook);
+        await using var component = CreateContext(new FakeAccounts([Outlook, mailOnly], [saved]));
+        var setup = AccountSetupContext.Read(Routes, "calendar", "calendar");
+        var tab = Render(component, setup: setup);
+
+        Assert.Contains("without changing events", tab.Find("#add-account").TextContent);
+        Assert.Equal(Outlook.ConnectAction, Assert.Single(tab.FindAll("#add-account input[name=connect-provider]")).GetAttribute("value"));
+        Assert.Equal(["0", "2"], SelectedChoices(tab, "#add-account"));
+        AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
+        Assert.Equal("./calendar#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+        Assert.Equal("./accounts/add?intent=calendar&returnTo=calendar&account=work", tab.Find(".connect-account__existing a").GetAttribute("href"));
+        Assert.Empty(tab.FindAll("[data-section=access] .account-section__body:not([hidden])"));
+
+        var change = Render(component, changeAlias: "work", setup: setup);
+        var chooser = Assert.Single(change.FindAll("[data-section=access] .account-section__body:not([hidden])"));
+        Assert.Equal(saved.ChangeAccessAction, chooser.QuerySelector("form")?.GetAttribute("action"));
+        Assert.Equal(["1", "2"], SelectedChoices(change, "[data-section=access] .account-section__body:not([hidden])"));
+        Assert.Equal("calendar", chooser.QuerySelector("form input[name=intent]")?.GetAttribute("value"));
+    }
+
+    [Theory]
+    [InlineData("not-registered", true, "This account setup option isn't available.")]
+    [InlineData("calendar", false, "No configured providers can supply this access.")]
+    [InlineData(null, false, "No account providers are configured")]
+    public async Task UnavailableSetupHasNoProviderFormAndAnAccountsFallback(string? intent, bool configured, string message)
+    {
+        await using var component = CreateContext(new FakeAccounts(configured ? [Outlook] : [], []));
+        var tab = Render(component, outcome: intent == "not-registered" ? "connected" : null,
+            setup: AccountSetupContext.Read(Routes, intent, "//outside.test/"));
+
+        Assert.Contains(message, tab.Find("#add-account [role=status]").TextContent);
+        Assert.Empty(tab.FindAll("#add-account form"));
+        Assert.Empty(tab.FindAll(".accounts-outcome"));
+        Assert.Equal("./accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+    }
+
+    [Fact]
+    public async Task AWriteAccessHintDoesNotSelectWriteOnAnExistingAccount()
+    {
+        var saved = new PaneAccount("work", "Synthetic work account", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+            ConnectedAccountAccess.MailRead, Outlook);
+        await using var component = CreateContext(new FakeAccounts([Outlook], [saved]));
+        var tab = Render(component, "change", changeAlias: "work", addAccess: ConnectedAccountAccess.MailWrite);
+
+        Assert.Equal(["1", "0"], SelectedChoices(tab, "[data-section=access] .account-section__body:not([hidden])"));
+    }
+
+    [Theory]
+    [InlineData("connected", "first sync", true)]
+    [InlineData("reconnected", "next sync", true)]
+    [InlineData("denied", "cancelled sign-in", false)]
+    [InlineData("failed", "couldn't complete", false)]
+    public async Task OutcomesOfferTheNextAction(string outcome, string text, bool succeeded)
+    {
+        var saved = new PaneAccount("work", "Synthetic work account", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+            ConnectedAccountAccess.CalendarRead, Outlook);
+        await using var component = CreateContext(new FakeAccounts([Outlook], [saved]));
+        var tab = Render(component, outcome, setup: AccountSetupContext.Read(Routes, "calendar", ""));
+
+        Assert.Contains(text, tab.Find(".accounts-outcome").TextContent);
+        if (succeeded)
+        {
+            Assert.Equal("./calendar", tab.Find(".accounts-outcome__actions a").GetAttribute("href"));
+            Assert.Contains("Back to Today", tab.Find(".accounts-outcome__actions").TextContent);
+            Assert.Empty(tab.FindAll("#add-account form"));
+        }
+        else
+        {
+            AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
+            Assert.Equal("./#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+        }
     }
 
     [Theory]
@@ -367,10 +445,11 @@ public sealed class AccountsTabTests
     }
 
     internal static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null, Guid? owner = null,
-        string? changeAlias = null, ConnectedAccountAccess? addAccess = null) =>
+        string? changeAlias = null, ConnectedAccountAccess? addAccess = null, AccountSetupContext? setup = null) =>
         component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts")
+            .AddCascadingValue(new PaneNavigation(setup is not null ? AccountSetupLinks.Destination : new(AccountsPaneView.PaneId), default))
             .Add(t => t.Context, new PaneViewContext([], outcome, default, default, OwnerId: owner)
-                { ChangeAccessAlias = changeAlias, AddAccess = addAccess }));
+                { ChangeAccessAlias = changeAlias, AddAccess = addAccess, AccountSetup = setup }));
 
     internal static void AssertPost<T>(IRenderedComponent<T> tab, string action, string label) where T : Microsoft.AspNetCore.Components.IComponent
     {

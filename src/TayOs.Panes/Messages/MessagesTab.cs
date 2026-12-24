@@ -110,7 +110,7 @@ public sealed class MessagesTab : ControlPane
         else if (_state.Messages.Connections.Count == 0)
         {
             yield return new PaneStateControl("no-account", PaneRegion.Main, PaneStateKind.Empty,
-                "Connect Outlook or Gmail in Accounts to see your recent conversations.");
+                "Connect an account to see your recent conversations.", AccountSetupLinks.Action(MessagesPaneView.PaneId));
         }
         else
         {

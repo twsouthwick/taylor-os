@@ -15,6 +15,9 @@ public interface IPaneView
     bool ShowsWorkQueue => false;
     Type ControlPaneType { get; }
 
+    /// <summary>Optional read-access guidance for this pane's account setup link.</summary>
+    AccountSetupIntent? AccountSetup => null;
+
     /// <summary>Controls this pane contributes to Today, in declaration order.</summary>
     IEnumerable<PaneControl> TodayControls => [];
 

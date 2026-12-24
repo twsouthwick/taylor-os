@@ -93,6 +93,9 @@ public sealed class PaneRoutes
         return null;
     }
 
+    public AccountSetupIntent? FindAccountSetupIntent(string? key) =>
+        key is not null && _byId.TryGetValue(key, out var pane) ? pane.AccountSetup : null;
+
     public string? Href(PaneDestination destination)
     {
         if (!_byId.TryGetValue(destination.PaneId, out var pane))

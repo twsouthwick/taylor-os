@@ -189,7 +189,8 @@ public sealed class MailTab : ControlPane
         {
             return new PaneStateControl("no-mailboxes", PaneRegion.Main, PaneStateKind.Empty,
                 _inbox.Overview.Mailboxes.Count > 0 ? "Your connected accounts don't have read mail access."
-                    : "Connect an Outlook or Gmail account in Accounts to sync your Inbox.");
+                    : "Connect an account to sync your Inbox.",
+                AccountSetupLinks.Action(MailPaneView.PaneId, _analysis ? "mail/analysis" : null));
         }
 
         if (!_analysis)

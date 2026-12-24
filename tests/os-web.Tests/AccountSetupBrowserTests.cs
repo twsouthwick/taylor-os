@@ -1,0 +1,160 @@
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Playwright;
+using NSubstitute;
+using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.Today;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using Xunit;
+using static Microsoft.Playwright.Assertions;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Integration")]
+[Trait("Browser", "Chromium")]
+public sealed class AccountSetupBrowserTests
+{
+    private static readonly AccountProvider Source = new("Fixture Calendar", "/unused/connect",
+        [new(ConnectedAccountAccess.CalendarRead, ["calendar.read"]), new(ConnectedAccountAccess.CalendarWrite, ["calendar.write"])],
+        ["openid"]);
+    private static readonly AccountProvider Other = new("Fixture Mail", "/unused/other",
+        [new(ConnectedAccountAccess.MailRead, ["mail.read"])], ["openid"]);
+
+    [BrowserTheory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task SetupFitsAndSupportsKeyboardEntryAndCancel(int width)
+    {
+        var accounts = new FixtureAccounts { Providers = [Source, Other] };
+        await using var app = await StartAsync(accounts);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var origin = new Uri(app.Urls.Single());
+
+        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
+        await EnterSetupAsync(page, "Connect an account");
+        await Expect(page.Locator(".account-card")).ToHaveCountAsync(0);
+        await CancelAsync(page, origin, "/#dashboard-heading");
+
+        accounts.Accounts = [Saved("first", Other), Saved("second", Source)];
+        await page.GotoAsync(new Uri(origin, "/accounts").AbsoluteUri);
+        await EnterSetupAsync(page, "Add account");
+        await Expect(page.Locator(".account-card")).ToHaveCountAsync(2);
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Cancel", Exact = true })).ToBeFocusedAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await page.Keyboard.PressAsync("Space");
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Continue to Fixture Calendar sign-in" })).ToBeEnabledAsync();
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
+        Assert.True(await page.Locator("#add-account").EvaluateAsync<bool>(
+            "element => element.getBoundingClientRect().width >= element.parentElement.clientWidth - 1"));
+        await CancelAsync(page, origin, "/accounts#dashboard-heading");
+
+        await page.GotoAsync(new Uri(origin, "/calendar").AbsoluteUri);
+        await EnterSetupAsync(page, "Connect an account");
+        await Expect(page.Locator("#add-account input[name=connect-provider]")).ToHaveCountAsync(1);
+        await Expect(page.Locator("#add-account input[name=calendarAccess][value='2']")).ToBeCheckedAsync();
+        await Expect(page.Locator("#add-account input[name=calendarAccess][value='8']")).Not.ToBeCheckedAsync();
+        await CancelAsync(page, origin, "/calendar#dashboard-heading");
+
+        accounts.Providers = [];
+        await page.GotoAsync(new Uri(origin, "/accounts/add").AbsoluteUri);
+        await Expect(page.Locator("#add-account [role=status]")).ToContainTextAsync("No account providers are configured");
+        await Expect(page.Locator("#add-account form")).ToHaveCountAsync(0);
+        await CancelAsync(page, origin, "/accounts#dashboard-heading");
+    }
+
+    private static async Task EnterSetupAsync(IPage page, string label)
+    {
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        var launcher = page.GetByRole(AriaRole.Link, new() { Name = label, Exact = true });
+        await launcher.PressAsync("Enter");
+        await Expect(page.Locator("#add-account-heading")).ToBeFocusedAsync();
+    }
+
+    private static async Task CancelAsync(IPage page, Uri origin, string destination)
+    {
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.GetByRole(AriaRole.Link, new() { Name = "Cancel", Exact = true }).PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, destination).AbsoluteUri);
+        await Expect(page.Locator("#dashboard-heading")).ToBeFocusedAsync();
+        await Expect(page.Locator("#add-account")).ToHaveCountAsync(0);
+    }
+
+    private static PaneAccount Saved(string alias, AccountProvider provider) =>
+        new(alias, $"Fixture {alias}", provider.Label, $"/unused/{alias}/change", $"/unused/{alias}/remove",
+            ConnectedAccountAccess.MailRead, provider);
+
+    private static async Task<WebApplication> StartAsync(FixtureAccounts accounts)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = typeof(App).Assembly.GetName().Name,
+            EnvironmentName = "Development",
+        });
+        builder.WebHost.UseUrls("http://127.0.0.1:0").UseStaticWebAssets();
+        builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+        builder.Services.AddCascadingAuthenticationState();
+        builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
+        builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
+        builder.Services.AddAntiforgery();
+        builder.Services.AddPaneNotifications()
+            .AddPaneView<TodayPaneView>().AddPaneView<CalendarPaneView>().AddPaneView<AccountsPaneView>();
+        var calendars = Substitute.For<ICalendarPaneSource>();
+        calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CalendarAccount>());
+        var changes = Substitute.For<IOwnerChanges>();
+        changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
+        builder.Services.AddSingleton(changes).AddSingleton(calendars).AddSingleton<IAccountsPaneSource>(accounts)
+            .AddSingleton(new TodayPaneFeatures(false, false, false))
+            .AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IAgentOrchestratorService>())
+            .AddSingleton(Substitute.For<IJobLogReader>()).AddSingleton(Substitute.For<IPaneFailures>())
+            .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+
+        var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.UseAntiforgery();
+        app.MapStaticAssets();
+        app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+        try
+        {
+            await app.StartAsync();
+            return app;
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
+    }
+
+    private sealed class FixtureAccounts : IAccountsPaneSource
+    {
+        public AccountProvider[] Providers { get; set; } = [];
+        public PaneAccount[] Accounts { get; set; } = [];
+        public IReadOnlyList<AccountProvider> EnabledProviders => Providers;
+        public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
+    }
+
+    private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        private static readonly string Owner = Guid.NewGuid().ToString("D");
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.Success(
+            new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, Owner)], Scheme.Name)), Scheme.Name)));
+    }
+}

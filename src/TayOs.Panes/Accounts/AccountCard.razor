@@ -21,9 +21,9 @@
             {
                 <AccountCardSection Alias="@Account.Alias" Section="access" Title="Change access"
                                     Summary="@AccessSummary"
-                                    Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)">
-                    <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="accountProvider" Action="@changeAction"
-                                          Initial="@(Account.Access | (Account.AddAccess ?? 0))" />
+                                    Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)" FocusOnOpen="@(Account.Setup is not null)">
+                    <AccountAccessChooser @key="(Account.Access, Account.AddAccess, Account.Setup)" Provider="accountProvider" Action="@changeAction"
+                                          Initial="@(Account.Access | SuggestedRead)" Setup="Account.Setup" />
                     @if (accountProvider.PermissionsUrl is { } permissions)
                     {
                         <p class="account-card__notice">Changes here apply to Taylor OS. To revoke permissions at the provider too,
@@ -64,6 +64,10 @@
     [Parameter] public PaneViewContext? FolderContext { get; set; }
 
     private bool ShowFolders => FolderContext is not null && Account.Access.HasFlag(ConnectedAccountAccess.MailRead);
+
+    private ConnectedAccountAccess SuggestedRead => Account.AddAccess is
+        ConnectedAccountAccess.MailRead or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.TasksRead
+        ? Account.AddAccess.Value : ConnectedAccountAccess.None;
 
     // The card header already states the current access, so this section only flags what needs action.
     private string? AccessSummary => Account.NeedsReconnect ? "Reconnect required"

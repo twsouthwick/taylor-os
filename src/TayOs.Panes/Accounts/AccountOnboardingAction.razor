@@ -1,0 +1,7 @@
+@inherits PaneControlComponent
+@inject IAccountsPaneSource Connections
+
+@if (Connections.EnabledProviders.Count > 0)
+{
+    <PaneControlButton Button="@(new("Connect an account", default) { Href = AccountSetupLinks.Open(returnTo: ""), SameTab = true })" />
+}

@@ -237,21 +237,17 @@ public sealed class CalendarTabTests
     }
 
     [Fact]
-    public async Task LoadingTransitionsToEmptyAndCanOpenAccounts()
+    public async Task LoadingTransitionsToEmptyAndLinksToCalendarSetup()
     {
         var pending = new TaskCompletionSource<CalendarAccount[]>();
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(pending.Task);
         await using var ui = CreateContext();
-        PaneDestination? selected = null;
-        var navigation = new PaneNavigation(new("calendar"),
-            EventCallback.Factory.Create<PaneDestination>(this, destination => selected = destination));
-        var tab = ui.Render<CalendarTab>(p => p.AddCascadingValue(navigation).Add(c => c.Context, View()));
+        var tab = ui.Render<CalendarTab>(p => p.Add(c => c.Context, View()));
         Assert.Contains("Loading saved calendars", tab.Find("[role=status]").TextContent);
 
         pending.SetResult([]);
-        tab.WaitForAssertion(() => Assert.Contains("Connect Outlook", tab.Find("[data-state=calendar-empty]").TextContent));
-        await tab.InvokeAsync(() => tab.Find("[data-state=calendar-empty] button").Click());
-        Assert.Equal(new PaneDestination("accounts"), selected);
+        tab.WaitForAssertion(() => Assert.Equal("./accounts/add?intent=calendar&returnTo=calendar",
+            tab.Find("[data-state=calendar-empty] a").GetAttribute("href")));
     }
 
     [Theory]

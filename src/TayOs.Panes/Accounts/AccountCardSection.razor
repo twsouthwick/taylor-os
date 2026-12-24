@@ -7,7 +7,7 @@
 <section class="account-section" data-section="@Section">
     <h4 class="account-section__heading">
         <button type="button" id="@HeaderId" class="account-section__header" aria-expanded="@(_body.Expanded ? "true" : "false")"
-                aria-controls="@BodyId" disabled="@(!_body.Ready)" @onclick="ToggleAsync">
+                aria-controls="@BodyId" disabled="@(!_body.Ready)" @onclick="ToggleAsync" @ref="_header">
             <span class="account-section__label">
                 <span class="account-section__title">@Title</span>
                 @if (!string.IsNullOrEmpty(Summary))
@@ -40,12 +40,15 @@
 
     /// <summary>Opens the section when it changes to true, such as for an error or a requested change.</summary>
     [Parameter] public bool Attention { get; set; }
+    [Parameter] public bool FocusOnOpen { get; set; }
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public EventCallback<bool> ExpandedChanged { get; set; }
 
     private readonly PaneDisclosurePreference _body = new(initiallyExpanded: false);
     private bool _attention;
+    private bool _focused;
+    private ElementReference _header;
 
     private string Id => $"account-{IdPart(Alias)}-{IdPart(Section)}";
     private string HeaderId => $"{Id}-header";
@@ -53,7 +56,7 @@
 
     protected override void OnParametersSet()
     {
-        if (Attention && !_attention)
+        if (Attention && (!_attention || FocusOnOpen && !_focused))
             _body.Open();
         _attention = Attention;
     }
@@ -69,6 +72,20 @@
             if (_body.Expanded)
                 await ExpandedChanged.InvokeAsync(true);
         }
+        else if (FocusOnOpen && !_focused && _body.Ready)
+        {
+            _focused = true;
+            try
+            {
+                await _header.FocusAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // The circuit closed before focus reached the browser.
+            }
+        }
+        if (!FocusOnOpen)
+            _focused = false;
     }
 
     private async Task ToggleAsync()

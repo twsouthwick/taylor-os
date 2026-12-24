@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Text;
+using TayOs.Accounts;
 
 namespace TayOs.Components.Panes.Mail;
 
@@ -24,6 +25,8 @@ public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
     public override string Title => "Mail";
     public override string Icon => "✉";
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
+    public AccountSetupIntent AccountSetup => new(ConnectedAccountAccess.MailRead,
+        "Read-only mail access lets Taylor OS sync your Inbox without moving messages.", "Open Mail");
 
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<InboxDigestCard>("inbox-digest", PaneRegion.Side)];
 

@@ -1,15 +1,47 @@
-@inherits PaneControlComponent<string>
+@inherits PaneControlComponent<AccountsOutcome.Data>
+@using Microsoft.JSInterop
 
-@if (AccountsOutcomes.Message(Model) is { } message)
+@if (AccountsOutcomes.Message(Model.Outcome) is { } message)
 {
-    <p class="accounts-outcome" role="status">@message
-        @if (Model == "removed-graph")
+    <p class="accounts-outcome" role="status" tabindex="-1" @ref="_status">@message
+        @if (Model.Outcome == "removed-graph")
         {
             <span>To revoke consent as well, remove Taylor OS from <a href="https://account.live.com/consent/Manage">Microsoft account permissions</a> (personal) or <a href="https://myapplications.microsoft.com/">My Apps</a> (work or school). For administrator-granted consent, contact your administrator.</span>
         }
-        else if (Model == "removed-google")
+        else if (Model.Outcome == "removed-google")
         {
             <span>To revoke consent as well, remove Taylor OS from <a href="https://myaccount.google.com/connections">your Google Account connections</a>.</span>
         }
     </p>
+    @if (Model.Setup is { } setup && AccountsOutcomes.Succeeded(Model.Outcome))
+    {
+        <p class="accounts-outcome__actions">
+            @if (Model.OpenLabel is { } label && setup.FeatureHref is { } feature)
+            {
+                <a href="@feature">@label</a>
+            }
+            <a href="@setup.BackLink">@(setup.ReturnTo switch
+                { null or AccountSetupLinks.AccountsPath => "Back to Accounts", "" => "Back to Today", _ => "Return to previous page" })</a>
+        </p>
+    }
+}
+
+@code {
+    public sealed record Data(string Outcome, AccountSetupContext? Setup = null, string? OpenLabel = null);
+
+    private ElementReference _status;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || Model.Setup is null || !AccountsOutcomes.Succeeded(Model.Outcome))
+            return;
+        try
+        {
+            await _status.FocusAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit closed before focus reached the browser.
+        }
+    }
 }

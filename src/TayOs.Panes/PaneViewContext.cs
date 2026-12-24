@@ -20,6 +20,7 @@ public sealed record PaneViewContext(
     public Func<string, CancellationToken, Task<WorkItemProgress?>>? ReadJob { get; init; }
     public string? ChangeAccessAlias { get; init; }
     public ConnectedAccountAccess? AddAccess { get; init; }
+    public AccountSetupContext? AccountSetup { get; init; }
 }
 
 public abstract class PaneComponent : ComponentBase, IDisposable

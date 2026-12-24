@@ -21,9 +21,12 @@
 }
 
 .connect-account__cancel {
-    background: none;
-    border-color: transparent;
     color: var(--accent);
+}
+
+.connect-account__existing h4,
+.connect-account__existing ul {
+    margin: 0;
 }
 
 .connect-account__providers {

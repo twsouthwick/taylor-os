@@ -105,7 +105,7 @@ public sealed class TasksTab : ControlPane
 
         foreach (var gap in data.MissingAccess)
             yield return new PaneStateControl($"task-access-{gap.Alias}", PaneRegion.Top, PaneStateKind.Notice,
-                $"{gap.DisplayName} doesn't have Tasks access.", AccountsLink("Open Accounts settings"));
+                $"{gap.DisplayName} doesn't have Tasks access.", AccountSetupLinks.Action(TasksPaneView.PaneId));
 
         if (_writeError is { } error)
             yield return new PaneStateControl("task-write-error", PaneRegion.CommandInfo, PaneStateKind.Error, error);
@@ -120,7 +120,7 @@ public sealed class TasksTab : ControlPane
         {
             if (data.MissingAccess.Count == 0)
                 yield return new PaneStateControl("tasks-no-sources", PaneRegion.Main, PaneStateKind.Empty,
-                    "No accounts with Tasks access are connected.", AccountsLink("Open Accounts settings"));
+                    "No accounts with Tasks access are connected.", AccountSetupLinks.Action(TasksPaneView.PaneId));
             yield break;
         }
 

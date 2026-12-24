@@ -48,6 +48,12 @@
     [SupplyParameterFromQuery(Name = "addAccess")]
     private string? AddAccess { get; set; }
 
+    [SupplyParameterFromQuery(Name = "intent")]
+    private string? SetupIntent { get; set; }
+
+    [SupplyParameterFromQuery(Name = "returnTo")]
+    private string? SetupReturn { get; set; }
+
     private DashboardJobWatcher _jobs = default!;
     private PaneDestination? _destination;
     private Task<AuthenticationState>? _authentication;
@@ -68,7 +74,8 @@
                 owner?.Id)
             {
                 ReadJob = owner is null ? null : (id, ct) => ReadJobAsync(owner, id, ct),
-                ChangeAccessAlias = AccountsOutcome == "change" ? ChangeAccessAlias : null,
+                AccountSetup = AccountSetupContext.Read(PaneRoutes, SetupIntent, SetupReturn),
+                ChangeAccessAlias = ChangeAccessAlias,
                 AddAccess = int.TryParse(AddAccess, out var access) && (ConnectedAccountAccess)access is
                     ConnectedAccountAccess.MailRead or ConnectedAccountAccess.MailWrite
                     or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite
