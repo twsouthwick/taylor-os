@@ -21,6 +21,8 @@ public sealed class MessagesTab : ControlPane
 
     protected override string? Badge =>
         _state.Messages?.Threads.Count(thread => thread.NeedsYou) is > 0 and var count ? $"{count} need you" : null;
+    protected override string RailSummary => _view.Label();
+    protected override string DetailBackLabel => "Back to conversations";
 
     protected override async Task OnInitializedAsync()
     {
@@ -86,12 +88,11 @@ public sealed class MessagesTab : ControlPane
             Disabled = !_state.CanRefresh(Context.WorkItems),
             Busy = job is { IsTerminal: false },
         } : null;
-        yield return PaneControl.For<DigestStatus, DigestStatusData>("digest-status", PaneRegion.Top,
-            new(job, _state.DigestNotice, digest is not null, refresh)) with
+        var digestStatus = new DigestStatusData(job, _state.DigestNotice, digest is not null, refresh);
+        if (_view == MessagesView.Digest && (digest is not { Topics.Count: > 0 } || _state.DigestFailed))
         {
-            Visible = refresh is not null || _state.DigestNotice is not null || job?.Status is WorkItemStatus.Queued or WorkItemStatus.Running
-                or WorkItemStatus.Reconnect or WorkItemStatus.Failed or WorkItemStatus.Cancelled,
-        };
+            yield return PaneControl.For<DigestStatus, DigestStatusData>("digest-status", PaneRegion.Main, digestStatus);
+        }
         if (_state.ActionNotice is { } actionNotice)
         {
             yield return new PaneStateControl("action-notice", PaneRegion.Top, PaneStateKind.Notice, actionNotice);
@@ -112,7 +113,7 @@ public sealed class MessagesTab : ControlPane
                 : PaneControl.For<ThreadList, ThreadListData>($"conversation-list-{_view}", PaneRegion.Main,
                     new(threads, messages.Connections, now, _selectedKey, Handle<PaneMessageThread>(thread =>
                     {
-                        _selectedKey = thread.Key;
+                        SelectThread(thread.Key);
                         return Task.CompletedTask;
                     }), label, cssClass));
             var selected = _selectedKey is null ? null : _state.FindThread(_selectedKey);
@@ -147,7 +148,8 @@ public sealed class MessagesTab : ControlPane
         }
         else
         {
-            yield return PaneControl.For<DigestTopics, DigestTopicsData>("digest-topics", PaneRegion.Main, new(digest, now, CanOpen, openThread));
+            yield return PaneControl.For<DigestTopics, DigestTopicsData>("digest-topics", PaneRegion.Main,
+                new(digest, now, CanOpen, openThread, digestStatus));
         }
     }
 
@@ -156,8 +158,14 @@ public sealed class MessagesTab : ControlPane
     private Task OpenThreadAsync(string key)
     {
         _view = _state.Messages?.Threads.Any(thread => thread.Key == key) == true ? MessagesView.Recent : MessagesView.Older;
-        _selectedKey = key;
+        SelectThread(key);
         return Task.CompletedTask;
+    }
+
+    private void SelectThread(string key)
+    {
+        _selectedKey = key;
+        ShowDetail();
     }
 
     private async Task RefreshDigestAsync()

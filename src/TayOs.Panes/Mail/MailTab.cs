@@ -31,20 +31,32 @@ public sealed class MailTab : ControlPane
     private string? _briefingMailbox;
     private int _briefingVersion;
 
-    protected override string CommandTitle => _view == MailView.WatchedFolder ? "Synced folder" : "Inbox";
-    protected override string CommandLabel => _view == MailView.WatchedFolder ? "Folder commands" : "Inbox commands";
-    protected override string? Badge => _view == MailView.WatchedFolder ? null : $"{_inbox.Overview.NeedsYouTotal} need you";
+    protected override string CommandTitle => _view switch
+    {
+        MailView.WatchedFolder => "Synced folder",
+        MailView.Briefing => "Briefing",
+        MailView.Cleanup => "Cleanup",
+        MailView.Settings => "Mail settings",
+        _ => "Inbox",
+    };
+    protected override string CommandLabel => _view == MailView.WatchedFolder ? "Folder commands" : $"{CommandTitle} commands";
+    protected override string? Badge => _view == MailView.Inbox ? $"{_inbox.Overview.NeedsYouTotal} need you" : null;
+    protected override string DetailBackLabel => "Back to messages";
+    protected override string RailSummary => _view switch
+    {
+        MailView.Inbox when ShowsFolder => $"{MailInboxState.FolderTitle(_inbox.Folder)} · {MailboxName(_inbox.Filter.Mailbox)}",
+        MailView.WatchedFolder when _folders.Active is { } folder =>
+            $"{folder.Path[^1].Name} · {MailboxName(folder.Folder.Key.Alias)}",
+        _ => CommandTitle,
+    };
     private bool ShowsFolder => _view == MailView.Inbox && _inbox.HasMailboxes;
+
+    private string MailboxName(string? alias) => string.IsNullOrEmpty(alias) ? "All mailboxes"
+        : _inbox.Overview.Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == alias)?.DisplayName ?? alias;
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         var mailboxes = _inbox.Overview.Mailboxes;
-        if (ShowsFolder)
-        {
-            yield return PaneControl.For<MailFilters, MailFiltersData>("inbox-filters", PaneRegion.CommandInfo,
-                new(mailboxes, _inbox.Filter, Handle(ApplyFiltersAsync)));
-        }
-
         yield return PaneControl.For<MailRail, MailRailData>("mail-navigation", PaneRegion.Rail,
             new(_inbox.Overview, _inbox.HasMailboxes, _view, _inbox.Folder,
                 Handle<PaneInboxGroup>(folder => Run(() => OpenFolder(folder))),
@@ -55,7 +67,10 @@ public sealed class MailTab : ControlPane
                     Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.SyncInbox)),
                     Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.ClassifyMessages)))).ToArray(),
                 _folders.Folders, _view == MailView.WatchedFolder ? _folders.Key : null,
-                Handle<MailFolderKey>(key => Run(() => { _folders.Open(key); _view = MailView.WatchedFolder; }))));
+                Handle<MailFolderKey>(key => Run(() => { _folders.Open(key); _view = MailView.WatchedFolder; })))
+            {
+                Filters = ShowsFolder ? new(mailboxes, _inbox.Filter, Handle(ApplyFiltersAsync)) : null,
+            });
 
         if (_folders.FolderNotice is { } folderNotice)
         {
@@ -124,7 +139,11 @@ public sealed class MailTab : ControlPane
             new(search, Handle<string>(value => Run(() => _folders.SetSearch(value)))));
         yield return PaneControl.For<MessageList, MailMessageListData>($"folder-list-{key.Alias.Length}:{key.Alias}{key.FolderId}", PaneRegion.Main,
             new(null, null, request => _folders.ProvideAsync(key, request), _folders.Selected, Time.GetUtcNow(),
-                _folders.Revision, Handle<PaneInboxMessage>(message => _folders.ReadAsync(key, message.MessageId)))
+                _folders.Revision, Handle<PaneInboxMessage>(message =>
+                {
+                    ShowDetail();
+                    return _folders.ReadAsync(key, message.MessageId);
+                }))
             {
                 FolderTitle = active.Path[^1].Name,
                 EmptyText = !string.IsNullOrWhiteSpace(search) ? "No messages match this search."
@@ -158,7 +177,13 @@ public sealed class MailTab : ControlPane
         var folder = _inbox.Folder;
         return PaneControl.For<MessageList, MailMessageListData>($"inbox-list-{folder}", PaneRegion.Main,
             new(folder, _inbox.Overview.Group(folder).Total, request => _inbox.ProvideMessagesAsync(folder, request),
-                _inbox.SelectedKey, Time.GetUtcNow(), _listRevision, Handle<PaneInboxMessage>(message => Run(() => _inbox.Select(message)))));
+                _inbox.SelectedKey, Time.GetUtcNow(), _listRevision, Handle<PaneInboxMessage>(message => Run(() => SelectMessage(message)))));
+    }
+
+    private void SelectMessage(PaneInboxMessage message)
+    {
+        _inbox.Select(message);
+        ShowDetail();
     }
 
     private ReadingPaneData ReadingData()
@@ -254,7 +279,7 @@ public sealed class MailTab : ControlPane
                 {
                     var message = _inbox.Overview.Group(PaneInboxGroup.NeedsYou).Messages
                         .FirstOrDefault(m => m.MailboxAlias == alias && m.MessageId == id);
-                    if (message is not null) _inbox.Select(message);
+                    if (message is not null) SelectMessage(message);
                     else _inbox.Message = "That message is no longer on the Needs you list.";
                 }
                 break;

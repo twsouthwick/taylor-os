@@ -278,12 +278,13 @@ public sealed class MailTabTests
         Assert.Equal("Mail", tab.Find("section.pane-layout").GetAttribute("aria-label"));
         Assert.Equal("Inbox commands", tab.Find(".pane-command-bar[role=toolbar]").GetAttribute("aria-label"));
         Assert.Equal("Mail navigation", tab.Find("nav.pane-rail").GetAttribute("aria-label"));
-        Assert.Equal(["Folders", "Tools", "Mailboxes"], tab.FindAll(".pane-rail-section__title").Select(title => title.TextContent));
+        Assert.Equal(["Filters", "Folders", "Tools", "Mailboxes"], tab.FindAll(".pane-rail-section__title").Select(title => title.TextContent));
         Assert.NotNull(tab.Find("[aria-label='Main content'] .message-list"));
         Assert.NotNull(tab.Find("[aria-label=Details] .pane-detail"));
 
-        // Filters sit in the command bar; account commands and navigation in the rail; settings and cleanup aren't on screen.
-        Assert.NotNull(tab.Find(".pane-command-bar input[type=search]"));
+        Assert.Empty(tab.FindAll(".pane-command-bar input[type=search]"));
+        Assert.NotNull(tab.Find(".pane-rail input[type=search]"));
+        Assert.Equal("Needs you · All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
         Assert.NotNull(tab.Find(".pane-rail .inbox-mailbox button"));
         Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
         Assert.Empty(tab.FindAll(".cleanup-mailbox"));
@@ -303,9 +304,36 @@ public sealed class MailTabTests
         Assert.Empty(tab.FindAll(".pane-detail__header"));
         ShowView(tab, "Settings");
         Assert.Empty(tab.FindAll(".message-list"));
-        Assert.Empty(tab.FindAll(".pane-command-bar input[type=search]"));
+        Assert.Empty(tab.FindAll("input[type=search]"));
         Assert.NotNull(Button(tab, "Use WorkIQ"));
         Assert.Empty(inbox.Handled);
+    }
+
+    [Fact]
+    public async Task NarrowReadingReturnsToTheSameInboxFolderAndFilter()
+    {
+        const string subject = "A synthetic newsletter with a long subject that must be readable after opening the row";
+        var inbox = new FakeInbox(Overview((PaneInboxGroup.SuggestedCleanup, [Message("a", subject, "Archive")])));
+        await using var context = CreateContext(inbox);
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        module.SetupVoid("restoreList", _ => true).SetVoidResult();
+        var tab = Render(context);
+        await tab.Find("input[type=search]").InputAsync("newsletter");
+        Open(tab, PaneInboxGroup.SuggestedCleanup, subject);
+
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal(subject, tab.Find(".pane-detail h3").TextContent);
+        Assert.Equal("Back to messages", tab.Find(".pane-layout__back").TextContent);
+        await tab.Find(".pane-layout__back").ClickAsync(new());
+
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("Suggested cleanup · All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
+        Assert.Equal("newsletter", tab.Find("input[type=search]").GetAttribute("value"));
+        Assert.Contains(subject, tab.Find(".message-row[aria-current=true]").TextContent);
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "restoreList");
     }
 
     [Fact]
@@ -1075,10 +1103,12 @@ public sealed class MailTabTests
         Assert.Equal("2 unread", child.QuerySelector(".pane-rail-item__count")?.GetAttribute("aria-label"));
         await child.ClickAsync(new());
         Assert.Equal("Receipts", tab.Find("#folder-heading").TextContent);
+        Assert.Contains("Receipts · ", tab.Find(".pane-layout__rail-summary").TextContent);
         Assert.Contains("Shipping confirmation", tab.Find(".message-list").TextContent);
         await tab.Find("input[type=search]").InputAsync("invoice");
         Assert.DoesNotContain("Shipping confirmation", tab.Find(".message-list").TextContent);
         await tab.Find(".message-row").ClickAsync(new());
+        Assert.Equal("true", tab.Find(".pane-layout__grid").GetAttribute("data-list-detail"));
         Assert.Equal("<img src=x onerror=alert(1)> Your December invoice is ready.", tab.Find(".folder-message-text").TextContent);
         Assert.Empty(tab.FindAll(".folder-message-text img"));
         Assert.DoesNotContain("Mark handled", tab.Markup);
@@ -1119,6 +1149,7 @@ public sealed class MailTabTests
         FakeFolderBrowser? browsing = null)
     {
         var context = new BunitContext();
+        context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         context.Services.AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId));
         context.Services.AddSingleton<IMailPaneInbox>(inbox);
         context.Services.AddSingleton<IMailFolderBrowsing>(browsing ?? new FakeFolderBrowser());
