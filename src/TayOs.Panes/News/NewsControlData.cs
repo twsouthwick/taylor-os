@@ -27,7 +27,8 @@ public sealed record OpmlPreviewData(NewsImportPreview Preview, bool Busy, Event
 public sealed record NewsCredentialFormData(NewsCredentialUse Use, string Target, bool TargetLocked, NewsCredentialScheme Scheme,
     bool Busy, int FormKey, EventCallback<CredentialSubmission> OnSave, EventCallback OnCancel);
 
-public sealed record FeedListData(IReadOnlyList<NewsSubscriptionView> Feeds, Guid? Selected, EventCallback<NewsSubscriptionView> OnSelected);
+public sealed record FeedListData(IReadOnlyList<NewsSubscriptionView> Feeds, Guid? Selected,
+    EventCallback<NewsSubscriptionView> OnSelected, PaneButton Refresh);
 
 public sealed record FeedDetailData(NewsSubscriptionView? Feed, bool Busy, string? ListTitle, bool Editing, bool Removing)
 {

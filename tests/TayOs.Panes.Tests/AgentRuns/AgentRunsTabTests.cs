@@ -160,10 +160,12 @@ public sealed class AgentRunsTabTests
         tab.Find("[data-state='run-load-failed'] button").Click();
         Assert.Empty(tab.FindAll("[data-state='run-load-failed']"));
 
-        tab.Find(".pane-detail__actions button").Click();
+        tab.Find(".action-confirmation button").Click();
+        await source.DidNotReceive().CancelAsync(id, Arg.Any<CancellationToken>());
+        tab.Find(".action-confirmation__actions button").Click();
         await source.Received(1).CancelAsync(id, Arg.Any<CancellationToken>());
         Assert.Equal("Cancelling", tab.Find(".pane-detail__meta .status-chip").TextContent);
-        Assert.Empty(tab.FindAll(".pane-detail__actions button"));
+        Assert.Empty(tab.FindAll(".action-confirmation button"));
 
         current = current with { Status = WorkItemStatus.Cancelled, CompletedAt = Now, Message = "Cancelled." };
         changes.Publish(owner, ChangeTopic.Jobs);

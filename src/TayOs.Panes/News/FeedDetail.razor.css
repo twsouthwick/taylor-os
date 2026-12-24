@@ -2,6 +2,11 @@
     color: var(--danger);
 }
 
+.feed-destructive {
+    padding-block-start: 0.75rem;
+    border-block-start: 1px solid var(--line);
+}
+
 .news-confirm {
     display: flex;
     flex-wrap: wrap;

@@ -6,13 +6,13 @@
             <span class="pane-command-bar__badge">@Badge</span>
         }
     </div>
-    @if (ChildContent is not null)
-    {
-        <div class="pane-command-bar__filters">@ChildContent</div>
-    }
     @if (Actions is not null)
     {
         <div class="pane-command-bar__actions">@Actions</div>
+    }
+    @if (ChildContent is not null)
+    {
+        <div class="pane-command-bar__filters">@ChildContent</div>
     }
 </header>
 

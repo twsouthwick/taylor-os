@@ -1,0 +1,25 @@
+<div class="action-confirmation">
+    <PaneControlButton Button="@(new(_open ? "Close confirmation" : Label, EventCallback.Factory.Create(this, Toggle))
+        { Kind = _open ? PaneActionKind.Secondary : PaneActionKind.Destructive,
+            AccessibleLabel = _open ? $"Close confirmation: {AccessibleLabel}" : AccessibleLabel, Expanded = _open, Disabled = Disabled })" />
+    @if (_open)
+    {
+        <div class="action-confirmation__body" role="group" aria-label="@AccessibleLabel">
+            <p role="status">@Prompt</p>
+            <div class="action-confirmation__actions">
+                @ChildContent
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string AccessibleLabel { get; set; } = "";
+    [Parameter, EditorRequired] public string Prompt { get; set; } = "";
+    [Parameter, EditorRequired] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private bool _open;
+    private void Toggle() => _open = !_open;
+}

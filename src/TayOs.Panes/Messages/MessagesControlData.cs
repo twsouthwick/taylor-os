@@ -21,4 +21,4 @@ public sealed record ActionItemListData(IReadOnlyList<PaneActionItem> Items, Fun
 public sealed record DigestTopicsData(PaneMessageDigest Digest, DateTimeOffset Now, Func<string, bool> CanOpen,
     EventCallback<string> OnOpenThread);
 
-public sealed record DigestStatusData(WorkItemProgress? Job, string? Notice, bool HasDigest);
+public sealed record DigestStatusData(WorkItemProgress? Job, string? Notice, bool HasDigest, PaneButton? Refresh = null);

@@ -139,7 +139,7 @@ public sealed class WeatherTab : ControlPane
             yield return new PaneStateControl("weather-forecast-unavailable", PaneRegion.Main, PaneStateKind.Notice,
                 "The forecast is unavailable for this place.");
         yield return PaneControl.For<WeatherPlaceEditor, WeatherEditorControl>("weather-edit-place", PaneRegion.Main,
-            new(_label, _writing || _loadFailed, selected.IsDefault,
+            new(selected.Location.Id, selected.Label ?? PlaceName(selected.Location), _label, _writing || _loadFailed, selected.IsDefault,
                 Handle<string>(label => { _label = label; return Task.CompletedTask; }),
                 Bind(selected.Location.Id, RenameAsync),
                 Bind(selected.Location.Id, id => UpdateAsync(() => Inputs.SetDefaultAsync(id, Lifetime), "Default place updated.")),

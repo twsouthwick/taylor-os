@@ -17,6 +17,8 @@
 
 .inbox-mailbox__title {
     display: flex;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
     align-items: center;
     gap: 0.5rem;
 }
@@ -31,4 +33,10 @@
     min-height: 1.85rem;
     padding: 0.2rem 0.5rem;
     font-size: 0.75rem;
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .mailbox-actions button {
+        min-height: 44px;
+    }
 }

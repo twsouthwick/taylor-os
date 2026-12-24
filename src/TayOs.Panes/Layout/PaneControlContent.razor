@@ -19,15 +19,17 @@
         break;
     case PaneListControl list:
         <PaneCard Title="@list.Title" HeadingId="@list.HeadingId" Collapsible="list.CompactCard"
-                  Count="@(list.CompactCard ? list.Rows.Count : null)">
-            @if (list.CompactCard)
-            {
-                <PaneCardList ListId="@($"{list.HeadingId}-rows")" Items="list.Rows" ChildContent="RenderRows" />
-            }
-            else
-            {
-                @RenderRows(list.Rows)
-            }
+                  Count="@(list.CompactCard ? list.Rows.Count : null)" HeaderActions="@HeaderActions(list)">
+            <ChildContent>
+                @if (list.CompactCard)
+                {
+                    <PaneCardList ListId="@($"{list.HeadingId}-rows")" Items="list.Rows" ChildContent="RenderRows" />
+                }
+                else
+                {
+                    @RenderRows(list.Rows)
+                }
+            </ChildContent>
         </PaneCard>
         break;
     case PaneControl.ComponentControl component:
@@ -50,6 +52,9 @@
     [Parameter, EditorRequired] public PaneControl Control { get; set; } = default!;
     [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
 
+    private static RenderFragment? HeaderActions(PaneListControl list) => list.HeaderActions.Count == 0
+        ? null : @<PaneActionGroup Actions="list.HeaderActions" />;
+
     private RenderFragment RenderRows(IReadOnlyList<PaneListRow> rows) => @<ul class="control-list">
         @foreach (var row in rows)
         {
@@ -71,12 +76,18 @@
                 }
                 @if (row.Actions is { Count: > 0 } actions)
                 {
-                    <div class="control-list__actions">
-                        @foreach (var button in actions)
-                        {
-                            <PaneControlButton Button="button" />
-                        }
-                    </div>
+                    @if (actions.Any(action => action.Kind != PaneActionKind.Destructive))
+                    {
+                        <div class="control-list__actions">
+                            <PaneActionGroup Actions="actions.Where(action => action.Kind != PaneActionKind.Destructive).ToArray()" />
+                        </div>
+                    }
+                    @if (actions.Any(action => action.Kind == PaneActionKind.Destructive))
+                    {
+                        <div class="control-list__actions" role="group" aria-label="@($"Destructive actions for {row.Title}")">
+                            <PaneActionGroup Actions="actions.Where(action => action.Kind == PaneActionKind.Destructive).ToArray()" />
+                        </div>
+                    }
                 }
             </li>
         }

@@ -11,3 +11,10 @@
     align-items: center;
     gap: 0.35rem;
 }
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .unread-filter {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+    }
+}

@@ -80,10 +80,14 @@ public sealed class AccountsComponentTests
             new PaneAccount("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
                 ConnectedAccountAccess.CalendarRead, AccountsTabTests.Outlook)));
 
-        Assert.Equal("Remove", card.Find("button.account-action__danger").TextContent);
-        Assert.Single(card.FindAll(".account-action__danger"));
+        var remove = card.Find("button[aria-label='Remove account Work mail']");
+        Assert.Equal("destructive", remove.GetAttribute("data-action"));
+        Assert.Empty(card.FindAll("form[action='/fake/remove/work']"));
         Assert.Equal("Continue to Microsoft sign-in", Assert.Single(card.FindAll("button.button-primary")).TextContent);
         Assert.Empty(card.FindAll("[role=status]"));
+        await remove.ClickAsync(new());
+        Assert.Contains("Disconnect Work mail", card.Find("[role=status]").TextContent);
+        AccountsTabTests.AssertPost(card, "/fake/remove/work", "Confirm removal");
     }
 
     [Fact]
@@ -100,7 +104,8 @@ public sealed class AccountsComponentTests
         Assert.Equal("taylor@contoso.example.com", header.QuerySelector("h3.account-card__name")?.TextContent);
         Assert.Equal("Outlook", header.QuerySelector(".account-card__title > .account-card__provider")?.TextContent);
         Assert.Equal("Mail: read and move · Calendar: read", header.QuerySelector(".account-card__summary")?.TextContent);
-        Assert.NotNull(header.QuerySelector(".account-card__actions form[action='/fake/remove/work'] button.account-action__danger"));
+        Assert.Null(header.QuerySelector("[data-action=destructive]"));
+        Assert.NotNull(card.Find(".account-card__sections + .action-confirmation [data-action=destructive]"));
         Assert.Collection(card.FindAll(".account-section"),
             access =>
             {

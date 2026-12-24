@@ -75,7 +75,7 @@ public sealed class NewsTabTests
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 
         Assert.Equal("News", tab.Find("[role=toolbar] h2").TextContent);
-        Assert.Equal("Refresh feeds", tab.Find(".pane-command-bar__actions button").TextContent.Trim());
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() == "Refresh feeds");
         Assert.NotNull(tab.Find("[aria-label='Views and filters'] nav[aria-label='News navigation']"));
         Assert.Empty(tab.FindAll("[aria-label=Highlights]"));
         await tab.InvokeAsync(() => tab.Find("[aria-label='Main content'] .story-row").Click());
@@ -138,7 +138,9 @@ public sealed class NewsTabTests
         await using var context = CreateContext(store, orchestrator);
         var tab = Render(context);
 
+        await Navigate(tab, "Subscriptions");
         await tab.InvokeAsync(() => Button(tab, "Refresh feeds").Click());
+        Assert.Equal("refresh", tab.Find("[aria-labelledby=news-subscriptions-title] .pane-card__header button[data-action]").GetAttribute("data-action"));
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
@@ -150,6 +152,7 @@ public sealed class NewsTabTests
                 "Checking 1 feed.", Now, [], [], NewsJobKinds.RefreshNews))));
 
         Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
+        Assert.Equal("true", Button(tab, "Refresh feeds").GetAttribute("aria-busy"));
         Assert.Contains("Refresh running: Checking 1 feed.", tab.Markup);
     }
 
@@ -356,6 +359,7 @@ public sealed class NewsTabTests
 
         var tab = Render(context);
 
+        await Navigate(tab, "Subscriptions");
         Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
     }
 

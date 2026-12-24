@@ -752,6 +752,8 @@ public sealed class MailTabTests
 
         Assert.Equal(["save gmail-1 Never touch receipts.", "save all Archive newsletters after a week."], cleanup.Calls);
         Assert.Equal(2, tab.FindAll(".cleanup-instructions li").Count);
+        await tab.Find("button[aria-label='Delete instruction: Never touch receipts.']").ClickAsync(new());
+        Assert.Equal(2, tab.FindAll(".cleanup-instructions li").Count);
         await tab.InvokeAsync(() => tab.Find("button.delete-instruction").Click());
         Assert.Single(tab.FindAll(".cleanup-instructions li"));
     }

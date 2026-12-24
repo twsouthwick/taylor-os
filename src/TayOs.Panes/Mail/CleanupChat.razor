@@ -12,7 +12,11 @@
                     <li @key="instruction.Id">
                         <span>@instruction.Text</span>
                         <span class="instruction-scope">@(instruction.MailboxAlias is null ? "All mailboxes" : "This mailbox")</span>
-                        <button class="delete-instruction" @onclick="() => State.DeleteInstructionAsync(instruction)">Delete</button>
+                        <PaneActionConfirmation Label="Delete instruction" AccessibleLabel="@($"Delete instruction: {instruction.Text}")"
+                                                Prompt="@($"Delete the saved instruction \"{instruction.Text}\"?")">
+                            <PaneControlButton Button="@(new("Confirm deletion", EventCallback.Factory.Create(this, () => State.DeleteInstructionAsync(instruction)))
+                                { Kind = PaneActionKind.Destructive, Class = "delete-instruction" })" />
+                        </PaneActionConfirmation>
                     </li>
                 }
             </ul>

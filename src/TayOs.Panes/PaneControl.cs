@@ -59,10 +59,15 @@ public sealed record PaneTextControl(string Id, PaneRegion Region, string Text, 
 public sealed record PaneStateControl(string Id, PaneRegion Region, PaneStateKind Kind, string Text, PaneButton? Action = null)
     : PaneControl(Id, Region);
 
-/// <summary>A button, or a link styled as one when <see cref="Href"/> is set. Links open in a new tab without an opener.</summary>
+public enum PaneActionKind { Secondary, Primary, Refresh, Destructive }
+
+/// <summary>A button, or a link styled as one when <see cref="Href"/> is set.</summary>
 public sealed record PaneButton(string Text, EventCallback Click)
 {
     public string? Href { get; init; }
+    public bool SameTab { get; init; }
+    public PaneActionKind Kind { get; init; }
+    public bool Busy { get; init; }
     public string? AccessibleLabel { get; init; }
     public string? Class { get; init; }
     public string? Icon { get; init; }
@@ -85,4 +90,5 @@ public sealed record PaneListControl(string Id, PaneRegion Region, string Title,
     : PaneControl(Id, Region)
 {
     public bool CompactCard { get; init; }
+    public IReadOnlyList<PaneButton> HeaderActions { get; init; } = [];
 }

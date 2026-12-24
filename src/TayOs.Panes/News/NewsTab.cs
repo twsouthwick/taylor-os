@@ -69,8 +69,6 @@ public sealed class NewsTab : ControlPane
             yield break;
         }
 
-        yield return new PaneButtonControl("refresh-feeds", PaneRegion.CommandActions,
-            new("Refresh feeds", Handle(_state.RefreshAsync)) { Class = "button-primary", Disabled = !_state.CanRefresh });
         yield return PaneControl.For<NewsRail, NewsRailData>("news-views", PaneRegion.Rail,
             new(_state.Feeds ?? [], _state.Digest ?? [], _state.Publishers.Count,
                 _state.Publishers.Count > 0 || _state.CanAddPublishers, _view, Handle<NewsView>(SelectViewAsync)));
@@ -116,7 +114,7 @@ public sealed class NewsTab : ControlPane
         yield return stories.Count == 0
             ? new PaneStateControl("no-stories", PaneRegion.Main, PaneStateKind.Empty, _state.Digest is null
                 ? "Loading stories…"
-                : "No saved news entries yet. Follow a feed in Subscriptions, then refresh.")
+                : "No saved news entries yet. Follow a feed in Subscriptions, then choose Refresh feeds there.")
             : PaneControl.For<StoryList, StoryListData>("stories", PaneRegion.Main, new(stories, _story,
                 Handle<NewsDigestEntry>(entry => Run(() => _story = (entry.SubscriptionId, entry.Key)))));
         var selected = stories.FirstOrDefault(entry => (entry.SubscriptionId, entry.Key) == _story);
@@ -146,10 +144,14 @@ public sealed class NewsTab : ControlPane
             yield return PaneControl.For<OpmlPreview, OpmlPreviewData>("opml-preview", PaneRegion.Main,
                 new(preview, busy, Handle(_state.ConfirmImportAsync), Handle(() => Run(_state.CancelImport))));
         }
-        yield return feeds.Count == 0
-            ? new PaneStateControl("no-feeds", PaneRegion.Main, PaneStateKind.Empty, "You don't follow any feeds yet.")
-            : PaneControl.For<FeedList, FeedListData>("feeds", PaneRegion.Main,
-                new(feeds, _feed, Handle<NewsSubscriptionView>(feed => Run(() => _feed = feed.Id))));
+        yield return PaneControl.For<FeedList, FeedListData>("feeds", PaneRegion.Main,
+            new(feeds, _feed, Handle<NewsSubscriptionView>(feed => Run(() => _feed = feed.Id)),
+                new("Refresh feeds", Handle(_state.RefreshAsync))
+                {
+                    Kind = PaneActionKind.Refresh,
+                    Disabled = !_state.CanRefresh,
+                    Busy = _state.ActiveRefresh is not null,
+                }));
 
         var selected = feeds.FirstOrDefault(feed => feed.Id == _feed);
         yield return PaneControl.For<FeedDetail, FeedDetailData>("feed-detail", PaneRegion.Detail, selected is null

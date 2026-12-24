@@ -55,6 +55,7 @@ public sealed class WeatherTabTests
         Assert.Contains("West coast", tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
 
         await Button(tab, "Remove place");
+        await Button(tab, "Confirm removal");
         Assert.Contains("Choose a saved place", tab.Find("[data-state=weather-choose-default]").TextContent);
         Assert.Empty(tab.FindAll("[aria-labelledby=weather-conditions-title]"));
         Assert.Equal(Oregon.Id, Assert.Single(inputs.Reads));

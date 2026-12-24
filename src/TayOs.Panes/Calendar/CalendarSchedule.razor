@@ -30,7 +30,8 @@
                 <PaneState Kind="PaneStateKind.Notice" State="calendar-partial">Some dates are outside the synced range.</PaneState>
             }
             <div class="calendar-scroll" @ref="_scroll">
-                <div class="calendar-days" data-view="@(Model.Week ? "week" : "day")" style="--calendar-columns: @Model.Days.Length">
+                <div class="calendar-days" data-view="@(Model.Week ? "week" : "day")"
+                     style="--calendar-columns: @Model.Days.Length; --calendar-overlap: @MaxOverlap">
                     <div class="calendar-gutter" aria-hidden="true">
                         <span class="corner"></span>
                         <span class="row-label all-day-label">All day</span>
@@ -114,6 +115,7 @@
     private ElementReference _scroll;
     private IJSObjectReference? _module;
     private string? _shownRange;
+    private int MaxOverlap => Model.Days.SelectMany(day => day.Timed).Select(slot => slot.Columns).DefaultIfEmpty(1).Max();
 
     private RenderFragment Slot(CalendarSlot slot) =>
         @<div class="slot" data-short="@(slot.End - slot.Start < 45 ? "true" : null)" @key="slot.Entry"

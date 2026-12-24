@@ -15,10 +15,13 @@
     gap: 0.35rem;
     margin: 0;
     font-size: 1rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .pane-card__header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
