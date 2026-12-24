@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
@@ -112,6 +113,36 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
         await test.SyncAsync(test.OwnerId, alias);
 
         Assert.Equal("2 messages indexed", await EmbedAsync(test, test.OwnerId));
+    }
+
+    [PostgresFact]
+    public async Task SavesWholeArraysWithoutCopyingAndPersistsOnlyTheSliceForPartialArrays()
+    {
+        float[] whole = [1, 2];
+        float[] padded = [3, 4, 5, float.NaN];
+        var probe = new EmbeddingSaveProbe();
+        IEmbeddingGenerator<string, Embedding<float>> generator = new ScriptedEmbeddings(dimensions: 2)
+        {
+            Respond = (_, _) => Task.FromResult(new GeneratedEmbeddings<Embedding<float>>([
+                new(whole), new(padded.AsMemory(0, 2)), new(padded.AsMemory(1, 2))
+            ]))
+        };
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres, services =>
+        {
+            services.AddSingleton(generator);
+            services.AddSingleton<IInterceptor>(probe);
+        });
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "Whole"), Message("b", "Prefix"), Message("c", "Middle"));
+
+        Assert.Equal("3 messages indexed", await EmbedAsync(test, test.OwnerId));
+        Assert.Same(whole, probe.Vectors["a"]);
+
+        await using var db = test.Factory.CreateDbContext();
+        var saved = await db.Database.SqlQuery<float[]>($"""
+            SELECT "Vector"::real[] AS "Value" FROM mail.message_embeddings ORDER BY "ProviderMessageId"
+            """).ToListAsync();
+        Assert.Equal([[1f, 2f], [3f, 4f], [4f, 5f]], saved);
     }
 
     public static TheoryData<string> InvalidResults => ["count", "nan", "infinity", "size", "empty", "too-large"];
@@ -325,6 +356,25 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
     private static string Subject(string input) => input.Split('\n')[1]["Subject: ".Length..];
 
     private sealed record VectorOwner(Guid OwnerId, string MailboxAlias);
+
+    private sealed class EmbeddingSaveProbe : SaveChangesInterceptor
+    {
+        public Dictionary<string, float[]> Vectors { get; } = [];
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            foreach (var entry in eventData.Context!.ChangeTracker.Entries())
+            {
+                if (entry.State == EntityState.Added && entry.Metadata.GetTableName() == "message_embeddings")
+                {
+                    Vectors.Add(Assert.IsType<string>(entry.Property("ProviderMessageId").CurrentValue),
+                        Assert.IsType<float[]>(entry.Property("Vector").CurrentValue));
+                }
+            }
+            return new(result);
+        }
+    }
 
     /// <summary>Records every input and returns a distinct finite vector per input, unless a test scripts the reply.</summary>
     private sealed class ScriptedEmbeddings(int? dimensions = 4) : IEmbeddingGenerator<string, Embedding<float>>

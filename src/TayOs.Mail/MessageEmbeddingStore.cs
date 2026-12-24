@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace TayOs.Mail;
 
 internal sealed record EmbeddingMessage(string ProviderMessageId, int ContentVersion, string Sender, string Subject,
@@ -64,16 +66,29 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
         {
             throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
         }
-        return vectors.Select(vector =>
+
+        var validated = new float[pendingCount][];
+        for (var i = 0; i < validated.Length; i++)
         {
-            var values = vector.ToArray();
-            if (values.Length is < 1 or > 2000 || values.Any(v => !float.IsFinite(v))
-                || (dimensions is int expected && values.Length != expected))
+            var vector = vectors[i];
+            if (vector.Length is < 1 or > 2000 || (dimensions is int expected && vector.Length != expected))
             {
                 throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
             }
-            return values;
-        }).ToArray();
+            foreach (var value in vector.Span)
+            {
+                if (!float.IsFinite(value))
+                {
+                    throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
+                }
+            }
+
+            validated[i] = MemoryMarshal.TryGetArray(vector, out var segment)
+                && segment.Offset == 0 && segment.Array is { } array && segment.Count == array.Length
+                ? array
+                : vector.ToArray();
+        }
+        return validated;
     }
 
     public async Task<int> SavePageAsync(JobLease lease, string alias, string model, int? dimensions,
