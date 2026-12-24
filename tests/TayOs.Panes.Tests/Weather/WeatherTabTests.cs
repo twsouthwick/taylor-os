@@ -441,10 +441,11 @@ public sealed class WeatherTabTests
         Assert.Equal([["Tue 08:00", "10 °C", "40 %", "8 km/h", "20 km/h"], ["Tue 09:00", "Unavailable", "45 %", "9 km/h", "Unavailable"]],
             Rows(forecast, "weather-hourly-title"));
         Assert.Equal([
-                ["Tue 22 Dec", "12 °C", "4 °C", "60 %", "15 km/h", "35 km/h", "07:30", "16:30"],
-                ["Wed 23 Dec", "9 °C", "Unavailable", "Unavailable", "10 km/h", "25 km/h", "Unavailable", "Unavailable"],
-            ], Rows(forecast, "weather-daily-title"));
-        Assert.Contains("Scroll sideways", forecast.QuerySelector(".weather-forecast__hint")!.TextContent);
+                ["Today, Tue 22 Dec", "Condition unavailable", "Precipitation chance 60 %", "Low 4 °C", "High 12 °C", "Wind 15 km/h",
+                    "Gusts 35 km/h", "Sunrise 07:30", "Sunset 16:30"],
+                ["Wed 23 Dec", "Condition unavailable", "Precipitation chance Unavailable", "Low Unavailable", "High 9 °C", "Wind 10 km/h",
+                    "Gusts 25 km/h", "Sunrise Unavailable", "Sunset Unavailable"],
+            ], WeatherDailyOutlookTests.DayRows(forecast));
     }
 
     [Fact]

@@ -1,0 +1,116 @@
+@using System.Globalization
+
+@if (Days.Count == 0)
+{
+    <p data-state="weather-daily-unavailable">The 7-day outlook is unavailable.</p>
+}
+else
+{
+    var scale = Scale;
+    <ol class="weather-daily" aria-labelledby="@HeadingId">
+        @foreach (var day in Ordered)
+        {
+            <li @key="day.Date" class="weather-daily__day" aria-current="@(day.Date == Today ? "date" : null)">
+                <span class="weather-daily__name">
+                    <time datetime="@day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Name(day.Date)</time>
+                    @if (day.Date == Today)
+                    {
+                        <span class="visually-hidden">, @WeatherFormat.Day(day.Date)</span>
+                    }
+                </span>
+                <span class="weather-daily__sky"><WeatherConditionLabel Condition="day.Condition" IsDay="true" /></span>
+                <span class="weather-daily__precipitation@(Missing(day.PrecipitationChance))">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75"
+                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11Z" />
+                    </svg>
+                    <span><span class="visually-hidden">Precipitation chance </span>@WeatherFormat.Percent(day.PrecipitationChance)</span>
+                </span>
+                <span class="weather-daily__temperatures">
+                    <span class="weather-daily__low@(Missing(day.Low))"><span class="visually-hidden">Low </span>@WeatherFormat.Temperature(day.Low, Unit, whole: true)</span>
+                    <span class="weather-daily__range" aria-hidden="true">
+                        @if (Bar(day, scale) is { } style)
+                        {
+                            <span class="weather-daily__bar" style="@style"></span>
+                        }
+                    </span>
+                    <span class="weather-daily__high@(Missing(day.High))"><span class="visually-hidden">High </span>@WeatherFormat.Temperature(day.High, Unit, whole: true)</span>
+                </span>
+                <dl class="weather-daily__details">
+                    <div><dt>Wind</dt> <dd>@WeatherFormat.Wind(day.WindSpeed, Unit)</dd></div>
+                    <div><dt>Gusts</dt> <dd>@WeatherFormat.Wind(day.WindGusts, Unit)</dd></div>
+                    <div><dt>Sunrise</dt> <dd>@Sun(day.Sunrise)</dd></div>
+                    <div><dt>Sunset</dt> <dd>@Sun(day.Sunset)</dd></div>
+                </dl>
+            </li>
+        }
+    </ol>
+}
+
+@code {
+    /// <summary>The days to show, in any order; they're shown by date.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<DailyForecast> Days { get; set; } = [];
+
+    /// <summary>The place's time zone, used for sunrise and sunset and to find today.</summary>
+    [Parameter, EditorRequired] public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
+
+    [Parameter] public TemperatureUnit Unit { get; set; }
+
+    /// <summary>The current instant; the place's day containing it is labelled "Today". Null labels no day.</summary>
+    [Parameter] public DateTimeOffset? Now { get; set; }
+
+    /// <summary>The id of the heading that names the outlook.</summary>
+    [Parameter, EditorRequired] public string HeadingId { get; set; } = "";
+
+    private IEnumerable<DailyForecast> Ordered => Days.OrderBy(day => day.Date);
+
+    private DateOnly? Today => Now is { } now ? DateOnly.FromDateTime(WeatherFormat.Local(now, Zone).DateTime) : null;
+
+    private string Name(DateOnly date) => date == Today ? "Today" : WeatherFormat.Day(date);
+
+    private string Sun(DateTimeOffset? time) => time is { } value ? WeatherFormat.Time(value, Zone) : WeatherFormat.Unavailable;
+
+    private static string Missing(double? value) => value is null ? " weather-daily--unavailable" : "";
+
+    /// <summary>The coldest and warmest temperatures of the days that have both a low and a high, in °C.</summary>
+    private (double Min, double Max)? Scale
+    {
+        get
+        {
+            var temperatures = Days.Where(day => day is { Low: not null, High: not null })
+                .SelectMany(day => new[] { day.Low!.Value, day.High!.Value }).ToArray();
+            return temperatures.Length == 0 ? null : (temperatures.Min(), temperatures.Max());
+        }
+    }
+
+    /// <summary>
+    /// The bar's position on the week's shared scale and its colours, or null for a day without both a low and a high. A
+    /// week with one temperature centres a short bar.
+    /// </summary>
+    private static string? Bar(DailyForecast day, (double Min, double Max)? scale)
+    {
+        if (day is not { Low: { } a, High: { } b } || scale is not var (min, max))
+            return null;
+        var (low, high) = (Math.Min(a, b), Math.Max(a, b));
+        var span = max - min;
+        var start = span == 0 ? 50 : (low - min) / span * 100;
+        var end = span == 0 ? 50 : (high - min) / span * 100;
+        return string.Create(CultureInfo.InvariantCulture,
+            $"--weather-start: {start:0.#}%; --weather-end: {end:0.#}%; --weather-low: {Colour(low)}; --weather-high: {Colour(high)}");
+    }
+
+    /// <summary>Blue below freezing through teal and green to amber and red in the heat, so warmer days read warmer.</summary>
+    private static string Colour(double celsius)
+    {
+        (double Celsius, double Hue)[] stops = [(-15, 250), (0, 200), (10, 150), (20, 45), (32, 5)];
+        var hue = celsius <= stops[0].Celsius ? stops[0].Hue : stops[^1].Hue;
+        for (var i = 1; i < stops.Length; i++)
+        {
+            if (celsius < stops[i].Celsius && celsius > stops[i - 1].Celsius)
+                hue = stops[i - 1].Hue + (celsius - stops[i - 1].Celsius) / (stops[i].Celsius - stops[i - 1].Celsius) * (stops[i].Hue - stops[i - 1].Hue);
+            else if (celsius == stops[i - 1].Celsius)
+                hue = stops[i - 1].Hue;
+        }
+        return string.Create(CultureInfo.InvariantCulture, $"hsl({hue:0} 70% 48%)");
+    }
+}
