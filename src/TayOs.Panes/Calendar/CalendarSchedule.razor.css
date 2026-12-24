@@ -1,6 +1,8 @@
 .calendar {
     --calendar-line: color-mix(in srgb, currentColor 17%, transparent);
     --calendar-surface: var(--surface, Canvas);
+    --calendar-gutter: 4.25rem;
+    container: calendar / inline-size;
     min-width: 0;
 }
 
@@ -13,13 +15,54 @@
 .calendar ::deep [data-color="6"] { --calendar-color: #8a77dd; }
 .calendar ::deep [data-color="7"] { --calendar-color: #499bc6; }
 
-.calendar-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block-end: .75rem; }
-.calendar-toolbar h3 { flex: 1 1 auto; margin: 0 .45rem; font-size: 1.2rem; }
-.calendar-toolbar button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+/* Date navigation, the shown range and the view switch share a row; the Calendars drawer stays apart from them. */
+.calendar-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "nav title views drawer";
+    align-items: center;
+    gap: .5rem;
+    margin-block-end: .75rem;
+}
+.calendar-nav { grid-area: nav; display: flex; gap: .25rem; }
+.calendar-toolbar h3 { grid-area: title; min-width: 0; margin: 0 .45rem; font-size: 1.2rem; }
+.calendar-views { grid-area: views; display: flex; }
+.calendar-views button { border-radius: 0; }
+.calendar-views button:first-child { border-start-start-radius: var(--radius-sm, .5rem); border-end-start-radius: var(--radius-sm, .5rem); }
+.calendar-views button:last-child { border-start-end-radius: var(--radius-sm, .5rem); border-end-end-radius: var(--radius-sm, .5rem); }
+.calendar-views button + button { margin-inline-start: -1px; }
+.calendar-toolbar button[aria-pressed="true"] { position: relative; background: var(--accent-soft); border-color: var(--accent); }
+.drawer-trigger { grid-area: drawer; display: none; }
 .calendar-body { display: grid; grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr); gap: 1rem; }
 .desktop-drawer { padding: .8rem; border: 1px solid var(--calendar-line); border-radius: .75rem; align-self: start; }
-.drawer-trigger { display: none; }
 .calendar-content { min-width: 0; }
+.calendar-viewport { position: relative; }
+/* Shades the edge where days are scrolled out of view. */
+.calendar-viewport::before,
+.calendar-viewport::after {
+    content: "";
+    position: absolute;
+    z-index: 4;
+    inset-block: 1px;
+    width: 1.5rem;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .15s;
+}
+.calendar-viewport::before {
+    inset-inline-start: calc(var(--calendar-gutter) + 1px);
+    background: linear-gradient(to right, color-mix(in srgb, currentColor 16%, transparent), transparent);
+}
+.calendar-viewport::after {
+    inset-inline-end: 1px;
+    border-start-end-radius: .75rem;
+    border-end-end-radius: .75rem;
+    background: linear-gradient(to left, color-mix(in srgb, currentColor 16%, transparent), transparent);
+}
+.calendar-viewport[data-more-before]::before,
+.calendar-viewport[data-more-after]::after { opacity: 1; }
+.calendar-scroll-hint { display: none; }
+.calendar-content:has(> .calendar-viewport[data-overflow]) .calendar-scroll-hint { display: inline; }
 .calendar-scroll {
     --calendar-min-hour: 0px;
     --hour: max(var(--calendar-min-hour), var(--calendar-fit-hour, 3rem));
@@ -42,19 +85,20 @@
 }
 .calendar-days {
     display: grid;
-    grid-template-columns: 4.25rem repeat(var(--calendar-columns), minmax(0, 1fr));
+    grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(0, 1fr));
     grid-template-rows: var(--calendar-head) auto auto;
     min-height: 100%;
 }
-.calendar-days[data-view="week"] { grid-template-columns: 4.25rem repeat(var(--calendar-columns), minmax(6.5rem, 1fr)); }
+/* Narrow enough that a desktop week fits beside the Calendars sidebar at common widths. */
+.calendar-days[data-view="week"] { grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(6rem, 1fr)); }
 @media (max-width: 56rem), (pointer: coarse) {
     .calendar-days {
         --calendar-touch-column: calc((44px + .15rem) * var(--calendar-overlap) + .5rem + 1px);
-        grid-template-columns: 4.25rem repeat(var(--calendar-columns), minmax(var(--calendar-touch-column), 1fr));
+        grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(var(--calendar-touch-column), 1fr));
     }
 
     .calendar-days[data-view="week"] {
-        grid-template-columns: 4.25rem repeat(var(--calendar-columns), minmax(max(6.5rem, var(--calendar-touch-column)), 1fr));
+        grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(max(6.5rem, var(--calendar-touch-column)), 1fr));
     }
 }
 .calendar-gutter, .calendar-day {
@@ -110,6 +154,8 @@
     padding: .3rem;
     overflow-y: auto;
 }
+/* Scroll the row rather than squeezing its events on top of each other. */
+.all-day ::deep > button.event-card { flex-shrink: 0; }
 .timed {
     position: relative;
     /* Keeps the now-line and raised events below the pinned headers and all-day row. */
@@ -191,10 +237,55 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
 dialog dt { color: var(--text-muted); font-size: .8rem; }
 dialog dd { margin: 0 0 .6rem; }
 
-@media (max-width: 56rem) {
+dialog { max-height: calc(100% - 2rem); overflow-y: auto; }
+
+.calendar-agenda { display: grid; gap: .75rem; }
+.agenda-day { display: grid; gap: .4rem; padding-block-end: .75rem; border-block-end: 1px solid var(--calendar-line); }
+.agenda-day:last-child { border-block-end: 0; }
+.agenda-day h4 { margin: 0; font-size: .95rem; }
+.agenda-day h4 button { padding-inline: .5rem; }
+.agenda-day h4 [aria-current="date"] { color: var(--accent); }
+.agenda-day ul { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.agenda-day ::deep button.event-card {
+    grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr);
+    column-gap: .75rem;
+    align-items: baseline;
+}
+.agenda-day ::deep button.event-card > .event-calendar { grid-column: 2; }
+.agenda-empty { margin: 0; color: var(--text-muted); font-size: .85rem; }
+
+/* A pane too narrow for the sidebar keeps the calendars and their refresh in a drawer, apart from date navigation. */
+@container calendar (max-width: 47.999rem) {
+    .calendar-toolbar {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas: "title title drawer" "nav . views";
+    }
+    .calendar-toolbar h3 { margin: 0; }
+    .calendar-nav button { min-inline-size: 44px; min-block-size: 44px; }
     .calendar-body { grid-template-columns: minmax(0, 1fr); }
     .desktop-drawer { display: none; }
     .drawer-trigger { display: inline-block; }
+    .agenda-day ::deep button.event-card { min-block-size: 44px; }
+}
+
+/* Phones put the range with the Calendars drawer, then navigation, then a full-width view switch. */
+@container calendar (max-width: 29.999rem) {
+    .calendar-toolbar {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "title drawer" "nav nav" "views views";
+    }
+    .calendar-toolbar h3 { font-size: 1.05rem; }
+    .calendar-nav > button:nth-child(2) { flex: 1; }
+    .calendar-views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .agenda-day ::deep button.event-card { grid-template-columns: minmax(0, 1fr); }
+    .agenda-day ::deep button.event-card > .event-calendar { grid-column: auto; }
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .all-day ::deep button.event-card { min-block-size: 44px; }
+}
+
+@media (max-width: 56rem) {
     dialog.mobile-drawer { margin: 0 0 0 auto; height: 100%; max-height: 100%; width: min(22rem, 90%); }
     dialog.mobile-drawer > button { margin-block-end: 1rem; }
 }
