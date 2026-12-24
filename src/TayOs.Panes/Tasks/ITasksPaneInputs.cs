@@ -16,4 +16,8 @@ public sealed record TaskAccountGroup(string Alias, string Name, string Status, 
 public sealed record TaskListSelectorData(IReadOnlyList<TaskAccountGroup> Accounts, TaskListKey? Selected,
     EventCallback<TaskListKey> Select);
 
-public sealed record TaskNotesData(string Title, string Source, string? Notes);
+public sealed record TaskNotesData(string Title, string Source, string? Notes, DateOnly? Due, bool Completed,
+    PaneButton? Action = null, PaneButton? Edit = null);
+
+public sealed record TaskEditorData(string Title, string Source, TaskDraft Draft, TimeZoneInfo Zone, bool Busy,
+    bool SaveDisabled, bool Unconfirmed, EventCallback<TaskDraft> Change, EventCallback Save, EventCallback Close);

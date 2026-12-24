@@ -108,16 +108,21 @@ internal sealed class TaskRefresh(TaskStore store, IConnectedAccountRevisions re
             {
                 OwnerId = source.OwnerId, AccountAlias = source.AccountAlias, ListId = list.Key.ListId, Name = list.Name
             };
-            var items = new HashSet<TaskKey>();
-            foreach (var item in await feature.ListTasksAsync(list.Key, ct))
-            {
-                if (item.Key.List != list.Key || string.IsNullOrEmpty(item.Key.TaskId) || !items.Add(item.Key))
-                    throw new InvalidOperationException("The provider returned an invalid task identity.");
-                row.Items.Add(TaskItemRow.FromItem(source.OwnerId, item));
-            }
+            row.Items.AddRange(await ReadItemsAsync(source.OwnerId, list.Key, feature, ct));
             lists.Add(row);
         }
         return lists;
+    }
+
+    internal static async Task<TaskItemRow[]> ReadItemsAsync(Guid ownerId, TaskListKey list, ITaskReadFeature feature, CancellationToken ct)
+    {
+        var keys = new HashSet<TaskKey>();
+        return (await feature.ListTasksAsync(list, ct)).Select(item =>
+        {
+            if (item.Key.List != list || string.IsNullOrEmpty(item.Key.TaskId) || !keys.Add(item.Key))
+                throw new InvalidOperationException("The provider returned an invalid task identity.");
+            return TaskItemRow.FromItem(ownerId, item);
+        }).ToArray();
     }
 
     private static JobFailedException ConnectionChanged() =>
