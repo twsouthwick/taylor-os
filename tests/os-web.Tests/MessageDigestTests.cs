@@ -394,6 +394,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         await host.RunAsync(agent);
 
         await using var ui = new BunitContext();
+        ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         var alice = host.Test.Alice;
         ui.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, host.Test.OwnerId.ToString()));
         ui.Services.AddLogging()

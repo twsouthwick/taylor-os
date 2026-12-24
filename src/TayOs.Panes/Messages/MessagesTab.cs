@@ -95,7 +95,7 @@ public sealed class MessagesTab : ControlPane
         }
         if (_state.ActionNotice is { } actionNotice)
         {
-            yield return new PaneStateControl("action-notice", PaneRegion.Top, PaneStateKind.Notice, actionNotice);
+            yield return new PaneStateControl("action-notice", PaneRegion.CommandInfo, PaneStateKind.Notice, actionNotice);
         }
 
         if (_view.IsConversations())

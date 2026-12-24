@@ -79,7 +79,7 @@ public sealed class MailTab : ControlPane
 
         if (_inbox.Message is { } message)
         {
-            yield return new PaneStateControl("inbox-status", PaneRegion.Top, PaneStateKind.Notice, message);
+            yield return new PaneStateControl("inbox-status", PaneRegion.CommandInfo, PaneStateKind.Notice, message);
         }
 
         switch (_view)

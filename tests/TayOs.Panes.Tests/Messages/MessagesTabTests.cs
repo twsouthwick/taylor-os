@@ -537,6 +537,10 @@ public sealed class MessagesTabTests
     {
         var digest = new FakeDigest(DigestWithActions);
         await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
         var tab = Render(context);
         await tab.Find(".thread-row").ClickAsync(new());
 
@@ -551,7 +555,8 @@ public sealed class MessagesTabTests
         }
         await tab.Find($".pane-detail button.{action}").ClickAsync(new());
 
-        Assert.Equal(message, Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal(message, Text(tab.Find(".pane-layout__bar [data-state=action-notice][role=status]")));
         if (stale)
         {
             Assert.Empty(tab.FindAll(".pane-detail .action-item"));

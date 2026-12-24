@@ -336,6 +336,30 @@ public sealed class MailTabTests
         Assert.Single(module.Invocations, invocation => invocation.Identifier == "restoreList");
     }
 
+    [Theory]
+    [InlineData("Mark handled", "The change could not be saved. Try again.")]
+    [InlineData("Summarize with Copilot", "Could not summarize that message. Sync the mailbox and try again.")]
+    public async Task NarrowReadingShowsActionFailuresWithoutReturningToTheList(string action, string notice)
+    {
+        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")])))
+        {
+            OnHandled = _ => throw new TimeoutException(),
+        };
+        var orchestrator = new FakeOrchestrator { QueueFailure = new InvalidOperationException() };
+        await using var context = CreateContext(inbox, orchestrator: orchestrator);
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        var tab = Render(context);
+        Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+
+        await PaneButton(tab, action).ClickAsync(new());
+
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal(notice, tab.Find(".pane-layout__bar [data-state=inbox-status][role=status]").TextContent.Trim());
+    }
+
     [Fact]
     public async Task TheMessageListIsVirtualizedAndOnlyLoadsWhatItShows()
     {
@@ -1377,10 +1401,15 @@ public sealed class MailTabTests
     {
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
         public Guid? PreviewId { get; init; }
+        public Exception? QueueFailure { get; init; }
 
         public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
             Requests.Add((OwnerId, request));
+            if (QueueFailure is { } failure)
+            {
+                return Task.FromException<WorkItemProgress>(failure);
+            }
             var id = request.Kind == MailJobKinds.PrepareBriefingCleanup && PreviewId is { } preview ? preview.ToString() : request.Id;
             return Task.FromResult(new WorkItemProgress(id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind, request.ConnectionAlias));
