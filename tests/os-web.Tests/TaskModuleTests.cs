@@ -1,0 +1,428 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tasks;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Collection(AppHostCollection.Name)]
+public sealed class TaskModuleTests(PostgresFixture postgres)
+{
+    private const ConnectedAccountAccess Read = ConnectedAccountAccess.TasksRead;
+    private const ConnectedAccountAccess Write = ConnectedAccountAccess.TasksWrite;
+    private const string Primary = "Primary";
+    private const string OtherList = "primary";
+    private const string TaskId = "opaque-task";
+
+    [PostgresFact]
+    public async Task RefreshKeepsAccountAndListIdentitiesAndDoesNotPublishPartialOrObsoleteData()
+    {
+        await using var host = await TasksHost.CreateAsync(postgres);
+        await using var aliceScope = await host.AddOwnerAsync("alice");
+        await using var bobScope = await host.AddOwnerAsync("bob");
+        var alice = aliceScope.ServiceProvider;
+        var bob = bobScope.ServiceProvider;
+        var personal = await host.ConnectAsync(alice, "Personal", Read);
+        var work = await host.ConnectAsync(alice, "Work", Write);
+        var other = await host.ConnectAsync(bob, "Other owner", Write);
+        await host.ConnectAsync(alice, "Mail only", ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.RefreshAsync(bob, personal));
+
+        await host.RefreshAsync(alice, personal);
+        await host.RefreshAsync(alice, work);
+        await host.RefreshAsync(bob, other);
+        var first = await SourceAsync(alice, personal);
+        Assert.False(first.HasWriteGrant);
+        Assert.True((await SourceAsync(alice, work)).HasWriteGrant);
+        Assert.Equal(2, (await alice.GetRequiredService<ITaskSnapshots>().ReadAsync(default)).Count);
+        Assert.Equal(TaskId, Item(await SourceAsync(alice, work)).Key.TaskId);
+        Assert.Equal("Other owner: Primary", Item(await SourceAsync(bob, other)).Fields.Title);
+        Assert.Equal("Personal: Primary", Item(first).Fields.Title);
+        Assert.Equal(TaskId, Item(first, OtherList).Key.TaskId);
+        Assert.Equal("Personal: primary", Item(first, OtherList).Fields.Title);
+        Assert.Equal(new DateOnly(2026, 8, 1), DueDate(Item(first), TimeZoneInfo.Utc));
+        Assert.Equal(new DateOnly(2026, 8, 1), DueDate(Item(first, OtherList), TimeZoneInfo.Utc));
+
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        host.Provider.AfterList = (_, list) => list == OtherList ? throw new HttpRequestException("private response") : Task.CompletedTask;
+        var failure = await Assert.ThrowsAsync<JobFailedException>(() => host.RefreshAsync(alice, personal));
+        Assert.Equal("tasks_unavailable", failure.ErrorCode);
+        Assert.DoesNotContain("private response", failure.ToString());
+        var stale = await SourceAsync(alice, personal);
+        Assert.Equal(TaskSourceStatus.Stale, stale.Status);
+        Assert.Equal(first.LastGoodAt, stale.LastGoodAt);
+        Assert.Equal(first.Lists.SelectMany(list => list.Items), stale.Lists.SelectMany(list => list.Items));
+        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, work)).Status);
+
+        using var refreshCancellation = new CancellationTokenSource();
+        var refresh = await host.ClaimRefreshAsync(alice, personal);
+        var leaseEnded = false;
+        host.Provider.AfterList = async (_, _) =>
+        {
+            leaseEnded = await host.FinishAsync(refresh, WorkItemStatus.Cancelled);
+            refreshCancellation.Cancel();
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        };
+        await Assert.ThrowsAsync<JobReconnectException>(() => host.RunRefreshAsync(refresh, refreshCancellation.Token, finish: false));
+        Assert.True(leaseEnded);
+        var rejected = await SourceAsync(alice, personal);
+        Assert.Equal(TaskSourceStatus.Reconnect, rejected.Status);
+        Assert.Empty(rejected.Lists);
+
+        host.Provider.AfterList = null;
+        host.Provider.Unavailable = true;
+        await using (var unboundScope = await host.AddOwnerAsync("alice"))
+        {
+            var unbound = await SourceAsync(unboundScope.ServiceProvider, personal);
+            Assert.Equal(TaskSourceStatus.Unavailable, unbound.Status);
+            Assert.Empty(unbound.Lists);
+        }
+        host.Provider.Unavailable = false;
+
+        host.Provider.AfterList = async (alias, list) =>
+        {
+            if (alias == work && list == OtherList)
+                await host.ReconnectAsync(alice, work, "Work", Read);
+        };
+        await Assert.ThrowsAsync<JobFailedException>(() => host.RefreshAsync(alice, work));
+        var reconnected = await SourceAsync(alice, work);
+        Assert.Equal(TaskSourceStatus.NotRefreshed, reconnected.Status);
+        Assert.False(reconnected.HasWriteGrant);
+        Assert.Empty(reconnected.Lists);
+        Assert.NotNull(await alice.GetRequiredService<AccountConnections>().RemoveAsync(personal, default));
+        Assert.Equal(work, Assert.Single(await alice.GetRequiredService<ITaskSnapshots>().ReadAsync(default)).Source.AccountAlias);
+    }
+
+    [PostgresFact]
+    public async Task WritesFenceOwnerGrantListAndVersionAndNeverReplayAnUnconfirmedCreate()
+    {
+        await using var host = await TasksHost.CreateAsync(postgres);
+        await using var aliceScope = await host.AddOwnerAsync("alice");
+        await using var bobScope = await host.AddOwnerAsync("bob");
+        var alice = aliceScope.ServiceProvider;
+        var bob = bobScope.ServiceProvider;
+        var personal = await host.ConnectAsync(alice, "Personal", Write);
+        var work = await host.ConnectAsync(alice, "Work", Write);
+        await host.RefreshAsync(alice, personal);
+        await host.RefreshAsync(alice, work);
+        var snapshot = await SourceAsync(alice, personal);
+        var task = Item(snapshot);
+        var draft = new TaskDraft("Synthetic edit", null, new TaskDue(new DateDue(new DateOnly(2026, 8, 2))));
+        var edits = alice.GetRequiredService<ITaskMutations>();
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            bob.GetRequiredService<ITaskMutations>().CreateAsync(snapshot.Source, task.Key.List, draft, default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            edits.CreateAsync(snapshot.Source, new(work, task.Key.List.ListId), draft, default));
+        Assert.True(await edits.EditAsync(snapshot.Source, new(new(personal, "missing list"), TaskId), task.Version, draft, default)
+            is TaskSnapshotChanged);
+        Assert.True(await edits.EditAsync(snapshot.Source, task.Key, "old-etag", draft, default) is TaskSnapshotChanged);
+        await Assert.ThrowsAsync<ArgumentException>(() => edits.CreateAsync(snapshot.Source, task.Key.List, draft with { Due = default(TaskDue) }, default));
+        var timed = Item(snapshot, OtherList);
+        await Assert.ThrowsAsync<ArgumentException>(() => edits.EditAsync(snapshot.Source, timed.Key, timed.Version,
+            draft with { Due = new TaskDue(new TimedDue(DateTimeOffset.UnixEpoch)) }, default));
+        Assert.Empty(host.Provider.Writes);
+
+        var affected = alice.GetRequiredService<IOwnerChanges>().Watch(TaskChangeTopics.Sources(personal));
+        var unaffected = alice.GetRequiredService<IOwnerChanges>().Watch(TaskChangeTopics.Sources(work));
+        Assert.True(await edits.EditAsync(snapshot.Source, timed.Key, timed.Version, timed.Fields with { Notes = "Updated" }, default)
+            is TaskItem);
+        Assert.Equal(timed, Assert.Single(host.Provider.Writes));
+        Assert.True(affected.HasChanged);
+        Assert.False(unaffected.HasChanged);
+        Assert.Equal(TaskSourceStatus.Stale, (await SourceAsync(alice, personal)).Status);
+        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, work)).Status);
+
+        await host.RefreshAsync(alice, personal);
+        TaskSourceStatus? statusDuringCreate = null;
+        host.Provider.AfterCreate = async () => statusDuringCreate = (await SourceAsync(alice, personal)).Status;
+        host.Provider.WriteFailure = new HttpRequestException("private write failure");
+        Assert.True(await edits.CreateAsync(snapshot.Source, task.Key.List, draft, default) is TaskOutcomeUnconfirmed);
+        Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, statusDuringCreate);
+        Assert.True(await edits.CreateAsync(snapshot.Source, task.Key.List, draft, default) is TaskSnapshotChanged);
+        Assert.Equal(1, host.Provider.Creates);
+        Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, (await SourceAsync(alice, personal)).Status);
+
+        await host.RefreshAsync(alice, personal);
+        using var writeCancellation = new CancellationTokenSource();
+        host.Provider.AfterPrepare = () =>
+        {
+            writeCancellation.Cancel();
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        };
+        var access = await edits.SetCompletedAsync(snapshot.Source, task.Key, task.Version, true, writeCancellation.Token);
+        Assert.True(access is TaskAccessLost { Reconnect: true });
+        var rejected = await SourceAsync(alice, personal);
+        Assert.Equal(TaskSourceStatus.Reconnect, rejected.Status);
+        Assert.Empty(rejected.Lists);
+
+        await host.RefreshAsync(alice, personal);
+        host.Provider.AfterPrepare = () => host.ReconnectAsync(alice, personal, "Personal", Read);
+        Assert.True(await edits.SetCompletedAsync(snapshot.Source, task.Key, task.Version, true, default) is TaskAccessLost);
+        Assert.Single(host.Provider.Writes);
+        Assert.Empty((await SourceAsync(alice, personal)).Lists);
+    }
+
+    [PostgresFact]
+    public async Task AnOverlappingRefreshWaitsForTheWriteEvenIfSavingItsReceiptFails()
+    {
+        await using var host = await TasksHost.CreateAsync(postgres);
+        await using var scope = await host.AddOwnerAsync("alice");
+        var owner = scope.ServiceProvider;
+        var alias = await host.ConnectAsync(owner, "Personal", Write);
+        await host.RefreshAsync(owner, alias);
+        var snapshot = await SourceAsync(owner, alias);
+        var refresh = await host.ClaimRefreshAsync(owner, alias);
+        var enteredSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshReachedLock = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(15);
+        host.Provider.AfterCreate = async () =>
+        {
+            enteredSend.SetResult();
+            await releaseSend.Task.WaitAsync(timeout);
+            host.Faults.Arm(sql => sql.Contains("UPDATE tasks.sources", StringComparison.Ordinal));
+        };
+        var write = owner.GetRequiredService<ITaskMutations>()
+            .CreateAsync(snapshot.Source, Item(snapshot).Key.List, new("One write", null, null), default);
+        await enteredSend.Task.WaitAsync(timeout);
+        host.Provider.AfterList = (_, _) =>
+        {
+            refreshReachedLock.TrySetResult(false);
+            return Task.CompletedTask;
+        };
+        host.Faults.ArmBefore(sql => sql.Contains("FROM owners", StringComparison.Ordinal) &&
+            sql.Contains("FOR UPDATE", StringComparison.Ordinal), () =>
+        {
+            refreshReachedLock.TrySetResult(true);
+            return Task.CompletedTask;
+        });
+        var read = host.RunRefreshAsync(refresh);
+        bool locked;
+        try
+        {
+            locked = await refreshReachedLock.Task.WaitAsync(timeout);
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+        }
+        Assert.True(await write is TaskOutcomeUnconfirmed);
+        await read;
+        Assert.True(locked);
+        Assert.Equal(1, host.Provider.Creates);
+        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(owner, alias)).Status);
+    }
+
+    private static async Task<TaskSourceSnapshot> SourceAsync(IServiceProvider owner, string alias) =>
+        Assert.Single(await owner.GetRequiredService<ITaskSnapshots>().ReadAsync(default), source => source.Source.AccountAlias == alias);
+
+    private static TaskItem Item(TaskSourceSnapshot source, string listId = Primary) =>
+        Assert.Single(Assert.Single(source.Lists, list => list.List.Key.ListId == listId).Items);
+
+    private static DateOnly DueDate(TaskItem item, TimeZoneInfo zone) =>
+        (item.Fields.Due ?? throw new InvalidOperationException("Expected a due date.")).InTimeZone(zone);
+
+    private sealed class FakeProvider : IAccountProvider, IFeatureProvider<IAccountFeatureContext>
+    {
+        public AccountProviderKind Kind { get; } = new("fake-tasks", "Synthetic tasks");
+        public bool Unavailable { get; set; }
+        public Func<string, string, Task>? AfterList { get; set; }
+        public Func<Task>? AfterPrepare { get; set; }
+        public Func<Task>? AfterCreate { get; set; }
+        public Exception? WriteFailure { get; set; }
+        public List<TaskItem> Writes { get; } = [];
+        public int Creates { get; private set; }
+
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        {
+            if (context.ProviderRow<SyntheticAccountRow>() is not null)
+            {
+                var feature = new Features(this, context.Host.Alias, context.Host.DisplayName);
+                context.Bind<ITaskReadFeature>(() => feature);
+                context.Bind<ITaskWriteFeature>(() => feature);
+            }
+            return ValueTask.CompletedTask;
+        }
+
+        private sealed class Features(FakeProvider provider, string alias, string name) : ITaskReadFeature, ITaskWriteFeature, IPreparedTaskWrite
+        {
+            public Task<IReadOnlyList<TaskListInfo>> ListListsAsync(CancellationToken ct) =>
+                Task.FromResult<IReadOnlyList<TaskListInfo>>([new(new(alias, Primary), "Same name"), new(new(alias, OtherList), "Same name")]);
+
+            public async Task<IReadOnlyList<TaskItem>> ListTasksAsync(TaskListKey list, CancellationToken ct)
+            {
+                if (provider.AfterList is { } after)
+                    await after(alias, list.ListId);
+                TaskDue due = list.ListId == Primary ? new DateDue(new(2026, 8, 1)) :
+                    new TimedDue(new(2026, 8, 1, 2, 0, 0, TimeSpan.FromHours(1)));
+                return [new(new(list, TaskId), new($"{name}: {list.ListId}", null, due), false, "version")];
+            }
+
+            public async Task<IPreparedTaskWrite> PrepareAsync(CancellationToken ct)
+            {
+                if (provider.AfterPrepare is { } after)
+                    await after();
+                return this;
+            }
+
+            public async Task<TaskWriteResult> CreateAsync(TaskListKey list, TaskDraft draft, CancellationToken ct)
+            {
+                provider.Creates++;
+                if (provider.AfterCreate is { } after)
+                    await after();
+                if (provider.WriteFailure is { } failure)
+                    throw failure;
+                return new TaskItem(new(list, "new"), draft, false, "new-version");
+            }
+
+            public Task<TaskWriteResult> EditAsync(TaskItem current, TaskDraft updated, CancellationToken ct)
+            {
+                provider.Writes.Add(current);
+                return Task.FromResult<TaskWriteResult>(current with { Fields = updated, Version = "next" });
+            }
+
+            public Task<TaskWriteResult> SetCompletedAsync(TaskItem current, bool completed, CancellationToken ct)
+            {
+                provider.Writes.Add(current);
+                return Task.FromResult<TaskWriteResult>(current with { IsCompleted = completed, Version = "next" });
+            }
+        }
+    }
+
+    private sealed class TasksHost(PostgresTestDatabase database) : IAsyncDisposable
+    {
+        internal FakeProvider Provider { get; } = new();
+        internal FaultInterceptor Faults { get; } = new();
+        internal FakeTimeProvider Clock { get; } = new(TimeProvider.System.GetUtcNow());
+        private ServiceProvider _services = null!;
+        private IDbContextFactory<TayOsDbContext> _factory = null!;
+        private AsyncServiceScope _system;
+
+        internal static async Task<TasksHost> CreateAsync(PostgresFixture postgres)
+        {
+            var host = new TasksHost(await postgres.CreateEmptyAsync());
+            try
+            {
+                await host.InitializeAsync();
+                return host;
+            }
+            catch
+            {
+                await host.DisposeAsync();
+                throw;
+            }
+        }
+
+        private async Task InitializeAsync()
+        {
+            var builder = Host.CreateApplicationBuilder();
+            builder.TayOs.AddTasks().AddJobs().AddUserFeatures().AddSystemDbContextFactory().AddJobStateStore().AddConnectedAccountState();
+            var services = builder.Services;
+            SyntheticAccountModel.Register(builder.TayOs);
+            builder.TayOs.AddAccountProvider<FakeProvider, SyntheticAccountRow>(Provider.Kind,
+                    _ => AccountProviderConfiguration.NotConfigured(Provider.Kind))
+                .AddAccountScopes(Provider.Kind.Id, Read, ["synthetic.read"], typeof(ITaskReadFeature))
+                .AddAccountScopes(Provider.Kind.Id, Write, ["synthetic.write"], typeof(ITaskWriteFeature));
+            await using (var model = services.BuildServiceProvider())
+            {
+                _factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>(), Faults);
+            }
+            await PostgresTestDatabase.ApplyMigrationsAsync(_factory, services);
+
+            services.AddOwnerChanges();
+            services.AddSingleton<TimeProvider>(Clock);
+            services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+            services.AddTaylorOsExecutionScopes();
+            services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+            services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
+            services.AddJobSystemStore();
+            builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks();
+            services.AddSingleton<ConnectedAccountScopes>();
+            services.AddSingleton(new ConnectedAccountSettings([], _ => null));
+            services.AddKeyedScoped<IAccountProvider>(Provider.Kind.Id, (_, _) => Provider.Unavailable ? null! : Provider);
+            services.AddHttpClient();
+            _services = services.BuildServiceProvider(validateScopes: true);
+            _system = await _services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        }
+
+        internal async Task<AsyncServiceScope> AddOwnerAsync(string subject)
+        {
+            var id = await new AppUserStore(_factory, Clock).ResolveAsync("https://sign-in.example.test", subject, null, default);
+            return await _services.CreateUserScopeAsync(id);
+        }
+
+        internal async Task<string> ConnectAsync(IServiceProvider owner, string account, ConnectedAccountAccess access)
+        {
+            await SaveGrantAsync(owner, account, access, null);
+            return Assert.Single(await owner.GetRequiredService<AccountConnections>().LoadAllAsync(default),
+                grant => grant.DisplayName == account).ConnectionId;
+        }
+
+        internal async Task ReconnectAsync(IServiceProvider owner, string alias, string account, ConnectedAccountAccess access)
+        {
+            var target = await owner.GetRequiredService<AccountConnections>().GetReconnectTargetAsync(Provider.Kind.Id, alias, default);
+            Assert.NotNull(target);
+            await SaveGrantAsync(owner, account, access, target);
+        }
+
+        private async Task SaveGrantAsync(IServiceProvider owner, string account, ConnectedAccountAccess access, ReconnectTarget? target)
+        {
+            var store = owner.GetRequiredService<AccountConnections>();
+            Assert.Equal(target is null ? "connected" : "reconnected", await store.SaveAsync(Provider.Kind.Id, target, new(account, account),
+                new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default, access: access));
+        }
+
+        internal async Task RefreshAsync(IServiceProvider owner, string alias) =>
+            await RunRefreshAsync(await ClaimRefreshAsync(owner, alias));
+
+        internal async Task<JobSnapshot> ClaimRefreshAsync(IServiceProvider owner, string alias)
+        {
+            var request = new TabWorkRequest(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: alias);
+            var work = await owner.GetRequiredService<IAgentOrchestratorService>().QueueAsync(request);
+            var system = _system.ServiceProvider;
+            var job = Assert.IsType<JobSnapshot>(await system.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
+            Assert.Equal(Guid.Parse(work.Id), job.Id);
+            return job;
+        }
+
+        internal Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, JobOutcome? outcome = null) =>
+            _system.ServiceProvider.GetRequiredService<IJobLeaseStore>().FinishAsync(job, status,
+                outcome?.Message ?? "Synthetic refresh did not complete.", null, outcome?.Result, TimeSpan.Zero, default);
+
+        internal async Task RunRefreshAsync(JobSnapshot job, CancellationToken ct = default, bool finish = true)
+        {
+            var leases = _system.ServiceProvider.GetRequiredService<IJobLeaseStore>();
+            var registration = Assert.Single(_services.GetServices<JobRegistration>(), entry => entry.Kind == TaskJobKinds.Refresh);
+            await using var scope = await _services.CreateUserScopeAsync(job.OwnerId);
+            try
+            {
+                var outcome = await registration.RunAsync(scope.ServiceProvider, job.Payload,
+                    TestUsers.ExecutionIn(scope.ServiceProvider, registration, job, leases), ct);
+                if (finish)
+                    Assert.True(await FinishAsync(job, WorkItemStatus.Completed, outcome));
+            }
+            catch (JobFailureException)
+            {
+                if (finish)
+                    Assert.True(await FinishAsync(job, WorkItemStatus.Failed));
+                throw;
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _system.DisposeAsync();
+            if (_services is not null)
+                await _services.DisposeAsync();
+            await database.DisposeAsync();
+        }
+    }
+}

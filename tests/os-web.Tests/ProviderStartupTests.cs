@@ -89,7 +89,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             ("today", "20261223013534_InitialCreate"),
             ("weather", "20261223013536_InitialCreate"),
         ];
-        Assert.Equal(baselines.Skip(1).Select(baseline => baseline.Name).Concat(["google", "microsoft"]).Order(),
+        string[] postBaselinePlugins = ["google", "microsoft", "tasks"];
+        Assert.Equal(baselines.Skip(1).Select(baseline => baseline.Name).Concat(postBaselinePlugins).Order(),
             contributions.Keys.Order());
 
         if (seedBaseline)
@@ -117,7 +118,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Contains(id, await context.Database.GetAppliedMigrationsAsync());
             Assert.Empty(await context.Database.GetPendingMigrationsAsync());
         }
-        foreach (var name in new[] { "google", "microsoft" })
+        foreach (var name in postBaselinePlugins)
         {
             await using var context = await CreateContextAsync(name);
             Assert.NotEmpty(await context.Database.GetAppliedMigrationsAsync());
