@@ -60,6 +60,8 @@ public sealed class MailTab : ControlPane
         _ => CommandTitle,
     };
     private bool ShowsFolder => _view == MailView.Inbox && _inbox.HasMailboxes;
+    // A linked message keeps its reading pane, and so its unavailable state, even when no mailbox can read mail.
+    private bool ShowsReading => ShowsFolder || _view == MailView.Inbox && _linkKey is not null && _inbox.Loaded && _session.SignedIn;
 
     private string MailboxName(string? alias) => string.IsNullOrEmpty(alias) ? "All mailboxes"
         : _inbox.Overview.Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == alias)?.DisplayName ?? alias;
@@ -128,7 +130,7 @@ public sealed class MailTab : ControlPane
                 break;
             default:
                 yield return InboxControl();
-                if (ShowsFolder)
+                if (ShowsReading)
                 {
                     yield return PaneControl.For<ReadingPane, ReadingPaneData>("reading-pane", PaneRegion.Detail, ReadingData());
                 }
@@ -209,8 +211,9 @@ public sealed class MailTab : ControlPane
 
     private ReadingPaneData ReadingData()
     {
+        // The lookup is authoritative for a linked message, so a removed or inaccessible one never shows cached details.
         var linked = _linkKey is { } key && _inbox.SelectedKey == key;
-        var selected = _inbox.Selected ?? (linked && _linked is { } link ? (link.Group, link.Message) : null);
+        var selected = !linked ? _inbox.Selected : _linked is { } link && !_linkLoading ? (link.Group, link.Message) : null;
         if (selected is not { } current)
         {
             return new(_inbox.Folder, null)
@@ -344,7 +347,7 @@ public sealed class MailTab : ControlPane
     // can be set again, and a link opened, while that load is still running.
     private void ShowLinkDetail()
     {
-        if (_linkDetailPending && ShowsFolder)
+        if (_linkDetailPending && ShowsReading)
         {
             _linkDetailPending = false;
             ShowDetail();

@@ -209,10 +209,12 @@ public sealed class MailTabTests
         var personal = Message("same", "Personal version", "Reply");
         var work = personal with { MailboxAlias = "outlook-1", Subject = "Work version", IsRead = false };
         // Neither message is on a loaded page, and the list is filtered to another folder.
-        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [Message("other", "Visible", "Reply")])))
+        var visible = Message("other", "Visible", "Reply");
+        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [visible])))
         {
             Messages = { [(personal.MailboxAlias, personal.MessageId)] = new(PaneInboxGroup.NeedsYou, personal),
-                [(work.MailboxAlias, work.MessageId)] = new(PaneInboxGroup.LeftAlone, work) }
+                [(work.MailboxAlias, work.MessageId)] = new(PaneInboxGroup.LeftAlone, work),
+                [(visible.MailboxAlias, visible.MessageId)] = new(PaneInboxGroup.NeedsYou, visible) }
         };
         await using var context = CreateContext(inbox);
         var navigation = new NavigationHarness(context, PaneDestination.MailMessage(work.MailboxAlias, work.MessageId));
@@ -271,6 +273,25 @@ public sealed class MailTabTests
         await PaneButton(tab, "Back to Mail").ClickAsync(new());
         Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
         Assert.Empty(inbox.Handled);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALinkedMessageTheLookupCanNoLongerReadIsUnavailableEvenWhenCached(bool readableMailboxes)
+    {
+        // The overview still has the message, but it was removed or its mailbox lost read access since.
+        var cached = Message("gone", "Cached subject", "Reply");
+        var mailboxes = readableMailboxes ? new[] { Gmail } : [Gmail with { CanReadMail = false }];
+        await using var context = CreateContext(new FakeInbox(Overview([(PaneInboxGroup.NeedsYou, [cached])], mailboxes)));
+        var navigation = new NavigationHarness(context, PaneDestination.MailMessage(cached.MailboxAlias, cached.MessageId));
+
+        var tab = navigation.Render();
+
+        Assert.Equal("Message unavailable", tab.Find(".pane-detail__header h3").TextContent);
+        Assert.DoesNotContain("Cached subject", tab.Find("[aria-label=Details]").TextContent);
+        await PaneButton(tab, "Back to Mail").ClickAsync(new());
+        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
     }
 
     [Fact]
