@@ -109,13 +109,19 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!_showPending && !_focusDetailPending && !_restorePending && !_detailOpen)
+        {
+            return;
+        }
+
         try
         {
+            var module = _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/pane-layout.js");
             if (_showPending)
             {
                 _showPending = false;
                 // Only a stacked (narrow) pane swaps the list for the detail; the script also remembers the list's place.
-                if (!_detailOpen && await (await ModuleAsync()).InvokeAsync<bool>("openDetail", _section))
+                if (!_detailOpen && await module.InvokeAsync<bool>("openDetail", _section))
                 {
                     _detailOpen = true;
                     _focusDetailPending = true;
@@ -130,14 +136,14 @@
             else if (_focusDetailPending)
             {
                 _focusDetailPending = false;
-                await (await ModuleAsync()).InvokeVoidAsync("focusDetail", _section);
+                await module.InvokeVoidAsync("focusDetail", _section);
             }
             else if (_restorePending)
             {
                 _restorePending = false;
-                await (await ModuleAsync()).InvokeVoidAsync("restoreList", _section);
+                await module.InvokeVoidAsync("restoreList", _section);
             }
-            else if (_detailOpen && !await (await ModuleAsync()).InvokeAsync<bool>("hasSelection", _section))
+            else if (_detailOpen && !await module.InvokeAsync<bool>("hasSelection", _section))
             {
                 // The selected item went away, for example a finished job leaving the Active filter.
                 await BackAsync();
@@ -148,9 +154,6 @@
         {
         }
     }
-
-    private async Task<IJSObjectReference> ModuleAsync() =>
-        _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/pane-layout.js");
 
     public async ValueTask DisposeAsync()
     {
