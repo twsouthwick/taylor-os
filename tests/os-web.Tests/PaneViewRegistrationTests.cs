@@ -28,6 +28,7 @@ using TayOs.Tasks;
 using TayOs.Weather;
 using Xunit;
 using QueuePaneView = TayOs.Components.Panes.Workstreams.TasksPaneView;
+using QueueTab = TayOs.Components.Panes.Workstreams.TasksTab;
 
 namespace TayOs.Tests;
 
@@ -158,6 +159,40 @@ public sealed class PaneViewRegistrationTests
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
         Assert.Equal(expectedWeather ? ["today", "weather", "copilot-sessions", "workstreams", "accounts"]
             : new[] { "today", "copilot-sessions", "workstreams", "accounts" }, panes);
+    }
+
+    [Fact]
+    public async Task ComposedPagesRenderTheirRegisteredPanes()
+    {
+        await using var context = new BunitContext();
+        AddModuleInputs(context.Services, mail: true, calendar: true, news: true, agents: true, tasks: true);
+        context.Services.AddSingleton(new WeatherOptions { Enabled = true }).AddPaneViews();
+
+        // Stub the controllers so this test exercises descriptor binding without starting pane-specific data loads.
+        (string Id, Type Controller)[] expected =
+        [
+            ("today", typeof(TodayTab)),
+            ("weather", typeof(WeatherTab)),
+            ("calendar", typeof(CalendarTab)),
+            ("tasks", typeof(TasksTab)),
+            ("mail", typeof(MailTab)),
+            ("news", typeof(NewsTab)),
+            ("messages", typeof(MessagesTab)),
+            ("agent-runs", typeof(AgentRunsTab)),
+            ("copilot-sessions", typeof(CopilotSessionsTab)),
+            ("workstreams", typeof(QueueTab)),
+            ("accounts", typeof(AccountsTab)),
+        ];
+        foreach (var (id, controller) in expected)
+            context.ComponentFactories.AddStub(type => type == controller, $"<p data-pane='{id}'></p>");
+
+        var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+        Assert.Equal(expected.Select(pane => pane.Id), tabs.Select(tab => tab.Id));
+        foreach (var tab in tabs)
+        {
+            var page = tab.ControlPage;
+            Assert.Single(context.Render(page.Content(page.Context)).FindAll($"[data-pane='{tab.Id}']"));
+        }
     }
 
     [Theory]
