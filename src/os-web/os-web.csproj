@@ -7,6 +7,9 @@
     <RootNamespace>TayOs</RootNamespace>
     <AssemblyName>TayOs</AssemblyName>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <ContainerRepository>taylor-os</ContainerRepository>
+    <ContainerBaseImage>mcr.microsoft.com/dotnet/aspnet:11.0</ContainerBaseImage>
+    <ContainerUser>1654</ContainerUser>
   </PropertyGroup>
 
   <ItemGroup>

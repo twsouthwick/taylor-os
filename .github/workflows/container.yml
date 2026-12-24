@@ -3,8 +3,6 @@ name: Container
 on:
   pull_request:
     paths:
-      - Dockerfile
-      - .dockerignore
       - global.json
       - nuget.config
       - Directory.Build.*
@@ -36,7 +34,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
 
       - uses: docker/metadata-action@v6
         id: meta
@@ -49,6 +49,22 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
+      - name: Build image with the .NET SDK
+        env:
+          IMAGE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          dotnet publish src/os-web/os-web.csproj -c Release -t:PublishContainer \
+            --os linux --no-self-contained -p:UseAppHost=false \
+            -p:LocalRegistry=Docker -p:ContainerImageTag=ci \
+            -p:PublishRepositoryUrl=true -p:ContainerVersion="$IMAGE_VERSION"
+
+      - name: Verify published Blazor assets
+        run: |
+          set -o pipefail
+          docker run --rm --entrypoint sh taylor-os:ci -ec 'test -s /app/wwwroot/_framework/blazor.web.js'
+          docker run --rm --entrypoint cat taylor-os:ci /app/TayOs.staticwebassets.endpoints.json |
+            jq -e 'any(.Endpoints[]; .Route == "_framework/blazor.web.js" and .AssetFile == "_framework/blazor.web.js")'
+
       - uses: docker/login-action@v4
         if: github.event_name != 'pull_request'
         with:
@@ -56,12 +72,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Pull requests only build; main and version tags publish to GitHub Container Registry.
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Push verified image to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            docker tag taylor-os:ci "$tag"
+            docker push "$tag"
+          done <<< "$IMAGE_TAGS"
