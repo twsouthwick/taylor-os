@@ -55,9 +55,9 @@ public sealed class DailyWeatherTests
         return builder.Services.BuildServiceProvider().CreateScope().ServiceProvider.GetRequiredService<IDailyWeather>();
     }
 
-    private sealed class FakePlaces(List<SavedWeatherPlace> places, TemperatureUnit unit) : IWeatherPlaces
+    private sealed class FakePlaces(IReadOnlyList<SavedWeatherPlace> places, TemperatureUnit unit) : IWeatherPlaces
     {
-        public Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct) => Task.FromResult(places);
+        public Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) => Task.FromResult(places);
         public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(unit);
         public Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> RenameAsync(long id, string label, CancellationToken ct) => throw new NotSupportedException();

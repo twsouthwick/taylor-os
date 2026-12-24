@@ -585,6 +585,7 @@ whether a result is a snapshot, single-pass or streamed:
 
 - Arrays and `List<T>` are fine as internal storage and as the instance behind a read-only
   contract. Don't cast a returned read-only collection back to its concrete type to mutate it.
+  Replace the snapshot on reload rather than mutating a list already handed to callers.
 - Return `IAsyncEnumerable<T>` only when the producer can yield incrementally (a paged provider
   read or `AsAsyncEnumerable()` over a query) **and** the consumer doesn't buffer everything. When a
   caller needs a full snapshot anyway, such as `CalendarSync`'s atomic write, stream internally and

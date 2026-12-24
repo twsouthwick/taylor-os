@@ -7,14 +7,16 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwn
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
     internal sealed record ModelFeedExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp, string? Url);
 
-    public Task<List<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) =>
-        WithDatabaseAsync(ct, db => db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Group).ThenBy(feed => feed.Title)
-            .ThenBy(feed => feed.Id).Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl, feed.Title, feed.SiteUrl,
+    public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) =>
+        WithDatabaseAsync<IReadOnlyList<NewsSubscriptionView>>(ct, async db => await db.NewsSubscriptions.AsNoTracking()
+            .OrderBy(feed => feed.Group).ThenBy(feed => feed.Title).ThenBy(feed => feed.Id)
+            .Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl, feed.Title, feed.SiteUrl,
                 feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version,
                 feed.FeedSignInRequired, feed.OpmlListId)).ToListAsync(ct));
 
-    public Task<List<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) =>
-        WithDatabaseAsync(ct, db => db.NewsEntries.AsNoTracking().OrderByDescending(entry => entry.FirstSeenAtUtc)
+    public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) =>
+        WithDatabaseAsync<IReadOnlyList<NewsDigestEntry>>(ct, async db => await db.NewsEntries.AsNoTracking()
+            .OrderByDescending(entry => entry.FirstSeenAtUtc)
             .ThenByDescending(entry => entry.PublishedAtUtc != null).ThenByDescending(entry => entry.PublishedAtUtc)
             .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50)
             .Select(entry => new NewsDigestEntry(entry.SubscriptionId, entry.Key, entry.Title, entry.FeedTitle,

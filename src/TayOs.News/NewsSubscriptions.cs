@@ -8,9 +8,9 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
 {
     private Guid Owner => currentUser.User.Id;
 
-    public Task<List<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
+    public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
 
-    public Task<List<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) => store.ReadDigestAsync(ct);
+    public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) => store.ReadDigestAsync(ct);
 
     public async Task<bool> AddAsync(string url, CancellationToken ct = default)
     {
@@ -146,7 +146,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
 
     public Task<bool> RemoveAsync(Guid id, CancellationToken ct = default) => store.RemoveAsync(id, ct);
 
-    public Task<List<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default) => lists.ListAsync(ct);
+    public Task<IReadOnlyList<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default) => lists.ListAsync(ct);
 
     public async Task<bool> FollowOpmlAsync(string url, CancellationToken ct = default)
     {

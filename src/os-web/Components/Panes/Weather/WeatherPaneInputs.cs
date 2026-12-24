@@ -9,8 +9,9 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
     Module.IRadarProvider radar, Module.IAlertProvider alerts, ICurrentUser user,
     IOwnerChangePublisher changes) : IWeatherPaneInputs
 {
-    public async Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
-        [.. (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))];
+    public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
+        (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
+            .ToList();
 
     public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
     {

@@ -13,8 +13,8 @@ public interface INewsSubscriptionStore
 {
     const int MaxOpmlBytes = 1024 * 1024;
 
-    Task<List<NewsSubscriptionView>> ListAsync(CancellationToken ct = default);
-    Task<List<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct);
+    Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct);
     Task<bool> AddAsync(string url, CancellationToken ct = default);
     Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default);
     Task<int> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default);
@@ -23,7 +23,7 @@ public interface INewsSubscriptionStore
     Task<bool> RemoveAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>OPML lists the owner follows by URL.</summary>
-    Task<List<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default);
 
     /// <summary>Checks and follows an OPML list by URL. Its feeds are added when news next refreshes.</summary>
     /// <returns>False when the owner already follows the list.</returns>
@@ -35,7 +35,7 @@ public interface INewsSubscriptionStore
 
 public interface INewsCredentialSettings
 {
-    Task<List<NewsCredentialView>> ListAsync(CancellationToken ct);
+    Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct);
     Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
         NewsCredentialInput input, CancellationToken ct);
     Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct);
@@ -71,7 +71,7 @@ public interface INewsPublisherSettings
     /// <summary>Whether the owner can add publishers to their supported list in this host.</summary>
     bool CanAddPublishers => false;
 
-    Task<List<NewsPublisherView>> ListAsync(CancellationToken ct);
+    Task<IReadOnlyList<NewsPublisherView>> ListAsync(CancellationToken ct);
 
     /// <exception cref="FeedInputException">The entry is invalid or duplicates a listed publisher; the message says why.</exception>
     Task AddAsync(NewsPublisherInput input, CancellationToken ct);

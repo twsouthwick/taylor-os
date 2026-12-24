@@ -735,8 +735,8 @@ public sealed class NewsTabTests
 
         public bool CanAddPublishers => true;
 
-        public Task<List<NewsPublisherView>> ListAsync(CancellationToken ct) =>
-            Task.FromResult<List<NewsPublisherView>>(includeConfigured ? [Fixture, _api, .. Added] : [.. Added]);
+        public Task<IReadOnlyList<NewsPublisherView>> ListAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<NewsPublisherView>>(includeConfigured ? [Fixture, _api, .. Added] : [.. Added]);
 
         public Task AddAsync(NewsPublisherInput input, CancellationToken ct)
         {
@@ -775,7 +775,8 @@ public sealed class NewsTabTests
         private readonly Guid owner = OwnerId;
 
         public List<NewsCredentialView> Access { get; } = [];
-        public Task<List<NewsCredentialView>> ListAsync(CancellationToken ct) => Task.FromResult(Access.ToList());
+        public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<NewsCredentialView>>(Access.ToList());
 
         public Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
             NewsCredentialInput input, CancellationToken ct)
@@ -817,17 +818,18 @@ public sealed class NewsTabTests
         public NewsImportPreview? Preview { get; set; }
         public NewsEditResult EditResult { get; set; } = NewsEditResult.Updated;
 
-        public Task<List<NewsSubscriptionView>> ListAsync(CancellationToken ct = default)
+        public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default)
         {
             Owners.Add(owner);
             Listed.Add(owner);
-            return ListFailure is null ? Task.FromResult(feeds.ToList()) : Task.FromException<List<NewsSubscriptionView>>(ListFailure);
+            return ListFailure is null ? Task.FromResult<IReadOnlyList<NewsSubscriptionView>>(feeds.ToList())
+                : Task.FromException<IReadOnlyList<NewsSubscriptionView>>(ListFailure);
         }
 
-        public Task<List<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct)
+        public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct)
         {
             Owners.Add(owner);
-            return Task.FromResult(digest.ToList());
+            return Task.FromResult<IReadOnlyList<NewsDigestEntry>>(digest.ToList());
         }
 
         public Task<bool> AddAsync(string url, CancellationToken ct = default)
@@ -878,8 +880,8 @@ public sealed class NewsTabTests
         public List<NewsOpmlListView> Lists { get; } = [];
         public List<(Guid, string)> Followed { get; } = [];
 
-        public Task<List<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default) =>
-            Task.FromResult(Lists.ToList());
+        public Task<IReadOnlyList<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<NewsOpmlListView>>(Lists.ToList());
 
         public Task<bool> FollowOpmlAsync(string url, CancellationToken ct = default)
         {

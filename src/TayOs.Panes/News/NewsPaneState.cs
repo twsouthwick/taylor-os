@@ -25,11 +25,11 @@ public sealed class NewsPaneState(
     private string? _refreshFingerprint;
 
     public Guid? Owner { get; private set; }
-    public List<NewsSubscriptionView>? Feeds { get; private set; }
-    public List<NewsDigestEntry>? Digest { get; private set; }
-    public List<NewsCredentialView> Credentials { get; private set; } = [];
-    public List<NewsPublisherView> Publishers { get; private set; } = [];
-    public List<NewsOpmlListView> OpmlLists { get; private set; } = [];
+    public IReadOnlyList<NewsSubscriptionView>? Feeds { get; private set; }
+    public IReadOnlyList<NewsDigestEntry>? Digest { get; private set; }
+    public IReadOnlyList<NewsCredentialView> Credentials { get; private set; } = [];
+    public IReadOnlyList<NewsPublisherView> Publishers { get; private set; } = [];
+    public IReadOnlyList<NewsOpmlListView> OpmlLists { get; private set; } = [];
     public NewsImportPreview? Preview { get; private set; }
     public string? Status { get; private set; }
     public string? Error { get; private set; }

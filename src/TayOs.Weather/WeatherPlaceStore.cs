@@ -8,7 +8,7 @@ namespace TayOs.Weather;
 
 internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts) : IWeatherPlaces
 {
-    public async Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         return await db.WeatherPlaces.AsNoTracking().OrderByDescending(place => place.IsDefault)

@@ -31,8 +31,9 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
     IOwnerChangePublisher? changes = null, IJobStateStore? jobs = null, IEnumerable<IDbFeedStateCleanup>? feedState = null)
     : INewsOpmlSyncStore
 {
-    public Task<List<NewsOpmlListView>> ListAsync(CancellationToken ct = default) =>
-        WithDatabaseAsync(ct, db => db.NewsOpmlLists.AsNoTracking().OrderBy(list => list.Title).ThenBy(list => list.Id)
+    public Task<IReadOnlyList<NewsOpmlListView>> ListAsync(CancellationToken ct = default) =>
+        WithDatabaseAsync<IReadOnlyList<NewsOpmlListView>>(ct, async db => await db.NewsOpmlLists.AsNoTracking()
+            .OrderBy(list => list.Title).ThenBy(list => list.Id)
             .Select(list => new NewsOpmlListView(list.Id, list.Url, list.Title, list.LastSuccessfulSyncAtUtc, list.SyncError))
             .ToListAsync(ct));
 

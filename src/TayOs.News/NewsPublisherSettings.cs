@@ -11,7 +11,7 @@ internal sealed class NewsPublisherSettings(NewsPublisherCatalog catalog, INewsP
 {
     public bool CanAddPublishers => entries is not null;
 
-    public async Task<List<NewsPublisherView>> ListAsync(CancellationToken ct) =>
+    public async Task<IReadOnlyList<NewsPublisherView>> ListAsync(CancellationToken ct) =>
         (await catalog.ForCurrentUserAsync(ct)).All.Select(publisher =>
             new NewsPublisherView(publisher.Id, publisher.Name, publisher.Origin, publisher.AuthorizedApiUrl)
             {

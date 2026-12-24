@@ -2,7 +2,7 @@ namespace TayOs.Components.Panes.Weather;
 
 public interface IWeatherPaneInputs
 {
-    Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct);
+    Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct);
     Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
     Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct);
     Task<bool> RenameAsync(long id, string label, CancellationToken ct);
