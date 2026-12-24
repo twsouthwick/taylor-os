@@ -94,7 +94,10 @@ public sealed class WeatherTabTests
         Assert.NotNull(tab.Find("[data-state=weather-loading]"));
 
         await SelectTab(tab, "Portland, Maine");
+        var renders = tab.RenderCount;
         await tab.InvokeAsync(() => late.SetResult(WeatherFakes.Report(Estimate with { Temperature = 15 })));
+        // The late read finishes asynchronously; wait for its render so the checks below run after it was applied.
+        tab.WaitForState(() => tab.RenderCount > renders);
 
         var detail = tab.Find("[aria-labelledby=weather-conditions-title]");
         Assert.Contains("Portland, Maine", detail.TextContent);
@@ -620,9 +623,10 @@ public sealed class WeatherTabTests
     private static string? SelectedTab(IRenderedComponent<WeatherTab> tab) =>
         tab.FindAll(".weather-tabs__tab[aria-current=true] .weather-tabs__name").SingleOrDefault()?.TextContent;
 
-    private static Task SelectTab(IRenderedComponent<WeatherTab> tab, string name) =>
+    // Finds and clicks on the renderer's dispatcher, so a render from a background read can't replace the button in between.
+    private static Task SelectTab(IRenderedComponent<WeatherTab> tab, string name) => tab.InvokeAsync(() =>
         tab.FindAll(".weather-tabs__tab").Single(button => button.GetAttribute("aria-label")!.StartsWith(name, StringComparison.Ordinal))
-            .ClickAsync(new());
+            .ClickAsync(new()));
 
     private static string[][] Rows(IElement forecast, string heading) =>
         forecast.QuerySelectorAll($"[aria-labelledby={heading}] tbody tr")
