@@ -328,7 +328,8 @@ public sealed class WeatherTab : ControlPane
             if (!request.IsCancellationRequested)
             {
                 StopPlayback();
-                _radar = report;
+                // A successful refresh starts a new image load attempt even when the URLs are unchanged.
+                _radar = report with { };
                 _radarFrame = Math.Max(0, report.Frames.Count - 1);
             }
         }

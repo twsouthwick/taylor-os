@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Weather.Noaa;
 using Xunit;
@@ -35,8 +36,7 @@ public sealed class NoaaRadarProviderTests
         Assert.Equal(RadarFrameState.NoPrecipitation, report.Frames[^2].State);
         Assert.Equal([RadarFrameState.Unavailable, RadarFrameState.Unavailable], report.Frames.Skip(6).Take(2).Select(frame => frame.State));
         Assert.Null(report.Frames[^3].Image);
-        Assert.StartsWith("data:image/png;base64,", report.Frames[^1].Image);
-        Assert.StartsWith("data:image/png;base64,", report.BaseMap);
+        Assert.NotEqual(ImageKey(report.Frames[^1].Image), ImageKey(report.BaseMap));
 
         var query = QueryHelpers.ParseQuery(Assert.Single(clients.Requests, uri => uri.AbsolutePath.EndsWith("/query")).Query);
         Assert.Equal("-122.68,45.52", query["geometry"]);
@@ -55,12 +55,67 @@ public sealed class NoaaRadarProviderTests
         clients.Frames[2] = (HttpStatusCode.ServiceUnavailable, []);
         var provider = Provider(clients);
 
-        Assert.Equal(RadarFrameState.Unavailable, (await provider.ReadRadarAsync(40, -100, default)).Frames[^1].State);
+        var first = await provider.ReadRadarAsync(40, -100, default);
+        Assert.Equal(RadarFrameState.Unavailable, first.Frames[^1].State);
         clients.Frames.Remove(2);
         clients.Requests.Clear();
 
-        Assert.Equal(RadarFrameState.NoPrecipitation, (await provider.ReadRadarAsync(40, -100, default)).Frames[^1].State);
+        var second = await provider.ReadRadarAsync(40, -100, default);
+        Assert.Equal(RadarFrameState.NoPrecipitation, second.Frames[^1].State);
+        Assert.Equal(first.Frames[0].Image, second.Frames[0].Image);
+        Assert.Equal(first.BaseMap, second.BaseMap);
         Assert.Equal(["/query", "/exportImage"], clients.Requests.Select(uri => uri.AbsolutePath[uri.AbsolutePath.LastIndexOf('/')..]));
+    }
+
+    [Fact]
+    public async Task ConcurrentReadsOfTheSameRasterShareOneValidatedDownload()
+    {
+        var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")] };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bytes = Png(visible: true);
+        clients.FrameContent = () => new StreamContent(new GatedBody(bytes, started, release));
+        using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
+        var provider = services.GetRequiredService<IRadarProvider>();
+
+        var first = provider.ReadRadarAsync(40, -100, default);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = provider.ReadRadarAsync(40, -100, default);
+        release.SetResult();
+        var reports = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Single(clients.Requests, uri => uri.AbsolutePath.EndsWith("/exportImage"));
+        Assert.Equal(ImageKey(Assert.Single(reports[0].Frames).Image), ImageKey(Assert.Single(reports[1].Frames).Image));
+    }
+
+    [Fact]
+    public async Task CachedKeysExpireWithoutFetchingAndRefreshedImagesGetNewKeys()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var bytes = Png(visible: true);
+        var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")], BaseMap = bytes };
+        using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, clock);
+        var provider = services.GetRequiredService<IRadarProvider>();
+        var cache = services.GetRequiredService<IRadarImageReader>();
+        var report = await provider.ReadRadarAsync(40, -100, default);
+        var frameKey = ImageKey(Assert.Single(report.Frames).Image);
+        var baseKey = ImageKey(report.BaseMap);
+        clients.Requests.Clear();
+
+        Assert.Equal(bytes, cache.ReadCachedPng(baseKey)!.Value.ToArray());
+        Assert.NotNull(cache.ReadCachedPng(frameKey));
+        Assert.Null(cache.ReadCachedPng(Guid.NewGuid()));
+        clock.Advance(TimeSpan.FromHours(5));
+        Assert.Null(cache.ReadCachedPng(frameKey));
+        Assert.NotNull(cache.ReadCachedPng(baseKey));
+        clock.Advance(TimeSpan.FromHours(19));
+        Assert.Null(cache.ReadCachedPng(baseKey));
+        Assert.Empty(clients.Requests);
+
+        var refreshed = await provider.ReadRadarAsync(40, -100, default);
+        Assert.NotEqual(baseKey, ImageKey(refreshed.BaseMap));
+        Assert.NotEqual(frameKey, ImageKey(Assert.Single(refreshed.Frames).Image));
+        Assert.Null(cache.ReadCachedPng(frameKey));
     }
 
     [Fact]
@@ -118,10 +173,11 @@ public sealed class NoaaRadarProviderTests
             FrameContent = () => new StreamContent(body),
         };
 
-        var frame = Assert.Single((await Provider(clients).ReadRadarAsync(40, -100, default)).Frames);
+        using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
+        var frame = Assert.Single((await services.GetRequiredService<IRadarProvider>().ReadRadarAsync(40, -100, default)).Frames);
 
         Assert.Equal(RadarFrameState.Precipitation, frame.State);
-        Assert.Equal("data:image/png;base64," + Convert.ToBase64String(bytes), frame.Image);
+        Assert.Equal(bytes, services.GetRequiredService<IRadarImageReader>().ReadCachedPng(ImageKey(frame.Image))!.Value.ToArray());
     }
 
     [Fact]
@@ -171,6 +227,13 @@ public sealed class NoaaRadarProviderTests
 
     private static IRadarProvider Provider(FakeClients clients, TimeProvider? clock = null) =>
         WeatherTestServices.Resolve<IRadarProvider>(tayOs => tayOs.AddNoaa(), clients, clock ?? new FakeTimeProvider(Now));
+
+    private static Guid ImageKey(string? url)
+    {
+        var prefix = IRadarImageReader.RoutePrefix + "/";
+        Assert.StartsWith(prefix, url);
+        return Guid.ParseExact(url![prefix.Length..], "D");
+    }
 
     private static object Feature(long id, DateTimeOffset time, string region) => new
     {
@@ -243,6 +306,16 @@ public sealed class NoaaRadarProviderTests
             Started.SetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return 0;
+        }
+    }
+
+    private sealed class GatedBody(byte[] bytes, TaskCompletionSource started, TaskCompletionSource release) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(cancellationToken);
+            return await base.ReadAsync(buffer, cancellationToken);
         }
     }
 

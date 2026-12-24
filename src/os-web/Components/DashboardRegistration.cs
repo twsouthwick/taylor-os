@@ -1,6 +1,9 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 using TayOs.Components.Panes;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
+using TayOs.Weather;
 
 namespace TayOs.Components;
 
@@ -66,12 +69,32 @@ internal static class DashboardRegistration
             app.MapSignIn();
             app.MapConnectedAccounts();
             app.MapCopilotSessionExport(OwnerIdentity.Policy);
+            app.MapRadarImages();
             app.MapRazorComponents<App>()
                 .AddInteractiveServerRenderMode(options =>
                     options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)
                 .RequireAuthorization(OwnerIdentity.Policy);
             return app;
         }
+    }
+
+    internal static void MapRadarImages(this IEndpointRouteBuilder endpoints)
+    {
+        if (!endpoints.ServiceProvider.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IRadarImageReader)))
+            return;
+
+        endpoints.MapGet($"{IRadarImageReader.RoutePrefix}/{{key:guid}}", (Guid key, HttpContext context, IRadarImageReader images) =>
+        {
+            if (images.ReadCachedPng(key) is not { } png)
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.NotFound();
+            }
+
+            context.Response.Headers.CacheControl = "private, no-cache";
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Bytes(png, "image/png", entityTag: new EntityTagHeaderValue($"\"{key:D}\""));
+        }).RequireAuthorization(OwnerIdentity.Policy).WithMetadata(new SkipStatusCodePagesAttribute());
     }
 
     private sealed class DashboardMarker;

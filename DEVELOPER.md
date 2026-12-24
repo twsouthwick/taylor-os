@@ -896,6 +896,9 @@ hardcoding URLs or connection strings in the app.
   alerts as separate external resources.
   Leave it off for everyday development and use fake HTTP responses and pane inputs in tests.
   See [hosted Weather](deploy/OPERATIONS.md#hosted-weather) for terms and quotas.
+  NOAA/NWS radar and base-map PNGs are kept in a bounded, process-local cache after validation.
+  The dashboard uses opaque same-origin image URLs; the owner-authorized endpoint only reads that
+  cache and requires browser revalidation. A cache miss returns 404 without contacting NOAA.
 
 The Inbox semantic index is off by default. To enable it, supply `EMBEDDINGS_ENDPOINT`
 (the complete HTTPS OpenAI-compatible embeddings API URL, or loopback HTTP for local

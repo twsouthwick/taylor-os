@@ -5,16 +5,17 @@ using System.IO.Compression;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using TayOs.Services;
 
 namespace TayOs.Weather.Noaa;
 
 /// <summary>
 /// Recent NOAA/NWS MRMS base reflectivity frames and an NWS reference map, fetched server-side and returned as
-/// validated PNG data URLs so the browser never contacts the provider.
+/// URLs for cached, validated PNGs so the browser never contacts the provider.
 /// </summary>
-internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider clock, ILogger<NoaaRadarProvider> logger)
+internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider clock, RadarImageCache images,
+    ILogger<NoaaRadarProvider> logger)
     : IRadarProvider, IDisposable
 {
     internal const string RadarClient = "weather-radar";
@@ -26,9 +27,9 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
     private const double HalfWidthMetres = 200_000;
     private const double EarthRadius = 6_378_137;
 
-    // Frames are immutable once published, so they are cached by raster and view until they leave the provider's window.
-    private readonly MemoryCache _images = new(new MemoryCacheOptions { SizeLimit = 32 * 1024 * 1024 });
     private readonly SemaphoreSlim _downloads = new(4);
+    // Keep concurrent reads of a raster from downloading it twice, without retaining a lock per raster.
+    private readonly SemaphoreSlim[] _rasterLocks = Enumerable.Range(0, 32).Select(_ => new SemaphoreSlim(1)).ToArray();
 
     public async Task<RadarReport> ReadRadarAsync(double latitude, double longitude, CancellationToken ct)
     {
@@ -51,12 +52,12 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
 
         var view = View(latitude, longitude);
         var baseMap = ReadImageAsync(client, $"base:{view}", BaseMapPath(view), radar: false, TimeSpan.FromDays(1), ct);
-        var images = frames.Select(frame => ReadImageAsync(client, $"frame:{frame.Id}:{view}", FramePath(view, frame.Id),
+        var frameImages = frames.Select(frame => ReadImageAsync(client, $"frame:{frame.Id}:{view}", FramePath(view, frame.Id),
             radar: true, TimeSpan.FromHours(5), ct)).ToArray();
-        await Task.WhenAll([baseMap, .. images]);
+        await Task.WhenAll([baseMap, .. frameImages]);
 
         return new(clock.GetUtcNow(), RadarCoverage.Covered,
-            frames.Select((frame, index) => images[index].Result is { } image
+            frames.Select((frame, index) => frameImages[index].Result is { } image
                 ? new RadarFrame(frame.CapturedAt, image.Precipitation ? RadarFrameState.Precipitation : RadarFrameState.NoPrecipitation, image.Url)
                 : new RadarFrame(frame.CapturedAt, RadarFrameState.Unavailable, null)).ToArray(),
             baseMap.Result?.Url);
@@ -113,15 +114,37 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
 
     private static string Region(string name) => name.Split('_', 2)[0];
 
-    private async Task<Image?> ReadImageAsync(HttpClient client, string key, string path, bool radar, TimeSpan lifetime,
+    private async Task<RadarImageCache.Image?> ReadImageAsync(HttpClient client, string key, string path, bool radar, TimeSpan lifetime,
         CancellationToken ct)
     {
-        if (_images.TryGetValue(key, out Image? cached)) return cached;
+        if (images.FindRaster(key) is { } cached) return cached;
 
-        await _downloads.WaitAsync(ct);
+        var rasterLock = _rasterLocks[(int)((uint)StringComparer.Ordinal.GetHashCode(key) % _rasterLocks.Length)];
+        await rasterLock.WaitAsync(ct);
         try
         {
-            if (_images.TryGetValue(key, out cached)) return cached;
+            if (images.FindRaster(key) is { } filled) return filled;
+            await _downloads.WaitAsync(ct);
+            try
+            {
+                return await DownloadImageAsync(client, key, path, radar, lifetime, ct);
+            }
+            finally
+            {
+                _downloads.Release();
+            }
+        }
+        finally
+        {
+            rasterLock.Release();
+        }
+    }
+
+    private async Task<RadarImageCache.Image?> DownloadImageAsync(HttpClient client, string key, string path, bool radar,
+        TimeSpan lifetime, CancellationToken ct)
+    {
+        try
+        {
             // With headers-only completion, the client's timeout no longer covers reading the body.
             using var timeout = new CancellationTokenSource(client.Timeout, clock);
             using var download = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
@@ -130,7 +153,8 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
             if (response.Content.Headers.ContentType?.MediaType != "image/png")
                 throw new InvalidDataException("The radar service did not return a PNG.");
 
-            var bytes = await ReadImageBodyAsync(response.Content, download.Token);
+            var bytes = await BoundedContent.ReadAsync(response.Content, MaxImageBytes, download.Token)
+                ?? throw new InvalidDataException("The radar image exceeds the response size limit.");
             bool precipitation;
             if (radar)
                 precipitation = RadarPng.HasVisiblePixels(bytes, RadarReport.Width, RadarReport.Height)
@@ -140,8 +164,9 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
             else
                 precipitation = false;
 
-            var image = new Image("data:image/png;base64," + Convert.ToBase64String(bytes.Span), precipitation);
-            _images.Set(key, image, new MemoryCacheEntryOptions { Size = image.Url.Length, AbsoluteExpirationRelativeToNow = lifetime });
+            var image = images.Store(key, bytes, precipitation, lifetime);
+            if (image is null)
+                logger.LogWarning("NOAA/NWS radar image cache is full.");
             return image;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException
@@ -150,38 +175,6 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
             logger.LogWarning("NOAA/NWS {RadarImage} failed ({FailureType}, status {Status}).",
                 radar ? "radar frame" : "base map", ex.GetType().Name, (ex as HttpRequestException)?.StatusCode);
             return null;
-        }
-        finally
-        {
-            _downloads.Release();
-        }
-    }
-
-    private static async Task<ReadOnlyMemory<byte>> ReadImageBodyAsync(HttpContent content, CancellationToken ct)
-    {
-        const string tooLarge = "The radar image exceeds the response size limit.";
-        var length = content.Headers.ContentLength;
-        if (length > MaxImageBytes) throw new InvalidDataException(tooLarge);
-
-        using var body = new MemoryStream((int)(length ?? 0));
-        using var stream = await content.ReadAsStreamAsync(ct);
-        var buffer = ArrayPool<byte>.Shared.Rent(8192);
-        try
-        {
-            while (true)
-            {
-                var remaining = MaxImageBytes - (int)body.Length;
-                var read = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining + 1)), ct);
-                if (read == 0) return body.GetBuffer().AsMemory(0, (int)body.Length);
-                if (read > remaining) throw new InvalidDataException(tooLarge);
-                if (body.Length + read > body.Capacity)
-                    body.Capacity = Math.Min(MaxImageBytes, Math.Max((int)body.Length + read, body.Capacity * 2));
-                body.Write(buffer, 0, read);
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -227,13 +220,11 @@ internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider
 
     public void Dispose()
     {
-        _images.Dispose();
         _downloads.Dispose();
+        foreach (var rasterLock in _rasterLocks) rasterLock.Dispose();
     }
 
     private sealed record Frame(long Id, DateTimeOffset CapturedAt, string Region);
-
-    private sealed record Image(string Url, bool Precipitation);
 
     private sealed record QueryReply(QueryFeature[]? Features, JsonElement? Error);
 

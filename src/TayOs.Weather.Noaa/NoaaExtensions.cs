@@ -21,6 +21,8 @@ public static class NoaaExtensions
                 return builder;
 
             services.TryAddSingleton(TimeProvider.System);
+            services.TryAddSingleton<RadarImageCache>();
+            services.TryAddSingleton<IRadarImageReader>(provider => provider.GetRequiredService<RadarImageCache>());
             services.TryAddSingleton<IRadarProvider, NoaaRadarProvider>();
             services.TryAddSingleton<IAlertProvider, NwsAlertProvider>();
             WeatherHttp.AddClient(services, NoaaRadarProvider.RadarClient, "Weather:RadarUrl", NoaaRadarProvider.MaxImageBytes);

@@ -33,7 +33,7 @@ public sealed class WeatherPaneSourceTests
             [new("a", "Winter Storm Warning", Module.AlertSeverity.Severe, "Snow", "Multnomah", Now, Now.AddHours(1), null,
                 "NWS Portland OR", link, "Heavy snow.", "Avoid travel.")]));
         radar.ReadRadarAsync(45.52, -122.68, default).Returns(new Module.RadarReport(Now, Module.RadarCoverage.Covered,
-            [new(Now, Module.RadarFrameState.Unavailable, null)], "data:image/png;base64,base"));
+            [new(Now, Module.RadarFrameState.Unavailable, null)], "/weather/radar/images/base"));
         weather.ReadWeatherAsync(45.52, -122.68, default).Returns(new Module.WeatherReport(Now,
             new(Now, 8, null, 10, 90, 0),
             new(TimeZoneInfo.Utc, [new(Now, 8, 20, 10, null)], [new(new(2026, 12, 22), 9, 2, 40, 12, 30, Now, null)])));
@@ -43,7 +43,7 @@ public sealed class WeatherPaneSourceTests
             Now.AddHours(1), null, "NWS Portland OR", link, "Heavy snow.", "Avoid travel."),
             Assert.Single((await inputs.ReadAlertsAsync(Oregon, default)).Alerts));
         var radarReport = await inputs.ReadRadarAsync(Oregon, default);
-        Assert.Equal((RadarCoverage.Covered, "data:image/png;base64,base"), (radarReport.Coverage, radarReport.BaseMap));
+        Assert.Equal((RadarCoverage.Covered, "/weather/radar/images/base"), (radarReport.Coverage, radarReport.BaseMap));
         Assert.Equal(new RadarFrame(Now, RadarFrameState.Unavailable, null), Assert.Single(radarReport.Frames));
         var report = await inputs.ReadWeatherAsync(Oregon, default);
         Assert.Equal(new CurrentWeather(Now, 8, null, 10, 90, 0), report.Current);
