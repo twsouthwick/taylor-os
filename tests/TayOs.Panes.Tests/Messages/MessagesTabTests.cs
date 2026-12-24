@@ -253,7 +253,8 @@ public sealed class MessagesTabTests
 
         Assert.Empty(tab.FindAll("button.refresh-digest"));
         await Navigate(tab, "Digest");
-        Assert.NotNull(tab.Find("[aria-labelledby=messages-digest-title] button.refresh-digest"));
+        Assert.Equal("Refresh digest: conversations",
+            tab.Find("[aria-labelledby=messages-digest-title] button.refresh-digest").GetAttribute("aria-label"));
         await tab.Find("button.refresh-digest").ClickAsync(new());
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
