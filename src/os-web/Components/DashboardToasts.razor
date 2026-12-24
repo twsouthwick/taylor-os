@@ -31,7 +31,7 @@
                         <button type="button" @onclick="() => OnNavigate.InvokeAsync(action.Destination)">@action.Label</button>
                     }
                     <button type="button" aria-label="@($"Dismiss notification: {toast.Notification.Message}")"
-                            @onclick="() => Dismiss(toast)">Dismiss</button>
+                            @ref="toast.DismissButton" @onclick="() => DismissFromButton(toast)">Dismiss</button>
                 </div>
             </li>
         }
@@ -40,12 +40,15 @@
 
 @code {
     [Parameter] public EventCallback<PaneDestination> OnNavigate { get; set; }
+    [Parameter] public EventCallback OnLastDismissed { get; set; }
     [Parameter] public object? OwnerKey { get; set; }
 
     private const int VisibleLimit = 3;
     private static readonly TimeSpan DisplayTime = TimeSpan.FromSeconds(5);
     private readonly List<Toast> _visible = [];
     private readonly Queue<PaneNotification> _waiting = new();
+    private bool _restoreFocus;
+    private int _dismissedIndex;
     private object? _ownerKey;
     private bool _disposed;
 
@@ -92,6 +95,34 @@
             StopTimer(toast);
             FillVisible();
             StateHasChanged();
+        }
+    }
+
+    private void DismissFromButton(Toast toast)
+    {
+        _dismissedIndex = _visible.IndexOf(toast);
+        if (_dismissedIndex >= 0)
+        {
+            _restoreFocus = true;
+            Dismiss(toast);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_restoreFocus)
+        {
+            return;
+        }
+
+        _restoreFocus = false;
+        if (_visible.Count > 0)
+        {
+            await _visible[Math.Min(_dismissedIndex, _visible.Count - 1)].DismissButton.FocusAsync();
+        }
+        else
+        {
+            await OnLastDismissed.InvokeAsync();
         }
     }
 
@@ -162,6 +193,7 @@
 
     private void Clear()
     {
+        _restoreFocus = false;
         foreach (var toast in _visible)
         {
             StopTimer(toast);
@@ -180,6 +212,7 @@
     private sealed class Toast(PaneNotification notification)
     {
         public PaneNotification Notification { get; } = notification;
+        public ElementReference DismissButton { get; set; }
         public bool Hovered { get; set; }
         public bool Focused { get; set; }
         public CancellationTokenSource? Timer { get; set; }

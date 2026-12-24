@@ -7,16 +7,24 @@
 }
 
 .toast-stack {
-    position: fixed;
-    inset-inline-end: max(1rem, env(safe-area-inset-right));
-    inset-block-end: max(1rem, env(safe-area-inset-bottom));
-    z-index: 3;
     display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 24rem));
+    justify-content: end;
     gap: 0.5rem;
-    width: min(24rem, calc(100% - 2rem));
-    margin: 0;
-    padding: 0;
+    inline-size: min(100%, var(--workspace-width));
+    max-block-size: min(20rem, 35dvh);
+    overflow-y: auto;
+    overscroll-behavior-block: contain;
+    margin: 0 auto;
+    padding: 0.5rem max(var(--gutter), env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+    scroll-padding-block-end: max(0.5rem, env(safe-area-inset-bottom));
     list-style: none;
+}
+
+@media (max-width: 56rem) {
+    .toast-stack {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 .toast {

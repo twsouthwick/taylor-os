@@ -16,10 +16,12 @@ internal static class DashboardTestSetup
         ui.Services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddPaneNotifications();
         ui.SetupCardPreferences();
+        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
         var module = ui.JSInterop.SetupModule("./dashboard-navigation.js");
         var client = module.SetupModule("connect", _ => true);
         client.Setup<DashboardShell.NavigationPreferences>("read").SetResult(new(narrow, collapsed));
         client.SetupVoid("save", _ => true).SetVoidResult();
+        client.SetupVoid("scrollToStart", _ => true).SetVoidResult();
         client.SetupVoid("disconnect").SetVoidResult();
         return client;
     }

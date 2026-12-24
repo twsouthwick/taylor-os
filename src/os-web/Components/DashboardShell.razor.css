@@ -18,16 +18,18 @@
 }
 
 .pane-sidebar {
-    position: relative;
+    position: sticky;
+    inset-block-start: 1rem;
     display: grid;
     gap: 0.375rem;
+    z-index: 2;
 }
 
 .pane-list-toggle {
-    justify-self: start;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    gap: 0.375rem;
     min-inline-size: 2.75rem;
     padding: 0;
     border-color: transparent;
@@ -43,6 +45,13 @@
 .pane-list-toggle svg {
     inline-size: 1.25rem;
     block-size: 1.25rem;
+    flex: none;
+}
+
+.active-pane-name,
+.drawer-label,
+.pane-list-toggle .drawer-icon {
+    display: none;
 }
 
 .compact .pane-list-label {
@@ -75,10 +84,21 @@
 .header-status {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.4rem;
     color: var(--text-muted);
     font-size: 0.8125rem;
     font-weight: 500;
+    text-decoration: none;
+}
+
+a.header-status {
+    min-block-size: 2.25rem;
+}
+
+.status-destination {
+    color: var(--accent);
+    text-decoration: underline;
 }
 
 .status-dot {
@@ -91,9 +111,13 @@
 
 .tab-bar {
     display: grid;
+    max-block-size: calc(100cqh - 5rem);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scroll-padding-block: 0.25rem;
     gap: 0.125rem;
     border-inline-end: 1px solid var(--line);
-    padding-inline-end: 0.75rem;
+    padding: 0.25rem 0.75rem 0.25rem 0.25rem;
 }
 
 .tab-bar[hidden] {
@@ -159,6 +183,7 @@ a.tab-button {
     display: grid;
     gap: 1rem;
     min-width: 0;
+    isolation: isolate;
 }
 
 .dashboard-shell ::deep .tab-section {
@@ -246,7 +271,47 @@ a.tab-button {
     }
 
     .pane-sidebar {
-        z-index: 2;
+        inset-block-start: 0;
+    }
+
+    .pane-nav-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-inline: calc(-1 * var(--gutter));
+        padding: calc(0.25rem + env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right)) 0.25rem max(var(--gutter), env(safe-area-inset-left));
+        border-block-end: 1px solid var(--line);
+        background: var(--canvas);
+    }
+
+    .active-pane-name {
+        display: block;
+        min-inline-size: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 700;
+    }
+
+    .pane-list-toggle {
+        flex: none;
+        min-block-size: 2.75rem;
+        padding-inline: 0.65rem;
+        color: var(--text);
+    }
+
+    .drawer-label,
+    .pane-list-toggle .drawer-icon {
+        display: inline;
+    }
+
+    .pane-list-toggle .rail-icon {
+        display: none;
+    }
+
+    a.header-status {
+        min-block-size: 2.75rem;
     }
 
     .dashboard-shell:not(.navigation-ready) .tab-bar {
@@ -254,17 +319,28 @@ a.tab-button {
     }
 
     .tab-bar {
+        --drawer-scroll-shadow: color-mix(in srgb, var(--text) 20%, var(--surface));
         position: absolute;
         inset-block-start: calc(100% + 0.25rem);
-        inset-inline-start: 0;
-        width: min(16rem, 100%);
-        max-height: 60dvh;
-        overflow-y: auto;
+        inset-inline-end: 0;
+        inline-size: min(21rem, 100%);
+        max-block-size: min(60cqh, max(0px, calc(var(--drawer-space, 100cqh) - 0.75rem)));
+        overscroll-behavior-block: contain;
         gap: 0.25rem;
-        padding: 0.25rem;
+        padding: 0.375rem;
         border: 1px solid var(--line);
         border-radius: var(--radius);
-        background: var(--surface);
+        background:
+            linear-gradient(var(--surface) 45%, transparent) top / 100% 1.75rem local,
+            linear-gradient(transparent, var(--surface) 55%) bottom / 100% 1.75rem local,
+            linear-gradient(var(--drawer-scroll-shadow), transparent) top / 100% 0.75rem scroll,
+            linear-gradient(transparent, var(--drawer-scroll-shadow)) bottom / 100% 0.75rem scroll,
+            var(--surface);
+        background-repeat: no-repeat;
         box-shadow: 0 0.5rem 1.5rem var(--shadow);
+    }
+
+    .tab-bar .tab-button {
+        min-block-size: 2.75rem;
     }
 }

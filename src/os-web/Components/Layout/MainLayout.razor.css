@@ -20,6 +20,8 @@
     max-width: var(--workspace-width);
     margin-inline: auto;
     padding: 0.5rem var(--gutter);
+    padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right));
+    padding-block-start: max(0.5rem, env(safe-area-inset-top));
     gap: 0.5rem 1rem;
 }
 
@@ -56,6 +58,8 @@
     max-width: var(--workspace-width);
     margin-inline: auto;
     padding: clamp(1rem, 3vw, 2rem) var(--gutter) 3rem;
+    padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right));
+    padding-block-end: max(3rem, env(safe-area-inset-bottom));
 }
 
 @media (max-width: 56rem), (pointer: coarse) {

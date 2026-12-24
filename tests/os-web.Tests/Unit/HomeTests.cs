@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components;
+using TayOs.Components.Layout;
 using TayOs.Components.Pages;
 using TayOs.Components.Panes;
 using TayOs.Data;
@@ -97,7 +98,6 @@ public sealed class HomeTests
     public async Task DashboardNavigationSwitchesAcrossGroupsWithoutMovingDesktopFocus()
     {
         await using var ui = new BunitContext();
-        var focus = ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         var navigation = RegisterManagementTestServices(ui);
         var home = ui.Render<Home>();
 
@@ -122,7 +122,7 @@ public sealed class HomeTests
 
         await home.Find("#pane-list button").ClickAsync(new());
         Assert.Equal("today", home.FindComponent<OwnerPane>().Instance.Id);
-        Assert.Empty(focus.Invocations);
+        Assert.DoesNotContain(ui.JSInterop.Invocations, call => call.Identifier == "Blazor._internal.domWrapper.focus");
     }
 
     [Theory]
@@ -149,7 +149,11 @@ public sealed class HomeTests
         });
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
             [new OwnerPaneView("today"), new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage)]);
-        var home = ui.Render<Home>();
+        var home = ui.Render<MainLayout>(p => p.Add(c => c.Body, builder =>
+        {
+            builder.OpenComponent<Home>(0);
+            builder.CloseComponent();
+        }));
 
         await home.FindAll("main button").Single(button => button.TextContent == action).ClickAsync(new());
 
