@@ -34,8 +34,11 @@ internal static class WeatherFakes
 
     public static AlertReport Alerts(params WeatherAlert[] alerts) => new(Now.AddMinutes(-2), AlertCoverage.Covered, alerts);
 
+    public static readonly WeatherCredit OpenMeteo = new("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0",
+        "https://creativecommons.org/licenses/by/4.0/");
+
     public static WeatherReport Report(CurrentWeather? current = null, WeatherForecast? forecast = null) =>
-        new(Now, current ?? Estimate, forecast ?? Forecast);
+        new(Now, current ?? Estimate, forecast ?? Forecast) { Credit = OpenMeteo };
 }
 
 internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWeatherPaneInputs

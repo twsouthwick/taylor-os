@@ -16,7 +16,7 @@ namespace TayOs.Weather.Noaa;
 /// </summary>
 internal sealed class NoaaRadarProvider(IHttpClientFactory clients, TimeProvider clock, RadarImageCache images,
     ILogger<NoaaRadarProvider> logger)
-    : IRadarProvider, IDisposable
+    : IDisposable
 {
     internal const string RadarClient = "weather-radar";
     internal const int MaxFrames = 10;

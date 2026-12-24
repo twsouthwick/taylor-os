@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TayOs.Plugins;
+using TayOs.Services;
 using TayOs.Services.Weather;
 using Xunit;
 
@@ -20,65 +21,71 @@ public sealed class DailyWeatherTests
     {
         var places = new FakePlaces([new(Seattle with { Id = 2, City = "Tacoma" }, null, false), new(Seattle, "Home", true)],
             TemperatureUnit.Fahrenheit);
-        var provider = new FakeProvider(new(Retrieved, null, new(TimeZoneInfo.Utc, [],
+        var forecast = new FakeForecast(new(Retrieved, null, new(TimeZoneInfo.Utc, [],
             [new(Day.AddDays(-1), 1, 0, 0, null, null, null, null), new(Day, 10, 5, 40, null, null, null, null)])));
 
-        var weather = await Daily(places, provider).ReadAsync(Day, default);
+        var weather = await (await DailyAsync(places, forecast)).ReadAsync(Day, default);
 
         Assert.Equal(new DailyWeather("Home", Day, 50, 41, 40, true, Retrieved, Credit), weather);
-        Assert.Equal((Seattle.Latitude, Seattle.Longitude), provider.Requested);
+        Assert.Equal((Seattle.Latitude, Seattle.Longitude), forecast.Requested);
     }
 
     [Fact]
-    public async Task NoDefaultPlaceReadsNothingAndAMissingOrFailingProviderIsUnavailable()
+    public async Task NoDefaultPlaceReadsNothingAndAMissingOrFailingForecastIsUnavailable()
     {
-        var undecided = new FakePlaces([new(Seattle, null, false)], TemperatureUnit.Celsius);
-        var saved = new FakePlaces([new(Seattle, null, true)], TemperatureUnit.Celsius);
-        var provider = new FakeProvider(null);
+        var undecided = new FakePlaces([new(Seattle, null, false)]);
+        var saved = new FakePlaces([new(Seattle, null, true)]);
+        var failing = new FakeForecast(null);
 
-        Assert.Null(await Daily(undecided, provider).ReadAsync(Day, default));
-        Assert.Null(provider.Requested);
-        await Assert.ThrowsAsync<DailyWeatherUnavailableException>(() => Daily(saved, null).ReadAsync(Day, default));
-        var failure = await Assert.ThrowsAsync<DailyWeatherUnavailableException>(() => Daily(saved, provider).ReadAsync(Day, default));
+        Assert.Null(await (await DailyAsync(undecided, failing)).ReadAsync(Day, default));
+        Assert.Null(failing.Requested);
+        await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () => await (await DailyAsync(saved, null)).ReadAsync(Day, default));
+        var failure = await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () =>
+            await (await DailyAsync(saved, failing)).ReadAsync(Day, default));
         Assert.IsType<WeatherUnavailableException>(failure.InnerException);
-        var past = new FakeProvider(new(Retrieved, null, new(TimeZoneInfo.Utc, [], [new(Day.AddDays(-1), 1, 0, 0, null, null, null, null)])));
-        await Assert.ThrowsAsync<DailyWeatherUnavailableException>(() => Daily(saved, past).ReadAsync(Day, default));
+        var past = new FakeForecast(new(Retrieved, null, new(TimeZoneInfo.Utc, [], [new(Day.AddDays(-1), 1, 0, 0, null, null, null, null)])));
+        await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () => await (await DailyAsync(saved, past)).ReadAsync(Day, default));
     }
 
-    private static IDailyWeather Daily(IWeatherPlaces places, IWeatherProvider? provider)
+    private static async Task<IDailyWeather> DailyAsync(IWeatherPlaces places, FakeForecast? forecast)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.Services.AddSingleton(places);
-        if (provider is not null)
-            builder.Services.AddSingleton(provider);
+        WeatherTestUser.Register(builder.Services, places, new());
         builder.TayOs.AddWeather();
-        return builder.Services.BuildServiceProvider().CreateScope().ServiceProvider.GetRequiredService<IDailyWeather>();
+        if (forecast is not null)
+        {
+            builder.Services.AddSingleton(forecast);
+            builder.TayOs.AddFeatureProvider<IWeatherPlaceFeatureContext, FakeForecastLink>();
+        }
+        var scope = await WeatherTestUser.OpenAsync(builder.Services.BuildServiceProvider());
+        return scope.GetRequiredService<IDailyWeather>();
     }
 
-    private sealed class FakePlaces(IReadOnlyList<SavedWeatherPlace> places, TemperatureUnit unit) : IWeatherPlaces
+    /// <summary>Returns <paramref name="report"/>, or reports the forecast unavailable when it is null.</summary>
+    private sealed class FakeForecast(WeatherReport? report)
     {
-        public Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) => Task.FromResult(places);
-        public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(unit);
-        public Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct) => throw new NotSupportedException();
-        public Task<bool> RenameAsync(long id, string label, CancellationToken ct) => throw new NotSupportedException();
-        public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<bool> SetDefaultAsync(long id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<bool> SetUnitAsync(TemperatureUnit unit, CancellationToken ct) => throw new NotSupportedException();
-    }
-
-    /// <summary>Returns <paramref name="report"/>, or reports the provider unavailable when it is null.</summary>
-    private sealed class FakeProvider(WeatherReport? report) : IWeatherProvider
-    {
-        public WeatherCredit Credit => DailyWeatherTests.Credit;
-
         public (double, double)? Requested { get; private set; }
 
-        public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct) => throw new NotSupportedException();
-
-        public Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct)
+        public Task<WeatherReport> ReadAsync(double latitude, double longitude)
         {
             Requested = (latitude, longitude);
             return report is null ? throw new WeatherUnavailableException() : Task.FromResult(report);
+        }
+    }
+
+    private sealed class FakeForecastLink(FakeForecast forecast) : IFeatureProvider<IWeatherPlaceFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+        {
+            context.Host.Features.Set<IForecastFeature>(new Feature(forecast, context.Host));
+            return ValueTask.CompletedTask;
+        }
+
+        private sealed class Feature(FakeForecast forecast, IWeatherPlace place) : IForecastFeature
+        {
+            public WeatherCredit Credit => DailyWeatherTests.Credit;
+
+            public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct) => forecast.ReadAsync(place.Latitude, place.Longitude);
         }
     }
 }

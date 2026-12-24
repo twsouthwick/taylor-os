@@ -133,6 +133,22 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
+    public async Task TheReportsOwnCreditIsShownWithItsConditionsAndForecast()
+    {
+        var credit = new WeatherCredit("Example Weather", "https://weather.example.com/", "CC0", "https://example.com/licence");
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)) { Report = WeatherFakes.Report() with { Credit = credit } };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+
+        foreach (var view in new[] { "weather-conditions-title", "weather-forecast-title" })
+        {
+            var card = tab.Find($"[aria-labelledby={view}]");
+            Assert.Equal("Weather data by Example Weather", card.QuerySelector("a[href='https://weather.example.com/']")?.TextContent);
+            Assert.Null(card.QuerySelector("a[href='https://open-meteo.com/']"));
+        }
+    }
+
+    [Fact]
     public async Task ForecastKeepsRepeatedFallBackHoursInOrderAndDistinct()
     {
         var eastern = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");

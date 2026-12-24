@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Plugins;
+using TayOs.Services;
 
 namespace TayOs.Weather;
 
@@ -8,8 +9,9 @@ public static class WeatherModule
     extension(ITayOsBuilder builder)
     {
         /// <summary>
-        /// Adds saved places and weather preferences in the <c>weather</c> schema. Forecasts, radar and alerts come from
-        /// the provider assemblies, such as <c>AddOpenMeteo()</c> and <c>AddNoaa()</c>. Also registers Core's
+        /// Adds saved places and weather preferences in the <c>weather</c> schema, and the user's saved places as
+        /// <c>user.WeatherPlaces</c>. Each place is an <see cref="IWeatherPlace"/> host whose forecast, radar and alert
+        /// features come from provider links, such as <c>AddOpenMeteo()</c> and <c>AddNoaa()</c>. Also registers Core's
         /// <c>IDailyWeather</c>, the default place's daily forecast that other modules such as the Today Paper read.
         /// </summary>
         public ITayOsBuilder AddWeather()
@@ -19,7 +21,8 @@ public static class WeatherModule
                 Enabled = builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] is { } configured
                     && bool.Parse(configured)
             });
-            return builder.AddWeatherModel().AddWeatherPlaces().AddDailyWeather();
+            return builder.AddWeatherModel().AddWeatherPlaces().AddDailyWeather()
+                .AddFeatureProvider<IUserFeatureContext, WeatherPlaceUserLink>();
         }
     }
 }
