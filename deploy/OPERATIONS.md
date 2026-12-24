@@ -100,18 +100,24 @@ Revoke a leaked provider credential at the provider first, then rotate it here.
 
 Automatic triage uses the existing scheduled Inbox sync and durable worker. It needs a configured
 Copilot token, mail access for the selected connection, and Inbox scheduling enabled. It requests
-no additional OAuth scopes. It sends full readable conversation text, sender, subject and time to
-the same configured Copilot service used by the manual briefing, in bounded chunks when needed.
-That can include accessible sent or archived messages from the same conversation. It never
-loads external content, follows links in mail, sends attachments, or uses model tools.
+no additional OAuth scopes. Triage sends folder names and readable text from entire accessible
+conversations to the configured Copilot service, in bounded chunks when needed. This includes
+sent or archived messages in the same thread, with sender, subject and time. It does not send
+attachments, load images, follow links in mail, or use model tools.
 
 Taylor OS keeps protected summaries, categories, suggested actions, content fingerprints and owner
-corrections; triage does not store the full text it retrieves or its prompts, and its Copilot sessions aren't journaled. A read, inference or coverage failure
-leaves the last good result visible with its freshness and the problem. **Sync Inbox now** requests
-the next check; if the grant was rejected, reconnect in Accounts and confirm triage again for the
-new grant. Disabling triage stops future processing and keeps the last saved result for the current
-grant. Removing the connection removes it. Automatic triage never writes to the provider; cleanup
-still requires an account-scoped preview and explicit Apply.
+corrections. It does not journal triage's Copilot sessions or prompts. Sync stores protected
+plain-text bodies separately for Inbox, Sent and watched folders, as described below. Triage consent
+does not authorize journaling or control that separate sync storage.
+
+When the disclosure changes, previously enabled mailboxes pause automatic triage until the owner
+reviews it and enables triage again in Today's **Inbox digest**. Jobs under the previous consent stop
+at their next authorization check; the last saved briefing remains available for the current grant.
+A read, inference or coverage failure leaves the last good result visible with its freshness and the
+problem. **Sync Inbox now** requests the next check; if the grant was rejected, reconnect in Accounts
+and confirm triage again for the new grant. Disabling triage stops future processing and keeps the
+last saved result for the current grant. Removing the connection removes it. Automatic triage never writes to the provider;
+cleanup still requires an account-scoped preview and explicit Apply.
 
 ### Saved message text
 
@@ -121,8 +127,9 @@ conversation, including the owner's replies, without contacting the provider. It
 sync windows, with no full-history backfill, and reads at most 50 missing bodies per sync, so a
 large mailbox fills in over several syncs. It needs no additional OAuth scopes and never stores raw
 MIME, attachments or remote content, or writes to the mailbox. Bodies are protected with the Data
-Protection key ring in `mail.message_bodies`, one per owner, mailbox and message, and are never
-logged or sent to Copilot. Sent mail is not triaged or offered for cleanup.
+Protection key ring in `mail.message_bodies`, one per owner, mailbox and message. Sync does not log
+those bodies or send them to Copilot. A message in Sent alone is not a triage or cleanup target,
+but triage can read it as part of a conversation that has a target in the Inbox or a watched folder.
 
 The saved text mirrors synced mail; it isn't an archive. A body is deleted when its message leaves
 the Inbox, Sent and every watched folder (including deletion, Spam and Trash), when its folder is

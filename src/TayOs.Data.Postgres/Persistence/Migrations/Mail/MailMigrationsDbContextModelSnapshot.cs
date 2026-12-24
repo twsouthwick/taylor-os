@@ -17,7 +17,7 @@ partial class MailMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224101844_StoreMessageBodiesAndSent";
+    public override string LastMigrationId => "20261224194313_RenewInboxTriageConsent";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -510,6 +510,9 @@ partial class MailMigrationsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<Guid?>("ConsentId")
                     .HasColumnType("uuid");
+
+                b.Property<int?>("ConsentVersion")
+                    .HasColumnType("integer");
 
                 b.Property<string>("Corrections")
                     .HasColumnType("text");

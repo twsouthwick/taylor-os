@@ -9,6 +9,8 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
     private const int BatchSize = 8;
     private static readonly TimeSpan ThreadDeadline = TimeSpan.FromMinutes(3);
 
+    internal static JobPayload<Guid> ReadPayload(string json) => JobPayload<Guid>.Read(json, "InboxTriageConsentId");
+
     public async Task<JobOutcome> RunAsync(JobPayload<Guid> payload, JobContext context, CancellationToken ct)
     {
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Inbox triage requires a connection.");
@@ -71,7 +73,7 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
         }
         catch (InboxTriageSupersededException ex)
         {
-            throw new JobFailedException("triage_superseded", ex.Message);
+            throw new JobFailedException(InboxTriageSupersededException.ErrorCode, ex.Message);
         }
         catch (InboxTriageChangedException ex)
         {

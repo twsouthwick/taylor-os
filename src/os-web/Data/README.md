@@ -56,13 +56,22 @@ regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messag
 regenerated so a provider-side dimension change cannot leave stale vectors. See
 [embedding configuration](../../../DEVELOPER.md#configure-optional-integrations).
 
-Automatic Inbox triage stores consent and sweep progress per owner, mailbox and grant in
-`mail.inbox_triage_states`. The durable job payload contains the consent generation, not mail
-text. Protected results live on the corresponding `inbox_messages` rows; protected user
-corrections live with the mailbox's triage state. A worker commits a thread's results and
-its sweep cursor together under the owner and job lease locks. No retrieved full bodies
-or model prompts are stored. Results for messages that leave the Inbox are removed with
-those rows; removing the connection also deletes its triage state.
+Automatic Inbox triage stores versioned consent and sweep progress per owner, mailbox and grant
+in `mail.inbox_triage_states`. When the disclosure changes, automatic triage pauses until the
+owner accepts the new version for that mailbox. The durable job payload contains the consent
+generation, not mail text. Consent is rechecked before provider reads, Copilot dispatch and
+publication, so work under a previous consent stops at the next check. A worker commits a thread's
+results and its sweep cursor together under the owner and job lease locks. Protected summaries,
+categories and suggested actions live on the corresponding `inbox_messages` rows; protected user
+corrections live with the mailbox's triage state. Requiring renewed consent does not remove the
+saved briefing. Results for messages that leave the synced Inbox and watched folders are removed
+with those rows; removing the connection also deletes its triage state.
+
+Triage sends folder names and readable text from entire accessible conversations to the configured
+Copilot service, including sent or archived messages in the same thread, with sender, subject and time.
+It does not send attachments, load images or follow links. Separately, Inbox sync stores protected
+full plain-text bodies for Inbox, Sent and watched folders in `mail.message_bodies`. That storage
+does not depend on triage consent and is not a Copilot session journal.
 
 ## News subscriptions
 
@@ -711,9 +720,10 @@ write Redis or raw string keys directly.
 ### Copilot session journals
 
 Copilot sessions run by jobs are stored in PostgreSQL ([#263](https://github.com/twsouthwick/taylor-os/issues/263)),
-including agent runs, the News digest and Today Paper curation. Automatic Inbox triage is the exception:
-its consent promises that Taylor OS doesn't save full bodies or prompts, so it registers with
-`recordCopilotSessions: false` and never journals its full-conversation prompts or replies.
+including agent runs, the News digest and Today Paper curation. Automatic Inbox triage registers with
+`recordCopilotSessions: false`, so its sessions, full-conversation prompts and replies are not journaled.
+Accepting triage consent does not authorize journaling, and the protected bodies stored by sync are
+separate from the journal.
 `JobWorker` begins an attempt around the handler run, and `TayOs.AI`'s `AddAI()` decorates its
 internal `IAgentFactory`, so sessions are captured at the `AIAgent` layer under every `IChatClient` call,
 never from Copilot SDK session types. Agents created outside a job aren't recorded.

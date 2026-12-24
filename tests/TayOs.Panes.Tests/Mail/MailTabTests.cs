@@ -60,16 +60,26 @@ public sealed class MailTabTests
     [Fact]
     public async Task TodayDisclosesFullTextAndShowsBackgroundResultsWithoutClickingRefresh()
     {
-        var inputs = new FakeBriefing { Triage = new(Guid.NewGuid(), false, false, false, null, null) };
+        var inputs = new FakeBriefing { Triage = new(Guid.NewGuid(), false, false, false, null, null) { RequiresRenewal = true } };
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(new FakeInbox(Overview()), orchestrator: orchestrator);
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
         var digest = context.Render<InboxDigestCard>(p => p.Add(c => c.Context, PaneContext()));
 
-        Assert.Contains("entire accessible conversations", digest.Find("details").TextContent);
-        Assert.Contains("does not save full bodies or prompts", digest.Find("details").TextContent);
+        Assert.Contains("Review updated triage disclosure", digest.Find("details summary").TextContent);
+        Assert.Contains("Automatic triage is paused", digest.Find("details").TextContent);
+        var sent = digest.FindAll("details p").Single(p => p.TextContent.Contains("configured Copilot service")).TextContent;
+        Assert.Contains("folder names", sent);
+        Assert.Contains("readable text from entire accessible conversations", sent);
+        Assert.Contains("sent or archived messages in the same thread, with sender, subject and time", sent);
+        Assert.Contains("does not send attachments, load images or follow links", sent);
+        var stored = digest.FindAll("details p").Single(p => p.TextContent.Contains("mail sync stores")).TextContent;
+        Assert.Contains("protected full plain-text email bodies for Inbox, Sent and watched folders", stored);
+        Assert.Contains("does not record triage sessions or prompts in its Copilot session journal", stored);
+        Assert.DoesNotContain("mail sync stores", sent);
         await digest.FindAll("button").Single(b => b.TextContent == "Enable automatic triage").ClickAsync(new());
         Assert.Contains("waiting for the first full Inbox sync", digest.Markup);
+        Assert.DoesNotContain("Automatic triage is paused", digest.Markup);
         Assert.Empty(digest.FindAll(".digest-title button"));
 
         inputs.Briefing = inputs.Briefing with
