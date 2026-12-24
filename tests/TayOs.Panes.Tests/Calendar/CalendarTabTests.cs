@@ -120,7 +120,7 @@ public sealed class CalendarTabTests
     }
 
     [Fact]
-    public async Task ShowsOnlySelectedCalendarsWithAReadOnlyLegend()
+    public async Task CalendarDrawerLetsReadersSelectCalendarsWithoutLeavingDateNavigation()
     {
         var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
         work.Excluded.Add("primary");
@@ -133,16 +133,23 @@ public sealed class CalendarTabTests
             EventCallback.Factory.Create<PaneDestination>(this, destination => selected = destination));
         var tab = ui.Render<CalendarTab>(p => p.AddCascadingValue(navigation).Add(c => c.Context, View()));
 
-        Assert.Equal(["Personal"], tab.FindAll(".desktop-drawer h4").Select(e => e.TextContent));
-        Assert.DoesNotContain("Work", tab.Find(".desktop-drawer").TextContent);
+        Assert.Equal(["Work", "Personal"], tab.FindAll(".desktop-drawer h4").Select(e => e.TextContent));
+        var choices = tab.FindAll(".desktop-drawer input[type=checkbox]");
+        Assert.Equal(2, choices.Count);
+        Assert.False(tab.Find("section[aria-label='Work'] input[type=checkbox]").HasAttribute("checked"));
+        Assert.True(tab.Find("section[aria-label='Personal'] input[type=checkbox]").HasAttribute("checked"));
         Assert.DoesNotContain("Work event", tab.Markup);
         Assert.Contains("Personal event", tab.Markup);
-        Assert.Empty(tab.FindAll(".drawer input"));
-        Assert.Equal(tab.Find(".desktop-drawer .calendar-swatch").GetAttribute("data-color"),
+        Assert.Contains("Previous week", tab.Markup);
+        Assert.Contains("Next week", tab.Markup);
+        Assert.Equal(tab.Find(".desktop-drawer section[aria-label='Personal'] .calendar-swatch").GetAttribute("data-color"),
             tab.Find(".event-card").GetAttribute("data-color"));
-        Assert.Empty(tab.FindAll(".desktop-drawer .choose-calendars"));
         Assert.Null(selected);
-        await _source.DidNotReceiveWithAnyArgs().SetIncludedAsync(default!, default!, default, default);
+        _source.SetIncludedAsync("outlook", "primary", true, Arg.Any<CancellationToken>())
+            .Returns(_ => { work.Excluded.Remove("primary"); return Task.FromResult(true); });
+        await tab.Find("section[aria-label='Work'] input[type=checkbox]").ChangeAsync(new ChangeEventArgs { Value = true });
+        await _source.Received(1).SetIncludedAsync("outlook", "primary", true, Arg.Any<CancellationToken>());
+        Assert.Contains("Work event", tab.Markup);
     }
 
     [Fact]
@@ -179,7 +186,7 @@ public sealed class CalendarTabTests
 
         Assert.Contains("No calendars are selected", tab.Find("[data-state=calendars-unselected]").TextContent);
         Assert.DoesNotContain("Work event", tab.Markup);
-        Assert.Empty(tab.FindAll(".drawer h4"));
+        Assert.Equal("Work", tab.Find(".drawer h4").TextContent);
         Assert.Empty(tab.FindAll("[data-state=calendars-unselected] button"));
         Assert.Null(selected);
     }
@@ -202,6 +209,11 @@ public sealed class CalendarTabTests
         Assert.Contains("Today event", tab.Markup);
         tab.FindAll("[aria-label='Calendar view'] button").Single(e => e.TextContent == "Week").Click();
         Assert.Equal(7, tab.FindAll("[data-view=week] .calendar-day").Count);
+        tab.FindAll("[aria-label='Calendar view'] button").Single(e => e.TextContent == "Agenda").Click();
+        Assert.Equal(7, tab.FindAll(".agenda-day").Count);
+        Assert.Contains("Today event", tab.Find(".calendar-agenda").TextContent);
+        await tab.Find(".agenda-day button[aria-label^='Open']").ClickAsync(new());
+        Assert.Single(tab.FindAll("[data-view=day] .calendar-day"));
     }
 
     [Fact]
@@ -340,8 +352,10 @@ public sealed class CalendarTabTests
         ui.AddCurrentUser(_owner);
         var module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/calendar.js");
         module.Setup<CalendarDevice>("getDevice").SetResult(new("UTC", narrow));
+        module.SetupVoid("watchDetails", _ => true).SetVoidResult();
         module.SetupVoid("layout", _ => true);
         module.SetupVoid("release", _ => true);
+        module.SetupVoid("releaseDetails", _ => true).SetVoidResult();
         _module = module;
         return ui;
     }

@@ -8,17 +8,21 @@ export function getDevice() {
 // Working hours, 8:00–18:00, fit on screen without scrolling the page, with a little room on either side.
 const hoursOnScreen = 10.5;
 const state = new WeakMap();
+const detailState = new WeakMap();
 
 /**
  * Sizes the hour grid to fill the viewport below its top edge, with hour rows tall enough that working hours fit,
- * and optionally scrolls to a minute of the day. Re-fits on resize and when the header rows change height.
+ * and optionally scrolls to a minute of the day. Re-fits on resize and when the header rows change height, and
+ * marks the edges with more days beyond them.
  */
 export function layout(scroll, scrollTo) {
     let current = state.get(scroll);
     if (!current) {
         const fit = () => fitGrid(scroll);
-        current = { fit, observer: new ResizeObserver(fit) };
+        const edges = () => markEdges(scroll);
+        current = { fit, edges, observer: new ResizeObserver(fit) };
         addEventListener("resize", fit);
+        scroll.addEventListener("scroll", edges, { passive: true });
         state.set(scroll, current);
     }
     current.observer.disconnect();
@@ -36,7 +40,49 @@ export function release(scroll) {
     if (!current) return;
     current.observer.disconnect();
     removeEventListener("resize", current.fit);
+    scroll.removeEventListener("scroll", current.edges);
     state.delete(scroll);
+}
+
+export function watchDetails(root) {
+    if (detailState.has(root)) return;
+    const dialog = root.querySelector("#calendar-event-detail");
+    if (!dialog) return;
+    let opener;
+    const rememberOpener = event => {
+        const button = event.target.closest?.('button[commandfor="calendar-event-detail"]');
+        if (!button) return;
+        const scroll = root.querySelector(".calendar-scroll");
+        opener = {
+            button,
+            scroll,
+            left: scroll?.scrollLeft ?? 0,
+            top: scroll?.scrollTop ?? 0
+        };
+    };
+    const restoreOpener = () => {
+        const previous = opener;
+        opener = null;
+        if (!previous) return;
+        requestAnimationFrame(() => {
+            if (previous.button.isConnected) previous.button.focus({ preventScroll: true });
+            if (previous.scroll?.isConnected) {
+                previous.scroll.scrollLeft = previous.left;
+                previous.scroll.scrollTop = previous.top;
+            }
+        });
+    };
+    root.addEventListener("click", rememberOpener, true);
+    dialog.addEventListener("close", restoreOpener);
+    detailState.set(root, { dialog, rememberOpener, restoreOpener });
+}
+
+export function releaseDetails(root) {
+    const current = detailState.get(root);
+    if (!current) return;
+    root.removeEventListener("click", current.rememberOpener, true);
+    current.dialog.removeEventListener("close", current.restoreOpener);
+    detailState.delete(root);
 }
 
 function rem(value) {
@@ -48,8 +94,20 @@ function hourHeight(scroll) {
         parseFloat(scroll.style.getPropertyValue("--calendar-fit-hour")) || rem(3));
 }
 
+// The viewport shades an edge and the footer shows a hint while days are scrolled out of view on that side.
+function markEdges(scroll) {
+    const viewport = scroll.parentElement;
+    if (!scroll.isConnected || !viewport) return;
+    const hidden = scroll.scrollWidth - scroll.clientWidth;
+    const offset = Math.abs(scroll.scrollLeft);
+    viewport.toggleAttribute("data-overflow", hidden > 1);
+    viewport.toggleAttribute("data-more-before", hidden > 1 && offset > 1);
+    viewport.toggleAttribute("data-more-after", hidden > 1 && offset < hidden - 1);
+}
+
 function fitGrid(scroll) {
     if (!scroll.isConnected) return;
+    markEdges(scroll);
     const box = scroll.getBoundingClientRect();
     const top = box.top + scrollY;
     const height = Math.max(rem(22), Math.floor(innerHeight - top - spaceBelow(scroll)));

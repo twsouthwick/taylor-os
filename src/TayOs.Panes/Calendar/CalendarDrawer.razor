@@ -13,7 +13,11 @@
             <MissingAccountAccess Alias="@missing.Alias" Access="missing.Access" />
         </p>
     }
-    @foreach (var group in Model.Groups)
+    @if (Model.SelectionError is { } selectionError)
+    {
+        <p role="alert">@selectionError</p>
+    }
+    @foreach (var group in Model.SelectionGroups)
     {
         <section class="legend" aria-label="@group.Name">
             <h4>@group.Name</h4>
@@ -21,8 +25,13 @@
                 @foreach (var calendar in group.Calendars)
                 {
                     <li @key="calendar.Key">
-                        <CalendarSwatch Color="calendar.Color" />
-                        <span>@calendar.Calendar.Name</span>
+                        <label>
+                            <input type="checkbox" checked="@IsIncluded(calendar.Key)"
+                                   disabled="@Model.SelectionDisabled"
+                                   @onchange="args => Model.ToggleCalendar.InvokeAsync(new(calendar.Key, bool.TryParse(args.Value?.ToString(), out var included) && included))" />
+                            <CalendarSwatch Color="calendar.Color" />
+                            <span>@calendar.Calendar.Name</span>
+                        </label>
                     </li>
                 }
             </ul>
@@ -42,4 +51,7 @@
 
 @code {
     [Parameter, EditorRequired] public CalendarDrawerData Model { get; set; } = default!;
+
+    private bool IsIncluded(CalendarKey key) =>
+        Model.Groups.SelectMany(group => group.Calendars).Any(calendar => calendar.Key == key);
 }

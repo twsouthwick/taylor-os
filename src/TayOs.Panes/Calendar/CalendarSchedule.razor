@@ -6,17 +6,19 @@
     var today = DateOnly.FromDateTime(Model.Now.DateTime);
 }
 
-<div class="calendar">
+<div class="calendar" @ref="_calendar">
     <div class="calendar-toolbar">
-        <div role="group" aria-label="Navigate calendar">
+        <div role="group" aria-label="Navigate calendar" class="calendar-nav">
             <button type="button" aria-label="@(Model.Week ? "Previous week" : "Previous day")" @onclick="Model.Previous">‹</button>
             <button type="button" @onclick="Model.Today">Today</button>
             <button type="button" aria-label="@(Model.Week ? "Next week" : "Next day")" @onclick="Model.Next">›</button>
         </div>
         <h3 aria-live="polite">@(Model.Week ? $"{Model.Days[0].Date:MMM d} – {Model.Days[^1].Date:MMM d, yyyy}" : $"{Model.Days[0].Date:dddd, MMM d, yyyy}")</h3>
-        <div role="group" aria-label="Calendar view">
-            <button type="button" aria-pressed="@(!Model.Week ? "true" : "false")" @onclick="Model.ShowDay">Day</button>
-            <button type="button" aria-pressed="@(Model.Week ? "true" : "false")" @onclick="Model.ShowWeek">Week</button>
+        <div role="group" aria-label="Calendar view" class="calendar-views">
+            @foreach (var view in Enum.GetValues<CalendarView>())
+            {
+                <button type="button" aria-pressed="@(Model.View == view ? "true" : "false")" @onclick="() => Model.Show.InvokeAsync(view)">@view</button>
+            }
         </div>
         <button type="button" class="drawer-trigger" aria-haspopup="dialog" commandfor="calendar-drawer" command="show-modal">Calendars</button>
     </div>
@@ -29,64 +31,104 @@
             {
                 <PaneState Kind="PaneStateKind.Notice" State="calendar-partial">Some dates are outside the synced range.</PaneState>
             }
-            <div class="calendar-scroll" @ref="_scroll">
-                <div class="calendar-days" data-view="@(Model.Week ? "week" : "day")"
-                     style="--calendar-columns: @Model.Days.Length; --calendar-overlap: @MaxOverlap">
-                    <div class="calendar-gutter" aria-hidden="true">
-                        <span class="corner"></span>
-                        <span class="row-label all-day-label">All day</span>
-                        <div class="hours">
-                            @for (var hour = 1; hour < 24; hour++)
-                            {
-                                <span style="--start: @(hour * 60)">@(new TimeOnly(hour, 0).ToString("t"))</span>
-                            }
-                        </div>
-                    </div>
+            @if (Model.View == CalendarView.Agenda)
+            {
+                <div class="calendar-agenda">
                     @foreach (var day in Model.Days)
                     {
                         var isToday = day.Date == today;
-                        <section class="calendar-day" aria-label="@day.Date.ToString("dddd, MMMM d, yyyy")"
+                        var entries = day.AllDay.Concat(day.Timed.Select(slot => slot.Entry).OrderBy(entry => entry.Start)).ToArray();
+                        <section class="agenda-day" aria-label="@day.Date.ToString("dddd, MMMM d, yyyy")"
                                  data-today="@(isToday ? "true" : null)" @key="day.Date">
-                            <header>
-                                @if (Model.Week)
-                                {
-                                    <button type="button" aria-label="@($"Open {day.Date:dddd, MMMM d}")"
-                                            aria-current="@(isToday ? "date" : null)" @onclick="() => Model.OpenDay.InvokeAsync(day.Date)">
-                                        <span>@day.Date.ToString("ddd")</span>
-                                        <strong>@day.Date.Day</strong>
-                                    </button>
-                                }
-                                else
-                                {
-                                    <span aria-current="@(isToday ? "date" : null)">@day.Date.ToString("dddd, MMM d")</span>
-                                }
-                            </header>
-                            <div class="all-day" role="group" aria-label="All-day and multi-day events">
-                                @foreach (var entry in day.AllDay)
-                                {
-                                    <CalendarEventButton Entry="entry" Select="Model.Select" />
-                                }
-                            </div>
-                            <div class="timed" role="group" aria-label="Timed events">
-                                @foreach (var slot in day.Timed.Where(slot => !isToday || slot.Entry.Start <= Model.Now))
-                                {
-                                    @Slot(slot)
-                                }
-                                @if (isToday)
-                                {
-                                    <time class="calendar-now" datetime="@Model.Now.ToString("O")"
-                                          style="--start: @CalendarDisplay.MinutesInto(day.Date, Model.Now)"><span class="visually-hidden">Now · @Model.Now.ToString("t")</span></time>
-                                    @foreach (var slot in day.Timed.Where(slot => slot.Entry.Start > Model.Now))
+                            <h4>
+                                <button type="button" aria-label="@($"Open {day.Date:dddd, MMMM d}")"
+                                        aria-current="@(isToday ? "date" : null)" @onclick="() => Model.OpenDay.InvokeAsync(day.Date)">
+                                    @day.Date.ToString("dddd, MMM d")
+                                </button>
+                            </h4>
+                            @if (entries.Length == 0)
+                            {
+                                <p class="agenda-empty">No events</p>
+                            }
+                            else
+                            {
+                                <ul>
+                                    @foreach (var entry in entries)
                                     {
-                                        @Slot(slot)
+                                        <li @key="entry.Key"><CalendarEventButton Entry="entry" Select="Model.Select" ShowCalendar /></li>
                                     }
-                                }
-                            </div>
+                                </ul>
+                            }
                         </section>
                     }
                 </div>
-            </div>
-            <small class="calendar-zone">Times shown in @Model.Zone.Id</small>
+                <small class="calendar-zone">Times shown in @Model.Zone.Id</small>
+            }
+            else
+            {
+                <div class="calendar-viewport">
+                    <div class="calendar-scroll" @ref="_scroll">
+                        <div class="calendar-days" data-view="@(Model.Week ? "week" : "day")"
+                             style="--calendar-columns: @Model.Days.Length; --calendar-overlap: @MaxOverlap">
+                            <div class="calendar-gutter" aria-hidden="true">
+                                <span class="corner"></span>
+                                <span class="row-label all-day-label">All day</span>
+                                <div class="hours">
+                                    @for (var hour = 1; hour < 24; hour++)
+                                    {
+                                        <span style="--start: @(hour * 60)">@(new TimeOnly(hour, 0).ToString("t"))</span>
+                                    }
+                                </div>
+                            </div>
+                            @foreach (var day in Model.Days)
+                            {
+                                var isToday = day.Date == today;
+                                <section class="calendar-day" aria-label="@day.Date.ToString("dddd, MMMM d, yyyy")"
+                                         data-today="@(isToday ? "true" : null)" @key="day.Date">
+                                    <header>
+                                        @if (Model.Week)
+                                        {
+                                            <button type="button" aria-label="@($"Open {day.Date:dddd, MMMM d}")"
+                                                    aria-current="@(isToday ? "date" : null)" @onclick="() => Model.OpenDay.InvokeAsync(day.Date)">
+                                                <span>@day.Date.ToString("ddd")</span>
+                                                <strong>@day.Date.Day</strong>
+                                            </button>
+                                        }
+                                        else
+                                        {
+                                            <span aria-current="@(isToday ? "date" : null)">@day.Date.ToString("dddd, MMM d")</span>
+                                        }
+                                    </header>
+                                    <div class="all-day" role="group" aria-label="All-day and multi-day events">
+                                        @foreach (var entry in day.AllDay)
+                                        {
+                                            <CalendarEventButton @key="entry.Key" Entry="entry" Select="Model.Select" />
+                                        }
+                                    </div>
+                                    <div class="timed" role="group" aria-label="Timed events">
+                                        @foreach (var slot in day.Timed.Where(slot => !isToday || slot.Entry.Start <= Model.Now))
+                                        {
+                                            @Slot(slot)
+                                        }
+                                        @if (isToday)
+                                        {
+                                            <time class="calendar-now" datetime="@Model.Now.ToString("O")"
+                                                  style="--start: @CalendarDisplay.MinutesInto(day.Date, Model.Now)"><span class="visually-hidden">Now · @Model.Now.ToString("t")</span></time>
+                                            @foreach (var slot in day.Timed.Where(slot => slot.Entry.Start > Model.Now))
+                                            {
+                                                @Slot(slot)
+                                            }
+                                        }
+                                    </div>
+                                </section>
+                            }
+                        </div>
+                    </div>
+                </div>
+                <small class="calendar-zone">
+                    Times shown in @Model.Zone.Id<span class="calendar-scroll-hint"> · Scroll sideways for more days, or open Agenda for a list.</span>
+                </small>
+            }
         </div>
     </div>
     <dialog id="calendar-drawer" class="mobile-drawer" aria-label="Calendars">
@@ -113,25 +155,39 @@
 
 @code {
     private ElementReference _scroll;
+    private ElementReference _calendar;
+    private ElementReference? _laidOut;
     private IJSObjectReference? _module;
     private string? _shownRange;
     private int MaxOverlap => Model.Days.SelectMany(day => day.Timed).Select(slot => slot.Columns).DefaultIfEmpty(1).Max();
 
     private RenderFragment Slot(CalendarSlot slot) =>
-        @<div class="slot" data-short="@(slot.End - slot.Start < 45 ? "true" : null)" @key="slot.Entry"
+        @<div class="slot" data-short="@(slot.End - slot.Start < 45 ? "true" : null)" @key="slot.Entry.Key"
               style="--start: @slot.Start; --length: @(slot.End - slot.Start); --column: @slot.Column; --columns: @slot.Columns">
             <CalendarEventButton Entry="slot.Entry" Select="Model.Select" />
         </div>;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Opening a different range scrolls to working hours, or to now when today is outside them.
-        var range = $"{Model.Days[0].Date:O}/{Model.Days.Length}";
+        // Opening a different range or view scrolls to working hours, or to now when today is outside them.
+        var range = $"{Model.Days[0].Date:O}/{Model.View}";
         int? scrollTo = range == _shownRange ? null : CalendarDisplay.ScrollTarget(Model.Days, Model.Now);
         _shownRange = range;
         try
         {
             _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/calendar.js");
+            await _module.InvokeVoidAsync("watchDetails", _calendar);
+            if (Model.View == CalendarView.Agenda)
+            {
+                // The agenda flows with the page; the grid it replaced no longer needs fitting.
+                if (_laidOut is { } previous)
+                {
+                    _laidOut = null;
+                    await _module.InvokeVoidAsync("release", previous);
+                }
+                return;
+            }
+            _laidOut = _scroll;
             await _module.InvokeVoidAsync("layout", _scroll, scrollTo);
         }
         // Without the script the grid keeps its CSS default size, so it stays usable.
@@ -147,7 +203,9 @@
         if (_module is null) return;
         try
         {
-            await _module.InvokeVoidAsync("release", _scroll);
+            if (_laidOut is { } scroll)
+                await _module.InvokeVoidAsync("release", scroll);
+            await _module.InvokeVoidAsync("releaseDetails", _calendar);
             await _module.DisposeAsync();
         }
         catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
