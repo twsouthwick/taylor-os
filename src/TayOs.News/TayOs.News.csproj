@@ -7,9 +7,9 @@
   <ItemGroup>
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
-    <PackageReference Include="AngleSharp" Version="1.10.1" />
+    <PackageReference Include="AngleSharp" Version="1.11.3" />
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" Version="11.0.1" />
-    <PackageReference Include="Microsoft.Extensions.AI" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
   </ItemGroup>
   <ItemGroup>

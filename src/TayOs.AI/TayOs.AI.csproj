@@ -10,8 +10,8 @@
     <!-- Microsoft Agent Framework: the AIAgent seam each Copilot turn runs through (#79). -->
     <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
     <!-- Copilot SDK v2, pinned exactly to a stable release (#56). Taylor OS adapts it to AIAgent itself. -->
-    <PackageReference Include="Microsoft.Copilot.SDK" Version="[2.0.15]" />
-    <PackageReference Include="Microsoft.Extensions.AI" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="[2.0.16]" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
     <InternalsVisibleTo Include="TayOs.AI.Tests" />
