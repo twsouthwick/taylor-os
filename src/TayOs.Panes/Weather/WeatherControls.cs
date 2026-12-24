@@ -12,7 +12,13 @@ public sealed record WeatherEditorControl(long PlaceId, string PlaceName, string
 public sealed record WeatherPlaceTab(long Id, string Name, string FullName, bool IsDefault, int ActiveAlerts, AlertSeverity? AlertSeverity);
 
 /// <summary>The saved places, the default first, and the one whose weather is shown.</summary>
-public sealed record WeatherTabsControl(IReadOnlyList<WeatherPlaceTab> Places, long? Selected, EventCallback<long> Select);
+public sealed record WeatherTabsControl(IReadOnlyList<WeatherPlaceTab> Places, long? Selected, EventCallback<long> Select,
+    EventCallback ShowOverview);
+
+public sealed record WeatherOverviewControl(IReadOnlyList<WeatherOverviewPlace> Places, EventCallback<long> Select);
+
+public sealed record WeatherOverviewPlace(WeatherLocation Location, string Name, string FullName, string Temperature,
+    bool IsStale, AlertSeverity? AlertSeverity, WeatherCredit? Credit);
 
 public sealed record WeatherConditionsControl(string Place, CurrentWeather? Current, bool IsStale)
 {
