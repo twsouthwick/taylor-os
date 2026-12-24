@@ -214,7 +214,7 @@ public sealed class ConnectedAccountOAuthTests
         var profile = test.Provider.Seed(ownerId, "provider-subject", "synthetic");
         // Earlier provider consent may still appear in the token response after the owner turns Tasks off.
         var returned = choice == "16" ? "Mail.Read Tasks.Read" : "Mail.Read https://graph.microsoft.com/Tasks.ReadWrite";
-        Assert.Equal("/?accounts=reconnected", await owner.CallbackAsync(test.Authorize(start, profile, "tasks-access", scope: returned)));
+        Assert.Equal("/accounts?accounts=reconnected", await owner.CallbackAsync(test.Authorize(start, profile, "tasks-access", scope: returned)));
         await store[ownerId].Received(1).SaveGrantAsync(target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
             Arg.Any<CancellationToken>(), expected);
     }
