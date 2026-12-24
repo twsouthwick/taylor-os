@@ -15,5 +15,5 @@ button.event-card {
 }
 
 button.event-card:hover { background: color-mix(in srgb, var(--calendar-color) 24%, transparent); }
-.event-time { font-size: .75rem; color: var(--text-secondary, var(--text-muted)); }
+.event-time, .event-calendar { font-size: .75rem; color: var(--text-secondary, var(--text-muted)); }
 strong { font-size: .85rem; line-height: 1.25; }
