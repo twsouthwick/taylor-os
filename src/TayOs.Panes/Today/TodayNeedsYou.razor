@@ -98,6 +98,6 @@
     private RenderFragment Actions(PaneInboxMessage message) => @<text>
         <button type="button" disabled="@Busy" @onclick="() => OnDismiss.InvokeAsync((message, PaneInboxDismissal.Handled))">Handled</button>
         <button type="button" disabled="@Busy" @onclick="() => OnDismiss.InvokeAsync((message, PaneInboxDismissal.NotForMe))">Not for me</button>
-        <button type="button" @onclick="() => OnMail.InvokeAsync(PaneDestination.MailMessage(message.MailboxAlias, message.MessageId))">Open in Mail</button>
+        <button type="button" @onclick="() => OnMail.InvokeAsync(PaneDestination.MailAnalysisMessage(message.MailboxAlias, message.MessageId))">Open in Mail</button>
     </text>;
 }

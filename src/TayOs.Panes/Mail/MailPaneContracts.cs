@@ -3,12 +3,24 @@ namespace TayOs.Components.Panes;
 public enum PaneInboxSort { Newest, Oldest, Sender, Subject }
 
 public sealed record PaneInboxQuery(string? Mailbox, string? Search, bool UnreadOnly, PaneInboxSort Sort,
-    IReadOnlyDictionary<PaneInboxGroup, int> Limits);
+    IReadOnlyDictionary<PaneInboxGroup, int> Limits)
+{
+    /// <summary>How many messages of the whole Inbox list to load.</summary>
+    public int? InboxLimit { get; init; }
+}
 
 public sealed record PaneInboxOverview(IReadOnlyList<PaneInboxMailbox> Mailboxes, IReadOnlyList<PaneInboxPage> Groups, int NeedsYouTotal)
 {
     public static PaneInboxOverview Empty { get; } = new([], [], 0);
     public PaneInboxPage Group(PaneInboxGroup group) => Groups.FirstOrDefault(page => page.Group == group) ?? new(group, 0, []);
+
+    /// <summary>Every synced Inbox message matching the filters, in the query's order and without triage groups.</summary>
+    public PaneInboxList Inbox { get; init; } = PaneInboxList.Empty;
+}
+
+public sealed record PaneInboxList(int Total, IReadOnlyList<PaneInboxMessage> Messages)
+{
+    public static PaneInboxList Empty { get; } = new(0, []);
 }
 
 /// <summary>A message similar in meaning to another in the same mailbox. Sender and subject are untrusted provider text.</summary>

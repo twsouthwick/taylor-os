@@ -12,7 +12,7 @@
         <Virtualize @ref="_virtualize" TItem="PaneInboxMessage" ItemsProvider="Model.ItemsProvider" ItemComparer="MessageKeyComparer.Instance"
                     ItemSize="RowHeight" OverscanCount="5" Context="message">
             <ItemContent>
-                <MessageListItem Message="message" Now="Model.Now" Selected="Model.SelectedKey == (message.MailboxAlias, message.MessageId)" OnSelect="Model.OnSelect" />
+                <MessageListItem Message="message" Now="Model.Now" Selected="Model.SelectedKey == (message.MailboxAlias, message.MessageId)" OnSelect="Model.OnSelect" ShowsStatus="Model.ShowsStatus" />
             </ItemContent>
             <Placeholder>
                 <div class="message-row placeholder" aria-hidden="true"></div>

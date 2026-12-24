@@ -164,6 +164,11 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         // The oldest message still reaches Needs you, and the other mailbox isn't crowded out by newer mail.
         Assert.Equal(["old"], page.Group(InboxGroup.NeedsYou).Messages.Select(m => m.MessageId));
         Assert.Equal(1, page.NeedsYouTotal);
+        // The whole Inbox list spans every group, newest first, and pages on its own limit.
+        Assert.Equal(6, page.Inbox.Total);
+        Assert.Equal(["pct", "n3", "n2", "n1", "old", "o1"], page.Inbox.Messages.Select(m => m.MessageId));
+        Assert.Equal(["pct", "n3"], (await test.Inbox.GetOverviewAsync(new InboxQuery { InboxLimit = 2 }, default))
+            .Inbox.Messages.Select(m => m.MessageId));
         Assert.Equal(["o1"], (await test.Inbox.GetOverviewAsync(new InboxQuery(Mailbox: outlook, Limits: Limit(InboxGroup.LeftAlone, 1)), default))
             .Messages.Select(m => m.MessageId));
 

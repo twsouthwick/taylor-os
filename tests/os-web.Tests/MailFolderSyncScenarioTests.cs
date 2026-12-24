@@ -215,7 +215,10 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         folders.Add("archive", Message("m2", "Labelled twice"));
         await test.SyncAsync(test.OwnerId, alias);
         Assert.Equal(["archive/m2", "projects/m1", "projects/m2"], await RowsAsync(test, test.OwnerId));
-        Assert.Equal(2, (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Count);
+        var overview = await test.Inbox.GetOverviewAsync(new(), default);
+        Assert.Equal(2, overview.Messages.Count);
+        // Watched-folder mail is triaged but isn't in the plain Inbox list.
+        Assert.Equal((0, 0), (overview.Inbox.Total, overview.Inbox.Messages.Count));
 
         // Archive syncs first, so its new copy replaces the Projects row before Projects reports the move.
         folders.Move("projects", "archive", "m1");
