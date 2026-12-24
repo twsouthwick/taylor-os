@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Playwright;
 using NSubstitute;
 using TayOs.Components;
@@ -71,6 +72,16 @@ public sealed class TodaySetupBrowserTests
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Weather places", Level = 2 })).ToBeVisibleAsync();
         await AssertSettingsKeyboardAsync(page, origin, width);
+
+        await OpenTodayAsync(page, origin);
+        var weatherPane = page.Locator("#pane-list a[href='./weather']");
+        await Expect(weatherPane).ToHaveCountAsync(0);
+        fixture.ChangePlaces([Place]);
+        await Expect(weatherPane).ToHaveCountAsync(1);
+        await Expect(page.Locator("a[href='today/paper']")).ToHaveCountAsync(1);
+        fixture.ChangePlaces([]);
+        await Expect(weatherPane).ToHaveCountAsync(0);
+        await Expect(setup.GetByRole(AriaRole.Heading, new() { Name = "Get started" })).ToBeVisibleAsync();
 
         // Account integration disabled: the first available alternative leads.
         fixture.Accounts.Providers = [];
@@ -142,6 +153,9 @@ public sealed class TodaySetupBrowserTests
         Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
         await page.GoBackAsync();
         await Expect(page.GetByLabel("City or postal code", new() { Exact = true })).ToBeVisibleAsync();
+        await page.GoForwardAsync();
+        await Expect(news).ToHaveAttributeAsync("aria-current", "page");
+        await Expect(page.GetByLabel("Feed URL", new() { Exact = true })).ToBeVisibleAsync();
     }
 
     private static async Task OpenTodayAsync(IPage page, Uri origin)
@@ -252,23 +266,39 @@ public sealed class TodaySetupBrowserTests
 
     private sealed class Fixture
     {
+        private CancellationTokenSource _placeChanges = new();
+
         public FixtureAccounts Accounts { get; } = new() { Providers = [Provider] };
         public CalendarAccount[] Calendars { get; set; } = [];
         public PaneInboxToday Inbox { get; set; } = new([], new(PaneInboxGroup.NeedsYou, 0, []));
         public SavedWeatherPlace[] Places { get; set; } = [];
         public NewsSubscriptionView[] Feeds { get; set; } = [];
 
+        public void ChangePlaces(SavedWeatherPlace[] places)
+        {
+            Places = places;
+            using var previous = Interlocked.Exchange(ref _placeChanges, new());
+            previous.Cancel();
+        }
+
         public ITayOsUser CreateUser()
         {
             var user = Infrastructure.TestUsers.Features(Guid.Parse(FixtureAuthentication.Owner));
+            user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _placeChanges).Token));
             foreach (var account in Accounts.Accounts)
                 user.Features.AddKeyed(account.Alias, Substitute.For<IConnectedAccount>());
             foreach (var feed in Feeds)
                 user.Features.AddKeyed(feed.Id.ToString(), Substitute.For<IFeedSource>());
             var places = Substitute.For<TayOs.Weather.IUserWeatherPlaces>();
+            var lastKeys = Array.Empty<string>();
             places.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
             {
-                var bound = Places.Select(place =>
+                var saved = Places;
+                var keys = saved.Select(place => place.Location.Id.ToString()).ToArray();
+                foreach (var key in lastKeys.Except(keys))
+                    user.Features.RemoveKeyed<TayOs.Weather.IWeatherPlace>(key);
+                lastKeys = keys;
+                var bound = saved.Select(place =>
                 {
                     var feature = Substitute.For<TayOs.Weather.IWeatherPlace>();
                     feature.Id.Returns(place.Location.Id);
