@@ -5,7 +5,7 @@ using TayOs.Plugins;
 namespace TayOs.Providers.Microsoft;
 
 /// <summary>Outlook accounts, through Microsoft Graph.</summary>
-internal sealed class GraphAccountProvider : AccountProviderBase
+internal sealed class GraphAccountProvider : IAccountProvider
 {
     private static readonly MailThreadSource ThreadSource = new(new("Outlook"));
     private static readonly MailCleanupFeature Cleanup = new(
@@ -33,7 +33,7 @@ internal sealed class GraphAccountProvider : AccountProviderBase
 
     private const string PersonalPermissions = "https://account.live.com/consent/Manage";
 
-    public override AccountProviderKind Kind => ProviderKind;
+    public AccountProviderKind Kind => ProviderKind;
 
     /// <summary>Reads the <c>GRAPH_*</c> settings. Not configured when none of them is set.</summary>
     public static AccountProviderConfiguration ReadConfiguration(Func<string, string?> read)
@@ -73,36 +73,46 @@ internal sealed class GraphAccountProvider : AccountProviderBase
         });
     }
 
-    public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
-    {
-        Bind<IInboxChangesFeature>(binding, features, () => new GraphInboxChangesFeature(binding,
-            binding.Services.GetService<TimeProvider>() ?? TimeProvider.System));
-        Bind<IMailFoldersFeature>(binding, features, () => new GraphMailFoldersFeature(binding,
-            binding.Services.GetService<TimeProvider>() ?? TimeProvider.System));
-        Bind<IConversationFeature>(binding, features, () => new GraphConversationFeature(binding));
-        Bind<IMessageBodyFeature>(binding, features, () => new GraphConversationFeature(binding));
-        Bind<IRawMessageFeature>(binding, features, () => new GraphRawMessageFeature(binding));
-        Bind<IMessageLinkFeature>(binding, features, () => OutlookMessageLink.Instance);
-        Bind<ICalendarReadFeature>(binding, features, () =>
-            binding.Services.GetService<IHttpClientFactory>() is { } http
-                ? new GraphCalendarReadFeature(binding,
-                    new GraphCalendarProvider(http.CreateClient(MicrosoftExtensions.CalendarClientName), binding.IsCurrentClient))
-                : null);
-        // Only Outlook supports calendar changes. They need the write scope the calendar grant includes.
-        Bind<ICalendarWriteFeature>(binding, features, () =>
-            binding.Services.GetService<IHttpClientFactory>() is { } http
-                ? new GraphCalendarWriteFeature(binding, new GraphCalendarChanges(http.CreateClient(MicrosoftExtensions.CalendarWriteClientName)))
-                : null);
-        Bind<IMailMoveFeature>(binding, features, () =>
-            binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph) is { } writer
-                ? new MailMoveFeature(binding, writer) : null);
-    }
-
     private static string? NormalizeTenant(string? value) => value switch
     {
         "common" or "organizations" or "consumers" => value,
         _ => Guid.TryParseExact(value, "D", out var id) && id != Guid.Empty ? id.ToString("D") : null
     };
+}
+
+/// <summary>Binds Outlook mail and calendar features to Microsoft accounts, and stands aside for every other account.</summary>
+internal sealed class GraphAccountFeatures : IFeatureProvider<IAccountFeatureContext>
+{
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    {
+        if (context.ProviderRow<MicrosoftAccountRow>() is not { } row)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        var time = context.Services.GetService<TimeProvider>() ?? TimeProvider.System;
+        context.Bind<IInboxChangesFeature>(() => new GraphInboxChangesFeature(context, time));
+        context.Bind<IMailFoldersFeature>(() => new GraphMailFoldersFeature(context, time));
+        context.Bind<IConversationFeature>(() => new GraphConversationFeature(context));
+        context.Bind<IMessageBodyFeature>(() => new GraphConversationFeature(context));
+        context.Bind<IRawMessageFeature>(() => new GraphRawMessageFeature(context));
+        context.Bind<IMessageLinkFeature>(() => OutlookMessageLink.Instance);
+        context.Bind<ICalendarReadFeature>(() =>
+            context.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GraphCalendarReadFeature(context,
+                    new GraphCalendarProvider(http.CreateClient(MicrosoftExtensions.CalendarClientName), context.IsCurrentClient))
+                : null);
+        // Only Outlook supports calendar changes. They need the write scope the calendar grant includes.
+        context.Bind<ICalendarWriteFeature>(() =>
+            context.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GraphCalendarWriteFeature(context, row.ProviderAccountId,
+                    new GraphCalendarChanges(http.CreateClient(MicrosoftExtensions.CalendarWriteClientName)))
+                : null);
+        context.Bind<IMailMoveFeature>(() =>
+            context.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph) is { } writer
+                ? new MailMoveFeature(context, writer) : null);
+        return ValueTask.CompletedTask;
+    }
 }
 
 /// <summary>Links to a message in Outlook on the web by its immutable ID, which Inbox sync requests.</summary>

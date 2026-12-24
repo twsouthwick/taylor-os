@@ -205,7 +205,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
                 TokenProtector(currentUser.User.Id, account.ProviderAccountId).Unprotect(account.ProtectedTokens))
                 ?? throw new JsonException("The stored grant has no tokens.");
             return new AccountGrant(account.Alias, provider, account.ProviderAccountId, account.Revision, tokens,
-                account.ProtectedTokens, account.Access, account.Connection.DisplayName);
+                account.ProtectedTokens, account.Access, account.Connection.DisplayName) { ProviderRow = account };
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {

@@ -20,13 +20,16 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
 
     public string? AreaLabel(ConnectedAccountAccess access) => options.Value.AccessAreaLabel(access);
 
-    public bool Allows(AccountGrant grant, Type feature) =>
-        _requests.Any(request => request.Provider == grant.Provider && grant.Access.HasFlag(request.Access)
+    public bool Allows(string provider, ConnectedAccountAccess access, Type feature) =>
+        _requests.Any(request => request.Provider == provider && access.HasFlag(request.Access)
             && request.Features.Contains(feature));
 
-    public HashSet<Type> MissingGrants(AccountGrant grant) =>
-        _requests.Where(request => request.Provider == grant.Provider).SelectMany(request => request.Features)
-            .Where(feature => !Allows(grant, feature)).ToHashSet();
+    /// <summary>Whether any registered scope request, for any provider, names <paramref name="feature"/>.</summary>
+    public bool Covers(Type feature) => _requests.Any(request => request.Features.Contains(feature));
+
+    public HashSet<Type> MissingGrants(string provider, ConnectedAccountAccess access) =>
+        _requests.Where(request => request.Provider == provider).SelectMany(request => request.Features)
+            .Where(feature => !Allows(provider, access, feature)).ToHashSet();
 
     public string[] Requested(ConnectedAccountRegistration registration, ConnectedAccountAccess selected) =>
         [.. registration.Provider.SignInScopes

@@ -1,9 +1,9 @@
 namespace TayOs.Google;
 
-internal sealed class GoogleCalendarReadFeature(AccountBinding binding, HttpClient client) : ICalendarReadFeature
+internal sealed class GoogleCalendarReadFeature(IAccountFeatureContext context, HttpClient client) : ICalendarReadFeature
 {
-    private readonly GoogleCalendarProvider _reader = new(client, binding.IsCurrentClient);
+    private readonly GoogleCalendarProvider _reader = new(client, context.IsCurrentClient);
 
     public Task<ProviderCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
-        new CalendarTokenSource(binding.Tokens).ReadWithRetryAsync(token => _reader.ReadCalendarsAsync(token, from, until, ct), ct);
+        new CalendarTokenSource(context.Tokens).ReadWithRetryAsync(token => _reader.ReadCalendarsAsync(token, from, until, ct), ct);
 }

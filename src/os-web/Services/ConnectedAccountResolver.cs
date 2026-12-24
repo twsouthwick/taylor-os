@@ -9,7 +9,8 @@ namespace TayOs.Services;
 
 /// <summary>
 /// Binds the current user's connected account for one job or request from its stored grant. Accounts aren't cached or
-/// shared: each call reads the user's own grant and binds a new token source and features.
+/// shared: each call reads the user's own grant, builds the account with empty features and runs the account feature
+/// chain with a new token source.
 /// </summary>
 internal sealed class ConnectedAccountResolver(
     AccountConnections accounts,
@@ -18,6 +19,7 @@ internal sealed class ConnectedAccountResolver(
     IDelegatedTokenRefresher tokenRefresher,
     IHttpClientFactory http,
     IServiceProvider services,
+    IFeatureChain<IAccountFeatureContext> chain,
     TimeProvider time,
     IOwnerChanges changes,
     ILogger<ConnectedAccountResolver> logger) : IUserAccounts, IConnectedAccountBinder
@@ -57,58 +59,87 @@ internal sealed class ConnectedAccountResolver(
 
         var client = http.CreateClient(HttpClientName);
         var tokens = new DelegatedAccessTokens(accounts.GetStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client);
-        var features = new FeatureCollection();
+        var account = new ConnectedAccount(grant.ConnectionId, provider.Kind,
+            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new FeatureCollection(), changed);
         var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
-        provider.BindFeatures(new AccountBinding(grant, tokens, client, feature => scopes.Allows(grant, feature), services,
-            isCurrentClient), features);
-        await ApplyPoliciesAsync(grant, features, ct);
-        var requirements = scopes.MissingGrants(grant);
-        if (requirements.Count > 0)
-        {
-            features.Set(new AccountFeatureGrantRequirements(requirements));
-        }
-        return new ConnectedAccount(grant.ConnectionId, provider.Kind,
-            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features), changed);
+        var context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
+        await chain.AddFeaturesAsync(context, ct);
+        // The scope filter is the chain's terminal link: it runs after every registered link, whatever its order.
+        await new AccountGrantScopeFilter(scopes).AddFeaturesAsync(context, ct);
+        return account;
     }
+}
 
-    // Removes each bound feature that a module's policy denies for this account, and records which, so a consumer can
-    // report a denial rather than a missing capability.
-    private async Task ApplyPoliciesAsync(AccountGrant grant, IFeatureCollection features, CancellationToken ct)
+/// <summary>The context one account's feature chain runs with. Only the chain sees it.</summary>
+internal sealed class AccountFeatureContext(IConnectedAccount account, AccountGrant grant, IAccessTokenSource tokens,
+    HttpClient http, ConnectedAccountScopes scopes, IServiceProvider services, bool isCurrentClient) : IAccountFeatureContext
+{
+    public IConnectedAccount Host => account;
+    public IServiceProvider Services => services;
+    public ConnectedAccountAccess Access => grant.Access;
+    public Guid Revision => grant.Revision;
+    public IAccessTokenSource Tokens => tokens;
+    public HttpClient Http => http;
+    public bool IsCurrentClient => isCurrentClient;
+
+    public bool Allows(Type feature) => scopes.Allows(grant.Provider, grant.Access, feature);
+
+    /// <summary>The stored grant, for the host and its tests only; links never see it.</summary>
+    internal AccountGrant Grant => grant;
+
+    // Only the exact row type matches, so a base type or object can't read another provider's row.
+    public TRow? ProviderRow<TRow>() where TRow : class =>
+        grant.ProviderRow is { } row && row.GetType() == typeof(TRow) ? (TRow)row : null;
+
+    public override string ToString() => $"{nameof(AccountFeatureContext)} {{ {account.Provider} }}";
+}
+
+/// <summary>
+/// The account chain's terminal link, which binding runs after every registered link. It removes every feature that a registered scope request covers but the account's grant doesn't allow, so a
+/// link can't bind a feature the owner didn't grant. Markers, and features no scope request covers, stay.
+/// </summary>
+internal sealed class AccountGrantScopeFilter(ConnectedAccountScopes scopes) : IFeatureProvider<IAccountFeatureContext>
+{
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
     {
-        var policies = services.GetServices<IAccountFeaturePolicy>().ToArray();
-        if (policies.Length == 0)
+        var features = context.Host.Features;
+        foreach (var feature in features.Select(pair => pair.Key).ToArray())
         {
-            return;
-        }
-
-        var denied = new HashSet<Type>();
-        foreach (var feature in features.Select(feature => feature.Key).ToArray())
-        {
-            foreach (var policy in policies)
+            if (scopes.Covers(feature) && !context.Allows(feature))
             {
-                if (!await policy.AllowsAsync(grant, feature, ct))
-                {
-                    features[feature] = null;
-                    denied.Add(feature);
-                    break;
-                }
+                features[feature] = null;
             }
         }
-        if (denied.Count > 0)
-        {
-            features.Set(new AccountFeatureDenials(denied));
-        }
+        return ValueTask.CompletedTask;
     }
+}
 
+/// <summary>Records the features the account's provider requests scopes for that its grant doesn't allow.</summary>
+internal sealed class AccountGrantRequirements(ConnectedAccountScopes scopes) : IFeatureProvider<IAccountFeatureContext>
+{
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    {
+        var requirements = scopes.MissingGrants(context.Host.Provider.Id, context.Access);
+        if (requirements.Count > 0)
+        {
+            context.Host.Features.Set(new AccountFeatureGrantRequirements(requirements));
+        }
+        return ValueTask.CompletedTask;
+    }
 }
 
 internal static class ConnectedAccountResolverExtensions
 {
-    extension(IServiceCollection services)
+    extension(ITayOsBuilder tayOs)
     {
-        /// <summary>Registers account binding, and the token refresher it uses, for the user feature and for jobs that already have a grant.</summary>
-        public IServiceCollection AddConnectedAccountResolver()
+        /// <summary>
+        /// Registers account binding, its own links of the account feature chain and the token refresher it uses, for the
+        /// user feature and for jobs that already have a grant.
+        /// </summary>
+        public ITayOsBuilder AddConnectedAccountResolver()
         {
+            var services = tayOs.Builder.Services;
+            tayOs.AddFeatureProvider<IAccountFeatureContext, AccountGrantRequirements>();
             services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
             services.TryAddScoped<AccountConnections>();
             services.TryAddScoped<ConnectedAccountResolver>();
@@ -121,7 +152,7 @@ internal static class ConnectedAccountResolverExtensions
                     client.MaxResponseContentBufferSize = ConnectedAccountResolver.MaxResponseBytes;
                 })
                 .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
-            return services;
+            return tayOs;
         }
     }
 }
@@ -136,15 +167,15 @@ internal sealed class ConnectedAccountRevisions(AccountConnections accounts, ICo
 }
 
 /// <summary>
-/// Binds an account from a grant the caller already read, for jobs that also fence their writes on that grant's revision.
+/// Binds an account from a grant the caller already read, through the same feature chain and with no further reads: a grant
+/// from <see cref="IProviderAccountStore.LoadAllAsync"/>, or one a job read to fence its writes on the grant's revision.
 /// The caller must have read <paramref name="grant"/> in the same user scope. The account's change token starts
 /// at binding, so a change between that read and binding is caught by the revision fence rather than the token.
 /// </summary>
 internal interface IConnectedAccountBinder
 {
     /// <summary>
-    /// Returns the bound account, or null when no provider is registered for the grant. Features a registered
-    /// <see cref="IAccountFeaturePolicy"/> denies aren't bound.
+    /// Returns the bound account, or null when no provider is registered for the grant. Features a link denies aren't bound.
     /// </summary>
     Task<IConnectedAccount?> BindAsync(AccountGrant grant, CancellationToken ct);
 }

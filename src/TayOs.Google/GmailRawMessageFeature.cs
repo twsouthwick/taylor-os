@@ -10,7 +10,7 @@ namespace TayOs.Google;
 /// Reads a message's MIME content with <c>messages.get?format=raw</c>. The response is capped before it is buffered, and the
 /// encoded message is checked against the byte cap before it is decoded.
 /// </summary>
-internal sealed class GmailRawMessageFeature(AccountBinding binding) : IRawMessageFeature
+internal sealed class GmailRawMessageFeature(IAccountFeatureContext context) : IRawMessageFeature
 {
     // Room for the JSON envelope around the encoded message: IDs, labels, snippet and history fields.
     private const int EnvelopeBytes = 64 * 1024;
@@ -23,17 +23,17 @@ internal sealed class GmailRawMessageFeature(AccountBinding binding) : IRawMessa
         {
             return await ReadOnceAsync();
         }
-        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && context.Tokens.CanRetryRejected)
         {
             await authorize(ct);
-            await binding.Tokens.RefreshAsync(ct);
+            await context.Tokens.RefreshAsync(ct);
             return await ReadOnceAsync();
         }
 
         async Task<RawMessage> ReadOnceAsync()
         {
             await authorize(ct);
-            var access = await binding.Tokens.GetAsync(ct);
+            var access = await context.Tokens.GetAsync(ct);
             await authorize(ct);
             var request = GoogleSdkSession.Gmail.Users.Messages.Get("me", messageId);
             request.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Raw;
@@ -51,7 +51,7 @@ internal sealed class GmailRawMessageFeature(AccountBinding binding) : IRawMessa
 
         async Task<RawMessage> SendAsync(UsersResource.MessagesResource.GetRequest request, string access)
         {
-            using var response = await GoogleSdkSession.SendRawAsync(binding.Http, request, access, ct,
+            using var response = await GoogleSdkSession.SendRawAsync(context.Http, request, access, ct,
                 HttpCompletionOption.ResponseHeadersRead);
             switch (response.StatusCode)
             {

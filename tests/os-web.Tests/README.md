@@ -215,7 +215,9 @@ Tests must not contact real providers or use real accounts.
   embedding and session journal tests live in `tests/TayOs.AI.Tests`; os-web.Tests links its
   `FakeAIAgent`, `FakeAgentFactory` and `DeterministicEmbeddingGenerator`.
 - **Graph and Google:** `ConnectedAccountTestHost` registers `FakeAccountProvider`, keyed like the
-  hosted `IAccountProvider`s, over `FakeMailProvider`, and points the host's OAuth backchannel at the fake's
+  hosted `IAccountProvider`s, over `FakeMailProvider`. `UseFakeAccountLinks()` replaces the real
+  Google and Microsoft account links with one that runs the keyed fake's link, so fakes bind accounts
+  stored in the real provider tables. The host also points its OAuth backchannel at the fake's
   token and user info endpoints (`FakeMailProvider.OAuthEndpoints`). The fake seeds synthetic mailboxes and
   messages per owner and account, simulates connection failures, and records write attempts. Its
   accounts get Inbox reads and cleanup moves through the real `InboxChangesFeature` base and

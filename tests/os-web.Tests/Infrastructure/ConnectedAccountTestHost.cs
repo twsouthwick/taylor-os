@@ -88,6 +88,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.RemoveAllKeyed<IAccountProvider>(registration.ProviderId);
         builder.Services.AddKeyedSingleton<IAccountProvider>(registration.ProviderId, (services, _) =>
             new FakeAccountProvider(services.GetRequiredService<FakeMailProvider>()));
+        builder.TayOs.UseFakeAccountLinks();
         builder.Services.AddAuthentication(OidcSignIn.CookieScheme).AddCookie();
         builder.Services.AddOptions<CookieAuthenticationOptions>(OidcSignIn.CookieScheme)
             .Configure<OwnerSessions>((options, sessions) =>

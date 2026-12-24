@@ -125,7 +125,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         // As in Program.cs, the providers declare the scopes their features use.
         component.Services.AddTestMicrosoft();
         component.Services.AddTestGoogle();
-        component.Services.AddTestUserFeatures(ownerId, TestAccountResolver.Create(store, (_, _) => { }));
+        component.Services.AddTestUserFeatures(ownerId, TestAccountResolver.Create(store));
         component.Services.AddSingleton(settings);
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));

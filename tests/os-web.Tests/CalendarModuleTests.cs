@@ -292,7 +292,8 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
     }
 
-    private sealed class FakeCalendarProvider : IAccountProvider, ICalendarReadFeature, ICalendarWriteFeature
+    private sealed class FakeCalendarProvider : IAccountProvider, IFeatureProvider<IAccountFeatureContext>, ICalendarReadFeature,
+        ICalendarWriteFeature
     {
         public const string NoCalendar = "no-calendar-feature";
         public AccountProviderKind Kind { get; } = new("fake-calendar", "Synthetic calendar");
@@ -302,13 +303,14 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         public bool SawPreviewSource { get; private set; }
         public bool EventChanged { get; set; }
 
-        public void BindFeatures(AccountBinding binding, IFeatureCollection features)
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
         {
-            if (binding.Grant.ProviderAccountId != NoCalendar)
+            if (context.ProviderRow<SyntheticAccountRow>() is { } row && row.ProviderAccountId != NoCalendar)
             {
-                features.Set<ICalendarReadFeature>(this);
-                features.Set<ICalendarWriteFeature>(this);
+                context.Host.Features.Set<ICalendarReadFeature>(this);
+                context.Host.Features.Set<ICalendarWriteFeature>(this);
             }
+            return ValueTask.CompletedTask;
         }
 
         public Task<ProviderCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
@@ -388,7 +390,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             services.AddJobSystemStore();
-            services.AddConnectedAccountResolver();
+            builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks();
             services.AddSingleton<ConnectedAccountScopes>();
             services.AddSingleton(new ConnectedAccountSettings([], _ => null));
             services.AddKeyedScoped<IAccountProvider>(Provider.Kind.Id, (_, _) => ProviderUnavailable ? null! : Provider);

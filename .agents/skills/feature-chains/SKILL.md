@@ -17,19 +17,45 @@ Add a link, not a host, when the capability belongs to an existing host:
 | Context | Host | Existing path until migration |
 | --- | --- | --- |
 | `IUserFeatureContext` | `ITayOsUser` | Migrated; the chain runs when the user scope opens |
-| `IAccountFeatureContext` | `IConnectedAccount` | `AccountBinding`, `IAccountProvider.BindFeatures`, `IAccountFeaturePolicy`, and `IUserAccounts` resolution |
+| `IAccountFeatureContext` | `IConnectedAccount` | Migrated: binding runs the chain; `IUserAccounts` resolution remains |
 | `IFeedFeatureContext` | `IFeedSource` | `FeedBinding`, `IFeedProvider.CanRead` / `BindFeatures`, `FeedSourceBinder`, and `IUserFeeds` resolution |
 | `IWeatherPlaceFeatureContext` | `IWeatherPlace` | Migrated; places build on the first `user.WeatherPlaces` read |
 
-`IUserFeatureContext` and `IWeatherPlaceFeatureContext` have landed. Do not assume the other
-named contexts exist until their migration stories land. Calendar capabilities stay on accounts;
+`IUserFeatureContext`, `IAccountFeatureContext` and `IWeatherPlaceFeatureContext` have landed. Do not
+assume `IFeedFeatureContext` exists until its migration story lands. Calendar capabilities stay on accounts;
 weather place search stays a module service. Account rows already belong to providers: map an
 internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderPlugin`, using
 `ProviderAccountRow.Configure` for the common columns and connection foreign key. Register it with
 `AddAccountProvider<TProvider, TRow>()`; `ProviderAccountStore<TRow>` handles protections and fences.
 Add columns only for durable provider-specific state. `LoadAllAsync` reads one provider's grants in
-one query; binding a loaded grant does not reread it. When the account context migration lands,
-`ProviderRow<TRow>()` gives only the matching provider's links their row; it replaces `Grant`.
+one query; binding a loaded grant does not reread it. `ProviderRow<TRow>()` gives only the matching
+provider's links their row; the context exposes no grant.
+
+## Add an account provider
+
+1. Implement `IAccountProvider` (its kind) and an internal `IFeatureProvider<IAccountFeatureContext>`
+   link in the provider assembly. Register both from `Add<Provider>()`:
+   `AddAccountProvider<TProvider, TRow>(...)`, `AddAccountScopes(...)` for each access area and the
+   features it covers, and `AddFeatureProvider<IAccountFeatureContext, TLink>()` at order `0`.
+2. In the link, return at once unless `context.ProviderRow<TRow>()` is the provider's own row. This
+   lets fake and real providers sit side by side. Never branch on `context.Host.Provider.Id`.
+3. Set each feature with `context.Bind<TFeature>(create)`, which sets it only when `Allows` permits it.
+   Features capture `context.Tokens`, `context.Http`, `context.IsCurrentClient` and services from
+   `context.Services`; read provider fields such as the provider account ID from the row.
+4. Every feature the provider binds needs a scope request: the host's grant scope filter runs after
+   every registered link and removes any covered feature the grant doesn't allow.
+5. Test by running the chain over a fake `IAccountFeatureContext` whose `ProviderRow<TRow>()` returns a
+   row of the provider's type, as `GoogleTestServices` and `MicrosoftTestServices` do.
+
+## Override an account feature
+
+Register a module link at a positive order with `AddFeatureProvider<IAccountFeatureContext, TLink>(order)`.
+Read the provider's feature with `context.Host.Features.Get<T>()` and wrap or replace it, or call
+`context.Deny<TFeature>()` to remove it and record the denial for `account.IsNotAllowed<T>()`.
+`ProviderRow<TRow>()` matches only the row's exact type, so a module link can't read provider rows. Don't
+check provider IDs; check the feature or the module's own state. The grant scope filter still removes a
+covered feature the grant doesn't allow, and markers and uncovered features stay. Test with
+`AddFeatureProvider` on the resolver's test builder, as `ConnectedAccountResolverTests` does.
 
 ## Weather place links
 
@@ -49,7 +75,7 @@ as `IForecastFeature.Credit`. Place search stays `IWeatherPlaceSearch`. Read pla
 2. Register the link from the owner's `Add` extension. Provider links use order `0`. Decorators
    use a positive order, retrieve the earlier feature, then wrap, replace or remove it. Ties use
    registration order and duplicate context/provider registrations keep the first order. The
-   account grant filter runs last after the account migration.
+   account grant scope filter runs last.
 3. Change only `context.Host.Features`. Use scoped dependencies and pass cancellation through.
    Do not swap context inputs or put account grants, token sources or feed credentials on hosts.
    Keep commit-time grants, revision fences and approvals even when the feature is present.

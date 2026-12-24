@@ -42,6 +42,9 @@ public sealed record AccountGrant(
     ConnectedAccountAccess Access,
     string? DisplayName = null)
 {
+    /// <summary>The provider's own row the grant was read from, which only the account chain's context exposes.</summary>
+    public object? ProviderRow { get; init; }
+
     public override string ToString() => $"{nameof(AccountGrant)} {{ {Provider} }}";
 }
 
@@ -79,15 +82,13 @@ public sealed record AccountProviderConfiguration(
 }
 
 /// <summary>
-/// One account provider, such as Microsoft Graph or Google. It owns its kind and binds the features a connected account
-/// has. Register one per provider, keyed by <see cref="AccountProviderKind.Id"/>.
+/// One account provider, such as Microsoft Graph or Google. It owns its kind and registration; its features come from its
+/// <see cref="IFeatureProvider{TContext}"/> link for <see cref="IAccountFeatureContext"/>. Register one per provider, keyed
+/// by <see cref="AccountProviderKind.Id"/>.
 /// </summary>
 public interface IAccountProvider
 {
     AccountProviderKind Kind { get; }
-
-    /// <summary>Adds the features this provider implements that <paramref name="binding"/> allows.</summary>
-    void BindFeatures(AccountBinding binding, IFeatureCollection features);
 }
 
 /// <summary>A delegated access token that refreshes before it expires, and at most once after a rejection.</summary>
@@ -99,29 +100,74 @@ public interface IAccessTokenSource
 }
 
 /// <summary>
-/// What a provider binds the current user's account from: its stored grant, a token source, an HTTP client and the services
-/// its features use. Features own auth through <see cref="Tokens"/>, so their methods take no client or token.
+/// What the links of the account chain bind a connected account's features from: what its grant allows, a token source, an
+/// HTTP client and the provider's own row. Features own auth through <see cref="Tokens"/>, so their methods take no client
+/// or token. Only the chain sees the context; <see cref="IConnectedAccount"/> never exposes it.
 /// </summary>
-/// <param name="allows">Whether the grant, the owner's settings and the registered components allow a feature.</param>
-/// <param name="isCurrentClient">Whether the grant was issued to the app registration that is configured now.</param>
-public sealed class AccountBinding(AccountGrant grant, IAccessTokenSource tokens, HttpClient http, Func<Type, bool> allows,
-    IServiceProvider services, bool isCurrentClient)
+public interface IAccountFeatureContext : IFeatureContext<IConnectedAccount>
 {
-    public AccountGrant Grant => grant;
-    public IAccessTokenSource Tokens => tokens;
+    /// <summary>What the stored grant allows.</summary>
+    ConnectedAccountAccess Access { get; }
+
+    /// <summary>The stored grant's revision, which writes fence on.</summary>
+    Guid Revision { get; }
+
+    IAccessTokenSource Tokens { get; }
 
     /// <summary>The client the account's provider requests share, including token refresh.</summary>
-    public HttpClient Http => http;
-    public IServiceProvider Services => services;
+    HttpClient Http { get; }
 
     /// <summary>True when the grant was issued to the app registration that is configured now.</summary>
-    public bool IsCurrentClient => isCurrentClient;
+    bool IsCurrentClient { get; }
 
     /// <summary>
-    /// True when the account may have <paramref name="feature"/>: its grant includes the scopes the feature needs, a
-    /// registered component uses it and the owner's settings allow it. A feature the host doesn't know is never allowed.
+    /// True when the account may have <paramref name="feature"/>: its grant includes the scopes the feature needs and a
+    /// registered component uses it. A feature no scope request names is never allowed.
     /// </summary>
-    public bool Allows(Type feature) => allows(feature);
+    bool Allows(Type feature);
+
+    /// <summary>
+    /// The provider's own stored row for the account, or null when it isn't a <typeparamref name="TRow"/>. Row types are
+    /// internal to their provider, so a provider link binds only its own accounts and stands aside for every other one.
+    /// </summary>
+    TRow? ProviderRow<TRow>() where TRow : class;
+}
+
+public static class AccountFeatureContextExtensions
+{
+    extension(IAccountFeatureContext context)
+    {
+        /// <summary>
+        /// Sets <typeparamref name="TFeature"/> from <paramref name="create"/> when the context allows it and it isn't null.
+        /// Returns whether it was set.
+        /// </summary>
+        public bool Bind<TFeature>(Func<TFeature?> create) where TFeature : class
+        {
+            if (context.Allows(typeof(TFeature)) && create() is { } feature)
+            {
+                context.Host.Features.Set(feature);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Removes <typeparamref name="TFeature"/> and, when it was bound, records it in <see cref="AccountFeatureDenials"/>
+        /// so consumers can tell a denial from a missing capability. A denial isn't an authorization check: writes still
+        /// check the grant when they commit.
+        /// </summary>
+        public void Deny<TFeature>() where TFeature : class
+        {
+            var features = context.Host.Features;
+            if (features.Get<TFeature>() is null)
+            {
+                return;
+            }
+            features.Set<TFeature>(null);
+            var denied = features.Get<AccountFeatureDenials>()?.Features ?? new HashSet<Type>();
+            features.Set(new AccountFeatureDenials(new HashSet<Type>(denied) { typeof(TFeature) }));
+        }
+    }
 }
 
 /// <summary>How a provider request failed, for mail and calendar alike.</summary>
@@ -135,24 +181,6 @@ public sealed class AccountProviderException(AccountProviderFailure failure) : E
 
     /// <summary>The JSON path of an unreadable token response field, when that's why the request failed.</summary>
     public string? InvalidTokenResponsePath { get; init; }
-}
-
-/// <summary>The shared base for account providers: their kind and feature binding.</summary>
-public abstract class AccountProviderBase : IAccountProvider
-{
-    public abstract AccountProviderKind Kind { get; }
-
-    public abstract void BindFeatures(AccountBinding binding, IFeatureCollection features);
-
-    /// <summary>Sets <typeparamref name="TFeature"/> from <paramref name="create"/> when the binding allows it and it isn't null.</summary>
-    protected static void Bind<TFeature>(AccountBinding binding, IFeatureCollection features, Func<TFeature?> create)
-        where TFeature : class
-    {
-        if (binding.Allows(typeof(TFeature)) && create() is { } feature)
-        {
-            features.Set(feature);
-        }
-    }
 }
 
 public static class AccessTokenSourceExtensions
