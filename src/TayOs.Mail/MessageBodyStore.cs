@@ -97,7 +97,7 @@ internal sealed class MessageBodyStore(IUserDbContextFactory contexts, TimeProvi
         var existing = await db.MessageBodies.Where(b => b.MailboxAlias == alias && ids.Contains(b.ProviderMessageId))
             .ToDictionaryAsync(b => b.ProviderMessageId, StringComparer.Ordinal, ct);
         var now = time.GetUtcNow();
-        var saved = 0;
+        var changed = 0;
         foreach (var read in reads.Where(r => present.Contains(r.MessageId)))
         {
             if (!existing.TryGetValue(read.MessageId, out var row))
@@ -113,13 +113,13 @@ internal sealed class MessageBodyStore(IUserDbContextFactory contexts, TimeProvi
 
             row.Status = read.Status;
             row.ReadAtUtc = now;
+            changed++;
             if (read.Status == MessageBodyStatus.Saved)
             {
                 var text = MessageBodyText.Clean(read.Text, MessageBodyText.MaxLength, out var truncated);
                 row.Body = Protector(ownerId, alias, read.MessageId).Protect(text);
                 row.Truncated = truncated;
                 row.Attempts = 0;
-                saved++;
             }
             else
             {
@@ -130,7 +130,8 @@ internal sealed class MessageBodyStore(IUserDbContextFactory contexts, TimeProvi
         }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        if (saved > 0)
+        // A failed or missing body changes an open conversation from Pending too.
+        if (changed > 0)
         {
             ownerChanges.Publish(ownerId, MailChangeTopics.Inbox(alias));
         }

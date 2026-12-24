@@ -1469,8 +1469,8 @@ complete conversation threads: they never join `mail.inbox_messages`, so triage,
 their Inbox and watched-folder scope. The sync then reads up to 50 missing bodies, newest first, through
 `IMessageBodyFeature` into `mail.message_bodies`: one protected plain-text body (at most 100,000 characters) per
 owner, mailbox and provider message ID, whatever folders or labels the message is in, with a `Saved`, `Failed` or
-`NotFound` status. Failed reads are retried at most three times, an hour apart; a throttled read stops the batch until
-the next sync. Every read is checked against the sync's grant revision and job lease, and a body is saved only if its
+`NotFound` status. Failed reads are retried at most three times, an hour apart. A network failure counts as a failed read
+and, like a throttled read, stops the batch until the next sync. Every read is checked against the sync's grant revision and job lease, and a body is saved only if its
 message is still in the Inbox, a watched folder or Sent. Each transaction that removes messages (Inbox, folder and Sent
 sync, unwatching, handoffs and cleanup moves) purges bodies whose message is no longer in any of them; account removal
 cascades, and hourly retention deletes bodies of accounts that can no longer read mail. `IMessageThreadSource` groups

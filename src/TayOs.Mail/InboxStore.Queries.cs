@@ -230,7 +230,8 @@ internal sealed partial class InboxStore
         var received = await InboxQueries.WithEffectiveAttention(db, platform, messages)
             .Select(row => new InboxThreadMessage(row.Message.MailboxAlias, row.Message.ConversationId, row.Message.ProviderMessageId,
                 row.Message.Sender, row.Message.Subject, row.Message.ReceivedAtUtc, row.Message.HandledAtUtc == null
-                    && row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe, false))
+                    && row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe,
+                allSent.Any(s => s.MailboxAlias == row.Message.MailboxAlias && s.ProviderMessageId == row.Message.ProviderMessageId)))
             .ToListAsync(ct);
         // Sent mail is never triaged, so it never marks a thread as needing the owner.
         var replies = await sent

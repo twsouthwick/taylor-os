@@ -168,8 +168,8 @@ internal sealed class SentMailSync(SentMailStore sent, MessageBodyStore bodies, 
         {
             return new MailExtrasSyncSummary(synced, 0, retry, stopped);
         }
-        var (saved, bodiesRetry, bodiesStopped) = await BackfillAsync(alias, reader, fence, jobId, ct);
-        return new MailExtrasSyncSummary(synced, saved, retry || bodiesRetry, bodiesStopped);
+        var (saved, bodiesStopped) = await BackfillAsync(alias, reader, fence, jobId, ct);
+        return new MailExtrasSyncSummary(synced, saved, retry, bodiesStopped);
     }
 
     private async Task<(bool Synced, bool Retry, InboxWriteResult? Stopped)> SyncSentAsync(string alias, IMailFoldersFeature? feature,
@@ -220,17 +220,16 @@ internal sealed class SentMailSync(SentMailStore sent, MessageBodyStore bodies, 
         }
     }
 
-    private async Task<(int Saved, bool Retry, InboxWriteResult? Stopped)> BackfillAsync(string alias, IMessageBodyFeature? reader,
+    private async Task<(int Saved, InboxWriteResult? Stopped)> BackfillAsync(string alias, IMessageBodyFeature? reader,
         InboxWriteFence fence, Guid jobId, CancellationToken ct)
     {
         if (reader is null)
         {
-            return (0, false, null);
+            return (0, null);
         }
 
         var pending = await bodies.ListPendingAsync(alias, MaxBodiesPerSync, ct);
         List<MessageBodyRead> reads = [];
-        var retry = false;
         InboxWriteResult? stopped = null;
         foreach (var id in pending)
         {
@@ -262,20 +261,21 @@ internal sealed class SentMailSync(SentMailStore sent, MessageBodyStore bodies, 
             catch (Exception ex) when (ex is HttpRequestException or JsonException
                 || (ex is TaskCanceledException && !ct.IsCancellationRequested))
             {
+                // Counts as a failed attempt, so one unreachable message can't keep blocking older ones; a later sync reads the rest.
                 logger.LogWarning("A message body read for job {JobId} failed: {ExceptionType}.", jobId, ex.GetType().Name);
-                retry = true;
+                reads.Add(new(id, MessageBodyStatus.Failed));
                 break;
             }
         }
 
         if (stopped is not null)
         {
-            return (0, retry, stopped);
+            return (0, stopped);
         }
         var result = await bodies.SaveAsync(alias, reads, fence, ct);
         return result == InboxWriteResult.Saved
-            ? (reads.Count(r => r.Status == MessageBodyStatus.Saved), retry, null)
-            : (0, retry, result);
+            ? (reads.Count(r => r.Status == MessageBodyStatus.Saved), null)
+            : (0, result);
     }
 
     private async Task RecordFailureAsync(string alias, string folderId, string message, InboxWriteFence fence)

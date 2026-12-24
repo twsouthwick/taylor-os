@@ -226,7 +226,8 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
         var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);
         if (fenced != InboxWriteResult.Saved) return fenced;
         var ids = await pending.Select(m => m.ProviderMessageId).ToArrayAsync(ct);
-        await WatchedMailIndex.RemoveExcludedAsync(db, cache, alias, ids, ct);
+        // A message that left the Inbox and every watched folder can still be in Sent.
+        await WatchedMailIndex.RemoveExcludedAsync(db, cache, alias, ids, ct, includeSent: false);
         await MessageBodyStore.PurgeOrphansAsync(db, alias, ct);
         await transaction.CommitAsync(ct);
         return InboxWriteResult.Saved;
