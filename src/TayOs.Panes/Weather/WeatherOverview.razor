@@ -4,6 +4,7 @@
     @if (_interactive && !_outlineFailed && Model.Places.Count > 0)
     {
         var map = new WeatherOverviewMap(Model.Places);
+        var groups = map.Groups(Model.Places);
         <div class="weather-overview__map" role="group" aria-label="Map of saved places">
             @foreach (var outline in map.Outlines())
             {
@@ -11,24 +12,57 @@
                      style="@FormattableString.Invariant($"left:{outline.X:F4}%;top:{outline.Y:F4}%;width:{outline.Width:F4}%")"
                      @onerror="OutlineFailed" />
             }
-            @foreach (var place in Model.Places)
+            @foreach (var group in groups)
             {
-                var (x, y) = map.Position(place.Location.Latitude, place.Location.Longitude);
-                <button @key="place.Location.Id" type="button" class="weather-overview__pin" aria-label="@Label(place)"
-                        title="@Label(place)" data-alert-severity="@place.AlertSeverity"
-                        data-label-below="@(y < 35 ? "true" : null)"
-                        data-label-side="@(y >= 65 ? (x >= 50 ? "left" : "right") : null)"
-                        style="@FormattableString.Invariant($"left:{x:F4}%;top:{y:F4}%")"
-                        @onclick="() => Model.Select.InvokeAsync(place.Location.Id)">
-                    <span class="weather-overview__dot" aria-hidden="true">@(place.AlertSeverity is null ? "" : "!")</span>
-                    <span class="weather-overview__label" aria-hidden="true">
-                        <span class="weather-overview__label-name">@place.Name</span>
-                        <strong>@(place.Temperature == WeatherFormat.Unavailable ? "—" : place.Temperature)</strong>
-                    </span>
-                </button>
+                var (x, y) = (group.X, group.Y);
+                var place = group.Places[0];
+                var labelBelow = y < 35 ? "true" : null;
+                var labelSide = y >= 65 ? (x >= 50 ? "left" : "right") : null;
+                var position = FormattableString.Invariant($"left:{x:F4}%;top:{y:F4}%");
+                if (group.Places.Count == 1)
+                {
+                    <button @key="group.Id" type="button" class="weather-overview__pin" aria-label="@Label(place)"
+                            title="@Label(place)" data-alert-severity="@place.AlertSeverity"
+                            data-label-below="@labelBelow" data-label-side="@labelSide" style="@position"
+                            @onclick="() => Model.Select.InvokeAsync(place.Location.Id)">
+                        <span class="weather-overview__dot" aria-hidden="true">@(place.AlertSeverity is null ? "" : "!")</span>
+                        <span class="weather-overview__label" aria-hidden="true">
+                            <span class="weather-overview__label-name">@place.Name</span>
+                            <strong>@(place.Temperature == WeatherFormat.Unavailable ? "—" : place.Temperature)</strong>
+                        </span>
+                    </button>
+                }
+                else
+                {
+                    var severity = Severity(group);
+                    <button @key="group.Id" type="button" class="weather-overview__pin weather-overview__pin--cluster"
+                            aria-label="@ClusterLabel(group)" title="@ClusterLabel(group)" aria-expanded="@(_openCluster == group.Id ? "true" : "false")"
+                            aria-controls="weather-overview-cluster" data-alert-severity="@severity"
+                            style="@position" @onclick="() => ToggleCluster(group.Id)">
+                        <span class="weather-overview__dot" aria-hidden="true">@group.Places.Count</span>
+                    </button>
+                }
             }
         </div>
-        <small>
+        @if (groups.FirstOrDefault(group => group.Id == _openCluster && group.Places.Count > 1) is { } open)
+        {
+            <ul id="weather-overview-cluster" class="weather-overview__cluster" aria-label="@ClusterLabel(open)">
+                @foreach (var place in open.Places)
+                {
+                    <li @key="place.Location.Id">
+                        <button type="button" class="weather-overview__cluster-place" @onclick="() => Model.Select.InvokeAsync(place.Location.Id)">
+                            <strong>@place.Name</strong>
+                            <span>@TemperatureLabel(place)</span>
+                            @if (place.AlertSeverity is { } alert)
+                            {
+                                <span class="weather-overview__alert" data-alert-severity="@alert">! @alert alert</span>
+                            }
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+        <small class="weather-overview__credit">
             Map by <a href="https://www.naturalearthdata.com/">Natural Earth</a>
             · <a href="https://www.naturalearthdata.com/about/terms-of-use/">Public domain</a>
         </small>
@@ -61,6 +95,7 @@
 
 @code {
     private bool _interactive, _outlineFailed;
+    private long? _openCluster;
 
     // Don't load the image during prerendering, before Blazor can handle its error event.
     protected override void OnAfterRender(bool firstRender)
@@ -71,6 +106,14 @@
     }
 
     private void OutlineFailed() => _outlineFailed = true;
+
+    private void ToggleCluster(long id) => _openCluster = _openCluster == id ? null : id;
+
+    private static AlertSeverity? Severity(WeatherOverviewGroup group) => group.Places.Max(place => place.AlertSeverity);
+
+    private static string ClusterLabel(WeatherOverviewGroup group) =>
+        $"{group.Places.Count} places nearby: {string.Join(", ", group.Places.Select(place => place.Name))}"
+        + (Severity(group) is { } severity ? $", {severity} alert" : "");
 
     private static string TemperatureLabel(WeatherOverviewPlace place) =>
         place.Temperature == WeatherFormat.Unavailable ? "Temperature unavailable"

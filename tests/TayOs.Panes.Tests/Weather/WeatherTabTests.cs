@@ -107,7 +107,7 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
-    public async Task NearbyPlacesAcrossTheDateLineStayTogetherAtTheSameScaleAsOnePlace()
+    public async Task NearbyPlacesAcrossTheDateLineShareOneExpandableClusterAtTheSameScaleAsOnePlace()
     {
         var west = Oregon with { Longitude = -179.8, Latitude = 10 };
         var east = Maine with { Longitude = 179.8, Latitude = 10.1 };
@@ -117,16 +117,22 @@ public sealed class WeatherTabTests
         await using var several = CreateContext(new(new(west, "West", false), new(east, "East", false), new(third, "Third", false)));
         var tab = Render(several);
 
-        var pins = tab.FindAll(".weather-overview__pin");
-        Assert.Equal(3, pins.Count);
-        Assert.All(pins, pin =>
-        {
-            Assert.InRange(MapPercent(pin, "left"), 47, 53);
-            Assert.InRange(MapPercent(pin, "top"), 47, 53);
-        });
+        var cluster = Assert.Single(tab.FindAll(".weather-overview__pin"));
+        Assert.InRange(MapPercent(cluster, "left"), 47, 53);
+        Assert.InRange(MapPercent(cluster, "top"), 47, 53);
+        Assert.Equal("3 places nearby: West, East, Third", cluster.GetAttribute("aria-label"));
+        Assert.Equal("false", cluster.GetAttribute("aria-expanded"));
+        Assert.Empty(tab.FindAll(".weather-overview__cluster"));
         var outlines = tab.FindAll(".weather-overview__outline");
         Assert.Equal(2, outlines.Count);
         Assert.Equal(MapPercent(single.Find(".weather-overview__outline"), "width"), MapPercent(outlines[0], "width"));
+
+        await cluster.ClickAsync(new());
+        Assert.Equal("true", tab.Find(".weather-overview__pin").GetAttribute("aria-expanded"));
+        var places = tab.FindAll(".weather-overview__cluster-place");
+        Assert.Equal(["West", "East", "Third"], places.Select(place => place.QuerySelector("strong")!.TextContent));
+        await places[1].ClickAsync(new());
+        Assert.Equal("East", SelectedTab(tab));
     }
 
     [Fact]

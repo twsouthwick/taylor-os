@@ -53,6 +53,11 @@
     background: var(--warning);
 }
 
+.weather-overview__pin--cluster .weather-overview__dot {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
 .weather-overview__pin:is([data-alert-severity="Severe"], [data-alert-severity="Extreme"]) .weather-overview__dot {
     background: var(--danger);
 }
@@ -64,7 +69,7 @@
     transform: translateX(-50%);
     display: grid;
     width: max-content;
-    max-width: min(9rem, 27cqi);
+    max-width: min(9rem, 15cqi);
     padding: 0.12rem 0.3rem;
     border: 1px solid var(--line);
     border-radius: var(--radius-small);
@@ -78,6 +83,11 @@
 }
 
 @container (max-width: 26rem) {
+    /* Phones show only temperatures; names are in each pin's accessible label and the list below. */
+    .weather-overview__label-name {
+        display: none;
+    }
+
     .weather-overview__pin[data-label-side] .weather-overview__label {
         inset-block: 50% auto;
         left: calc(50% + 0.65rem);
@@ -136,4 +146,43 @@
 
 .weather-overview__alert:is([data-alert-severity="Severe"], [data-alert-severity="Extreme"]) {
     color: var(--danger);
+}
+
+.weather-overview__cluster {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 0.5rem;
+    margin-block: 0.5rem 0;
+    list-style: none;
+    padding: 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.weather-overview__cluster-place {
+    display: grid;
+    gap: 0.1rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.4rem 0.6rem;
+    text-align: start;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--text);
+}
+
+.weather-overview__cluster-place:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .weather-overview__credit a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+    }
 }
