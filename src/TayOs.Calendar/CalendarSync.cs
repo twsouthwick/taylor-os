@@ -12,7 +12,7 @@ using TayOs.Services;
 namespace TayOs.Calendar;
 
 internal sealed class SyncCalendarJobHandler(CalendarStore store, CalendarAgendaCache agenda, TimeProvider clock,
-    ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes)
+    ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes, IConnectedAccountRevisions revisions)
     : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
@@ -30,7 +30,7 @@ internal sealed class SyncCalendarJobHandler(CalendarStore store, CalendarAgenda
             {
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
-            var (account, providerUnavailable) = await job.ResolveAsync(ct);
+            var (account, providerUnavailable) = await revisions.BindAsync(alias, connection.Revision, ct);
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
             if (account?.IsNotAllowed<ICalendarReadFeature>() == true)
             {

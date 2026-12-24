@@ -17,7 +17,7 @@ Add a link, not a host, when the capability belongs to an existing host:
 | Context | Host | Existing path until migration |
 | --- | --- | --- |
 | `IUserFeatureContext` | `ITayOsUser` | Migrated; the chain runs when the user scope opens |
-| `IAccountFeatureContext` | `IConnectedAccount` | Migrated: binding runs the chain; `IUserAccounts` resolution remains |
+| `IAccountFeatureContext` | `IConnectedAccount` | Migrated: the account chain builds keyed entries on the user |
 | `IFeedFeatureContext` | `IFeedSource` | `FeedBinding`, `IFeedProvider.CanRead` / `BindFeatures`, `FeedSourceBinder`, and `IUserFeeds` resolution |
 | `IWeatherPlaceFeatureContext` | `IWeatherPlace` | Global `IWeatherProvider`, `IRadarProvider` and `IAlertProvider`; not yet a place feature host |
 
@@ -30,6 +30,19 @@ internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderP
 Add columns only for durable provider-specific state. `LoadAllAsync` reads one provider's grants in
 one query; binding a loaded grant does not reread it. `ProviderRow<TRow>()` gives only the matching
 provider's links their row; the context exposes no grant.
+
+## Read accounts on a user
+
+Use `user.Accounts` to enumerate and `user.Account(alias)` to look up a bound account. The platform
+loads the owner's readable grants once per provider when the scope opens; the binder and its OAuth
+settings aren't resolved if there are no readable grants. A later user link can use
+`AddKeyed<IConnectedAccount>` to contribute an account or `SetKeyed<IConnectedAccount>` to replace one
+without moving it. In a long-lived scope use `ReadAccountsAsync(ct)` or `ReadAccountAsync(alias, ct)`
+to replace only invalidated bound accounts and reconcile newly added or removed aliases before reading.
+`user.IsAccountProviderUnavailable(alias)` distinguishes a readable grant with no binding provider
+from a missing or unreadable grant. `account.Access` is for display. Revision-fenced work uses
+`IConnectedAccountRevisions.BindAsync(alias, revision, ct)` to bind from the matching stored grant,
+not from a user entry.
 
 ## Add an account provider
 

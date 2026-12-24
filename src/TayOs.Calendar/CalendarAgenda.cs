@@ -20,7 +20,7 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
             accounts[i] = new(account.Alias, account.DisplayName, snapshot, excluded, syncedAt)
             {
                 RefreshKey = due ? CalendarAgendaCache.RefreshKey(account.Alias, account.CacheGeneration, now) : null,
-                SupportsChanges = (await user.Accounts.GetAsync(account.Alias, ct))?.Features.Get<ICalendarWriteFeature>() is not null
+                SupportsChanges = (await user.ReadAccountAsync(account.Alias, ct))?.Features.Get<ICalendarWriteFeature>() is not null
             };
         }
         return accounts;

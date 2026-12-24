@@ -368,9 +368,10 @@ internal sealed class FakeMailProvider
 }
 
 /// <summary>Binds the fake mailbox provider's accounts. The host runs the connect flow against <see cref="FakeMailProvider.OAuthEndpoints"/>.</summary>
-internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountProvider, IFeatureProvider<IAccountFeatureContext>
+internal sealed class FakeAccountProvider(FakeMailProvider provider, AccountProviderKind? kind = null)
+    : IAccountProvider, IFeatureProvider<IAccountFeatureContext>
 {
-    public AccountProviderKind Kind { get; } = new("fake", "Fake");
+    public AccountProviderKind Kind { get; } = kind ?? new("fake", "Fake");
 
     internal static AccountProviderMetadata MetadataFor(string providerId) => new(new FeatureCollection
     {
@@ -431,8 +432,8 @@ internal sealed class FakeCalendarAccountProvider(AccountProviderKind kind, Fake
 
 internal static class TestAccountResolver
 {
-    /// <summary>A real resolver for Google accounts in <paramref name="accounts"/>, which binds no provider features.</summary>
-    public static ConnectedAccountResolver Create(IProviderAccountStore accounts)
+    /// <summary>Binds Google grants for the Accounts pane without binding any provider features.</summary>
+    public static async Task<IConnectedAccount[]> BindAllAsync(IProviderAccountStore accounts)
     {
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddConnectedAccountResolver();
@@ -442,12 +443,17 @@ internal static class TestAccountResolver
         var definition = new AccountProviderDefinition(kind, _ => AccountProviderConfiguration.NotConfigured(kind));
         services.AddKeyedSingleton(kind.Id, accounts);
         services.AddKeyedSingleton<IAccountProvider>(kind.Id, new TestAccountProvider(kind));
-        var built = services.BuildServiceProvider();
+        await using var built = services.BuildServiceProvider();
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
-        return new ConnectedAccountResolver(new AccountConnections(built, [definition]), settings, built.GetRequiredService<ConnectedAccountScopes>(),
+        var binder = new ConnectedAccountResolver(new AccountConnections(built, [definition]), settings, built.GetRequiredService<ConnectedAccountScopes>(),
             Substitute.For<IDelegatedTokenRefresher>(), http, built, built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(),
             TimeProvider.System, Substitute.For<IOwnerChanges>(), NullLogger<ConnectedAccountResolver>.Instance);
+        List<IConnectedAccount> bound = [];
+        foreach (var grant in await accounts.LoadAllAsync(default))
+            bound.Add(await binder.BindAsync(grant, Microsoft.Extensions.FileProviders.NullChangeToken.Singleton, default)
+                ?? throw new InvalidOperationException("Test account provider is unavailable."));
+        return [.. bound];
     }
 
     private sealed class TestAccountProvider(AccountProviderKind kind) : IAccountProvider

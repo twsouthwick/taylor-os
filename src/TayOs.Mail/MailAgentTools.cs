@@ -10,7 +10,7 @@ internal sealed class MailAgentScope(IInboxBriefings inbox, ITayOsUser user, ICo
     public override async Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct)
     {
         var choices = new List<AgentToolScopeOption>();
-        foreach (var account in await user.Accounts.ListAsync(ct))
+        foreach (var account in await user.ReadAccountsAsync(ct))
         {
             if (!account.Access.HasFlag(ConnectedAccountAccess.MailRead))
             {
@@ -46,7 +46,7 @@ internal sealed class ReadAgentMail(IMailContentSource mail, ITayOsUser user)
     {
         var count = arguments.GetCount();
         var messages = await mail.ReadMessagesAsync(resource.Alias, count, ct);
-        var account = includeLinks ? await user.Accounts.GetAsync(resource.Alias, ct) : null;
+        var account = includeLinks ? await user.ReadAccountAsync(resource.Alias, ct) : null;
         var links = account?.Features.Get<IMessageLinkFeature>();
         return [.. messages.Take(count).Select(message => new AgentReadItem(
             AgentExcerpts.Item(message.Id, message.Subject, message.ReceivedAt, message.Body),

@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Primitives;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
@@ -42,7 +42,11 @@ public sealed class AccountSyncSchedulerTests : IDisposable
         var services = new ServiceCollection().AddSingleton(_store);
         services.AddTaylorOsExecutionScopes();
         services.AddScoped(sp => _orchestrators[sp.GetRequiredService<ICurrentUser>().User.Id]);
-        services.AddScoped<IUserAccounts>(sp => new Accounts(_accounts[sp.GetRequiredService<ICurrentUser>().User.Id]));
+        services.AddScoped(sp =>
+        {
+            var owner = sp.GetRequiredService<ICurrentUser>().User.Id;
+            return TestUsers.Features(owner, _accounts[owner].Select(account => CreateAccount(account.Key, account.Value)));
+        });
         _services = services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -150,23 +154,13 @@ public sealed class AccountSyncSchedulerTests : IDisposable
         return failures;
     }
 
-    private sealed class Accounts(Dictionary<string, Type[]> accounts) : IUserAccounts
+    private static IConnectedAccount CreateAccount(string alias, Type[] bound)
     {
-        public Task<IReadOnlyList<ConnectedAccountSummary>> ListAsync(CancellationToken ct) => throw new NotSupportedException();
-
-        public Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct)
+        var features = new FeatureCollection();
+        foreach (var feature in bound)
         {
-            if (!accounts.TryGetValue(alias, out var bound))
-            {
-                return Task.FromResult<IConnectedAccount?>(null);
-            }
-            var features = new FeatureCollection();
-            foreach (var feature in bound)
-            {
-                features[feature] = Substitute.For([feature], []);
-            }
-            return Task.FromResult<IConnectedAccount?>(new TayOs.Services.ConnectedAccount(alias, TestAccountProviders.Settings().Kind(ConnectedAccountProviders.Graph)!, alias,
-                new ReadOnlyFeatureCollection(features), new CancellationChangeToken(CancellationToken.None)));
+            features[feature] = Substitute.For([feature], []);
         }
+        return new ConnectedAccount(alias, new("synthetic", "Synthetic"), alias, features, NullChangeToken.Singleton);
     }
 }

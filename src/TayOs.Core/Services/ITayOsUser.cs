@@ -9,18 +9,14 @@ public interface ITayOsUser : IFeatureHost
     Guid Id { get; }
 }
 
-public interface IUserAccounts
+/// <summary>Refreshes a scope's connected account entries when their persisted state changes.</summary>
+public interface IUserAccountRefresh
 {
-    Task<IReadOnlyList<ConnectedAccountSummary>> ListAsync(CancellationToken ct);
-    Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct);
-
-    /// <summary>Resolves an account and identifies a readable grant whose provider is no longer configured.</summary>
-    async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(string alias, CancellationToken ct) =>
-        (await GetAsync(alias, ct), false);
+    Task RefreshAsync(CancellationToken ct);
 }
 
-public sealed record ConnectedAccountSummary(string Alias, string Provider, string DisplayName,
-    ConnectedAccountAccess Access);
+/// <summary>A readable account grant whose provider is unavailable for binding.</summary>
+public sealed record AccountProviderUnavailable(string Alias, string ProviderId, string DisplayName, ConnectedAccountAccess Access);
 
 public interface IUserFeeds : IFeedSourceResolver;
 
@@ -34,7 +30,29 @@ public static class TayOsUserExtensions
 {
     extension(ITayOsUser user)
     {
-        public IUserAccounts Accounts => user.Features.GetRequiredFeature<IUserAccounts>();
+        public IReadOnlyList<IConnectedAccount> Accounts => user.Features.GetAll<IConnectedAccount>();
+
+        public IConnectedAccount? Account(string alias) => user.Features.GetKeyed<IConnectedAccount>(alias);
+
+        public bool IsAccountProviderUnavailable(string alias) =>
+            user.Features.GetKeyed<AccountProviderUnavailable>(alias) is not null;
+
+        /// <summary>Refreshes invalidated account entries before enumerating them in a long-lived scope.</summary>
+        public async Task<IReadOnlyList<IConnectedAccount>> ReadAccountsAsync(CancellationToken ct)
+        {
+            if (user.Features.Get<IUserAccountRefresh>() is { } refresh)
+                await refresh.RefreshAsync(ct);
+            return user.Accounts;
+        }
+
+        /// <summary>Refreshes invalidated account entries before looking up an alias in a long-lived scope.</summary>
+        public async Task<IConnectedAccount?> ReadAccountAsync(string alias, CancellationToken ct)
+        {
+            if (user.Features.Get<IUserAccountRefresh>() is { } refresh)
+                await refresh.RefreshAsync(ct);
+            return user.Account(alias);
+        }
+
         public IUserFeeds Feeds => user.Features.GetRequiredFeature<IUserFeeds>();
     }
 }

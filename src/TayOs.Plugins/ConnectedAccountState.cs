@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
+using TayOs.Services;
 
 namespace TayOs.Data;
 
@@ -51,4 +52,7 @@ public interface IConnectedAccountRevisions
     /// alias or doesn't bind <typeparamref name="TFeature"/>.
     /// </summary>
     Task<Guid?> ReadAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class;
+
+    /// <summary>Binds the stored grant only if it matches the revision the caller is fencing its work on.</summary>
+    Task<(IConnectedAccount? Account, bool ProviderUnavailable)> BindAsync(string alias, Guid revision, CancellationToken ct);
 }

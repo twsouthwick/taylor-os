@@ -37,6 +37,13 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
             await test.ConnectAsync(test.OtherOwnerId, provider.Kind.Id, $"bob-{provider.Kind.Id}");
         }
 
+        var beforeScope = reads.Count;
+        await using var scope = await test.Services.CreateUserScopeAsync(test.OwnerId);
+        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        Assert.Equal(10, user.Accounts.Count);
+        Assert.All(user.Accounts, account => Assert.StartsWith("alice-", account.DisplayName));
+        Assert.Equal(2, reads.Count - beforeScope);
+
         var priorReads = reads.Count;
         var binder = test.Alice.GetRequiredService<IConnectedAccountBinder>();
         foreach (var provider in providers)
@@ -91,25 +98,25 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         const string connect = "/auth/accounts/google/connect";
         var start = await host.BeginAsync(browser, connect);
         Assert.Equal("/?accounts=connected", await browser.CallbackAsync(host.Authorize(start, mailbox, "initial")));
-        var connected = Assert.Single(await store.ListAsync(default));
-        var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.Alias, default));
+        var connected = Assert.Single(await store.LoadAllAsync(default));
+        var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
         Assert.Equal("provider-subject", initial.ProviderAccountId);
         Assert.Equal("synthetic-refresh-initial", initial.Tokens.RefreshToken);
         Assert.Equal(ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite | ConnectedAccountAccess.CalendarRead, initial.Access);
 
-        var reconnect = $"/auth/accounts/google/reconnect/{connected.Alias}";
+        var reconnect = $"/auth/accounts/google/reconnect/{connected.ConnectionId}";
         start = await host.BeginAsync(browser, reconnect, ConnectedAccountAccess.CalendarRead);
         Assert.Equal("/?accounts=reconnected", await browser.CallbackAsync(host.Authorize(start, mailbox, "new")));
-        var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.Alias, default));
+        var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
         Assert.NotEqual(initial.Revision, renewed.Revision);
         Assert.Equal("synthetic-refresh-new", renewed.Tokens.RefreshToken);
         Assert.Equal(ConnectedAccountAccess.CalendarRead, renewed.Access);
         Assert.Equal(browser.Session.SessionId, (await browser.ReadSessionAsync()).SessionId);
 
         await AssertAccountFormsAsync(host.Settings, store, ownerId, connect, reconnect);
-        using var removed = await browser.PostAsync($"/auth/accounts/remove/{connected.Alias}");
+        using var removed = await browser.PostAsync($"/auth/accounts/remove/{connected.ConnectionId}");
         Assert.Equal("/?accounts=removed-google", removed.Headers.Location?.OriginalString);
-        Assert.Empty(await store.ListAsync(default));
+        Assert.Empty(await store.LoadAllAsync(default));
         Assert.Equal(2, host.Provider.ExchangeAttempts);
         Assert.Empty(host.Provider.AttemptedWrites);
     }
@@ -125,7 +132,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         // As in Program.cs, the providers declare the scopes their features use.
         component.Services.AddTestMicrosoft();
         component.Services.AddTestGoogle();
-        component.Services.AddTestUserFeatures(ownerId, TestAccountResolver.Create(store));
+        component.Services.AddTestUserFeatures(ownerId, await TestAccountResolver.BindAllAsync(store));
         component.Services.AddSingleton(settings);
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));

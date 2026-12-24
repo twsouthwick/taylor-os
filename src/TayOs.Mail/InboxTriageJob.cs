@@ -24,7 +24,7 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
             if (grant.Revision != attempt.Grant || (grant.Access & ConnectedAccountAccess.MailRead) == 0)
                 throw new InboxTriageSupersededException();
 
-            var conversations = (await accounts.ResolveAsync(alias, ct))?.Conversations
+            var conversations = (await accounts.BindAsync(grant, ct))?.Conversations
                 ?? throw new JobReconnectException("This mailbox does not support automatic triage.");
             var checkedCount = 0;
             for (; checkedCount < BatchSize; checkedCount++)

@@ -15,7 +15,6 @@ public sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null)
 
 public interface IProviderAccountStore
 {
-    Task<ConnectedAccountSummary[]> ListAsync(CancellationToken ct);
     /// <summary>Loads the current owner's readable grants in one query for this provider.</summary>
     Task<AccountGrant[]> LoadAllAsync(CancellationToken ct);
     Task<ReconnectTarget?> GetReconnectTargetAsync(string id, CancellationToken ct);
@@ -36,14 +35,6 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     IEnumerable<IAccountRemovalObserver> removalObservers) : IProviderAccountStore
     where TRow : ProviderAccountRow, new()
 {
-    public async Task<ConnectedAccountSummary[]> ListAsync(CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        return await db.Set<TRow>().OrderBy(a => a.Connection.DisplayName).ThenBy(a => a.Alias)
-            .Select(a => new ConnectedAccountSummary(a.Alias, provider, a.Connection.DisplayName!, a.Access))
-            .ToArrayAsync(ct);
-    }
-
     public async Task<AccountGrant[]> LoadAllAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);

@@ -25,7 +25,7 @@ internal sealed partial class CleanupUnsubscribeChecks(MailAccounts accounts, Cl
         IReadOnlyDictionary<string, OneClickUnsubscribeResult> results;
         try
         {
-            results = (await accounts.ResolveAsync(alias, ct))?.RawMessages is { } messages
+            results = (await accounts.BindAsync(alias, grantRevision, ct))?.RawMessages is { } messages
                 ? await verifier.VerifyCandidatesAsync(messages, candidates,
                     token => plans.EnsureUnsubscribeCheckCurrentAsync(alias, grantRevision, lease, token), ct)
                 : new Dictionary<string, OneClickUnsubscribeResult>();

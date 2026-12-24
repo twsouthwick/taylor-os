@@ -116,7 +116,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
             var provider = definition.Kind.Id;
             services.RemoveAllKeyed<IAccountProvider>(provider);
             services.RemoveAllKeyed<AccountProviderMetadata>(provider);
-            services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider));
+            services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider, definition.Kind));
             services.AddKeyedSingleton(provider, FakeAccountProvider.MetadataFor(provider));
         }
         builder.TayOs.UseFakeAccountLinks();
@@ -156,7 +156,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         Assert.Equal("connected", await store.SaveAsync(provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
             new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: access));
-        var account = (await store.ListAsync(default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
+        var account = (await owner.GetRequiredService<ITayOsUser>().ReadAccountsAsync(default))
+            .Single(a => a.Provider.Id == provider && a.DisplayName == $"{subject}@example.test");
         var mailbox = Provider.Seed(ownerId, subject, $"{subject}@example.test");
         _mailboxes[(ownerId, account.Alias)] = mailbox;
         return (account.Alias, mailbox);

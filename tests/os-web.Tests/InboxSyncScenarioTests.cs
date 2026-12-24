@@ -174,7 +174,8 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
-        var calendar = (await accounts.ListAsync(default)).Single(a => a.DisplayName == "Calendar only").Alias;
+        var calendar = (await test.Alice.GetRequiredService<ITayOsUser>().ReadAccountsAsync(default))
+            .Single(a => a.DisplayName == "Calendar only").Alias;
         var generation = await GenerationAsync(test, calendar, ConnectedAccountProviders.Graph);
 
         var missingAccess = await Assert.ThrowsAsync<JobFailedException>(() => test.SyncAsync(test.OwnerId, calendar));

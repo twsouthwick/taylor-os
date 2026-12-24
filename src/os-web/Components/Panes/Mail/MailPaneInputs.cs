@@ -188,7 +188,7 @@ internal static class MailPaneInputs
             {
                 return null;
             }
-            var account = await user.Accounts.GetAsync(alias, ct);
+            var account = await user.ReadAccountAsync(alias, ct);
             return new(cached.Body, account?.MessageLink?.WebLink(message.Id));
         }
 

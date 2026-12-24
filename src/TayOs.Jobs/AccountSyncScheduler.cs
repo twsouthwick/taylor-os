@@ -70,7 +70,7 @@ internal sealed class AccountSyncScheduler(
             {
                 await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId, ct);
                 var services = userScope.ServiceProvider;
-                var account = await services.GetRequiredService<IUserAccounts>().GetAsync(alias, ct);
+                var account = services.GetRequiredService<ITayOsUser>().Account(alias);
                 if (account?.Features[schedule.Feature] is null)
                 {
                     continue;

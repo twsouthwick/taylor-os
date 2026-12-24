@@ -34,7 +34,7 @@ internal sealed class SyncInboxJobHandler(
             {
                 throw new JobFailedException("mail_read_access_required", "Add read mail access for this account before syncing its Inbox.");
             }
-            var account = await accounts.ResolveAsync(alias, ct);
+            var account = await accounts.BindAsync(grant, ct);
             var changes = account?.Inbox ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
             var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(alias, grant.Revision, ct);

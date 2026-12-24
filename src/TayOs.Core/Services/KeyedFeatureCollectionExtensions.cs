@@ -43,6 +43,22 @@ public static class KeyedFeatureCollectionExtensions
             return true;
         }
 
+        /// <summary>Adds or replaces an entry without moving an existing key in the insertion order.</summary>
+        public void SetKeyed<T>(string key, T item) where T : class
+        {
+            ArgumentNullException.ThrowIfNull(key);
+            ArgumentNullException.ThrowIfNull(item);
+            var entries = features.Get<KeyedEntries<T>>();
+            if (entries is not null && entries.Items.TryGetValue(key, out var entry))
+            {
+                features.Set(entries with { Items = entries.Items.Remove(key).Add(key, (entry.Index, item)) });
+            }
+            else
+            {
+                features.AddKeyed(key, item);
+            }
+        }
+
         public T? GetKeyed<T>(string key) where T : class
         {
             ArgumentNullException.ThrowIfNull(key);
