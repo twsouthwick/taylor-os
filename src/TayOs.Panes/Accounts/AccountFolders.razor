@@ -17,8 +17,10 @@
     @if (_nodes is { } nodes)
     {
         <p>Choose folders to sync in addition to Inbox.@(!_hasSnapshot ? " Expand a folder to include its children in the name filter." : null)</p>
-        <PaneTree Label="mail folders" Nodes="nodes" CheckedKeys="@_watched" LoadChildren="LoadChildrenAsync"
-                  OnCheckChanged="SetWatchedAsync" />
+        <div class="account-folders__tree">
+            <PaneTree Label="mail folders" Nodes="nodes" CheckedKeys="@_watched" LoadChildren="LoadChildrenAsync"
+                      OnCheckChanged="SetWatchedAsync" />
+        </div>
     }
     @if (_roots is not null && _unlisted.Count > 0)
     {

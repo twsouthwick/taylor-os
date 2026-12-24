@@ -96,10 +96,19 @@
 }
 
 @media (max-width: 56rem), (pointer: coarse) {
+    .account-access__extra {
+        min-block-size: 44px;
+    }
+
     .account-access__segments label {
         min-block-size: 44px;
         min-inline-size: 44px;
         overflow-wrap: anywhere;
+    }
+
+    .account-access__details summary {
+        min-block-size: 44px;
+        align-content: center;
     }
 }
 
