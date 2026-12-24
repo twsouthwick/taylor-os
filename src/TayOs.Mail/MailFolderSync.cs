@@ -102,7 +102,7 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
         _ => "The provider was temporarily unavailable. Sync will retry."
     };
 
-    private static async Task<MailFolderSyncBatch> ReadAsync(IMailFoldersFeature feature, string folderId, string? cursor, bool reset,
+    internal static async Task<MailFolderSyncBatch> ReadAsync(IMailFoldersFeature feature, string folderId, string? cursor, bool reset,
         CancellationToken ct)
     {
         Dictionary<string, MailFolderMessage> upserts = new(StringComparer.Ordinal);

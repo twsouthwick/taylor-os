@@ -16,8 +16,43 @@ public enum MessageConnectionState { Connected, NeedsReconnect, Disconnected }
 public sealed record MessageConnection(string Alias, MessageSourceKind Source, MessageConnectionState State,
     string DisplayName, DateTimeOffset? LastSyncedAtUtc = null);
 
-/// <summary>One message in a thread. <see cref="Sender"/> is a minimized name and <see cref="Text"/> a bounded preview.</summary>
-public sealed record ThreadMessage(string Sender, DateTimeOffset SentAt, string Text);
+/// <summary>
+/// One message in a thread. <see cref="Sender"/> is a minimized name and <see cref="Text"/> a bounded preview. Only
+/// <see cref="IMessageThreadSource.ReadThreadAsync"/> fills <see cref="Body"/>; it is untrusted plain text for display only and
+/// must not be sent to AI.
+/// </summary>
+public sealed record ThreadMessage(string Sender, DateTimeOffset SentAt, string Text)
+{
+    /// <summary>The saved full plain-text body, when <see cref="BodyState"/> is <see cref="ThreadMessageBodyState.Saved"/>.</summary>
+    public string? Body { get; init; }
+
+    public ThreadMessageBodyState BodyState { get; init; } = ThreadMessageBodyState.NotLoaded;
+
+    /// <summary>The provider's text was longer than the source keeps, so <see cref="Body"/> is only its start.</summary>
+    public bool BodyTruncated { get; init; }
+
+    /// <summary>The owner sent this message; it was saved from the Sent folder.</summary>
+    public bool IsFromOwner { get; init; }
+}
+
+/// <summary>Whether a thread message's full text was saved, so a missing body isn't mistaken for an empty one.</summary>
+public enum ThreadMessageBodyState
+{
+    /// <summary>Bodies aren't loaded for this read, such as thread lists.</summary>
+    NotLoaded,
+
+    /// <summary>The full text is saved; it may be empty.</summary>
+    Saved,
+
+    /// <summary>The full text hasn't been saved yet. A later sync saves it.</summary>
+    Pending,
+
+    /// <summary>The full text couldn't be read from the provider.</summary>
+    Failed,
+
+    /// <summary>The full text can't be shown, for example because the account can no longer read mail.</summary>
+    Unavailable
+}
 
 /// <summary>
 /// A source-neutral conversation thread. <see cref="Key"/> is opaque, owner-scoped and stable across syncs, and never
@@ -66,6 +101,9 @@ public interface IMessageThreadSource
     /// </summary>
     Task<MessageThreadList> ListRecentThreadsAsync(MessageThreadQuery query, CancellationToken cancellationToken);
 
-    /// <summary>Reads one thread by its key, or null when the owner has no such thread.</summary>
+    /// <summary>
+    /// Reads one thread by its key, or null when the owner has no such thread. Its messages carry saved bodies where the
+    /// source keeps them.
+    /// </summary>
     Task<MessageThread?> ReadThreadAsync(string threadKey, CancellationToken cancellationToken);
 }

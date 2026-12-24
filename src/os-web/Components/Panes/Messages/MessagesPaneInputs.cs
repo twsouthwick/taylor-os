@@ -24,7 +24,7 @@ internal static class MessagesPaneInputs
             var list = await threads.ListRecentThreadsAsync(new MessageThreadQuery(ActiveWithin), ct);
             var connections = list.Connections.Select(connection => new PaneMessageConnection(connection.Alias,
                 connection.DisplayName, connection.Source, connection.State, connection.LastSyncedAtUtc)).ToArray();
-            // Only counts leave this adapter; message previews stay out of the pane.
+            // Only counts leave this adapter for lists; message text is read one conversation at a time.
             return new PaneMessages(connections, list.Threads.Select(ToPane).ToArray());
         }
 
@@ -41,6 +41,18 @@ internal static class MessagesPaneInputs
             var list = await threads.ListRecentThreadsAsync(new MessageThreadQuery(MessageThreadLimits.MaxActiveWithin, MaxThreads: null), ct);
             return list.Threads.Where(thread => wanted.Contains(thread.Key)).Select(ToPane).ToArray();
         }
+
+        public async Task<IReadOnlyList<PaneThreadMessage>?> ReadMessagesAsync(string key, CancellationToken ct) =>
+            await threads.ReadThreadAsync(key, ct) is { } thread
+                ? thread.Messages.Select(message => new PaneThreadMessage(message.Sender, message.SentAt, message.IsFromOwner,
+                    message.Text, message.BodyState switch
+                    {
+                        ThreadMessageBodyState.Saved => PaneMessageBodyState.Saved,
+                        ThreadMessageBodyState.Failed => PaneMessageBodyState.Failed,
+                        ThreadMessageBodyState.Pending => PaneMessageBodyState.Pending,
+                        _ => PaneMessageBodyState.Unavailable
+                    }, message.BodyState == ThreadMessageBodyState.Saved ? message.Body ?? "" : null, message.BodyTruncated)).ToArray()
+                : null;
 
         private static PaneMessageThread ToPane(MessageThread thread) => new(thread.Key, thread.Connection.Alias,
             thread.Connection.Source, thread.Subject, thread.Participants.Count, thread.Messages.Count,

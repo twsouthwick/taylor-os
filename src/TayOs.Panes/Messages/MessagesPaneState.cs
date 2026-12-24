@@ -19,6 +19,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
     private int _loadVersion;
     private int _digestVersion;
     private int _digestCardsVersion;
+    private int _threadMessagesVersion;
     private IReadOnlySet<string> _digestCardKeys = new HashSet<string>();
     private WorkItemProgress? _queuedDigest;
 
@@ -44,6 +45,14 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
 
     /// <summary>Cards for digest threads that aren't among the recent conversations.</summary>
     public IReadOnlyList<PaneMessageThread> DigestCards { get; private set; } = [];
+
+    /// <summary>The conversation whose messages are loaded or loading.</summary>
+    public string? ThreadMessagesKey { get; private set; }
+
+    /// <summary>The selected conversation's saved messages, oldest first; null while loading or when it failed.</summary>
+    public IReadOnlyList<PaneThreadMessage>? ThreadMessages { get; private set; }
+
+    public bool ThreadMessagesFailed { get; private set; }
 
     public bool IsSaving(PaneActionItem item) => _savingActions.Contains(item.Key);
 
@@ -106,8 +115,42 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         }
     }
 
-    /// <summary>Reloads the saved conversations after the Inbox changes.</summary>
-    public Task ReloadAsync() => LoadAsync();
+    /// <summary>Reloads the saved conversations, and the selected conversation's messages, after the Inbox changes.</summary>
+    public Task ReloadAsync() => ThreadMessagesKey is { } key ? Task.WhenAll(LoadAsync(), LoadThreadMessagesAsync(key, keep: true)) : LoadAsync();
+
+    /// <summary>Loads one conversation's saved messages for its detail. Nothing is read from a mailbox.</summary>
+    public Task SelectThreadAsync(string key) => key == ThreadMessagesKey && ThreadMessages is not null
+        ? Task.CompletedTask : LoadThreadMessagesAsync(key, keep: false);
+
+    private async Task LoadThreadMessagesAsync(string key, bool keep)
+    {
+        var version = ++_threadMessagesVersion;
+        if (!keep || key != ThreadMessagesKey)
+        {
+            ThreadMessages = null;
+        }
+        ThreadMessagesKey = key;
+        ThreadMessagesFailed = false;
+        try
+        {
+            var messages = await source.ReadMessagesAsync(key, _lifetime.Token);
+            if (version == _threadMessagesVersion)
+            {
+                ThreadMessages = messages ?? [];
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (failures.IsTransient(exception) || failures.IsSavedDataUnavailable(exception))
+        {
+            logger.LogWarning("Could not load a conversation's messages.");
+            if (version == _threadMessagesVersion && ThreadMessages is null)
+            {
+                ThreadMessagesFailed = true;
+            }
+        }
+    }
 
     internal Task ReloadAccountAccessAsync()
     {
@@ -120,7 +163,11 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         DigestCards = [];
         _digestCardKeys = new HashSet<string>();
         _digestCardsVersion++;
-        return Task.WhenAll(LoadAsync(), LoadDigestAsync());
+        ThreadMessages = null;
+        ThreadMessagesFailed = false;
+        return ThreadMessagesKey is { } key
+            ? Task.WhenAll(LoadAsync(), LoadDigestAsync(), LoadThreadMessagesAsync(key, keep: false))
+            : Task.WhenAll(LoadAsync(), LoadDigestAsync());
     }
 
     /// <summary>Retries a digest load that failed, which otherwise waits for the next completed digest job.</summary>
