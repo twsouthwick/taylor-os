@@ -8,7 +8,13 @@ public sealed record WeatherSearchControl(string Query, bool Busy, EventCallback
 public sealed record WeatherEditorControl(long PlaceId, string PlaceName, string Label, bool Busy, bool IsDefault, EventCallback<string> LabelChanged,
     EventCallback Rename, EventCallback SetDefault, EventCallback Remove);
 
-public sealed record WeatherConditionsControl(string Place, CurrentWeather? Current, bool IsStale, bool Loading, EventCallback Refresh)
+/// <summary>One saved place's tab. <paramref name="Name"/> is shown and may be truncated; <paramref name="FullName"/> is always available.</summary>
+public sealed record WeatherPlaceTab(long Id, string Name, string FullName, bool IsDefault, int ActiveAlerts, AlertSeverity? AlertSeverity);
+
+/// <summary>The saved places, the default first, and the one whose weather is shown.</summary>
+public sealed record WeatherTabsControl(IReadOnlyList<WeatherPlaceTab> Places, long? Selected, EventCallback<long> Select);
+
+public sealed record WeatherConditionsControl(string Place, CurrentWeather? Current, bool IsStale)
 {
     public TemperatureUnit Unit { get; init; }
     public TimeZoneInfo? TimeZone { get; init; }
@@ -20,16 +26,18 @@ public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOf
     public WeatherCredit? Credit { get; init; }
 }
 
-/// <summary>The alerts still active at render time; <paramref name="Alerts"/> excludes any that have expired.</summary>
-public sealed record WeatherAlertsControl(string Place, IReadOnlyList<WeatherAlert> Alerts, DateTimeOffset RetrievedAt,
-    bool Loading, EventCallback Refresh)
+/// <summary>
+/// The alerts still active at <paramref name="Now"/>, most severe first; <paramref name="Alerts"/> excludes any that have
+/// expired.
+/// </summary>
+public sealed record WeatherAlertsControl(string Place, IReadOnlyList<WeatherAlert> Alerts, DateTimeOffset RetrievedAt, DateTimeOffset Now)
 {
     public TimeZoneInfo? TimeZone { get; init; }
 }
 
 /// <summary>A radar report with the controller-owned frame selection and playback state.</summary>
-public sealed record WeatherRadarControl(string Place, RadarReport Report, int Frame, bool Playing, bool Loading,
-    EventCallback TogglePlayback, EventCallback<int> SelectFrame, EventCallback Refresh)
+public sealed record WeatherRadarControl(string Place, RadarReport Report, int Frame, bool Playing,
+    EventCallback TogglePlayback, EventCallback<int> SelectFrame)
 {
     public TimeZoneInfo? TimeZone { get; init; }
     public bool IsStale { get; init; }
