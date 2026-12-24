@@ -1,0 +1,221 @@
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
+@using TayOs.Models
+@using TayOs.Tasks
+@inherits PaneControlComponent
+@inject ITasksPaneInputs Inputs
+@inject TimeProvider Clock
+@inject IPaneFailures Failures
+@inject IJSRuntime JS
+@inject ILogger<TasksTodayCard> Logger
+@inject PaneRoutes PaneRoutes
+
+<section class="tasks-today" aria-labelledby="tasks-today-title">
+    <h3 id="tasks-today-title"><a href="@PaneRoutes.Href(new(TasksPaneView.PaneId))">Tasks</a></h3>
+    @if (_loading || _zone is null)
+    {
+        <TodaySkeleton Label="Loading tasks" />
+    }
+    else if (_failed || _data is not { } data)
+    {
+        <p data-state="tasks-today-unavailable">Tasks are unavailable right now.</p>
+    }
+    else
+    {
+        var due = TasksDue.Select(data.Sources, Clock.GetUtcNow(), _zone);
+        var notices = Notices(data).ToArray();
+        @if (_zoneUnavailable)
+        {
+            <p class="tasks-today__notice" data-state="tasks-today-utc">Due dates are shown in UTC.</p>
+        }
+        @if (notices.Length > 0)
+        {
+            <ul class="tasks-today__notices" aria-label="Task account status">
+                @foreach (var notice in notices)
+                {
+                    <li @key="notice.Key" data-state="@notice.State">
+                        @notice.Text
+                        @if (notice.Reconnect)
+                        {
+                            <text> </text><a href="@PaneRoutes.Href(new("accounts"))">Open Accounts settings</a>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @if (due.Count > 0)
+        {
+            <ol class="tasks-today__list" aria-label="Overdue and due-today tasks">
+                @foreach (var task in due.Take(MaxShown))
+                {
+                    <li @key="task.Item.Key" class="tasks-today__task">
+                        <button type="button" class="tasks-today__title" @onclick="() => NavigateAsync(TasksDue.TaskDestination(task.Item.Key))">
+                            @task.Item.Fields.Title
+                        </button>
+                        <span class="tasks-today__meta">
+                            @if (task.Overdue)
+                            {
+                                <StatusChip Tone="StatusTone.Warning">Overdue</StatusChip>
+                            }
+                            <span class="tasks-today__due">@DueText(task)</span>
+                            <button type="button" class="tasks-today__source"
+                                    aria-label="@($"Open {task.Source.DisplayName} / {task.List.Name} in Tasks")"
+                                    @onclick="() => NavigateAsync(TasksDue.ListDestination(task.List.Key))">
+                                @task.Source.DisplayName · @task.List.Name
+                            </button>
+                        </span>
+                    </li>
+                }
+            </ol>
+            @if (due.Count > MaxShown)
+            {
+                <p class="tasks-today__more" data-state="tasks-today-more">
+                    <a href="@PaneRoutes.Href(new(TasksPaneView.PaneId))">@(due.Count - MaxShown) more</a>
+                </p>
+            }
+        }
+        else if (data.Sources.Count == 0)
+        {
+            @if (data.MissingAccess.Count == 0)
+            {
+                <p data-state="tasks-today-no-sources">
+                    Connect an account with Tasks access to see due tasks here.
+                    <a href="@PaneRoutes.Href(new("accounts"))">Open Accounts settings</a>
+                </p>
+            }
+        }
+        else if (data.Sources.All(source => CurrentStatus(source) == TaskSourceStatus.Fresh))
+        {
+            <p data-state="tasks-today-nothing-due">Nothing is overdue or due today.</p>
+        }
+    }
+</section>
+
+@code {
+    private const int MaxShown = 8;
+    private readonly CancellationTokenSource _lifetime = new();
+    private TasksPaneData? _data;
+    private TimeZoneInfo? _zone;
+    private bool _loading = true, _failed, _zoneUnavailable;
+    private int _loadVersion;
+
+    private sealed record Notice(string Key, string State, string Text, bool Reconnect = false);
+
+    protected override Task OnInitializedAsync()
+    {
+        Watch(TaskChangeTopics.Sources(), LoadAsync);
+        return LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var ct = _lifetime.Token;
+        await ReadZoneAsync(ct);
+        if (ct.IsCancellationRequested) return;
+        StateHasChanged();
+        _ = UpdateDayAsync(ct);
+    }
+
+    private async Task ReadZoneAsync(CancellationToken ct)
+    {
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", ct, "./_content/TayOs.Panes/tasks.js");
+            var id = await module.InvokeAsync<string>("getTimeZone", ct);
+            if (TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone))
+            {
+                _zone = zone;
+                return;
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+        catch (JSException ex)
+        {
+            Logger.LogWarning(ex, "Cannot read the device time zone; showing Today's tasks in UTC.");
+        }
+        (_zone, _zoneUnavailable) = (TimeZoneInfo.Utc, true);
+    }
+
+    // Redraws without rereading so tasks move to overdue when the day changes while Today stays open.
+    private async Task UpdateDayAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+                await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (Context.OwnerId is null)
+        {
+            _loading = false;
+            return;
+        }
+
+        var version = ++_loadVersion;
+        var ct = _lifetime.Token;
+        try
+        {
+            var data = await Inputs.ReadAsync(ct);
+            if (ct.IsCancellationRequested || version != _loadVersion) return;
+            (_data, _failed) = (data, false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Cannot load the Today tasks summary ({FailureType}).", ex.GetType().Name);
+            if (version == _loadVersion) (_data, _failed) = (null, true);
+        }
+        finally
+        {
+            if (version == _loadVersion) _loading = false;
+        }
+    }
+
+    private IEnumerable<Notice> Notices(TasksPaneData data)
+    {
+        foreach (var source in data.Sources)
+        {
+            var name = source.DisplayName;
+            var alias = source.Source.AccountAlias;
+            var status = CurrentStatus(source);
+            if (status == TaskSourceStatus.Fresh) continue;
+            yield return status switch
+            {
+                TaskSourceStatus.Stale => new(alias, "tasks-today-stale", $"{name}: Refresh failed. Showing the last saved tasks."),
+                TaskSourceStatus.OutcomeUnconfirmed => new(alias, "tasks-today-stale",
+                    $"{name}: A previous change could not be confirmed. Showing the last saved tasks."),
+                TaskSourceStatus.Unavailable => new(alias, "tasks-today-source-unavailable", $"{name}: Tasks are unavailable."),
+                TaskSourceStatus.Reconnect => new(alias, "tasks-today-reconnect", $"{name}: Reconnect this account to see tasks.", true),
+                _ => new(alias, "tasks-today-not-refreshed", $"{name}: Tasks haven't been refreshed yet."),
+            };
+        }
+        foreach (var gap in data.MissingAccess)
+            yield return new($"access-{gap.Alias}", "tasks-today-no-access", $"{gap.DisplayName} doesn't have Tasks access.", true);
+    }
+
+    private TaskSourceStatus CurrentStatus(TaskSourceSnapshot source) =>
+        source.Status == TaskSourceStatus.NotRefreshed
+            && SourceRefresh.LatestSync(Context.WorkItems, TaskJobKinds.Refresh, source.Source.AccountAlias)?.Status == WorkItemStatus.Failed
+            ? TaskSourceStatus.Unavailable : source.Status;
+
+    private string DueText(DueTask task) => task.Item.Fields.Due is TimedDue timed && !task.Overdue
+        ? $"Due {TimeZoneInfo.ConvertTime(timed.At, _zone!):t}"
+        : task.Overdue ? $"Due {task.Date:d}" : "Due today";
+
+    private Task NavigateAsync(PaneDestination destination) => _lifetime.IsCancellationRequested ? Task.CompletedTask
+        : Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask;
+
+    protected override void Dispose(bool disposing)
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        base.Dispose(disposing);
+    }
+}
