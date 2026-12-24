@@ -76,7 +76,7 @@
 }
 
 /* Medium panes keep list and detail side by side and fold the rail into a toggle above them. */
-@container pane (max-width: 65.999rem) {
+@container pane (max-width: 55.999rem) {
     .pane-layout--rail.pane-layout--detail > .pane-layout__grid {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
         grid-template-areas: "bar bar" "rail rail" "main detail";
@@ -99,7 +99,12 @@
     .pane-layout--rail.pane-layout--detail > .pane-layout__grid {
         --pane-stacked: 1;
         grid-template-columns: minmax(0, 1fr);
-        grid-template-areas: "bar" "rail" "main" "detail";
+        grid-template-areas: none;
+    }
+
+    /* Regions flow in source order so hidden ones leave no empty rows. */
+    .pane-layout__grid > * {
+        grid-area: auto;
     }
 
     .pane-layout--rail .pane-layout__rail-toggle,
