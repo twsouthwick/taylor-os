@@ -82,7 +82,7 @@ public sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IR
     public IReadOnlyList<InboxMessageView> Messages => Groups.SelectMany(g => g.Messages).ToList();
     public InboxGroupPage Group(InboxGroup group) => Groups.FirstOrDefault(g => g.Group == group) ?? new(group, 0, []);
 
-    /// <summary>The whole filtered Inbox in the query's sort order, without triage grouping.</summary>
+    /// <summary>The whole filtered Inbox in the query's sort order, without triage grouping or watched-folder mail.</summary>
     public InboxListPage Inbox { get; init; } = InboxListPage.Empty;
 }
 

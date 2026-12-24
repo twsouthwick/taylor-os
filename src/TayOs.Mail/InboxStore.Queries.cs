@@ -69,7 +69,8 @@ internal sealed partial class InboxStore
             groups.Add(await ReadGroupAsync(db, filtered, group, query.Sort, query.LimitFor(group), ct));
         }
         var needsYou = await InboxQueries.InGroup(db, platform, readable, InboxGroup.NeedsYou).CountAsync(ct);
-        var (total, inbox) = await ReadPageAsync(db, filtered, query.Sort, query.LimitForInbox(), ct);
+        // Watched-folder mail shares the triage index but isn't in the Inbox.
+        var (total, inbox) = await ReadPageAsync(db, filtered.Where(m => m.FolderId == null), query.Sort, query.LimitForInbox(), ct);
         return new InboxOverview(mailboxes, groups, needsYou) { Inbox = new(total, inbox) };
     }
 

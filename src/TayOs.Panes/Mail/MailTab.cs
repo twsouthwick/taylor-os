@@ -327,7 +327,7 @@ public sealed class MailTab : ControlPane
         ClearLink();
         switch (destination?.Section)
         {
-            case "briefing":
+            case PaneDestination.MailBriefingSection:
                 SetTab(analysis: true);
                 if (_briefingMailbox != destination.Account)
                 {

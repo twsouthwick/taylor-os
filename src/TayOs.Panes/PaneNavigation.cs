@@ -17,7 +17,10 @@ public sealed record PaneDestination(string PaneId, string? Section = null, stri
     public static PaneDestination MailAnalysisMessage(string mailbox, string messageId) =>
         new("mail", MailAnalysis, mailbox, messageId);
 
-    public static PaneDestination MailBriefing(string? mailbox = null) => new("mail", "briefing", mailbox);
+    /// <summary>The Briefing view on Mail's Analysis tab.</summary>
+    public const string MailBriefingSection = "briefing";
+
+    public static PaneDestination MailBriefing(string? mailbox = null) => new("mail", MailBriefingSection, mailbox);
 
     public static PaneDestination WorkstreamJob(string jobId) => new("workstreams", ItemId: jobId);
 }

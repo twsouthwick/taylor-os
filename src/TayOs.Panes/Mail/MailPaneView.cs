@@ -9,12 +9,15 @@ public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
     private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
 
     // The message key is the provider's message ID as unpadded base64url, so IDs with path separators stay one segment.
-    // A plain message link opens in the Inbox tab; the same message under analysis/ opens in its triage folder.
+    // A plain message link opens in the Inbox tab; the same message under analysis/ opens in its triage folder. The
+    // Analysis tab and its briefing, with or without a mailbox, have their own paths too.
     private static readonly PaneDetailRoute[] Routes =
     [
         new("accounts/{accountAlias}/messages/{messageKey}", AccountAlias(), MessageKey()),
-        new("{tab}", AnalysisTab()),
-        new("{tab}/accounts/{accountAlias}/messages/{messageKey}", AnalysisTab(), AccountAlias(), MessageKey()),
+        new("{tab}", Section("tab", PaneDestination.MailAnalysis)),
+        new("{tab}/accounts/{accountAlias}/messages/{messageKey}", Section("tab", PaneDestination.MailAnalysis), AccountAlias(), MessageKey()),
+        new("analysis/{view}", Section("view", PaneDestination.MailBriefingSection)),
+        new("analysis/{view}/accounts/{accountAlias}", Section("view", PaneDestination.MailBriefingSection), AccountAlias()),
     ];
 
     public override string Id => PaneId;
@@ -24,11 +27,11 @@ public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
 
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<InboxDigestCard>("inbox-digest", PaneRegion.Side)];
 
-    // Only "analysis" binds; the Inbox tab is the pane's own path.
-    private static PaneRouteParameter AnalysisTab() => PaneRouteParameter.Create<string>("tab",
-        (string segment, out string tab) => { tab = PaneDestination.MailAnalysis; return segment == PaneDestination.MailAnalysis; },
-        (destination, tab) => destination with { Section = tab },
-        destination => destination.Section == PaneDestination.MailAnalysis ? PaneDestination.MailAnalysis : null);
+    // Binds one section by its own name; the Inbox tab is the pane's own path.
+    private static PaneRouteParameter Section(string name, string section) => PaneRouteParameter.Create<string>(name,
+        (string segment, out string value) => { value = section; return segment == section; },
+        (destination, value) => destination with { Section = value },
+        destination => destination.Section == section ? section : null);
 
     private static PaneRouteParameter AccountAlias() => PaneRouteParameter.Create<string>("accountAlias",
         (string segment, out string alias) => { alias = segment; return true; },

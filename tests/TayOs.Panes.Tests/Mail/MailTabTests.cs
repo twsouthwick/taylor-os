@@ -184,6 +184,23 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task LeavingABriefingLinkForTheInboxTabNavigates()
+    {
+        var inputs = new FakeBriefing(OwnerId);
+        await using var context = CreateContext(new FakeInbox(Overview()));
+        context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
+        var navigation = new NavigationHarness(context, PaneDestination.MailBriefing("gmail-1"));
+        var tab = navigation.Render();
+        Assert.Equal("page", RailItem(tab, "Briefing").GetAttribute("aria-current"));
+
+        SectionTab(tab, "Inbox").Click();
+
+        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
+        Assert.Equal("page", SectionTab(tab, "Inbox").GetAttribute("aria-current"));
+        Assert.Equal("Inbox", tab.Find("#folder-heading").TextContent);
+    }
+
+    [Fact]
     public async Task IncludeAgainOnlyTargetsMessagesWithEditableKeep()
     {
         var inputs = new FakeBriefing(OwnerId);

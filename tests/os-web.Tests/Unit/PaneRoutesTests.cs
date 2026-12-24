@@ -56,11 +56,20 @@ public sealed class PaneRoutesTests
     public void MailViewsWithoutAMessageOpenTheirTab()
     {
         Assert.Equal("./mail", _routes.Href(new PaneDestination("mail")));
-        Assert.Equal("./mail", _routes.Href(PaneDestination.MailBriefing("gmail-1")));
         Assert.Equal(new PaneDestination("mail"), _routes.Match("mail"));
         Assert.Equal("./mail/analysis", _routes.Href(PaneDestination.MailNeedsYou()));
         Assert.Equal(PaneDestination.MailNeedsYou(), _routes.Match("mail/analysis"));
         Assert.Null(_routes.Match("mail/inbox"));
+    }
+
+    [Theory]
+    [InlineData("gmail-1", "./mail/analysis/briefing/accounts/gmail-1")]
+    [InlineData(null, "./mail/analysis/briefing")]
+    public void BriefingLinksOpenUnderAnalysisAndKeepTheirMailbox(string? mailbox, string href)
+    {
+        Assert.Equal(href, _routes.Href(PaneDestination.MailBriefing(mailbox)));
+        Assert.Equal(PaneDestination.MailBriefing(mailbox), _routes.Match(href[2..]));
+        Assert.Null(_routes.Match("mail/analysis/other"));
     }
 
     [Fact]

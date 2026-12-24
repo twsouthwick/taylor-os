@@ -650,7 +650,8 @@ run's GUID. Bind provider IDs that can contain `/`, `+` or `=` as an opaque key:
 [`MailPaneView`](src/TayOs.Panes/Mail/MailPaneView.cs) binds
 `accounts/{accountAlias}/messages/{messageKey}`, where the key is the message ID as unpadded base64url
 and only the canonical key matches. Mail also binds its Analysis tab as a `{tab}` parameter that accepts only
-`analysis`, both alone and in front of the message route, so a tab and a triage message link each have one path. A destination without an `ItemId`, such as a view or section,
+`analysis`, both alone and in front of the message route, and binds Briefing as `analysis/{view}`, with an optional
+`accounts/{accountAlias}`, so a tab, its briefing and a triage message link each have one path. A destination without an `ItemId`, such as a view or section,
 links to the pane's own path. Use `PaneNavigation.Navigate` for interactive selection or
 `PaneRoutes.Href` for an app-relative anchor; don't build detail URLs by concatenation or use
 query parameters for selection. Route shapes may not overlap each other or host endpoints.
