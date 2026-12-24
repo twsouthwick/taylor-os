@@ -4,7 +4,7 @@ using TayOs.Models;
 
 namespace TayOs.Components.Panes.Mail;
 
-/// <summary>The list filters, bound by the command bar and sent with every Inbox query.</summary>
+/// <summary>The list filters, bound by the Mail rail and sent with every Inbox query.</summary>
 public sealed class MailInboxFilter
 {
     public string Search { get; set; } = "";

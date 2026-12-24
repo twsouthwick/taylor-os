@@ -17,3 +17,14 @@
     margin: 0;
     padding: 0;
 }
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .mail-rail ::deep .pane-rail-item {
+        min-block-size: 44px;
+    }
+
+    .rail-about summary {
+        min-block-size: 44px;
+        align-content: center;
+    }
+}
