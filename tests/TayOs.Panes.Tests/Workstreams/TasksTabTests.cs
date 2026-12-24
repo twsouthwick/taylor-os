@@ -163,26 +163,32 @@ public sealed class TasksTabTests
             }
         };
 
-        var tab = ui.Render<TasksTab>(p => p.Add(t => t.Context, context).AddCascadingValue(Selection(first.Id)));
+        var tab = ui.Render<CascadingValue<PaneNavigation>>(p => SetSelection(p, first.Id));
         Assert.Contains("Loading job", tab.Markup);
 
-        tab.Render(p => p.AddCascadingValue(Selection(saved.Id)));
+        tab.Render(p => SetSelection(p, saved.Id));
         Assert.True(firstRead.IsCancellationRequested);
         Assert.Equal(saved.Title, tab.Find(".pane-detail h3").TextContent);
         Assert.Contains("No jobs yet.", tab.Markup);
 
-        await tab.InvokeAsync(() => late.SetResult(first));
+        var controller = tab.FindComponent<TasksTab>();
+        var renderCount = controller.RenderCount;
+        late.SetResult(first);
+        controller.WaitForState(() => controller.RenderCount > renderCount);
         Assert.Equal(saved.Title, tab.Find(".pane-detail h3").TextContent);
 
-        tab.Render(p => p.AddCascadingValue(Selection("missing")));
+        tab.Render(p => SetSelection(p, "missing"));
         Assert.Contains("This job is unavailable.", tab.Markup);
         Assert.Empty(tab.FindAll(".pane-detail__actions button, .action-confirmation button"));
         Assert.DoesNotContain(saved.Title, tab.Markup);
 
-        tab.Render(p => p.AddCascadingValue(Selection(null)));
+        tab.Render(p => SetSelection(p, null));
         Assert.NotNull(tab.Find("[data-state=no-selection]"));
 
-        static PaneNavigation Selection(string? id) => new(new PaneDestination("workstreams", ItemId: id), default);
+        void SetSelection(
+            ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, string? id) =>
+            parameters.Add(c => c.Value, new PaneNavigation(new PaneDestination("workstreams", ItemId: id), default))
+                .AddChildContent<TasksTab>(child => child.Add(t => t.Context, context));
     }
 
     [Fact]
