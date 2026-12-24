@@ -145,8 +145,8 @@ public sealed class OpenMeteoProviderTests
 
     private static readonly DateTimeOffset Retrieved = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
 
-    private static IWeatherProvider Provider(FakeClients clients, FakeTimeProvider? clock = null) =>
-        WeatherTestServices.Resolve<IWeatherProvider>(tayOs => tayOs.AddOpenMeteo(), clients, clock ?? new(Retrieved));
+    private static TestWeather Provider(FakeClients clients, FakeTimeProvider? clock = null) =>
+        WeatherTestServices.Resolve(tayOs => tayOs.AddOpenMeteo(), clients, clock ?? new(Retrieved));
 
     private sealed class FakeClients(string content) : IHttpClientFactory
     {

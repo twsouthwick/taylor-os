@@ -1,0 +1,12 @@
+@* The attribution the forecast's provider requires, from the report that's shown. *@
+@if (Credit is { } credit)
+{
+    <small>
+        <a href="@credit.SourceUrl">Weather data by @credit.Source</a>
+        <span> · <a href="@credit.LicenceUrl">@credit.Licence</a></span>
+    </small>
+}
+
+@code {
+    [Parameter] public WeatherCredit? Credit { get; set; }
+}

@@ -75,7 +75,7 @@ public sealed class NwsAlertProviderTests
         var clients = new FakeClients(HttpStatusCode.BadRequest,
             """{"title":"Invalid Parameter","status":400,"detail":"Parameter \"point\" is invalid: out of bounds"}""");
 
-        var report = await Provider(clients).ReadAlertsAsync(51.5, -0.12, default);
+        var report = await Provider(clients).ReadAlertsAsync(49.9, -97.14, default);
 
         Assert.Equal(AlertCoverage.NotCovered, report.Coverage);
         Assert.Empty(report.Alerts);
@@ -108,8 +108,8 @@ public sealed class NwsAlertProviderTests
         Assert.Equal(new Uri(expected), Assert.Single(report.Alerts).IssuerLink);
     }
 
-    private static IAlertProvider Provider(FakeClients clients) =>
-        WeatherTestServices.Resolve<IAlertProvider>(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
+    private static TestWeather Provider(FakeClients clients) =>
+        WeatherTestServices.Resolve(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
 
     private static string Features(params object[] properties) =>
         JsonSerializer.Serialize(new { type = "FeatureCollection", features = properties.Select(p => new { properties = p }) });

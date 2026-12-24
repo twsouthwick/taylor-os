@@ -12,9 +12,13 @@ public sealed record WeatherConditionsControl(string Place, CurrentWeather? Curr
 {
     public TemperatureUnit Unit { get; init; }
     public TimeZoneInfo? TimeZone { get; init; }
+    public WeatherCredit? Credit { get; init; }
 }
 
-public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOffset RetrievedAt, bool IsStale, TemperatureUnit Unit);
+public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOffset RetrievedAt, bool IsStale, TemperatureUnit Unit)
+{
+    public WeatherCredit? Credit { get; init; }
+}
 
 /// <summary>The alerts still active at render time; <paramref name="Alerts"/> excludes any that have expired.</summary>
 public sealed record WeatherAlertsControl(string Place, IReadOnlyList<WeatherAlert> Alerts, DateTimeOffset RetrievedAt,

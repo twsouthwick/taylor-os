@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
+using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -21,7 +22,8 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        IWeatherPlaces Store(Guid owner) => Places(factory, owner);
+        var published = new Published();
+        IWeatherPlaces Store(Guid owner) => Places(factory, owner, published);
 
         var oregon = new WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
         var maine = new WeatherLocation(2, "Portland", "Maine", "United States", 43.66, -70.26);
@@ -46,6 +48,7 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         Assert.True(await Store(alice).RemoveAsync(maine.Id, default));
         Assert.Equal(new SavedWeatherPlace(oregon, "Home", false), Assert.Single(await Store(alice).ListAsync(default)));
         Assert.True(Assert.Single(await Store(bob).ListAsync(default)).IsDefault);
+        Assert.Equal([alice, alice, bob, bob, alice, alice, alice, alice], published.Owners);
     }
 
     [PostgresFact]
@@ -98,10 +101,20 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         return factory;
     }
 
-    private static IWeatherPlaces Places(IDbContextFactory<TayOsDbContext> factory, Guid owner)
+    private static IWeatherPlaces Places(IDbContextFactory<TayOsDbContext> factory, Guid owner, Published? published = null)
     {
         var services = WeatherServices();
         services.AddSingleton(new OwnerContexts(factory).For(owner));
+        services.AddSingleton<ICurrentUser>(new TestCurrentUser(owner));
+        services.AddSingleton<IOwnerChangePublisher>(published ?? new Published());
         return services.BuildServiceProvider().GetRequiredService<IWeatherPlaces>();
+    }
+
+    /// <summary>Records the owners told their saved places changed.</summary>
+    private sealed class Published : IOwnerChangePublisher
+    {
+        public List<Guid> Owners { get; } = [];
+
+        public void Publish(Guid ownerId, ChangeTopic topic) => Owners.Add(ownerId);
     }
 }

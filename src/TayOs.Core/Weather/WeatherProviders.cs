@@ -1,21 +1,79 @@
+using Microsoft.AspNetCore.Http.Features;
+using TayOs.Services;
 using TayOs.Services.Weather;
 
 namespace TayOs.Weather;
 
-/// <summary>Place search and forecasts. Implemented by a forecast provider such as <c>TayOs.Weather.OpenMeteo</c>.</summary>
-public interface IWeatherProvider
+/// <summary>
+/// One of the owner's saved weather places, built by the <see cref="IWeatherPlaceFeatureContext"/> chain. Forecast, radar and
+/// alert providers add <see cref="IForecastFeature"/>, <see cref="IRadarFeature"/> and <see cref="IAlertFeature"/> only where
+/// they can serve the place. <see cref="Name"/> is the owner's label, or the city when the place has none.
+/// </summary>
+public interface IWeatherPlace : IFeatureHost
+{
+    long Id { get; }
+    string Name { get; }
+    double Latitude { get; }
+    double Longitude { get; }
+}
+
+/// <summary>
+/// The setup a saved weather place is built with. Links registered with
+/// <c>AddFeatureProvider&lt;IWeatherPlaceFeatureContext, T&gt;</c> change <c>Host.Features</c>.
+/// </summary>
+public interface IWeatherPlaceFeatureContext : IFeatureContext<IWeatherPlace>;
+
+/// <summary>The place's current conditions and forecast, from a forecast provider such as <c>TayOs.Weather.OpenMeteo</c>.</summary>
+public interface IForecastFeature
 {
     /// <summary>The attribution the provider's terms require wherever its forecast is shown.</summary>
     WeatherCredit Credit { get; }
 
-    Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
-    Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct);
+    /// <exception cref="WeatherUnavailableException">The provider is unavailable.</exception>
+    Task<WeatherReport> ReadWeatherAsync(CancellationToken ct);
 }
 
-/// <summary>Recent precipitation radar. Implemented by a radar provider such as <c>TayOs.Weather.Noaa</c>.</summary>
-public interface IRadarProvider
+/// <summary>Recent precipitation radar centered on the place, from a radar provider such as <c>TayOs.Weather.Noaa</c>.</summary>
+public interface IRadarFeature
 {
-    Task<RadarReport> ReadRadarAsync(double latitude, double longitude, CancellationToken ct);
+    /// <exception cref="RadarUnavailableException">The provider is unavailable.</exception>
+    Task<RadarReport> ReadRadarAsync(CancellationToken ct);
+}
+
+/// <summary>Active official alerts for the place, from an alert provider such as <c>TayOs.Weather.Noaa</c>.</summary>
+public interface IAlertFeature
+{
+    /// <exception cref="AlertsUnavailableException">The provider is unavailable.</exception>
+    Task<AlertReport> ReadAlertsAsync(CancellationToken ct);
+}
+
+/// <summary>Place search, which isn't tied to a saved place. Implemented by a forecast provider such as <c>TayOs.Weather.OpenMeteo</c>.</summary>
+public interface IWeatherPlaceSearch
+{
+    /// <exception cref="WeatherUnavailableException">The provider is unavailable.</exception>
+    Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
+}
+
+/// <summary>
+/// The current user's saved places as <see cref="IWeatherPlace"/> hosts, added by the Weather module. The first read loads
+/// them and adds each to the user's features with <c>AddKeyed(id, place)</c>; a read after they change rebuilds them.
+/// </summary>
+public interface IUserWeatherPlaces
+{
+    /// <summary>The saved places, the default first, then by label or city.</summary>
+    Task<IReadOnlyList<IWeatherPlace>> ListAsync(CancellationToken ct);
+
+    /// <summary>The saved place with <paramref name="id"/>, or null when the owner hasn't saved it.</summary>
+    Task<IWeatherPlace?> GetAsync(long id, CancellationToken ct);
+}
+
+public static class WeatherPlaceUserExtensions
+{
+    extension(ITayOsUser user)
+    {
+        /// <summary>The user's saved weather places. Requires the Weather module.</summary>
+        public IUserWeatherPlaces WeatherPlaces => user.Features.GetRequiredFeature<IUserWeatherPlaces>();
+    }
 }
 
 /// <summary>Reads provider-validated PNGs from the radar cache without fetching on a miss.</summary>
@@ -24,12 +82,6 @@ public interface IRadarImageReader
     const string RoutePrefix = "/weather/radar/images";
 
     ReadOnlyMemory<byte>? ReadCachedPng(Guid key);
-}
-
-/// <summary>Active official alerts. Implemented by an alert provider such as <c>TayOs.Weather.Noaa</c>.</summary>
-public interface IAlertProvider
-{
-    Task<AlertReport> ReadAlertsAsync(double latitude, double longitude, CancellationToken ct);
 }
 
 /// <summary>Current conditions and the forecast from one provider response, retrieved at <paramref name="RetrievedAt"/>.</summary>

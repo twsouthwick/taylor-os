@@ -36,8 +36,17 @@ public enum TemperatureUnit
     Fahrenheit,
 }
 
-/// <summary>Current conditions and the forecast from one provider response, retrieved at <paramref name="RetrievedAt"/>.</summary>
-public sealed record WeatherReport(DateTimeOffset RetrievedAt, CurrentWeather? Current, WeatherForecast? Forecast);
+/// <summary>
+/// Current conditions and the forecast from one provider response, retrieved at <paramref name="RetrievedAt"/>. Show
+/// <see cref="Credit"/>, the attribution the provider's terms require, wherever the report appears.
+/// </summary>
+public sealed record WeatherReport(DateTimeOffset RetrievedAt, CurrentWeather? Current, WeatherForecast? Forecast)
+{
+    public WeatherCredit? Credit { get; init; }
+}
+
+/// <summary>"Weather data by <paramref name="Source"/>" linked to <paramref name="SourceUrl"/>, and its <paramref name="Licence"/>.</summary>
+public sealed record WeatherCredit(string Source, string SourceUrl, string Licence, string LicenceUrl);
 
 public sealed record CurrentWeather(DateTimeOffset ModelTime, double? Temperature, double? FeelsLike,
     double? WindSpeed, double? Humidity, double? Precipitation);

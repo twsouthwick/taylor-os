@@ -124,14 +124,17 @@ public sealed class WeatherTab : ControlPane
         yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
             new(selected.Label ?? PlaceName(selected.Location), current,
                 current is not null && Clock.GetUtcNow() - current.ModelTime >= StaleAfter,
-                _weatherRequest is not null, Bind(selected, ReadWeatherAsync)) { Unit = _unit, TimeZone = forecast?.TimeZone });
+                _weatherRequest is not null, Bind(selected, ReadWeatherAsync))
+            {
+                Unit = _unit, TimeZone = forecast?.TimeZone, Credit = _report?.Credit,
+            });
         foreach (var control in AlertControls(selected, forecast?.TimeZone))
             yield return control;
         foreach (var control in RadarControls(selected, forecast?.TimeZone))
             yield return control;
         if (forecast is not null && _report is { } report)
             yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
-                new(forecast, report.RetrievedAt, Clock.GetUtcNow() - report.RetrievedAt >= StaleAfter, _unit));
+                new(forecast, report.RetrievedAt, Clock.GetUtcNow() - report.RetrievedAt >= StaleAfter, _unit) { Credit = report.Credit });
         else if (_report is not null && _weatherRequest is null)
             yield return new PaneStateControl("weather-forecast-unavailable", PaneRegion.Main, PaneStateKind.Notice,
                 "The forecast is unavailable for this place.");

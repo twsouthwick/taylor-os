@@ -2,12 +2,18 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Plugins;
+using TayOs.Services;
 
 namespace TayOs.Weather;
 
-internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts) : IWeatherPlaces
+internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts, ICurrentUser user, IOwnerChangePublisher changes)
+    : IWeatherPlaces
 {
+    /// <summary>Published after a saved place is added, renamed, removed or made the default, so place hosts are rebuilt.</summary>
+    internal static ChangeTopic PlacesChanged { get; } = new("weather.places");
+
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
@@ -23,7 +29,7 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts) : IWeath
         if (!location.IsValid)
             throw new ArgumentException("The selected weather location is invalid.", nameof(location));
 
-        return ChangeAsync(async db =>
+        return ChangePlacesAsync(async db =>
         {
             if (await db.WeatherPlaces.AnyAsync(place => place.Id == location.Id, ct))
                 return SaveWeatherPlaceResult.AlreadySaved;
@@ -36,7 +42,7 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts) : IWeath
                 Latitude = location.Latitude, Longitude = location.Longitude,
             });
             return SaveWeatherPlaceResult.Saved;
-        }, ct);
+        }, result => result == SaveWeatherPlaceResult.Saved, ct);
     }
 
     public Task<bool> RenameAsync(long id, string label, CancellationToken ct)
@@ -93,13 +99,23 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts) : IWeath
     }
 
     private Task<bool> ChangePlaceAsync(long id, Func<TayOsDbContextBase, WeatherPlaceRow, Task> change, CancellationToken ct) =>
-        ChangeAsync(async db =>
+        ChangePlacesAsync(async db =>
         {
             var place = await db.WeatherPlaces.SingleOrDefaultAsync(place => place.Id == id, ct);
             if (place is null) return false;
             await change(db, place);
             return true;
-        }, ct);
+        }, changed => changed, ct);
+
+    /// <summary>Commits <paramref name="change"/> and, when <paramref name="changed"/> holds for its result, tells the owner's scopes.</summary>
+    private async Task<T> ChangePlacesAsync<T>(Func<TayOsDbContextBase, Task<T>> change, Func<T, bool> changed, CancellationToken ct)
+    {
+        var owner = user.User.Id;
+        var result = await ChangeAsync(change, ct);
+        if (changed(result))
+            changes.Publish(owner, PlacesChanged);
+        return result;
+    }
 
     /// <summary>Runs <paramref name="change"/> under the owner lock and commits it.</summary>
     private async Task<T> ChangeAsync<T>(Func<TayOsDbContextBase, Task<T>> change, CancellationToken ct)
