@@ -22,8 +22,7 @@ internal static class MessagesPaneInputs
         public async Task<PaneMessages> ListRecentAsync(CancellationToken ct)
         {
             var list = await threads.ListRecentThreadsAsync(new MessageThreadQuery(ActiveWithin), ct);
-            var connections = list.Connections.Select(connection => new PaneMessageConnection(connection.Alias,
-                connection.DisplayName, connection.Source, connection.State, connection.LastSyncedAtUtc)).ToArray();
+            var connections = list.Connections.Select(ToPane).ToArray();
             // Only counts leave this adapter for lists; message text is read one conversation at a time.
             return new PaneMessages(connections, list.Threads.Select(ToPane).ToArray());
         }
@@ -42,17 +41,20 @@ internal static class MessagesPaneInputs
             return list.Threads.Where(thread => wanted.Contains(thread.Key)).Select(ToPane).ToArray();
         }
 
-        public async Task<IReadOnlyList<PaneThreadMessage>?> ReadMessagesAsync(string key, CancellationToken ct) =>
+        public async Task<PaneThreadDetail?> ReadThreadAsync(string key, CancellationToken ct) =>
             await threads.ReadThreadAsync(key, ct) is { } thread
-                ? thread.Messages.Select(message => new PaneThreadMessage(message.Sender, message.SentAt, message.IsFromOwner,
+                ? new(ToPane(thread), ToPane(thread.Connection), thread.Messages.Select(message => new PaneThreadMessage(message.Sender, message.SentAt, message.IsFromOwner,
                     message.Text, message.BodyState switch
                     {
                         ThreadMessageBodyState.Saved => PaneMessageBodyState.Saved,
                         ThreadMessageBodyState.Failed => PaneMessageBodyState.Failed,
                         ThreadMessageBodyState.Pending => PaneMessageBodyState.Pending,
                         _ => PaneMessageBodyState.Unavailable
-                    }, message.BodyState == ThreadMessageBodyState.Saved ? message.Body ?? "" : null, message.BodyTruncated)).ToArray()
+                    }, message.BodyState == ThreadMessageBodyState.Saved ? message.Body ?? "" : null, message.BodyTruncated)).ToArray())
                 : null;
+
+        private static PaneMessageConnection ToPane(MessageConnection connection) => new(connection.Alias,
+            connection.DisplayName, connection.Source, connection.State, connection.LastSyncedAtUtc);
 
         private static PaneMessageThread ToPane(MessageThread thread) => new(thread.Key, thread.Connection.Alias,
             thread.Connection.Source, thread.Subject, thread.Participants.Count, thread.Messages.Count,

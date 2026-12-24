@@ -19,7 +19,8 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
     private int _loadVersion;
     private int _digestVersion;
     private int _digestCardsVersion;
-    private int _threadMessagesVersion;
+    private int _threadVersion;
+    private CancellationTokenSource? _threadRead;
     private IReadOnlySet<string> _digestCardKeys = new HashSet<string>();
     private WorkItemProgress? _queuedDigest;
 
@@ -46,11 +47,14 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
     /// <summary>Cards for digest threads that aren't among the recent conversations.</summary>
     public IReadOnlyList<PaneMessageThread> DigestCards { get; private set; } = [];
 
-    /// <summary>The conversation whose messages are loaded or loading.</summary>
-    public string? ThreadMessagesKey { get; private set; }
+    /// <summary>The selected conversation, which is loaded or loading.</summary>
+    public string? SelectedKey { get; private set; }
 
-    /// <summary>The selected conversation's saved messages, oldest first; null while loading or when it failed.</summary>
-    public IReadOnlyList<PaneThreadMessage>? ThreadMessages { get; private set; }
+    /// <summary>The selected conversation with its saved messages; null while loading, when it failed or when it's unavailable.</summary>
+    public PaneThreadDetail? SelectedThread { get; private set; }
+
+    /// <summary>The selected conversation's read finished: it isn't the owner's or no longer exists.</summary>
+    public bool SelectedUnavailable { get; private set; }
 
     public bool ThreadMessagesFailed { get; private set; }
 
@@ -115,41 +119,69 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         }
     }
 
-    /// <summary>Reloads the saved conversations, and the selected conversation's messages, after the Inbox changes.</summary>
-    public Task ReloadAsync() => ThreadMessagesKey is { } key ? Task.WhenAll(LoadAsync(), LoadThreadMessagesAsync(key, keep: true)) : LoadAsync();
+    /// <summary>Reloads the saved conversations, and the selected conversation, after the Inbox changes.</summary>
+    public Task ReloadAsync() => SelectedKey is { } key ? Task.WhenAll(LoadAsync(), LoadThreadAsync(key, keep: true)) : LoadAsync();
 
-    /// <summary>Loads one conversation's saved messages for its detail. Nothing is read from a mailbox.</summary>
-    public Task SelectThreadAsync(string key) => key == ThreadMessagesKey && ThreadMessages is not null
-        ? Task.CompletedTask : LoadThreadMessagesAsync(key, keep: false);
+    /// <summary>
+    /// Reads one of the owner's conversations by its key, whether or not it's listed. Nothing is read from a mailbox and
+    /// nothing is changed.
+    /// </summary>
+    public Task SelectThreadAsync(string key) => key == SelectedKey && (SelectedThread is not null || SelectedUnavailable)
+        ? Task.CompletedTask : LoadThreadAsync(key, keep: false);
 
-    private async Task LoadThreadMessagesAsync(string key, bool keep)
+    /// <summary>Forgets the selected conversation and cancels its read.</summary>
+    public void ClearSelection()
     {
-        var version = ++_threadMessagesVersion;
-        if (!keep || key != ThreadMessagesKey)
-        {
-            ThreadMessages = null;
-        }
-        ThreadMessagesKey = key;
+        CancelThreadRead();
+        _threadVersion++;
+        SelectedKey = null;
+        SelectedThread = null;
+        SelectedUnavailable = false;
         ThreadMessagesFailed = false;
+    }
+
+    private async Task LoadThreadAsync(string key, bool keep)
+    {
+        var version = ++_threadVersion;
+        keep &= key == SelectedKey;
+        if (!keep)
+        {
+            // A different conversation's read is obsolete.
+            CancelThreadRead();
+            SelectedThread = null;
+            SelectedUnavailable = false;
+        }
+        SelectedKey = key;
+        ThreadMessagesFailed = false;
+        _threadRead ??= CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var ct = _threadRead.Token;
         try
         {
-            var messages = await source.ReadMessagesAsync(key, _lifetime.Token);
-            if (version == _threadMessagesVersion)
+            var thread = await source.ReadThreadAsync(key, ct);
+            if (version == _threadVersion)
             {
-                ThreadMessages = messages ?? [];
+                SelectedThread = thread;
+                SelectedUnavailable = thread is null;
             }
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
         catch (Exception exception) when (failures.IsTransient(exception) || failures.IsSavedDataUnavailable(exception))
         {
-            logger.LogWarning("Could not load a conversation's messages.");
-            if (version == _threadMessagesVersion && ThreadMessages is null)
+            logger.LogWarning("Could not load a conversation.");
+            if (version == _threadVersion && SelectedThread is null)
             {
                 ThreadMessagesFailed = true;
             }
         }
+    }
+
+    private void CancelThreadRead()
+    {
+        _threadRead?.Cancel();
+        _threadRead?.Dispose();
+        _threadRead = null;
     }
 
     internal Task ReloadAccountAccessAsync()
@@ -163,10 +195,8 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         DigestCards = [];
         _digestCardKeys = new HashSet<string>();
         _digestCardsVersion++;
-        ThreadMessages = null;
-        ThreadMessagesFailed = false;
-        return ThreadMessagesKey is { } key
-            ? Task.WhenAll(LoadAsync(), LoadDigestAsync(), LoadThreadMessagesAsync(key, keep: false))
+        return SelectedKey is { } key
+            ? Task.WhenAll(LoadAsync(), LoadDigestAsync(), LoadThreadAsync(key, keep: false))
             : Task.WhenAll(LoadAsync(), LoadDigestAsync());
     }
 
@@ -396,6 +426,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
 
     public void Dispose()
     {
+        CancelThreadRead();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }

@@ -14,7 +14,16 @@ public sealed record ThreadListData(IReadOnlyList<PaneMessageThread> Threads, IR
 public sealed record ThreadDetailData(PaneMessageThread? Thread, PaneMessageConnection? Connection, DateTimeOffset Now,
     PaneDigestThread? Summary, IReadOnlyList<PaneActionItem> ActionItems, Func<PaneActionItem, bool> IsSaving,
     EventCallback<(PaneActionItem Item, PaneActionItemState State)> OnStateChanged,
-    IReadOnlyList<PaneThreadMessage>? Messages = null, bool MessagesFailed = false);
+    IReadOnlyList<PaneThreadMessage>? Messages = null, bool MessagesFailed = false)
+{
+    /// <summary>A conversation is selected, though <see cref="Thread"/> is null while it loads or when it's unavailable.</summary>
+    public bool HasSelection { get; init; }
+
+    public bool Loading { get; init; }
+
+    /// <summary>The selected conversation couldn't be read.</summary>
+    public bool Failed { get; init; }
+}
 
 public sealed record ActionItemListData(IReadOnlyList<PaneActionItem> Items, Func<PaneActionItem, bool> IsSaving,
     Func<string, bool> CanOpen, EventCallback<string> OnOpenThread,
