@@ -31,6 +31,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.TayOs.AddCalendar().AddConnectedAccountState().AddSystemDbContextFactory().AddJobs();
+        builder.RegisterTestAccountProviders();
         var services = builder.Services;
         await using var database = await postgres.CreateEmptyAsync();
         await using var model = services.BuildServiceProvider();
@@ -44,11 +45,6 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var cache = new ProtectedJobData(protection);
         var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
-        ConnectedAccountStore connections(Guid owner)
-        {
-            var jobStore = new JobStateStore(contexts.For(owner), cache);
-            return new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes, jobStore);
-        }
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
         var system = new CurrentUserScope();
         system.MarkSystem();
@@ -65,9 +61,6 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddScoped<JobQueue>();
         services.AddScoped<IJobQueue>(sp => sp.GetRequiredService<JobQueue>());
         services.AddScoped<AgentOrchestrator>();
-        services.AddScoped<IConnectedAccountStore>(sp => new ConnectedAccountStore(sp.GetRequiredService<IUserDbContextFactory>(),
-            sp.GetRequiredService<ICurrentUser>(), protection, clock, changes,
-            sp.GetRequiredService<IJobLifecycleStore>()));
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(clock);
         services.AddHybridCache();
@@ -86,8 +79,6 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             _ => null
         });
         services.AddSingleton(settings);
-        services.AddTestMicrosoft();
-        services.AddTestGoogle();
         var refresher = Substitute.For<IDelegatedTokenRefresher>();
         refresher.RefreshAsync(default!, default!, default!, default, default).ReturnsForAnyArgs(call =>
             call.Arg<DelegatedTokens>() with { AccessToken = "synthetic-refreshed-access", ExpiresAtUtc = clock.GetUtcNow().AddHours(1) });
@@ -108,6 +99,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             return user;
         });
         await using var provider = services.BuildServiceProvider();
+        AccountConnections connections(Guid owner) => provider.For<AccountConnections>(owner);
         ICalendarPaneSource calendars(Guid owner) => provider.For<ICalendarPaneSource>(owner);
         var owner = await CreateOwnerAsync();
         var currentUser = new TestCurrentUser(owner);
@@ -251,7 +243,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
         Assert.Equal(ConnectedAccountAccess.MailRead,
-            Assert.Single(await connections(owner).ListAsync(default), a => a.Id == secondAlias).Access);
+            Assert.Single(await connections(owner).ListAsync(default), a => a.Alias == secondAlias).Access);
         Assert.DoesNotContain(await calendars(owner).ReadAsync(default), account => account.Id == secondAlias);
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, secondAlias));
 
@@ -273,7 +265,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
                 access: capabilities ?? (providerName == ConnectedAccountProviders.Graph ? GraphMailAndCalendar : ConnectedAccountAccess.MailRead)));
             return Assert.Single(await connections(id).ListAsync(default),
-                a => a.Provider == providerName && a.DisplayName == subject).Id;
+                a => a.Provider == providerName && a.DisplayName == subject).Alias;
         }
 
         AgentOrchestrator JobsFor(Guid id) => provider.For<AgentOrchestrator>(id);

@@ -97,7 +97,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
         Assert.Equal(["Revised invoice", "Invoice copy", "Notice"], generator.Inputs.Select(Subject));
 
         // Disconnecting deletes the account's vectors and leaves the other owner's.
-        await test.Alice.GetRequiredService<ConnectedAccountStore>().RemoveAsync(alias, default);
+        await test.Alice.GetRequiredService<AccountConnections>().RemoveAsync(alias, default);
         Assert.Equal([(test.OtherOwnerId, bobAlias)], await VectorOwnersAsync(test));
     }
 

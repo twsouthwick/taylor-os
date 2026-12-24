@@ -439,17 +439,18 @@ internal static class TestAccountResolver
     /// A real resolver whose Graph and Google accounts get the features <paramref name="bind"/> sets, with the real token
     /// source. Tokens can't be refreshed, so a test that needs a refresh fails.
     /// </summary>
-    public static ConnectedAccountResolver Create(IConnectedAccountStore accounts, Action<AccountBinding, IFeatureCollection> bind)
+    public static ConnectedAccountResolver Create(IProviderAccountStore accounts, Action<AccountBinding, IFeatureCollection> bind)
     {
         var services = new ServiceCollection().AddOptions().AddSingleton<ConnectedAccountScopes>();
-        foreach (var provider in new[] { ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google })
-        {
-            services.AddKeyedSingleton<IAccountProvider>(provider, new TestAccountProvider(bind));
-        }
+        var settings = TestAccountProviders.Settings();
+        var kind = settings.Kind(ConnectedAccountProviders.Google)!;
+        var definition = new AccountProviderDefinition(kind, _ => AccountProviderConfiguration.NotConfigured(kind));
+        services.AddKeyedSingleton(kind.Id, accounts);
+        services.AddKeyedSingleton<IAccountProvider>(kind.Id, new TestAccountProvider(bind));
         var built = services.BuildServiceProvider();
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
-        return new ConnectedAccountResolver(accounts, TestAccountProviders.Settings(), built.GetRequiredService<ConnectedAccountScopes>(),
+        return new ConnectedAccountResolver(new AccountConnections(built, [definition]), settings, built.GetRequiredService<ConnectedAccountScopes>(),
             Substitute.For<IDelegatedTokenRefresher>(), http, built, TimeProvider.System, Substitute.For<IOwnerChanges>(),
             NullLogger<ConnectedAccountResolver>.Instance);
     }

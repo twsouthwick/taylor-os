@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
 
 namespace TayOs.Data;
@@ -23,6 +24,23 @@ public interface IConnectedAccountState
 
     /// <summary>Makes earlier cache entries unreachable. The caller must hold the owner lock.</summary>
     Task InvalidateCacheAsync(TayOsDbContextBase db, string alias, CancellationToken ct);
+}
+
+public sealed record ProviderAccountStateQuery(Func<TayOsDbContextBase, IQueryable<ConnectedAccountState>> Query)
+{
+    internal static ProviderAccountStateQuery For<TRow>(string provider) where TRow : ProviderAccountRow =>
+        new(db => db.Set<TRow>().Select(account => new ConnectedAccountState
+        {
+            OwnerId = account.OwnerId,
+            Alias = account.Alias,
+            DisplayName = account.Connection.DisplayName!,
+            Provider = provider,
+            Revision = account.Revision,
+            CacheGeneration = db.Set<ConnectionCacheGeneration>()
+                .Where(row => row.OwnerId == account.OwnerId && row.ConnectionId == account.Alias)
+                .Select(row => (long?)row.Generation).SingleOrDefault() ?? 0,
+            Access = account.Access
+        }));
 }
 
 /// <summary>Reads the current owner's delegated grant revisions, so a module can fence its reads on them.</summary>

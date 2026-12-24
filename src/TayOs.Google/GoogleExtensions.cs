@@ -17,7 +17,8 @@ public static class GoogleExtensions
                 return tayOs;
             }
             tayOs.Builder.Services.TryAddKeyedSingleton<IMailboxCleanupWriter, GmailMailboxCleanupWriter>(ConnectedAccountProviders.Google);
-            return tayOs.AddAccountProvider<GoogleAccountProvider>(GoogleAccountProvider.ProviderKind,
+            return tayOs.AddDbModelPlugin<GoogleAccountModel>()
+                .AddAccountProvider<GoogleAccountProvider, GoogleAccountRow>(GoogleAccountProvider.ProviderKind,
                     GoogleAccountProvider.ReadConfiguration, GoogleAccountProvider.Metadata)
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailRead,
                     [GoogleAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),

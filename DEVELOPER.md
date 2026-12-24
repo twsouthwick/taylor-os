@@ -1130,7 +1130,7 @@ introduced by the primitives alone:
 | Context | Host | Additional read-only setup |
 | --- | --- | --- |
 | `IUserFeatureContext` | `ITayOsUser` | None |
-| `IAccountFeatureContext` | `IConnectedAccount` | `Grant`, `Tokens`, `Http`, `IsCurrentClient`, `Allows(Type)` |
+| `IAccountFeatureContext` | `IConnectedAccount` | `Access`, `Revision`, `Tokens`, `Http`, `IsCurrentClient`, `Allows(Type)`, `ProviderRow<TRow>()` |
 | `IFeedFeatureContext` | `IFeedSource` | `CredentialRevision`, `CredentialRequired`, `Credential`, `FetchAsync` |
 | `IWeatherPlaceFeatureContext` | `IWeatherPlace` | None |
 
@@ -1185,6 +1185,17 @@ provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProvider
 `AccountProviderRegistration`. Provider implementations reference the `TayOs.Plugins` SDK, which
 references Core; neither the host nor tests need access to a provider's internals.
 
+Each account provider owns its grant rows, such as `google.accounts` and `microsoft.accounts`.
+Each row points to the platform's `account_connections` by `(OwnerId, Alias)`; module tables still point
+to that same connection. The shared `ProviderAccountStore<TRow>` handles owner locking, reconnect
+matching, ciphertext protection, revision-fenced refresh and removal. The host resolves
+`IProviderAccountStore` by provider ID. `LoadAllAsync(ct)` loads and decrypts the owner's grants in one
+query for that provider. The binder accepts those grants without querying the store again.
+`IConnectedAccountState` concatenates provider projections into a composable query for modules;
+they get access, revision and cache generation, but not tokens. The migration from the old shared
+table removes the legacy connections and their dependent rows rather than copying grants; users
+reconnect their accounts.
+
 `user.Accounts.GetAsync(alias, ct)` binds an account
 from the current user's stored read/write access, with a token source that refreshes itself.
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
@@ -1238,6 +1249,11 @@ Implement `IAccountProvider` for a connected account or `IFeedProvider` for a fe
 Core feature contracts for the capabilities the source and its grant allow. An account provider
 returns `AccountProviderRegistration` data; `os-web` alone runs OAuth. For plugin-owned persistence,
 implement and register an `IDbModelBuilderPlugin` as described in [database model plugins](#database-model-plugins).
+For connected accounts, derive an internal `ProviderAccountRow` and configure it with
+`ProviderAccountRow.Configure` in the provider's schema. Register it with
+`AddAccountProvider<TProvider, TRow>()` to use the shared `ProviderAccountStore<TRow>` and register
+the provider's state projection. Add a column to `TRow` only for durable state specific to that
+provider, not common grant or connection fields. Scaffold its migrations in `TayOs.Data.Postgres`.
 Expose `Add<Provider>()` on `ITayOsBuilder` and add it to the host's `builder.TayOs` composition.
 Add the project to `TayOsProviderProjects` with its package allowlist in `Directory.Build.targets`,
 add its entry point to `ProviderBoundaryTests`, and cover startup with the new provider on its own.

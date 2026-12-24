@@ -69,7 +69,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var before = await threadSource.ListRecentThreadsAsync(new(), default);
         var hiddenThread = Assert.Single(before.Threads, thread => thread.Connection.Alias == calendarOnly);
 
-        var store = test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var store = test.Alice.GetRequiredService<AccountConnections>();
         var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountProviders.Google, calendarOnly, default));
         Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountProviders.Google, target,
             new ProviderAccount("narrow", "Calendar only"),
@@ -257,7 +257,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<JobReconnectException>(() => test.SyncAsync(test.OwnerId, gmail));
         await using (var db = test.Factory.CreateDbContext())
         {
-            await db.ConnectedAccounts.IgnoreQueryFilters().Where(a => a.ConnectionId == orphan).ExecuteDeleteAsync();
+            await db.Database.ExecuteSqlAsync($"""DELETE FROM google.accounts WHERE "OwnerId" = {test.OwnerId} AND "Alias" = {orphan}""");
         }
         var source = test.Alice.GetRequiredService<IMessageThreadSource>();
         var bobSource = test.Bob.GetRequiredService<IMessageThreadSource>();
@@ -317,7 +317,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await using var test = await CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
-        var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var accounts = test.Alice.GetRequiredService<AccountConnections>();
 
         // A failure read with the replaced grant is discarded.
         test.Provider.BeforeInboxRead = async (_, _) =>
@@ -348,14 +348,15 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
             .Select(async _ =>
             {
                 await using var scope = test.Services.CreateUserScope(test.OwnerId);
-                await scope.ServiceProvider.GetRequiredService<ConnectedAccountStore>().BumpCacheGenerationAsync(alias, default);
+                await scope.ServiceProvider.GetRequiredKeyedService<IProviderAccountStore>(ConnectedAccountProviders.Google)
+                    .BumpCacheGenerationAsync(alias, default);
             })
             .Append(InboxSyncScenarioTests.ReconnectAsync(test, alias, "alice", "synthetic-access-alice", DateTimeOffset.UtcNow.AddHours(1))));
         Assert.Equal(before + 21, await InboxSyncScenarioTests.GenerationAsync(test, alias));
 
         // Disconnecting bumps the generation too, and the bump outlives the deleted connection and its Inbox.
         Assert.Equal(ConnectedAccountProviders.Google, await accounts.RemoveAsync(alias, default));
-        Assert.Null(await accounts.GetCacheScopeAsync(alias, default));
+        Assert.Null(await accounts.GetStore(ConnectedAccountProviders.Google).GetCacheScopeAsync(alias, default));
         Assert.Empty((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages);
         await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId);
         Assert.Equal(before + 22, (await db.ConnectionCacheGenerations.SingleAsync(g => g.ConnectionId == alias)).Generation);

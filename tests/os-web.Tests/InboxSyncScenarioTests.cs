@@ -164,25 +164,25 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         var queued = await QueueSyncAsync(test, alias);
         await using (var db = test.Factory.CreateDbContext())
         {
-            await db.ConnectedAccounts.IgnoreQueryFilters().Where(a => a.ConnectionId == alias).ExecuteDeleteAsync();
+            await db.Database.ExecuteSqlAsync($"""DELETE FROM google.accounts WHERE "OwnerId" = {test.OwnerId} AND "Alias" = {alias}""");
         }
 
         await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync(queued));
 
         // A calendar-only grant binds no Inbox feature.
-        var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var accounts = test.Alice.GetRequiredService<AccountConnections>();
         Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
-        var calendar = (await accounts.ListAsync(default)).Single(a => a.DisplayName == "Calendar only").Id;
-        var generation = await GenerationAsync(test, calendar);
+        var calendar = (await accounts.ListAsync(default)).Single(a => a.DisplayName == "Calendar only").Alias;
+        var generation = await GenerationAsync(test, calendar, ConnectedAccountProviders.Graph);
 
         var missingAccess = await Assert.ThrowsAsync<JobFailedException>(() => test.SyncAsync(test.OwnerId, calendar));
         Assert.Contains("Add read mail access", missingAccess.UserMessage);
 
         Assert.Empty(test.Provider.InboxReads);
         Assert.Empty((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages);
-        Assert.Equal(generation, await GenerationAsync(test, calendar));
+        Assert.Equal(generation, await GenerationAsync(test, calendar, ConnectedAccountProviders.Graph));
     }
 
     [PostgresFact]
@@ -402,15 +402,15 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
 
     internal static async Task ReconnectAsync(InboxDatabaseTest test, string alias, string subject, string accessToken, DateTimeOffset expires)
     {
-        var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var accounts = test.Alice.GetRequiredService<AccountConnections>();
         var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default);
         Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Google, target,
             new ProviderAccount(subject, $"{subject}@example.test"), new DelegatedTokens(accessToken, "synthetic-refresh", expires, GoogleClientId),
             default, access: ConnectedAccountAccess.MailRead));
     }
 
-    internal static async Task<long> GenerationAsync(InboxDatabaseTest test, string alias) =>
-        (await test.Alice.GetRequiredService<ConnectedAccountStore>().GetCacheScopeAsync(alias, default))!.Value.Generation;
+    internal static async Task<long> GenerationAsync(InboxDatabaseTest test, string alias, string provider = ConnectedAccountProviders.Google) =>
+        (await test.Alice.GetRequiredKeyedService<IProviderAccountStore>(provider).GetCacheScopeAsync(alias, default))!.Value.Generation;
 
     private static async Task<InboxMailboxView> MailboxAsync(InboxDatabaseTest test) =>
         Assert.Single((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Mailboxes);

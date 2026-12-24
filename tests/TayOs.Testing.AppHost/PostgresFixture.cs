@@ -13,8 +13,8 @@ public sealed class PostgresFixture : IAsyncLifetime
     internal async Task<PostgresTestDatabase> CreateEmptyAsync() =>
         await PostgresTestDatabase.CreateEmptyAsync((await _postgres.Value).ConnectionString);
 
-    internal async Task<PostgresTestDatabase> CreateAppMigratedAsync() =>
-        await PostgresTestDatabase.CreateAppMigratedAsync((await _postgres.Value).ConnectionString);
+    internal async Task<PostgresTestDatabase> CreateAppMigratedAsync(bool includeAccounts = false) =>
+        await PostgresTestDatabase.CreateAppMigratedAsync((await _postgres.Value).ConnectionString, includeAccounts);
 
     // The collection also contains database-free tests; only creating a database starts the AppHost.
     public Task InitializeAsync() => Task.CompletedTask;

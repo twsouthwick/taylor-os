@@ -687,7 +687,7 @@ write Redis or raw string keys directly.
   Reconnecting, a rejected or revoked grant (Inbox or calendar sync ending in Reconnect) and disconnecting all
   increment it, so earlier entries become unreachable without scanning Redis; their TTLs remove them.
   The counter is kept apart from the connection, so a disconnect's bump survives the deletion. After a
-  disconnect, `ConnectedAccountStore.GetCacheScopeAsync` returns null and nothing can be cached for
+  disconnect, `IProviderAccountStore.GetCacheScopeAsync` returns null and nothing can be cached for
   the connection. Get the scope from that method; background jobs pass the owner ID from the job,
   never a `ClaimsPrincipal`.
 - **Encryption.** Non-public values are JSON serialized and protected with

@@ -22,22 +22,6 @@ internal sealed class AccountConnectionConfiguration : IEntityTypeConfiguration<
     }
 }
 
-internal sealed class ConnectedAccountConfiguration : IEntityTypeConfiguration<ConnectedAccount>
-{
-    public void Configure(EntityTypeBuilder<ConnectedAccount> entity)
-    {
-        entity.ToTable("connected_accounts");
-        entity.HasKey(a => new { a.OwnerId, a.Provider, a.ProviderAccountId });
-        entity.Property(a => a.Provider).HasMaxLength(32);
-        entity.Property(a => a.ProviderAccountId).HasMaxLength(255).AsOrdinal();
-        entity.Property(a => a.ConnectionId).HasMaxLength(64);
-        entity.Property(a => a.ProtectedTokens).IsRequired();
-        entity.HasOne(a => a.Mailbox).WithOne()
-            .HasForeignKey<ConnectedAccount>(a => new { a.OwnerId, a.ConnectionId })
-            .OnDelete(DeleteBehavior.Cascade);
-    }
-}
-
 // Deliberately not tied to the connection, so a disconnect's bump survives the connection's deletion.
 internal sealed class ConnectionCacheGenerationConfiguration : IEntityTypeConfiguration<ConnectionCacheGeneration>
 {

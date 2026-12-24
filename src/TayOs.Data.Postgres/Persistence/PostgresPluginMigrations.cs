@@ -10,8 +10,10 @@ internal static class PostgresPluginMigrations
         services.AddPostgresPluginMigrations<AgentsMigrationsDbContext>(AgentsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<AiMigrationsDbContext>(AiMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<CalendarMigrationsDbContext>(CalendarMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<GoogleMigrationsDbContext>(GoogleMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<JobsMigrationsDbContext>(JobsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MailMigrationsDbContext>(MailMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<MicrosoftMigrationsDbContext>(MicrosoftMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<NewsMigrationsDbContext>(NewsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<RssMigrationsDbContext>(RssMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<TodayMigrationsDbContext>(TodayMigrationsDbContext.PluginName);
@@ -73,6 +75,13 @@ internal sealed class JobsMigrationsDbContext(
     internal const string PluginName = "jobs";
 }
 
+internal sealed class GoogleMigrationsDbContext(
+    DbContextOptions<GoogleMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "google";
+}
+
 internal sealed class MailMigrationsDbContext(
     DbContextOptions<MailMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
@@ -85,6 +94,13 @@ internal sealed class NewsMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "news";
+}
+
+internal sealed class MicrosoftMigrationsDbContext(
+    DbContextOptions<MicrosoftMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "microsoft";
 }
 
 internal sealed class RssMigrationsDbContext(

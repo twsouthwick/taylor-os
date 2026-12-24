@@ -48,8 +48,7 @@ internal static class ConnectedAccountOAuth
             services.AddSingleton(sp => new ConnectedAccountSettings(sp.GetServices<AccountProviderDefinition>(), read));
             services.AddOptions<ConnectedAccountScopeOptions>();
             services.TryAddSingleton<ConnectedAccountScopes>();
-            services.TryAddScoped<ConnectedAccountStore>();
-            services.TryAddScoped<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
+            services.TryAddScoped<AccountConnections>();
             var auth = services.AddAuthentication();
             builder.TayOs
                 .ConfigureProviderHttpClients(client => ProviderHttpPolicy.ConfigureReadClient(services.AddHttpClient(client.Name)))
@@ -125,13 +124,13 @@ internal static class ConnectedAccountOAuth
 
             var routes = app.MapGroup(RoutePrefix).RequireAuthorization(OwnerIdentity.Policy);
             routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
-                IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, store, settings, scopes, time));
+                AccountConnections store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, store, settings, scopes, time));
             routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-                IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, store, settings, scopes, time));
+                AccountConnections store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, store, settings, scopes, time));
             routes.MapPost("/{provider}/enable-cleanup/{id:guid}", RetiredAsync);
             routes.MapPost("/{provider}/connect-mail", RetiredAsync);
             routes.MapPost("/{provider}/reconnect-mail/{id:guid}", RetiredAsync);
-            routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, IConnectedAccountStore store) =>
+            routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, AccountConnections store) =>
             {
                 if (!await antiforgery.IsRequestValidAsync(context))
                 {
@@ -148,7 +147,7 @@ internal static class ConnectedAccountOAuth
         await antiforgery.IsRequestValidAsync(context) ? Results.LocalRedirect(AccountsUrl("option-moved")) : Results.BadRequest();
 
     private static async Task<IResult> BeginAsync(string provider, Guid? id, HttpContext context, IAntiforgery antiforgery,
-        IConnectedAccountStore store, ConnectedAccountSettings settings, ConnectedAccountScopes scopes, TimeProvider time)
+        AccountConnections store, ConnectedAccountSettings settings, ConnectedAccountScopes scopes, TimeProvider time)
     {
         var registration = settings.Find(provider);
         if (registration is null)
@@ -397,8 +396,8 @@ internal sealed class ConnectedAccountOAuthHandler(
             ? new ReconnectTarget(id, Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.RevisionKey)!, "N")) : null;
         var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.Provider.ClientId);
         await using var scope = await serviceScopes.CreateUserScopeAsync(user);
-        var store = scope.ServiceProvider.GetRequiredService<IConnectedAccountStore>();
-        var (outcome, _) = await store.SaveGrantAsync(registration.ProviderId, target, profile, tokens, ct, granted);
+        var store = scope.ServiceProvider.GetRequiredKeyedService<IProviderAccountStore>(registration.ProviderId);
+        var (outcome, _) = await store.SaveGrantAsync(target, profile, tokens, ct, granted);
         if (granted != selected && outcome is "connected" or "reconnected")
         {
             outcome = $"{outcome}-partial-{(int)granted}";

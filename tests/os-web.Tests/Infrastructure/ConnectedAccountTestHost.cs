@@ -34,7 +34,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
     public FakeMailProvider Provider => app.Services.GetRequiredService<FakeMailProvider>();
 
     /// <summary>Starts the host with each signed-in user's scope resolving that user's store from <paramref name="stores"/>.</summary>
-    public static async Task<ConnectedAccountTestHost> StartAsync(Func<Guid, IConnectedAccountStore> stores, TimeProvider time,
+    public static async Task<ConnectedAccountTestHost> StartAsync(Func<Guid, IProviderAccountStore> stores, TimeProvider time,
         string provider = "google", bool inMemory = true, Action<ITayOsBuilder>? configure = null)
     {
         var variables = new Dictionary<string, string?>(StringComparer.Ordinal)
@@ -71,7 +71,17 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddSingleton<OwnerSessions>();
         builder.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         builder.Services.AddTaylorOsExecutionScopes();
-        builder.Services.AddScoped(sp => stores(sp.GetRequiredService<ICurrentUser>().User.Id));
+        builder.Services.RemoveAll<IDatabaseMigration>();
+        foreach (var definition in builder.TayOs.AccountProviders.ToArray())
+        {
+            var key = definition.Kind.Id;
+            builder.Services.RemoveAllKeyed<IProviderAccountStore>(key);
+            if (key == registration.ProviderId)
+                builder.Services.AddKeyedScoped<IProviderAccountStore>(key, (sp, _) =>
+                    stores(sp.GetRequiredService<ICurrentUser>().User.Id));
+            else
+                builder.Services.AddKeyedSingleton(key, Substitute.For<IProviderAccountStore>());
+        }
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddSingleton<FakeMailProvider>();
         builder.AddConnectedAccounts();
@@ -88,7 +98,6 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
             policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
         builder.Services.AddAntiforgery();
-        builder.Services.RemoveAll<ConnectedAccountStore>();
         builder.Services.AddOptions<OAuthOptions>(registration.Scheme).Configure<FakeMailProvider>((options, provider) =>
         {
             options.TimeProvider = time;
@@ -274,13 +283,13 @@ internal sealed class Browser(HttpClient client) : IDisposable
 /// <summary>A substitute connected-account store for each owner, as each user's scope would resolve it.</summary>
 internal sealed class OwnerStores
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IConnectedAccountStore> _stores = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IProviderAccountStore> _stores = new();
 
-    public IConnectedAccountStore this[Guid owner] => _stores.GetOrAdd(owner, _ => Substitute.For<IConnectedAccountStore>());
+    public IProviderAccountStore this[Guid owner] => _stores.GetOrAdd(owner, _ => Substitute.For<IProviderAccountStore>());
 
     public IEnumerable<NSubstitute.Core.ICall> ReceivedCalls() => _stores.Values.SelectMany(store => store.ReceivedCalls());
 
-    public IConnectedAccountStore For(Guid owner) => this[owner];
+    public IProviderAccountStore For(Guid owner) => this[owner];
 
-    public static implicit operator Func<Guid, IConnectedAccountStore>(OwnerStores stores) => stores.For;
+    public static implicit operator Func<Guid, IProviderAccountStore>(OwnerStores stores) => stores.For;
 }

@@ -32,7 +32,7 @@ public sealed class PersistenceBoundaryTests
         ];
         Type[] forbidden =
         [
-            typeof(ConnectedAccountStore), typeof(JobQueue),
+            typeof(AccountConnections), typeof(JobQueue),
             typeof(IDbContextFactory<TayOsDbContext>), typeof(TayOsDbContext)
         ];
         const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

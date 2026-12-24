@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Primitives;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
 
 namespace TayOs.Services;
 
@@ -11,7 +12,7 @@ namespace TayOs.Services;
 /// shared: each call reads the user's own grant and binds a new token source and features.
 /// </summary>
 internal sealed class ConnectedAccountResolver(
-    IConnectedAccountStore accounts,
+    AccountConnections accounts,
     ConnectedAccountSettings settings,
     ConnectedAccountScopes scopes,
     IDelegatedTokenRefresher tokenRefresher,
@@ -26,8 +27,7 @@ internal sealed class ConnectedAccountResolver(
     internal const long MaxResponseBytes = 16 * 1024 * 1024;
 
     public async Task<IReadOnlyList<ConnectedAccountSummary>> ListAsync(CancellationToken ct) =>
-        (await accounts.ListAsync(ct)).Select(account => new ConnectedAccountSummary(
-            account.Id, account.Provider, account.DisplayName, account.Access)).ToArray();
+        await accounts.ListAsync(ct);
 
     public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct) =>
         (await ResolveAsync(alias, ct)).Account;
@@ -56,7 +56,7 @@ internal sealed class ConnectedAccountResolver(
         }
 
         var client = http.CreateClient(HttpClientName);
-        var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, grant, client);
+        var tokens = new DelegatedAccessTokens(accounts.GetStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client);
         var features = new FeatureCollection();
         var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
         provider.BindFeatures(new AccountBinding(grant, tokens, client, feature => scopes.Allows(grant, feature), services,
@@ -110,6 +110,7 @@ internal static class ConnectedAccountResolverExtensions
         public IServiceCollection AddConnectedAccountResolver()
         {
             services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
+            services.TryAddScoped<AccountConnections>();
             services.TryAddScoped<ConnectedAccountResolver>();
             services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
             services.TryAddScoped<IUserAccounts>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
@@ -125,7 +126,7 @@ internal static class ConnectedAccountResolverExtensions
     }
 }
 
-internal sealed class ConnectedAccountRevisions(IConnectedAccountStore accounts, IConnectedAccountBinder binder)
+internal sealed class ConnectedAccountRevisions(AccountConnections accounts, IConnectedAccountBinder binder)
     : IConnectedAccountRevisions
 {
     public async Task<Guid?> ReadAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class =>
@@ -152,4 +153,50 @@ internal sealed record ConnectedAccount(string Alias, AccountProviderKind Provid
     IFeatureCollection Features, IChangeToken ChangeToken) : IConnectedAccount
 {
     public override string ToString() => $"{nameof(ConnectedAccount)} {{ {Provider} }}";
+}
+
+/// <summary>Routes account operations to the stores registered in the current user's scope.</summary>
+internal sealed class AccountConnections(IServiceProvider services, IEnumerable<AccountProviderDefinition> providers)
+{
+    public IProviderAccountStore GetStore(string provider) => services.GetRequiredKeyedService<IProviderAccountStore>(provider);
+
+    private IEnumerable<string> ProviderIds =>
+        providers.Select(provider => provider.Kind.Id).Order(StringComparer.Ordinal);
+
+    public async Task<ConnectedAccountSummary[]> ListAsync(CancellationToken ct)
+    {
+        var accounts = new List<ConnectedAccountSummary>();
+        foreach (var provider in ProviderIds)
+        {
+            accounts.AddRange(await GetStore(provider).ListAsync(ct));
+        }
+        return accounts.ToArray();
+    }
+
+    public Task<ReconnectTarget?> GetReconnectTargetAsync(string provider, string alias, CancellationToken ct) =>
+        GetStore(provider).GetReconnectTargetAsync(alias, ct);
+
+    public async Task<string?> RemoveAsync(string alias, CancellationToken ct)
+    {
+        foreach (var provider in ProviderIds)
+        {
+            if (await GetStore(provider).RemoveAsync(alias, ct))
+            {
+                return provider;
+            }
+        }
+        return null;
+    }
+
+    public async Task<AccountGrant?> GetGrantAsync(string alias, CancellationToken ct)
+    {
+        foreach (var provider in ProviderIds)
+        {
+            if (await GetStore(provider).GetGrantAsync(alias, ct) is { } grant)
+            {
+                return grant;
+            }
+        }
+        return null;
+    }
 }
