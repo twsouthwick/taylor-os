@@ -32,7 +32,10 @@ public sealed record InboxBriefing(Guid JobId, Guid Revision, Guid GrantRevision
 }
 
 public sealed record InboxTriageStatus(Guid GrantRevision, bool Enabled, bool WaitingForSync, bool InProgress,
-    DateTimeOffset? LastCompleteAtUtc, string? Error);
+    DateTimeOffset? LastCompleteAtUtc, string? Error)
+{
+    public bool RequiresRenewal { get; init; }
+}
 
 public sealed record InboxDigestSummary(bool Automatic, int Total, int Fyi = 0, int Junk = 0);
 

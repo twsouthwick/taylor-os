@@ -60,7 +60,7 @@ internal sealed class FakeBriefing(Guid ownerId = default) : IInboxBriefingInput
     public Task<bool> SetTriageConsentAsync(string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
     {
         if (Triage?.GrantRevision != disclosedGrant) return Task.FromResult(false);
-        Triage = Triage with { Enabled = enabled, WaitingForSync = enabled };
+        Triage = Triage with { Enabled = enabled, WaitingForSync = enabled, RequiresRenewal = false };
         return Task.FromResult(true);
     }
 

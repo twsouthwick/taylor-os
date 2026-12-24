@@ -124,7 +124,8 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
 
         if (triage is not null)
         {
-            if (batch.TriageConsentId is { } consent && triage.ConsentId == consent && (triage.SyncId is not null || batch.IsFullSnapshot))
+            if (batch.TriageConsentId is { } consent && triage.ConsentId == consent
+                && triage.ConsentVersion == InboxTriageState.CurrentConsentVersion && (triage.SyncId is not null || batch.IsFullSnapshot))
             {
                 // An empty Inbox delta can still hide a changed sent or archived message in one of its conversations.
                 triage.SyncId = Guid.NewGuid();

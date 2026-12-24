@@ -99,7 +99,7 @@ internal sealed class ApplyCleanupPlanAdmission(ProtectedCache cache, MailPlatfo
 }
 
 /// <summary>Automatic triage runs only for a consented mailbox whose latest sync isn't triaged, under that consent.</summary>
-internal sealed class TriageInboxAdmission(MailPlatform platform) : IJobAdmissionPolicy
+internal sealed class TriageInboxAdmission(MailPlatform platform) : IJobAdmissionPolicy, IJobRetryPolicy
 {
     public JobKind Kind => MailJobKinds.TriageInbox;
 
@@ -107,10 +107,13 @@ internal sealed class TriageInboxAdmission(MailPlatform platform) : IJobAdmissio
     {
         MailAdmission.RequireNoMessageSelection(request);
         var alias = request.ConnectionAlias ?? throw new InboxTriageNotDueException();
-        if (await platform.Jobs(db).AnyAsync(j => j.Kind == MailJobKinds.TriageInbox && j.ConnectionAlias == alias
-                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running), ct))
+        var active = await platform.Jobs(db).Where(j => j.Kind == MailJobKinds.TriageInbox && j.ConnectionAlias == alias
+                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
+            .OrderBy(j => j.Sequence).Select(j => j.Payload).FirstOrDefaultAsync(ct);
+        if (active is not null)
         {
-            // The queue returns the active sweep, which already carries its consent.
+            if (await InboxTriageStore.ReadCurrentConsentAsync(db, platform, alias, ct) != InboxTriageJob.ReadPayload(active).Input)
+                throw new InboxTriageNotDueException();
             return new(alias);
         }
         var consent = await InboxTriageStore.Due(db, platform).Where(s => s.MailboxAlias == alias)
@@ -119,6 +122,13 @@ internal sealed class TriageInboxAdmission(MailPlatform platform) : IJobAdmissio
         {
             Payload = JsonSerializer.Serialize(new JobPayload<Guid>(request.Source, request.Title, request.Description, consent))
         };
+    }
+
+    public async Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct)
+    {
+        var job = await platform.Jobs(db).SingleOrDefaultAsync(j => j.Id == originalJobId, ct);
+        return job?.ConnectionAlias is { } alias
+            && await InboxTriageStore.ReadCurrentConsentAsync(db, platform, alias, ct) == InboxTriageJob.ReadPayload(job.Payload).Input;
     }
 }
 

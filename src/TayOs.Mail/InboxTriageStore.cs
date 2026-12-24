@@ -11,7 +11,10 @@ internal sealed record SavedTriage(Guid Grant, int Version, string Fingerprint, 
     public string? FolderName { get; init; }
 }
 internal sealed class InboxTriageNotDueException() : InvalidOperationException("This mailbox no longer needs automatic triage.");
-internal sealed class InboxTriageSupersededException() : InvalidOperationException("Automatic triage was turned off or the account changed.");
+internal sealed class InboxTriageSupersededException() : InvalidOperationException("Automatic triage consent or the mailbox connection changed.")
+{
+    internal const string ErrorCode = "triage_superseded";
+}
 internal sealed class InboxTriageChangedException() : InvalidOperationException("The Inbox changed during triage.");
 internal sealed class InboxTriageReconnectException() : InvalidOperationException("Reconnect the mailbox in Accounts before triaging it.");
 
@@ -24,17 +27,20 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         var grant = await MailGrantAsync(db, platform, alias, ct);
         if (grant is null) return null;
         var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias && s.GrantRevision == grant, ct);
-        var sync = await db.InboxSyncStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias, ct);
-        if (state is not { ConsentId: not null })
-            return new(grant.Value, false, false, false, state?.LastCompleteAtUtc, state?.LastError);
+        if (state is not { ConsentId: not null, ConsentVersion: InboxTriageState.CurrentConsentVersion })
+            return new(grant.Value, false, false, false, state?.LastCompleteAtUtc, state?.LastError)
+            {
+                RequiresRenewal = state?.ConsentVersion is not (null or InboxTriageState.CurrentConsentVersion)
+            };
 
+        var sync = await db.InboxSyncStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias, ct);
         var waitingForSync = state.SyncId is null;
         var pending = !waitingForSync && state.SyncId != state.CompletedSyncId;
         var error = sync?.Status is InboxSyncStatus.Failed or InboxSyncStatus.Reconnect ? sync.LastError : null;
         if (error is null && pending && sync?.LastSuccessAtUtc is { } syncedAt)
         {
             error = await platform.Jobs(db).Where(j => j.Kind == MailJobKinds.TriageInbox && j.ConnectionAlias == alias
-                    && j.CompletedAt > syncedAt)
+                    && j.CompletedAt > syncedAt && j.Error != InboxTriageSupersededException.ErrorCode)
                 .OrderByDescending(j => j.CompletedAt).ThenByDescending(j => j.Sequence)
                 .Select(j => j.Status == WorkItemStatus.Completed ? null : j.Message).FirstOrDefaultAsync(ct);
         }
@@ -59,6 +65,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         {
             state.GrantRevision = disclosedGrant;
             state.ConsentId = state.ReportId = null;
+            state.ConsentVersion = null;
             state.LastCompleteAtUtc = state.ReportedAtUtc = null;
             state.Corrections = null;
             await db.InboxMessages.Where(m => m.MailboxAlias == alias && m.Triage != null)
@@ -66,9 +73,12 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
                     .SetProperty(m => m.TriageStale, false)
                     .SetProperty(m => m.TriageNeedsYouGrant, (Guid?)null), ct);
         }
-        if ((state.ConsentId is not null) == enabled) return true;
+        if (enabled
+            ? state is { ConsentId: not null, ConsentVersion: InboxTriageState.CurrentConsentVersion }
+            : state is { ConsentId: null, ConsentVersion: null }) return true;
 
         state.ConsentId = enabled ? Guid.NewGuid() : null;
+        state.ConsentVersion = enabled ? InboxTriageState.CurrentConsentVersion : null;
         state.SyncId = state.SweepId = state.CompletedSyncId = null;
         state.AfterThread = state.LastError = state.SweepError = null;
         state.Revision = Guid.NewGuid();
@@ -83,16 +93,26 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
     {
         await using var db = await owners.CreateDbContextAsync(ct);
         var grant = await MailGrantAsync(db, platform, alias, ct);
-        return await db.InboxTriageStates.Where(s => s.MailboxAlias == alias && s.SyncId == null && s.GrantRevision == grant)
+        return await Consented(db.InboxTriageStates).Where(s => s.MailboxAlias == alias && s.SyncId == null && s.GrantRevision == grant)
             .Select(s => s.ConsentId).SingleOrDefaultAsync(ct);
     }
 
     public async Task<(Guid? Consent, bool NeedsSnapshot)> SyncConsentAsync(string alias, Guid grant, CancellationToken ct)
     {
         await using var db = await owners.CreateDbContextAsync(ct);
-        var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
-            && s.GrantRevision == grant && s.ConsentId != null, ct);
+        var state = await Consented(db.InboxTriageStates).AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
+            && s.GrantRevision == grant, ct);
         return state is null ? (null, false) : (state.ConsentId, state.SyncId is null);
+    }
+
+    private static IQueryable<InboxTriageState> Consented(IQueryable<InboxTriageState> states) =>
+        states.Where(s => s.ConsentId != null && s.ConsentVersion == InboxTriageState.CurrentConsentVersion);
+
+    internal static async Task<Guid?> ReadCurrentConsentAsync(TayOsDbContextBase db, MailPlatform platform, string alias, CancellationToken ct)
+    {
+        var grant = await MailGrantAsync(db, platform, alias, ct);
+        return await Consented(db.InboxTriageStates).Where(s => s.MailboxAlias == alias && s.GrantRevision == grant)
+            .Select(s => s.ConsentId).SingleOrDefaultAsync(ct);
     }
 
     /// <summary>The mailboxes due for automatic triage: the owner's, or every owner's on a system context.</summary>
@@ -105,7 +125,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
 
     private static IQueryable<InboxTriageState> Due(IQueryable<InboxTriageState> states, IQueryable<InboxSyncState> syncs,
         IQueryable<ConnectedAccountState> accounts, IQueryable<JobState> jobs) =>
-        states.Where(s => s.ConsentId != null && s.SyncId != null && s.CompletedSyncId != s.SyncId
+        Consented(states).Where(s => s.SyncId != null && s.CompletedSyncId != s.SyncId
             && accounts.Any(a => a.OwnerId == s.OwnerId && a.Alias == s.MailboxAlias && a.Revision == s.GrantRevision
                 && (a.Access & ConnectedAccountAccess.MailRead) != 0)
             && syncs.Any(sync => sync.OwnerId == s.OwnerId && sync.MailboxAlias == s.MailboxAlias
@@ -113,7 +133,8 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
                 && !jobs.Any(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias && j.Kind == MailJobKinds.TriageInbox
                     && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
                 && !jobs.Where(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias
-                        && j.Kind == MailJobKinds.TriageInbox && j.CompletedAt > sync.LastSuccessAtUtc)
+                        && j.Kind == MailJobKinds.TriageInbox && j.CompletedAt > sync.LastSuccessAtUtc
+                        && j.Error != InboxTriageSupersededException.ErrorCode)
                     .OrderByDescending(j => j.CompletedAt).ThenByDescending(j => j.Sequence)
                     .Take(1).Any(j => j.Status != WorkItemStatus.Completed)));
 
@@ -143,7 +164,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
     {
         await using var db = await owners.CreateDbContextAsync(ct);
         var owner = db.RequiredOwnerId;
-        var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
+        var state = await Consented(db.InboxTriageStates).AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
             && s.ConsentId == attempt.Consent && s.SweepId == attempt.Sweep, ct) ?? throw new InboxTriageSupersededException();
         var keys = textQueries.CollateStableKeys(db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias)
             .Select(m => m.ConversationId == null ? "m:" + m.ProviderMessageId : "t:" + m.ConversationId));
@@ -259,7 +280,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
     private async Task<InboxTriageState> CheckAsync(TayOsDbContextBase db, JobLease lease, string alias, Guid consent,
         CancellationToken ct, TriageAttempt? attempt = null)
     {
-        var state = await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias && s.ConsentId == consent, ct);
+        var state = await Consented(db.InboxTriageStates).SingleOrDefaultAsync(s => s.MailboxAlias == alias && s.ConsentId == consent, ct);
         if (state is null || await MailGrantAsync(db, platform, alias, ct) != state.GrantRevision
             || attempt is { } fence && (state.GrantRevision != fence.Grant || state.SweepId != fence.Sweep))
             throw new InboxTriageSupersededException();

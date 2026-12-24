@@ -239,6 +239,100 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task UpgradingRequiresRenewedConsentAndKeepsTheSavedBriefing()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
+        var run = new Harness(test, alias);
+        Assert.True(await run.EnableAsync());
+        await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
+        await run.QueueAsync();
+        var reader = new Reader(_ => [Message("a", "Review report")]);
+        await run.CompleteAsync(await run.ClaimAsync(), reader, new FakeAIAgent(NeedsReply));
+        var briefing = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
+        Assert.True(await run.Briefs.UpdateAsync(alias, briefing.Revision, b => b with
+        {
+            Messages = [b.Messages[0] with { Actions = [new("Review report", true)] }]
+        }, default));
+        var completedAt = Assert.IsType<DateTimeOffset>((await run.StatusAsync()).LastCompleteAtUtc);
+        await run.SyncAsync(false);
+        var queued = await run.QueueAsync();
+
+        var options = new DbContextOptionsBuilder<MailMigrationsDbContext>();
+        new PostgresDatabaseProvider(test.Factory, test.Services).Configure(options);
+        await using (var mail = new MailMigrationsDbContext(options.Options, test.Services.GetServices<IDbModelBuilderPlugin>()))
+        {
+            await mail.Database.MigrateAsync("20261224101844_StoreMessageBodiesAndSent");
+            await mail.Database.MigrateAsync();
+        }
+
+        var paused = await run.StatusAsync();
+        Assert.False(paused.Enabled);
+        Assert.True(paused.RequiresRenewal);
+        Assert.Equal(completedAt, paused.LastCompleteAtUtc);
+        var saved = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
+        Assert.Equal(briefing.JobId, saved.JobId);
+        Assert.True(Assert.Single(Assert.Single(saved.Messages).Actions).Done);
+        await run.AssertNotDueAsync();
+
+        Assert.True(await run.EnableAsync());
+        var renewed = await run.StatusAsync();
+        Assert.True(renewed.Enabled);
+        Assert.True(renewed.WaitingForSync);
+        Assert.False(renewed.RequiresRenewal);
+        await run.AssertNotDueAsync();
+
+        var stale = await test.ClaimAsync(queued.Id);
+        var blocked = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(stale,
+            new Reader(_ => throw new InvalidOperationException("An old consent must not read mail.")), new FakeAIAgent()));
+        Assert.Equal("triage_superseded", blocked.ErrorCode);
+        Assert.NotNull(blocked.UserMessage);
+        Assert.True(await FinishAsync(test, stale, WorkItemStatus.Failed, blocked.UserMessage, blocked.ErrorCode, null, TimeSpan.Zero, default));
+        Assert.Null(await run.Queue.RetryAsync(stale.Id, default));
+        await run.AssertNotDueAsync();
+
+        await run.SyncAsync(true);
+        Assert.NotEqual(stale.Id, (await run.QueueAsync()).Id);
+        await run.CompleteAsync(await run.ClaimAsync(), reader, new FakeAIAgent());
+        Assert.True(Assert.Single(Assert.Single((await run.Briefs.ReadAsync(alias, default))!.Messages).Actions).Done);
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InFlightTriageRequiresTheCurrentDisclosureBeforeDispatchAndPublication(bool dispatched)
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
+        var run = new Harness(test, alias);
+        Assert.True(await run.EnableAsync());
+        await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
+        await run.QueueAsync();
+        var job = await run.ClaimAsync();
+
+        async Task AgeConsentAsync(CancellationToken ct)
+        {
+            await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId, ct);
+            Assert.Equal(1, await db.Database.ExecuteSqlAsync($"""
+                UPDATE mail.inbox_triage_states SET "ConsentVersion" = 1
+                WHERE "OwnerId" = {test.OwnerId} AND "MailboxAlias" = {alias}
+                """, ct));
+        }
+
+        var reader = new Reader(_ => [Message("a", "Review report")], dispatched ? null : () => AgeConsentAsync(default));
+        var agent = dispatched ? new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(async ct =>
+        {
+            await AgeConsentAsync(ct);
+            return new(new ChatMessage(ChatRole.Assistant, NeedsReply));
+        })) : new FakeAIAgent();
+        var blocked = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(job, reader, agent));
+
+        Assert.Equal("triage_superseded", blocked.ErrorCode);
+        Assert.Equal(dispatched ? 1 : 0, agent.Runs.Count);
+        Assert.Null(await run.Briefs.ReadAsync(alias, default));
+    }
+
+    [PostgresFact]
     public async Task ASuccessfulRetryContinuesTheSweepButANewerSyncMustBeCheckedBeforeItIsFresh()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
