@@ -346,8 +346,9 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         internal FakeTimeProvider Clock { get; } = new(TimeProvider.System.GetUtcNow() + clockOffset);
         internal ServiceProvider Services { get; private set; } = null!;
         internal IDbContextFactory<TayOsDbContext> Factory { get; private set; } = null!;
-        private AsyncServiceScope _system;
-        internal IServiceProvider System => _system.ServiceProvider;
+        private AsyncServiceScope? _system;
+        internal IServiceProvider System => _system?.ServiceProvider
+            ?? throw new InvalidOperationException("The Calendar test host has not initialized its system scope.");
 
         internal static async Task<CalendarHost> CreateAsync(PostgresFixture postgres, TimeSpan clockOffset = default)
         {
@@ -438,7 +439,10 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
 
         public async ValueTask DisposeAsync()
         {
-            await _system.DisposeAsync();
+            if (_system is { } system)
+            {
+                await system.DisposeAsync();
+            }
             if (Services is not null)
             {
                 await Services.DisposeAsync();
