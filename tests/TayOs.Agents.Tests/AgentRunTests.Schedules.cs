@@ -33,8 +33,8 @@ public sealed partial class AgentRunTests
             builder.TayOs.AddBuiltInAgent(builtIn);
             builder.Services.AddSingleton<TimeProvider>(clock);
         });
-        await using var aliceScope = services.CreateUserScope(alice);
-        await using var bobScope = services.CreateUserScope(bob);
+        await using var aliceScope = await services.CreateUserScopeAsync(alice);
+        await using var bobScope = await services.CreateUserScopeAsync(bob);
         var owner = aliceScope.ServiceProvider;
         var schedules = owner.GetRequiredService<IAgentSchedules>();
         var history = owner.GetRequiredService<IAgentRunHistory>();
@@ -157,7 +157,7 @@ public sealed partial class AgentRunTests
             builder.TayOs.AddBuiltInAgent(builtIn);
             builder.Services.AddSingleton<TimeProvider>(clock);
         });
-        await using var scope = services.CreateUserScope(alice);
+        await using var scope = await services.CreateUserScopeAsync(alice);
         var owner = scope.ServiceProvider;
         var schedules = owner.GetRequiredService<IAgentSchedules>();
         var choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
@@ -215,7 +215,7 @@ public sealed partial class AgentRunTests
         var feed = Guid.NewGuid();
         await using var services = BuildServices(factory, new FakeAgent(), new ToolAccess(alice, new AgentFeedTarget(feed)),
             configure: builder => builder.Services.AddSingleton<TimeProvider>(clock));
-        await using var scope = services.CreateUserScope(alice);
+        await using var scope = await services.CreateUserScopeAsync(alice);
         var owner = scope.ServiceProvider;
         var agents = owner.GetRequiredService<IPrivateAgents>();
         await agents.SaveAsync(new(null, null, "Mine", "Read my feed.", [new(TestAgentTools.Feed, true, feed.ToString())]), default);

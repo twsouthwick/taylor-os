@@ -105,7 +105,7 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         services.AddSingleton(agenda);
 
         await using var host = services.BuildServiceProvider();
-        await using var scope = host.CreateUserScope(owner);
+        await using var scope = await host.CreateUserScopeAsync(owner);
         var catalog = scope.ServiceProvider.GetRequiredService<IBuiltInAgents>();
         var page = await catalog.LoadAsync(default);
         Assert.DoesNotContain(agenda.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(ICalendarAgenda.ReadIncludedCalendarAsync));

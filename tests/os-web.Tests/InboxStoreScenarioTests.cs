@@ -347,7 +347,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await Task.WhenAll(Enumerable.Range(0, 20)
             .Select(async _ =>
             {
-                await using var scope = test.Services.CreateUserScope(test.OwnerId);
+                await using var scope = await test.Services.CreateUserScopeAsync(test.OwnerId);
                 await scope.ServiceProvider.GetRequiredKeyedService<IProviderAccountStore>(ConnectedAccountProviders.Google)
                     .BumpCacheGenerationAsync(alias, default);
             })

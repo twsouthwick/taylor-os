@@ -16,12 +16,12 @@ Add a link, not a host, when the capability belongs to an existing host:
 
 | Context | Host | Existing path until migration |
 | --- | --- | --- |
-| `IUserFeatureContext` | `ITayOsUser` | `IUserFeatureContributor` and `ITayOsUserBuilder` |
+| `IUserFeatureContext` | `ITayOsUser` | Migrated; the chain runs when the user scope opens |
 | `IAccountFeatureContext` | `IConnectedAccount` | `AccountBinding`, `IAccountProvider.BindFeatures`, `IAccountFeaturePolicy`, and `IUserAccounts` resolution |
 | `IFeedFeatureContext` | `IFeedSource` | `FeedBinding`, `IFeedProvider.CanRead` / `BindFeatures`, `FeedSourceBinder`, and `IUserFeeds` resolution |
 | `IWeatherPlaceFeatureContext` | `IWeatherPlace` | Global `IWeatherProvider`, `IRadarProvider` and `IAlertProvider`; not yet a place feature host |
 
-Only the generic primitives have landed. Do not assume the four named contexts
+`IUserFeatureContext` has landed. Do not assume the other three named contexts
 exist until their migration stories land. Calendar capabilities stay on accounts;
 weather place search stays a module service. Account rows already belong to providers: map an
 internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderPlugin`, using
@@ -52,9 +52,10 @@ one query; binding a loaded grant does not reread it. When the account context m
    host and one `<Host>FeatureContext` interface in Core. The host exposes writable `Features` and a
    `ChangeToken`; the context exposes fixed setup inputs and the owning scope's `Services`.
 2. Have the host creator construct the context and await `IFeatureChain<TContext>` in the owning
-   scope before publishing the host. Do not do async binding in a DI factory. User scope startup
-   must measure eager loading before migrating its dependent entries. Preserve owner isolation and
-   rebuild invalidated entries in long-lived scopes.
+   scope before publishing the host. Do not do async binding in a DI factory. The user chain runs
+   in `CreateUserScopeAsync`, the HTTP request middleware and the circuit handler; resolving
+   `ITayOsUser` before then throws. Preserve owner isolation and rebuild invalidated entries in
+   long-lived scopes.
 3. For entries on a user, use `AddKeyed<T>`, `TryAddKeyed<T>`, `RemoveKeyed<T>`, `GetKeyed<T>` and
    `GetAll<T>` on `user.Features`. Keys are ordinal per type; use typed user accessors to hide storage
    details. Keep existing bindings until that host's migration, then remove the superseded APIs.

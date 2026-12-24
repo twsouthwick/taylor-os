@@ -419,7 +419,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             Assert.Equal(expected, job.Id);
             var leases = System.GetRequiredService<IJobLeaseStore>();
             var entry = Assert.Single(Services.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
-            await using var scope = Services.CreateUserScope(job.OwnerId);
+            await using var scope = await Services.CreateUserScopeAsync(job.OwnerId);
             try
             {
                 var outcome = await entry.RunAsync(scope.ServiceProvider, job.Payload, TestUsers.ExecutionIn(scope.ServiceProvider, entry, job, leases, log), ct);

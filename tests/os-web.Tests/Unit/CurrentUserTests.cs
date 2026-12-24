@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -21,9 +22,7 @@ public sealed class CurrentUserTests
     [Fact]
     public async Task HttpBindsTheAuthenticatedOwnerToOnlyThatRequest()
     {
-        var registrations = new ServiceCollection();
-        registrations.AddTaylorOsExecutionScopes();
-        using var services = registrations.BuildServiceProvider(validateScopes: true);
+        using var services = UserFeatureServices();
         using var first = services.CreateScope();
         using var second = services.CreateScope();
         var owner = Guid.NewGuid();
@@ -33,28 +32,36 @@ public sealed class CurrentUserTests
         {
             Assert.Equal(owner, request.GetTayOsUser().Id);
             Assert.Equal(owner, request.RequestServices.GetRequiredService<ICurrentUser>().User.Id);
+            Assert.Equal(owner, request.RequestServices.GetRequiredService<ITayOsUser>().Id);
             return Task.CompletedTask;
         });
+        Assert.Equal(1, first.ServiceProvider.GetRequiredService<BuildCount>().Value);
 
         context = new DefaultHttpContext { RequestServices = second.ServiceProvider };
         await HttpCurrentUser.BindAsync(context, request =>
         {
             Assert.Throws<UnauthorizedAccessException>(() => request.GetTayOsUser());
             Assert.Throws<UnauthorizedAccessException>(() => request.RequestServices.GetRequiredService<ICurrentUser>().User);
+            Assert.Throws<InvalidOperationException>(() => request.RequestServices.GetRequiredService<ITayOsUser>());
             return Task.CompletedTask;
         });
+        Assert.Equal(0, second.ServiceProvider.GetRequiredService<BuildCount>().Value);
     }
 
     [Fact]
     public async Task CircuitFailsClosedDuringRevalidationAndNeverSwitchesOwner()
     {
         var owner = Guid.NewGuid();
-        var scope = new CurrentUserScope();
+        using var services = UserFeatureServices();
+        using var circuitScope = services.CreateScope();
+        var scope = circuitScope.ServiceProvider.GetRequiredService<CurrentUserScope>();
         var authentication = new TestAuthentication(Principal(owner));
-        using var circuit = new CircuitCurrentUser(authentication, scope);
+        using var circuit = new CircuitCurrentUser(authentication, scope, circuitScope.ServiceProvider);
         await circuit.OnCircuitOpenedAsync(null!, default);
         var user = scope.User;
         Assert.Equal(owner, user.Id);
+        var built = circuitScope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        Assert.Equal(owner, built.Id);
 
         var verified = new TaskCompletionSource<AuthenticationState>();
         authentication.Set(verified.Task);
@@ -63,7 +70,10 @@ public sealed class CurrentUserTests
         var calls = 0;
         var dispatch = circuit.CreateInboundActivityHandler(_ => { calls++; return Task.CompletedTask; });
         await dispatch(null!);
+        await circuit.OnConnectionUpAsync(null!, default);
         Assert.Same(user, scope.User);
+        Assert.Same(built, circuitScope.ServiceProvider.GetRequiredService<ITayOsUser>());
+        Assert.Equal(1, circuitScope.ServiceProvider.GetRequiredService<BuildCount>().Value);
 
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(Guid.NewGuid()))));
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(owner))));
@@ -97,6 +107,32 @@ public sealed class CurrentUserTests
         Assert.Equal(["TayOs.Data"], typeof(TayOsUser).Assembly
             .GetCustomAttributes<InternalsVisibleToAttribute>().Select(friend => friend.AssemblyName)
             .Order(StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static ServiceProvider UserFeatureServices()
+    {
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(
+            new Microsoft.Extensions.Hosting.HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Services.AddTaylorOsExecutionScopes();
+        builder.Services.AddOwnerChanges();
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddScoped<BuildCount>();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, CountBuilds>();
+        return builder.Services.BuildServiceProvider(validateScopes: true);
+    }
+
+    private sealed class BuildCount
+    {
+        public int Value { get; set; }
+    }
+
+    private sealed class CountBuilds(BuildCount count) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+        {
+            count.Value++;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static ClaimsPrincipal Principal(Guid owner) =>

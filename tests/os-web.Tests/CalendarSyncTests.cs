@@ -275,7 +275,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         async Task RunNextAsync()
         {
             var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-            await using var scope = provider.CreateUserScope(job.OwnerId);
+            await using var scope = await provider.CreateUserScopeAsync(job.OwnerId);
             var handler = Assert.Single(scope.ServiceProvider.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
             JobOutcome outcome;
             try

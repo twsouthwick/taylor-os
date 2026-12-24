@@ -60,13 +60,10 @@ internal static class TestUsers
     public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IUserAccounts? accounts = null) =>
         services.AddSingleton(Features(owner, accounts));
 
-    /// <summary>Creates a scope bound to <paramref name="owner"/>; the caller disposes it.</summary>
-    public static AsyncServiceScope CreateUserScope(this IServiceProvider services, Guid owner)
-    {
-        var scope = services.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(Identity(owner));
-        return scope;
-    }
+    /// <summary>Opens a user scope for <paramref name="owner"/> and builds its user, as a job would; the caller disposes it.</summary>
+    public static ValueTask<AsyncServiceScope> CreateUserScopeAsync(this IServiceProvider services, Guid owner,
+        CancellationToken ct = default) =>
+        services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(Identity(owner), ct);
 
     /// <summary>
     /// Binds <paramref name="owner"/> as the component's signed-in user and cascades it, as the circuit does. Call after the
@@ -80,8 +77,12 @@ internal static class TestUsers
     }
 
     /// <summary>Resolves <typeparamref name="T"/> from a new scope bound to <paramref name="owner"/>.</summary>
-    public static T For<T>(this IServiceProvider services, Guid owner) where T : notnull =>
-        services.CreateUserScope(owner).ServiceProvider.GetRequiredService<T>();
+    public static T For<T>(this IServiceProvider services, Guid owner) where T : notnull
+    {
+        var scope = services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(Identity(owner));
+        return scope.ServiceProvider.GetRequiredService<T>();
+    }
 }
 
 /// <summary>A current user a test can switch, for components that follow the signed-in owner.</summary>

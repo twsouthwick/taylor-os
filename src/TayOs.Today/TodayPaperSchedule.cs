@@ -219,7 +219,7 @@ internal sealed class TodayPaperScheduler(IOwnerScopeFactory scopes, TodayPaperF
         {
             try
             {
-                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId);
+                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId, ct);
                 await userScope.ServiceProvider.GetRequiredService<TodayPaperDailyCuration>().RunDueAsync(ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)

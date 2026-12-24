@@ -1,3 +1,4 @@
+using TayOs.Data;
 using TayOs.Models;
 
 namespace TayOs.Services;
@@ -13,6 +14,10 @@ public static class HttpCurrentUser
         if (OwnerIdentity.GetTayOsUser(context.User) is { } user)
         {
             context.RequestServices.GetRequiredService<CurrentUserScope>().Bind(user);
+            if (context.RequestServices.GetService<TayOsUserHost>() is { } host)
+            {
+                await host.BuildAsync(context.RequestAborted);
+            }
         }
 
         await next(context);
@@ -20,7 +25,7 @@ public static class HttpCurrentUser
 
     extension(IApplicationBuilder app)
     {
-        /// <summary>Binds the signed-in owner to the request's user scope. Add it after authentication.</summary>
+        /// <summary>Binds the signed-in owner to the request's user scope and builds its user. Add it after authentication.</summary>
         public IApplicationBuilder UseHttpCurrentUser() => app.Use(BindAsync);
     }
 }
