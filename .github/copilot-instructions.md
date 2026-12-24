@@ -5,6 +5,8 @@ The .NET 11 Blazor dashboard is the supported Taylor OS surface. The separate No
 Start with the [developer quick start](../DEVELOPER.md#developer-quick-start). For hosted configuration, use the [operations guide](../deploy/OPERATIONS.md).
 
 ## Architecture
+
+- For feature hosts and provider or decorator links, see [Feature hosts and feature chains](../DEVELOPER.md#feature-hosts-and-feature-chains) and the [feature-chains skill](../.agents/skills/feature-chains/SKILL.md).
 - `src/os-web` is the main application. It is a Razor Components app. `Program.cs` only composes the host (`AddDashboard()`, `builder.TayOs.AddPlatform().AddPostgres()`, the providers and features, then `UseDashboard()` and `MapDashboard()`); each registration is an extension block in the file of the class it registers, uses `TryAdd…` and doesn't depend on call order. Don't add registrations, options binding or logging to `Program.cs`. See [service registration](../DEVELOPER.md#service-registration).
 - `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddDotnetProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
 - `src/os-web/Components/DashboardShell.razor` handles navigation and mounts the selected control pane. `Home.razor` passes live state in a `PaneViewContext` to `PaneViewManager`, which composes the registered dashboard and Settings panes into `DashboardTab` entries. Each controller supplies definitions to the shared `PaneControlShell`; there is no whole-pane fragment path.
