@@ -8,14 +8,12 @@
 }
 
 .masthead-inner,
-.masthead-actions,
 .brand {
     display: flex;
     align-items: center;
 }
 
 .masthead-inner {
-    flex-wrap: wrap;
     justify-content: space-between;
     max-width: var(--workspace-width);
     margin-inline: auto;
@@ -26,6 +24,7 @@
 }
 
 .brand {
+    flex-shrink: 0;
     gap: 0.5rem;
     color: var(--text);
     font-weight: 700;
@@ -43,15 +42,12 @@
     font-size: 0.9rem;
 }
 
-.masthead-actions {
-    flex-wrap: wrap;
-    gap: 0.25rem 0.5rem;
-    margin-inline-start: auto;
-}
-
-.masthead-actions button {
-    border-color: transparent;
-    color: var(--text-muted);
+.masthead-settings {
+    min-width: 0;
+    padding: 0.625rem 0.25rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .app-body {

@@ -19,7 +19,11 @@
     } catch (error) {
         if (!(error instanceof DOMException) || error.name !== "SecurityError") throw error;
     }
-    applyTheme(savedTheme);
+    let selectedTheme = applyTheme(savedTheme);
+    document.addEventListener("DOMContentLoaded", () => {
+        // Enhanced navigation can replace the document's theme attribute.
+        window.Blazor?.addEventListener("enhancedload", () => applyTheme(selectedTheme));
+    }, { once: true });
 
     customElements.define("theme-picker", class extends HTMLElement {
         connectedCallback() {
@@ -27,17 +31,16 @@
 
             const label = document.createElement("label");
             const caption = document.createElement("span");
-            caption.className = "theme-picker-caption";
             caption.textContent = "Theme";
             const select = document.createElement("select");
             for (const [value, name] of themes) {
                 select.add(new Option(name, value));
             }
-            select.value = document.documentElement.dataset.theme;
+            select.value = selectedTheme;
             select.addEventListener("change", () => {
-                const theme = applyTheme(select.value);
+                selectedTheme = applyTheme(select.value);
                 try {
-                    localStorage.setItem(key, theme);
+                    localStorage.setItem(key, selectedTheme);
                 } catch (error) {
                     if (!(error instanceof DOMException) || !["SecurityError", "QuotaExceededError"].includes(error.name)) {
                         throw error;

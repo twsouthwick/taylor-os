@@ -8,17 +8,15 @@
                 <span class="brand-mark" aria-hidden="true">T</span>
                 Taylor OS
             </a>
-            <div class="masthead-actions">
-                <theme-picker id="workspace-theme-picker" data-permanent></theme-picker>
-                <AuthorizeView Policy="@Services.OwnerIdentity.Policy">
-                    <Authorized>
-                        <form method="post" action="auth/sign-out">
-                            <AntiforgeryToken />
-                            <button type="submit">Sign out</button>
-                        </form>
-                    </Authorized>
-                </AuthorizeView>
-            </div>
+            <AuthorizeView Policy="@Services.OwnerIdentity.Policy">
+                <Authorized>
+                    @{ var name = context.User.Identity?.Name; }
+                    <a class="masthead-settings" href="settings" title="Settings"
+                       aria-label="@(string.IsNullOrWhiteSpace(name) ? "Settings" : $"{name}, Settings")">
+                        @(string.IsNullOrWhiteSpace(name) ? "Settings" : name)
+                    </a>
+                </Authorized>
+            </AuthorizeView>
         </div>
     </header>
 

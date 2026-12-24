@@ -88,6 +88,11 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
             Assert.Equal(discovery.AuthorizationEndpoint, Redirect(challenge, web).GetLeftPart(UriPartial.Path));
         }
 
+        using (var settings = await anonymous.GetAsync(new Uri(web, "/settings"), cancellation))
+        {
+            Assert.Equal("/auth/sign-in", Redirect(settings, web).AbsolutePath);
+        }
+
         using (var negotiate = await anonymous.PostAsync(new Uri(web, "/_blazor/negotiate?negotiateVersion=1"), null, cancellation))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, negotiate.StatusCode);
@@ -337,7 +342,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         var stolen = new CookieContainer();
         stolen.Add(web, Assert.Single(aliceCookies.GetCookies(web).Cast<Cookie>(), item => item.Name == "__Host-TaylorOs"));
 
-        var page = await alice.GetStringAsync(web, cancellation);
+        var page = await alice.GetStringAsync(new Uri(web, "/settings"), cancellation);
         var token = System.Text.RegularExpressions.Regex.Match(page,
             "<input[^>]*name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
         Assert.False(string.IsNullOrEmpty(token));
