@@ -193,10 +193,10 @@ public sealed class AgentRunsTabTests
         list.SetException(new TimeoutException());
         tab.WaitForAssertion(() => tab.Find("[data-state='history-load-failed'] button").Click());
         tab.Find("[data-run-id]").Click();
-        Assert.NotNull(tab.Find("[data-state='run-loading']"));
+        tab.WaitForElement("[data-state='run-loading']");
         detail.SetException(new TimeoutException());
         tab.WaitForAssertion(() => tab.Find("[data-state='run-load-failed'] button").Click());
-        Assert.NotNull(tab.Find("[data-state='run-unavailable']"));
+        tab.WaitForElement("[data-state='run-unavailable']");
         Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
     }
 

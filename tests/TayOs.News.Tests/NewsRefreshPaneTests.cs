@@ -71,8 +71,10 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context, pane));
             news.WaitForAssertion(() => Assert.Contains("Saved headline", news.Markup));
             // Find and dispatch each click together on the renderer so a re-render can't retire its handler in between.
+            await news.InvokeAsync(() => news.FindAll(".pane-rail-item")
+                .Single(item => item.TextContent.Contains("Subscriptions")).ClickAsync(new()));
             await news.InvokeAsync(() => news.FindAll("button")
-                .Single(button => button.TextContent == "Refresh feeds").ClickAsync(new()));
+                .Single(button => button.TextContent.Trim() == "Refresh feeds").ClickAsync(new()));
             await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             var activeJobs = await orchestrator.GetAllAsync();
@@ -85,6 +87,8 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
                     this, async item => { await orchestrator.CancelAsync(item.Id); })
             };
             news.Render(parameters => parameters.Add(p => p.Context, activePane));
+            await news.InvokeAsync(() => news.FindAll(".pane-rail-item")
+                .Single(item => item.TextContent.Contains("All stories")).ClickAsync(new()));
             Assert.Contains("Saved headline", news.Markup);
             Assert.Contains("Refresh running", news.Markup);
 
@@ -94,11 +98,10 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             await tasks.InvokeAsync(() => tasks.FindAll(".job-row")
                 .Single(row => row.QuerySelector(".status-chip")!.TextContent == "Running")
                 .ClickAsync(new()));
-            tasks.WaitForAssertion(() =>
-                Assert.Contains(tasks.FindAll(".pane-detail__actions button"), button => button.TextContent == "Cancel"));
-            await tasks.InvokeAsync(() => tasks.FindAll(".pane-detail__actions button")
-                .Single(button => button.TextContent == "Cancel")
-                .ClickAsync(new()));
+            tasks.WaitForElement("button[aria-label^='Cancel job:']");
+            await tasks.InvokeAsync(() => tasks.Find("button[aria-label^='Cancel job:']").ClickAsync(new()));
+            await tasks.InvokeAsync(() => tasks.FindAll(".action-confirmation__actions button")
+                .Single(button => button.TextContent.Trim() == "Confirm cancellation").ClickAsync(new()));
             await WaitAsync(orchestrator, active.Id, item => item.Status == WorkItemStatus.Cancelled);
             var saved = Assert.Single(await subscriptions.ReadDigestAsync(default));
             Assert.Equal("Saved headline", saved.Title);
