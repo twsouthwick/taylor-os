@@ -1,6 +1,6 @@
 <button type="button" class="story-row" aria-current="@(Selected ? "true" : null)" @onclick="OnSelected">
     <span class="story-row__meta">
-        <span class="story-row__feed">@Entry.FeedTitle</span>
+        <span class="story-row__feed" title="@Entry.FeedTitle">@Entry.FeedTitle</span>
         <StatusChip Tone="@NewsLabels.ArticleTone(Entry)">@Entry.StatusLabel</StatusChip>
     </span>
     <strong class="story-row__title">@Entry.Title</strong>
