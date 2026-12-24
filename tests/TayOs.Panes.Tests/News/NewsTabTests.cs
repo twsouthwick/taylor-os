@@ -145,7 +145,7 @@ public sealed class NewsTabTests
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
         Assert.Equal((NewsRefreshRequest.Source, NewsRefreshRequest.Title, NewsJobKinds.RefreshNews), (request.Source, request.Title, request.Kind));
-        Assert.Contains("Refresh requested. See Queue for details.", tab.Find("[role=status]").TextContent);
+        Assert.Contains("Feed refresh requested. See Queue for details.", tab.Find("[role=status]").TextContent);
 
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
             new WorkItemProgress("refresh", NewsRefreshRequest.Source, NewsRefreshRequest.Title, WorkItemStatus.Running, 50,
@@ -153,7 +153,7 @@ public sealed class NewsTabTests
 
         Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
         Assert.Equal("true", Button(tab, "Refresh feeds").GetAttribute("aria-busy"));
-        Assert.Contains("Refresh running: Checking 1 feed.", tab.Markup);
+        Assert.Contains("Feed refresh running: Checking 1 feed.", tab.Markup);
     }
 
     [Fact]
@@ -173,8 +173,14 @@ public sealed class NewsTabTests
         Assert.Contains("See Agent runs for details.", Text(tab));
         var running = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Running, 0,
             "Generating digest.", Now, [], [], NewsJobKinds.DigestNews);
-        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running)));
+        var feedRefresh = new WorkItemProgress("refresh", NewsRefreshRequest.Source, NewsRefreshRequest.Title,
+            WorkItemStatus.Running, 50, "Checking 1 feed.", Now, [], [], NewsJobKinds.RefreshNews);
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running, feedRefresh)));
         Assert.True(Button(tab, "Refresh digest").HasAttribute("disabled"));
+        // The digest reports its own refresh; feed refresh progress stays with stories and subscriptions.
+        Assert.Contains("Digest refresh running: Generating digest.", Text(tab));
+        Assert.DoesNotContain("Feed refresh", Text(tab));
+        Assert.Contains("Refreshing sends eligible public article text and feed excerpts to hosted GitHub Copilot", Text(tab));
         Assert.Single(reader.Owners);
 
         reader.Digest = new(Now.AddDays(-1), Now, "fixture", "v1",
@@ -431,16 +437,20 @@ public sealed class NewsTabTests
     {
         var store = new FakeSubscriptions([Daily], []) { EditResult = NewsEditResult.Conflict };
         await using var context = CreateContext(store);
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
         var tab = Render(context);
         await SelectFeed(tab, "Daily feed");
 
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
         await tab.InvokeAsync(() => Button(tab, "Edit subscription").Click());
         await tab.InvokeAsync(() => tab.Find(".news-edit-form input[maxlength='256'][required]").Change("Renamed"));
         await tab.InvokeAsync(() => tab.Find(".news-edit-form input[type=checkbox]").Change(true));
         await tab.InvokeAsync(() => Button(tab, "Save changes").Click());
 
         Assert.Equal((OwnerId, Daily.Id, Daily.Version, "Renamed", "Reading", true), Assert.Single(store.Edits));
-        Assert.Contains("This feed changed in another tab", tab.Find("[role=status]").TextContent);
+        Assert.Contains("This feed changed in another tab", tab.Find(".pane-layout__bar [role=status]").TextContent);
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent == "Save changes");
     }
 
@@ -467,6 +477,62 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task NarrowPaneNamesTheCurrentViewAndSwapsListsForTheSelectedDetail()
+    {
+        const string headline = "A synthetic headline about riverside transit, library hours, park budgets and "
+            + "pneumonoultramicroscopicsilicovolcanoconiosis that keeps going well past the edge of a phone";
+        await using var context = CreateContext(new FakeSubscriptions([Daily, Paused],
+            [new(Daily.Id, "a", headline, Daily.Title, "https://publisher.example/a", "Short excerpt", null, null)]));
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.SetupVoid("focusDetail", _ => true);
+        module.SetupVoid("restoreList", _ => true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        var tab = Render(context);
+
+        Assert.Equal("All stories", tab.Find(".pane-layout__rail-summary").TextContent);
+        Assert.Equal("false", tab.Find(".pane-layout__rail-toggle").GetAttribute("aria-expanded"));
+        Assert.Equal(headline, tab.Find(".story-row__title").TextContent);
+
+        await SelectStory(tab, "A synthetic headline");
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("Back to stories", tab.Find(".pane-layout__back").TextContent);
+        Assert.Equal(headline, tab.Find("[aria-label=Details] .pane-detail h3").TextContent);
+
+        await tab.InvokeAsync(() => tab.Find(".pane-layout__back").Click());
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("true", tab.Find(".story-row").GetAttribute("aria-current"));
+
+        await Navigate(tab, "Daily feed");
+        Assert.Equal("Daily feed", tab.Find(".pane-layout__rail-summary").TextContent);
+        await Navigate(tab, "Subscriptions");
+        Assert.Equal("Subscriptions", tab.Find(".pane-layout__rail-summary").TextContent);
+        await tab.InvokeAsync(() => tab.FindAll(".feed-row").Single(row => row.TextContent.Contains("Paused feed")).Click());
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("Back to subscriptions", tab.Find(".pane-layout__back").TextContent);
+        Assert.Equal(2, module.Invocations.Count(invocation => invocation.Identifier == "openDetail"));
+    }
+
+    [Fact]
+    public async Task StoriesShowLoadingAndAnEmptyStateThatLeadsToSubscriptions()
+    {
+        var store = new FakeSubscriptions([Daily], []) { ListGate = new() };
+        await using var context = CreateContext(store);
+        var tab = Render(context);
+
+        Assert.Equal("Loading subscriptions…", tab.Find("[aria-label='Main content'] .pane-state--loading").TextContent.Trim());
+
+        await tab.InvokeAsync(() => store.ListGate.SetResult());
+        tab.WaitForAssertion(() => Assert.Contains("No saved news entries yet.",
+            tab.Find("[aria-label='Main content'] .pane-state--empty").TextContent));
+        Assert.Empty(tab.FindAll("[aria-label=Details] .pane-detail h3"));
+
+        await tab.InvokeAsync(() => Button(tab, "Open Subscriptions").Click());
+        Assert.Equal("Subscriptions", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+        Assert.NotNull(tab.Find("[aria-label='Main content'] .feed-list"));
+    }
+
+    [Fact]
     public async Task UnavailableSavedDataOffersARetry()
     {
         var store = new FakeSubscriptions([Daily], []) { ListFailure = new UnavailableException() };
@@ -474,6 +540,7 @@ public sealed class NewsTabTests
         var tab = Render(context);
 
         Assert.Equal("Unable to access subscriptions. Try again.", tab.Find("[role=alert]").TextContent);
+        Assert.Contains("Subscriptions couldn't be loaded.", tab.Find("[aria-label='Main content'] .pane-state--error").TextContent);
 
         store.ListFailure = null;
         await tab.InvokeAsync(() => Button(tab, "Retry loading subscriptions").Click());
@@ -675,6 +742,8 @@ public sealed class NewsTabTests
         FakeDigestRuns? digestRuns = null)
     {
         var context = new BunitContext();
+        // Wide panes: the layout script reports side-by-side list and detail.
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddSingleton<INewsSubscriptionStore>(store);
         context.Services.AddSingleton<INewsCredentialSettings>(credentials ?? new FakeCredentials());
         context.Services.AddSingleton<INewsPublisherSettings>(publishers ?? new FakePublishers());
@@ -822,13 +891,17 @@ public sealed class NewsTabTests
         public Exception? AddFailure { get; set; }
         public NewsImportPreview? Preview { get; set; }
         public NewsEditResult EditResult { get; set; } = NewsEditResult.Updated;
+        public TaskCompletionSource? ListGate { get; set; }
 
-        public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default)
+        public async Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default)
         {
             Owners.Add(owner);
             Listed.Add(owner);
-            return ListFailure is null ? Task.FromResult<IReadOnlyList<NewsSubscriptionView>>(feeds.ToList())
-                : Task.FromException<IReadOnlyList<NewsSubscriptionView>>(ListFailure);
+            if (ListGate is { } gate)
+            {
+                await gate.Task;
+            }
+            return ListFailure is null ? feeds.ToList() : throw ListFailure;
         }
 
         public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct)

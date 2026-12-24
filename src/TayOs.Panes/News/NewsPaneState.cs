@@ -119,7 +119,7 @@ public sealed class NewsPaneState(
     {
         var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
             NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
-        Status = job.IsTerminal ? job.Message : "Refresh requested. See Queue for details.";
+        Status = job.IsTerminal ? job.Message : "Feed refresh requested. See Queue for details.";
     });
 
     public Task RefreshDigestAsync() => RunAsync(async (_, ct) =>
