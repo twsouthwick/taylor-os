@@ -1,11 +1,14 @@
 using System.Globalization;
+using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Papers;
+using TayOs.Services;
 using TayOs.Today;
 
 namespace TayOs.Tasks;
 
-internal sealed class TasksPaperContributor(ITaskSnapshots snapshots, IConnectedAccountRevisions revisions) : ITodayPaperContributor
+internal sealed class TasksPaperContributor(ITaskSnapshots snapshots, IConnectedAccountRevisions revisions,
+    IConnectedAccountAccessGaps? accessGaps = null) : ITodayPaperContributor
 {
     private const int MaxTasks = 4;
     private TaskSourceKey[] _includedSources = [];
@@ -23,12 +26,18 @@ internal sealed class TasksPaperContributor(ITaskSnapshots snapshots, IConnected
         if (sources.Count == 0)
             return new([], [new(PaperSourceState.Disabled, "Tasks are disabled. Connect an account with Tasks access.")]);
 
+        var notices = new List<PaperSourceNotice>();
+        if (accessGaps is not null && (await accessGaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, ct)).Count > 0)
+            notices.Add(new(PaperSourceState.Missing, "Tasks access is missing for some accounts."));
+
         var readable = sources.Where(source => source.LastGoodAt is not null &&
             source.Status is TaskSourceStatus.Fresh or TaskSourceStatus.Stale or TaskSourceStatus.OutcomeUnconfirmed).ToArray();
         if (readable.Length == 0)
-            return new([], [new(PaperSourceState.Failed, "Tasks are unavailable. Refresh your tasks or check account access.")]);
+        {
+            notices.Add(new(PaperSourceState.Failed, "Tasks are unavailable. Refresh your tasks or check account access."));
+            return new([], notices);
+        }
 
-        var notices = new List<PaperSourceNotice>();
         if (readable.Length < sources.Count)
             notices.Add(new(PaperSourceState.Failed, "Saved tasks are unavailable for some accounts."));
         if (readable.Any(source => source.Status != TaskSourceStatus.Fresh))

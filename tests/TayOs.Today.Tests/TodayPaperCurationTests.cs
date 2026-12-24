@@ -424,6 +424,19 @@ public sealed class TodayPaperCurationTests
             Assert.Empty(section.Notices);
     }
 
+    [Fact]
+    public async Task EmptySavedTasksWarnWhenAnotherAccountLacksTasksAccess()
+    {
+        var gaps = Substitute.For<IConnectedAccountAccessGaps>();
+        gaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, default)
+            .Returns([new("ungranted", "Mail only", ConnectedAccountAccess.TasksRead)]);
+        await using var services = TaskServices([TaskSnapshot(TaskSourceStatus.Fresh)], gaps);
+        var section = Assert.Single((await Source(services).ReadAsync(Pacific, null, default)).Sections).Content;
+
+        Assert.Empty(section.Items);
+        Assert.Equal(PaperSourceState.Missing, Assert.Single(section.Notices).State);
+    }
+
     private static TaskSourceSnapshot TaskSnapshot(TaskSourceStatus status,
         params (string Title, TaskDue? Due, bool Completed)[] items)
     {
@@ -434,7 +447,9 @@ public sealed class TodayPaperCurationTests
                 new TaskItem(new(list, $"{i}"), new(item.Title, "Private notes", item.Due), item.Completed, "v1")).ToArray())]);
     }
 
-    private static ServiceProvider TaskServices(params TaskSourceSnapshot[] sources)
+    private static ServiceProvider TaskServices(params TaskSourceSnapshot[] sources) => TaskServices(sources, null);
+
+    private static ServiceProvider TaskServices(TaskSourceSnapshot[] sources, IConnectedAccountAccessGaps? gaps)
     {
         var host = Host.CreateApplicationBuilder();
         var snapshots = Substitute.For<ITaskSnapshots>();
@@ -444,6 +459,8 @@ public sealed class TodayPaperCurationTests
             revisions.ReadAsync<ITaskReadFeature>(source.Source.AccountAlias, default).Returns(source.Source.Revision);
         host.TayOs.AddTasks();
         host.Services.AddSingleton(snapshots).AddSingleton(revisions);
+        if (gaps is not null)
+            host.Services.AddSingleton(gaps);
         return BuildSourceServices(host);
     }
 
