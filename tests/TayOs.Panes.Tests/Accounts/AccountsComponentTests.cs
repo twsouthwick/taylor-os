@@ -24,11 +24,9 @@ public sealed class AccountsComponentTests
         var chooser = context.Render<AccountAccessChooser>(parameters => parameters
             .Add(form => form.Provider, provider)
             .Add(form => form.Action, "/fake/connect")
-            .Add(form => form.Label, "Connect")
             .Add(form => form.Initial, extra | ConnectedAccountAccess.MailWrite));
         Assert.Contains("Read contacts", chooser.Markup);
-        await chooser.Find("input[value='4']").ChangeAsync(false);
-        await chooser.Find("input[value='1']").ChangeAsync(false);
+        await chooser.Find("input[name=mailAccess][value='0']").ChangeAsync("0");
         Assert.True(chooser.Find("input[value='16']").HasAttribute("checked"));
         Assert.False(chooser.Find("button").HasAttribute("disabled"));
     }
@@ -40,15 +38,19 @@ public sealed class AccountsComponentTests
         var chooser = context.Render<AccountAccessChooser>(parameters => parameters
             .Add(form => form.Provider, AccountsTabTests.Gmail)
             .Add(form => form.Action, "/fake/connect")
-            .Add(form => form.Label, "Connect")
             .Add(form => form.Initial, ConnectedAccountAccess.MailRead));
 
-        var read = chooser.Find("label:has(input[value='1'])");
-        Assert.Equal("Read mail", read.QuerySelector(".account-access__label")?.TextContent);
-        var scope = Assert.Single(read.QuerySelectorAll(".account-access__scopes code"));
+        var read = chooser.Find("label:has(input[name=mailAccess][value='1'])");
+        Assert.Equal("Read only", read.QuerySelector("span")?.TextContent);
+        var details = chooser.Find("details");
+        Assert.False(details.HasAttribute("open"));
+        Assert.Empty(chooser.FindAll("code:not(details code)"));
+        var row = chooser.Find("details tr");
+        Assert.Equal("Read mail", row.QuerySelector("th")?.TextContent);
+        var scope = Assert.Single(row.QuerySelectorAll(".account-access__scopes code"));
         Assert.Equal("https://www.googleapis.com/auth/gmail.readonly", scope.TextContent);
         // Line breaks are only offered after separators, so no scope name breaks mid-word.
-        Assert.Equal(["https:/", "/", "www.", "googleapis.", "com/", "auth/", "gmail.", "readonly"],
+        Assert.Equal(["https:/", "/", "www.googleapis.com/", "auth/", "gmail.readonly"],
             scope.ChildNodes.Where(node => node.NodeType == AngleSharp.Dom.NodeType.Text).Select(node => node.TextContent));
         Assert.Equal(["openid", "profile", "email"],
             chooser.FindAll(".account-access__sign-in code").Select(code => code.TextContent));
@@ -80,7 +82,7 @@ public sealed class AccountsComponentTests
 
         Assert.Equal("Remove", card.Find("button.account-action__danger").TextContent);
         Assert.Single(card.FindAll(".account-action__danger"));
-        Assert.Equal("Continue to Outlook", Assert.Single(card.FindAll("button.button-primary")).TextContent);
+        Assert.Equal("Continue to Microsoft sign-in", Assert.Single(card.FindAll("button.button-primary")).TextContent);
         Assert.Empty(card.FindAll("[role=status]"));
     }
 
@@ -106,13 +108,13 @@ public sealed class AccountsComponentTests
                 Assert.Null(access.QuerySelector(".account-section__summary"));
                 Assert.True(access.QuerySelector(".account-section__body")?.HasAttribute("hidden"));
                 Assert.NotNull(access.QuerySelector(".account-section__body form[action='/fake/reconnect/work']"));
+                Assert.NotNull(access.QuerySelector("details:not([open]) > summary"));
             },
             calendars =>
             {
                 Assert.Equal("1 of 2 calendars", calendars.QuerySelector(".account-section__summary")?.TextContent);
                 Assert.True(calendars.QuerySelector(".account-section__body")?.HasAttribute("hidden"));
             });
-        Assert.Empty(card.FindAll("details"));
         card.WaitForAssertion(() => Assert.Single(module.Invocations, call => call.Identifier == "observeOverflow"));
     }
 
@@ -157,34 +159,7 @@ public sealed class AccountsComponentTests
         card.WaitForAssertion(() => Assert.False(card.Find("[data-section=calendars] .account-section__header").HasAttribute("disabled")));
         Assert.False(card.Find("#account-work-access-body").HasAttribute("hidden"));
         Assert.True(card.Find("#account-work-calendars-body").HasAttribute("hidden"));
-        Assert.Equal(["1", "2"], card.FindAll("#account-work-access-body input[name=access][checked]").Select(input => input.GetAttribute("value")));
-    }
-
-    [Fact]
-    public async Task TurningOffReadAlsoClearsWriteAndTurningWriteOnRestoresRead()
-    {
-        await using var context = CreateContext();
-
-        var chooser = context.Render<AccountAccessChooser>(parameters => parameters.Add(c => c.Provider, AccountsTabTests.Gmail)
-            .Add(c => c.Initial, ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite));
-
-        chooser.Find("input[value='1']").Change(false);
-        Assert.Empty(chooser.FindAll("input[name='access'][checked]"));
-        Assert.True(chooser.Find("button").HasAttribute("disabled"));
-        chooser.Find("input[value='4']").Change(true);
-        Assert.Equal(["1", "4"], chooser.FindAll("input[name='access'][checked]").Select(input => input.GetAttribute("value")));
-        Assert.False(chooser.Find("button").HasAttribute("disabled"));
-    }
-
-    [Fact]
-    public async Task ConnectActionsExplainWhenNoProviderIsConfigured()
-    {
-        await using var context = CreateContext();
-
-        var actions = context.Render<ConnectAccountActions>(parameters => parameters.Add(a => a.Model, []));
-
-        Assert.Empty(actions.FindAll("form"));
-        Assert.Equal("No providers are configured for new connections.", actions.Find(".connect-actions__none").TextContent);
+        Assert.Equal(["1", "2"], AccountsTabTests.SelectedChoices(card, "#account-work-access-body"));
     }
 
     [Fact]
@@ -217,10 +192,12 @@ public sealed class AccountsComponentTests
         var tab = AccountsTabTests.Render(context, "connected");
 
         Assert.Equal("2 connected", tab.Find(".pane-command-bar__badge").TextContent);
-        Assert.NotNull(tab.Find(".pane-command-bar form[action='/fake/connect/gmail']"));
+        Assert.Empty(tab.FindAll(".pane-command-bar form"));
+        await tab.Find(".pane-command-bar button").ClickAsync(new());
         Assert.Contains("Account connected.", tab.Find("[aria-label='Pane information'] [role=status]").TextContent);
         var main = tab.Find("[aria-label='Main content']");
         Assert.Collection(main.Children,
+            connect => Assert.NotNull(connect.QuerySelector("form[action='/fake/connect/gmail']")),
             list => Assert.Equal(2, list.QuerySelectorAll("li.account-card").Length),
             about => Assert.Equal("About connections, permissions and cleanup", about.QuerySelector("summary")?.TextContent));
     }

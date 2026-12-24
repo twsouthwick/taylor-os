@@ -27,6 +27,7 @@ public static class GoogleExtensions
                     [GoogleAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.CalendarRead,
                     [GoogleAccountProvider.CalendarReadScope], typeof(ICalendarReadFeature))
+                .AddFeatureProvider<IAccountFeatureContext, GoogleAccountFeatures>()
                 .AddProviderHttpClient(CalendarClientName);
         }
     }

@@ -15,7 +15,7 @@ public interface IMailboxCleanupWriter
         string destinationId, Func<CancellationToken, Task<bool>> reauthorize, CancellationToken ct);
 }
 
-public sealed class MailMoveFeature(AccountBinding binding, IMailboxCleanupWriter writer) : IMailMoveFeature
+public sealed class MailMoveFeature(IAccountFeatureContext context, IMailboxCleanupWriter writer) : IMailMoveFeature
 {
     public Task<CleanupWriteResult?> MoveAsync(string messageId, string destinationId,
         Func<bool, CancellationToken, Task<bool>> authorize, CancellationToken ct) =>
@@ -24,21 +24,21 @@ public sealed class MailMoveFeature(AccountBinding binding, IMailboxCleanupWrite
     public async Task<CleanupWriteResult?> MoveAsync(string messageId, string? sourceFolderId, string destinationId,
         Func<bool, CancellationToken, Task<bool>> authorize, CancellationToken ct)
     {
-        var token = await binding.Tokens.GetAsync(ct);
+        var token = await context.Tokens.GetAsync(ct);
         if (!await authorize(false, ct))
         {
             return null;
         }
-        var result = await writer.MoveAsync(binding.Http, token, messageId, sourceFolderId, destinationId, ReauthorizeAsync, ct);
-        if (result == CleanupWriteResult.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        var result = await writer.MoveAsync(context.Http, token, messageId, sourceFolderId, destinationId, ReauthorizeAsync, ct);
+        if (result == CleanupWriteResult.ReconnectRequired && context.Tokens.CanRetryRejected)
         {
             // A rejected token made no change, so one retry with a refreshed token is safe once the caller rechecks.
-            token = await binding.Tokens.RefreshAsync(ct);
+            token = await context.Tokens.RefreshAsync(ct);
             if (!await authorize(true, ct))
             {
                 return null;
             }
-            result = await writer.MoveAsync(binding.Http, token, messageId, sourceFolderId, destinationId, ReauthorizeAsync, ct);
+            result = await writer.MoveAsync(context.Http, token, messageId, sourceFolderId, destinationId, ReauthorizeAsync, ct);
         }
         return result;
 

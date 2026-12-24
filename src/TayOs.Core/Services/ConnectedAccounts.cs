@@ -16,6 +16,8 @@ public sealed record AccountProviderKind(string Id, string Label)
     /// <summary>The company that runs the provider's services, such as "Microsoft", for messages about its APIs.</summary>
     public string Service { get; init; } = Label;
 
+    public string? AccountTypeHint { get; init; }
+
     /// <summary>The name of the provider's calendar, such as "Outlook" or "Google", for calendar messages.</summary>
     public string CalendarLabel { get; init; } = Label;
 
@@ -30,7 +32,7 @@ public sealed record AccountProviderKind(string Id, string Label)
 /// </summary>
 public interface IFeatureHost
 {
-    /// <summary>The source's features. Read-only once the source is bound.</summary>
+    /// <summary>The source's features, as the links of its feature chain set them.</summary>
     IFeatureCollection Features { get; }
 
     /// <summary>
@@ -76,7 +78,7 @@ public static class ConnectedAccountExtensions
     extension(IFeatureHost source)
     {
         /// <summary>
-        /// Whether a module's policy denied <typeparamref name="TFeature"/> for this source, rather than the provider or
+        /// Whether a module's link denied <typeparamref name="TFeature"/> for this source, rather than the provider or
         /// grant not offering it. Either way the feature isn't bound.
         /// </summary>
         public bool IsNotAllowed<TFeature>() where TFeature : class =>
@@ -84,7 +86,7 @@ public static class ConnectedAccountExtensions
     }
 }
 
-/// <summary>The features a policy denied for an account. It is bound only when a policy denied one.</summary>
+/// <summary>The features a link denied for an account with <c>Deny&lt;TFeature&gt;()</c>. It is set only when a link denied one.</summary>
 public sealed class AccountFeatureDenials(IReadOnlySet<Type> features)
 {
     public IReadOnlySet<Type> Features { get; } = features;

@@ -25,7 +25,11 @@ internal static class AccountsPaneInputs
                 scopes.Areas(provider.ProviderId).Select(area => new AccountAccessArea(area.Access, area.Scopes)
                     { Label = scopes.AreaLabel(area.Access) }).ToArray(),
                 provider.Provider.SignInScopes, provider.Provider.PermissionsUrl)
-                { PersonalPermissionsUrl = provider.Provider.PersonalPermissionsUrl });
+                {
+                    PersonalPermissionsUrl = provider.Provider.PersonalPermissionsUrl,
+                    SignInService = provider.Provider.Kind.Service,
+                    AccountTypeHint = provider.Provider.Kind.AccountTypeHint
+                });
 
         public IReadOnlyList<AccountProvider> EnabledProviders => [.. _providers.Values];
 

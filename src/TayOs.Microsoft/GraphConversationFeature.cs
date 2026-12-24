@@ -5,7 +5,7 @@ using static TayOs.Mail.ConversationContent;
 
 namespace TayOs.Providers.Microsoft;
 
-internal sealed class GraphConversationFeature(AccountBinding binding) : IConversationFeature, IMessageBodyFeature
+internal sealed class GraphConversationFeature(IAccountFeatureContext context) : IConversationFeature, IMessageBodyFeature
 {
     private const int MaxGraphPages = 200;
     private static readonly string[] GraphFields = ["id", "conversationId", "sentDateTime", "receivedDateTime", "from", "subject", "body"];
@@ -17,10 +17,10 @@ internal sealed class GraphConversationFeature(AccountBinding binding) : IConver
         {
             return await ReadThreadAsync();
         }
-        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && context.Tokens.CanRetryRejected)
         {
             await authorize(ct);
-            await binding.Tokens.RefreshAsync(ct);
+            await context.Tokens.RefreshAsync(ct);
             return await ReadThreadAsync();
         }
 
@@ -43,10 +43,10 @@ internal sealed class GraphConversationFeature(AccountBinding binding) : IConver
         {
             return await ReadAsync();
         }
-        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && context.Tokens.CanRetryRejected)
         {
             await authorize(ct);
-            await binding.Tokens.RefreshAsync(ct);
+            await context.Tokens.RefreshAsync(ct);
             return await ReadAsync();
         }
 
@@ -54,7 +54,7 @@ internal sealed class GraphConversationFeature(AccountBinding binding) : IConver
         {
             try
             {
-                var graph = new GraphSdkSession(binding.Http, await TokenAsync(authorize, ct));
+                var graph = new GraphSdkSession(context.Http, await TokenAsync(authorize, ct));
                 var (message, _) = await graph.SendAsync(sdk => sdk.Me.Messages[messageId].GetAsync(config =>
                 {
                     config.QueryParameters.Select = GraphFields;
@@ -74,7 +74,7 @@ internal sealed class GraphConversationFeature(AccountBinding binding) : IConver
     {
         if (conversationId is null)
         {
-            var graph = new GraphSdkSession(binding.Http, await TokenAsync(authorize, ct));
+            var graph = new GraphSdkSession(context.Http, await TokenAsync(authorize, ct));
             var (message, _) = await graph.SendAsync(sdk => sdk.Me.Messages[anchor].GetAsync(config =>
             {
                 config.QueryParameters.Select = GraphFields;
@@ -91,7 +91,7 @@ internal sealed class GraphConversationFeature(AccountBinding binding) : IConver
         string? next = null;
         for (var i = 0; i < MaxGraphPages; i++)
         {
-            var graph = new GraphSdkSession(binding.Http, await TokenAsync(authorize, ct));
+            var graph = new GraphSdkSession(context.Http, await TokenAsync(authorize, ct));
             var (page, _) = await graph.SendAsync(sdk => (next is null ? sdk.Me.Messages : sdk.Me.Messages.WithUrl(next)).GetAsync(config =>
             {
                 config.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
@@ -120,7 +120,7 @@ internal sealed class GraphConversationFeature(AccountBinding binding) : IConver
     private async Task<string> TokenAsync(ProviderRequestCheck authorize, CancellationToken ct)
     {
         await authorize(ct);
-        var access = await binding.Tokens.GetAsync(ct);
+        var access = await context.Tokens.GetAsync(ct);
         await authorize(ct);
         return access;
     }
@@ -131,7 +131,7 @@ internal sealed class GraphConversationFeature(AccountBinding binding) : IConver
             || message.Body is not { Content: { } text, ContentType: { } type }) throw Incomplete();
         var body = type switch
         {
-            BodyType.Html => binding.Services.GetRequiredService<IHtmlToText>().Convert(text),
+            BodyType.Html => context.Services.GetRequiredService<IHtmlToText>().Convert(text),
             BodyType.Text => CheckedText(text),
             _ => throw Incomplete()
         };

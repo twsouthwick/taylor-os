@@ -5,7 +5,7 @@ using TayOs.Plugins;
 namespace TayOs.Google;
 
 /// <summary>Gmail and Google Calendar accounts.</summary>
-internal sealed class GoogleAccountProvider : AccountProviderBase
+internal sealed class GoogleAccountProvider : IAccountProvider
 {
     private static readonly MailThreadSource ThreadSource = new(new("Gmail"));
     private static readonly MailCleanupFeature Cleanup = new(
@@ -17,6 +17,7 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
     internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Google, ThreadSource.Kind.Label)
     {
         Service = "Google",
+        AccountTypeHint = "Google account",
         CalendarLabel = "Google"
     };
 
@@ -31,7 +32,7 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
     internal const string CalendarReadScope = "https://www.googleapis.com/auth/calendar.readonly";
     private static readonly string[] Scopes = ["openid", "profile", "email"];
 
-    public override AccountProviderKind Kind => ProviderKind;
+    public AccountProviderKind Kind => ProviderKind;
 
     /// <summary>Reads the <c>GOOGLE_*</c> settings. Not configured when neither is set.</summary>
     public static AccountProviderConfiguration ReadConfiguration(Func<string, string?> read)
@@ -63,24 +64,34 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
         });
     }
 
-    public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
-    {
-        Bind<IInboxChangesFeature>(binding, features, () => new GmailInboxChangesFeature(binding));
-        Bind<IMailFoldersFeature>(binding, features, () => new GmailMailFoldersFeature(binding));
-        Bind<IConversationFeature>(binding, features, () => new GmailConversationFeature(binding));
-        Bind<IMessageBodyFeature>(binding, features, () => new GmailConversationFeature(binding));
-        Bind<IRawMessageFeature>(binding, features, () => new GmailRawMessageFeature(binding));
-        Bind<IMessageLinkFeature>(binding, features, () => GmailMessageLink.Instance);
-        Bind<ICalendarReadFeature>(binding, features, () =>
-            binding.Services.GetService<IHttpClientFactory>() is { } http
-                ? new GoogleCalendarReadFeature(binding, http.CreateClient(GoogleExtensions.CalendarClientName)) : null);
-        Bind<IMailMoveFeature>(binding, features, () =>
-            binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google) is { } writer
-                ? new MailMoveFeature(binding, writer) : null);
-    }
-
     private static bool IsCredential(string? value) =>
         !string.IsNullOrEmpty(value) && value.All(c => c is > ' ' and <= '~');
+}
+
+/// <summary>Binds Gmail and Google Calendar features to Google accounts, and stands aside for every other account.</summary>
+internal sealed class GoogleAccountFeatures : IFeatureProvider<IAccountFeatureContext>
+{
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    {
+        if (context.ProviderRow<GoogleAccountRow>() is null)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        context.Bind<IInboxChangesFeature>(() => new GmailInboxChangesFeature(context));
+        context.Bind<IMailFoldersFeature>(() => new GmailMailFoldersFeature(context));
+        context.Bind<IConversationFeature>(() => new GmailConversationFeature(context));
+        context.Bind<IMessageBodyFeature>(() => new GmailConversationFeature(context));
+        context.Bind<IRawMessageFeature>(() => new GmailRawMessageFeature(context));
+        context.Bind<IMessageLinkFeature>(() => GmailMessageLink.Instance);
+        context.Bind<ICalendarReadFeature>(() =>
+            context.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GoogleCalendarReadFeature(context, http.CreateClient(GoogleExtensions.CalendarClientName)) : null);
+        context.Bind<IMailMoveFeature>(() =>
+            context.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google) is { } writer
+                ? new MailMoveFeature(context, writer) : null);
+        return ValueTask.CompletedTask;
+    }
 }
 
 internal sealed class GmailMessageLink : IMessageLinkFeature

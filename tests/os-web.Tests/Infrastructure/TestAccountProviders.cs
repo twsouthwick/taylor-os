@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using TayOs.Data;
 using TayOs.Google;
 using TayOs.Plugins;
 using TayOs.Providers.Microsoft;
@@ -38,6 +39,58 @@ internal static class TestAccountProviders
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.RegisterTestAccountProviders();
         return new ConnectedAccountSettings(builder.TayOs.AccountProviders, read ?? (_ => null));
+    }
+
+    /// <summary>
+    /// Replaces the real Google and Microsoft provider links with one that runs the fake provider keyed for each account's
+    /// provider, so a test can swap a fake in for a real provider and still use its stored rows.
+    /// </summary>
+    public static ITayOsBuilder UseFakeAccountLinks(this ITayOsBuilder tayOs)
+    {
+        var services = tayOs.Builder.Services;
+        foreach (var descriptor in services.Where(IsRealProviderLink).ToArray())
+        {
+            services.Remove(descriptor);
+        }
+        return tayOs.AddFeatureProvider<IAccountFeatureContext, FakeAccountLink>();
+    }
+
+    /// <summary>
+    /// A row of the real provider's own type for <paramref name="provider"/>, which is internal to the provider, or null
+    /// for a provider that isn't Google or Microsoft.
+    /// </summary>
+    public static ProviderAccountRow? Row(string provider, string providerAccountId)
+    {
+        var (assembly, name) = provider switch
+        {
+            ConnectedAccountProviders.Google => (typeof(GoogleExtensions).Assembly, "TayOs.Google.GoogleAccountRow"),
+            ConnectedAccountProviders.Graph => (typeof(MicrosoftExtensions).Assembly, "TayOs.Providers.Microsoft.MicrosoftAccountRow"),
+            _ => (null, null),
+        };
+        if (assembly is null)
+        {
+            return null;
+        }
+        var type = assembly.GetType(name!, throwOnError: true)!;
+        var row = (ProviderAccountRow)Activator.CreateInstance(type)!;
+        type.GetProperty(nameof(ProviderAccountRow.ProviderAccountId))!.SetValue(row, providerAccountId);
+        return row;
+    }
+
+    // A real provider link's registration is an instance whose type names the context and the link it runs.
+    private static bool IsRealProviderLink(ServiceDescriptor descriptor) =>
+        !descriptor.IsKeyedService && descriptor.ImplementationInstance?.GetType() is { IsGenericType: true } type
+        && type.GetGenericArguments() is [var context, var link] && context == typeof(IAccountFeatureContext)
+        && (link.Assembly == typeof(GoogleExtensions).Assembly || link.Assembly == typeof(MicrosoftExtensions).Assembly);
+
+    private sealed class FakeAccountLink : IFeatureProvider<IAccountFeatureContext>
+    {
+        // A fake's kind can differ from the provider it's keyed for, so look it up by the grant's provider.
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct) =>
+            context.Services.GetKeyedService<IAccountProvider>(((AccountFeatureContext)context).Grant.Provider)
+                is IFeatureProvider<IAccountFeatureContext> fake
+                ? fake.AddFeaturesAsync(context, ct)
+                : ValueTask.CompletedTask;
     }
 
     public static void AddTestGoogle(this IServiceCollection services) => services.AddPlugin(tayOs => tayOs.AddGoogle());
