@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.AgentRuns;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Weather;
 using TayOs.Components.Panes.Workstreams;
 using Xunit;
 
@@ -31,6 +33,25 @@ public sealed class PaneRoutesTests
     }
 
     [Theory]
+    [InlineData($"agent-runs/runs/{Id}", Id)]
+    [InlineData($"AGENT-RUNS/RUNS/{Id}?view=history", Id)]
+    [InlineData("agent-runs", null)]
+    public void MatchesAndGeneratesAgentRunLinks(string path, string? id)
+    {
+        var routes = new PaneRoutes([new TodayPaneView(), new AgentRunsPaneView()]);
+        var destination = new PaneDestination("agent-runs", ItemId: id);
+        Assert.Equal(destination, routes.Match(path));
+        Assert.Equal(id is null ? "./agent-runs" : $"./agent-runs/runs/{id}", routes.Href(destination));
+    }
+
+    [Theory]
+    [InlineData("agent-runs/runs")]
+    [InlineData("agent-runs/runs/not-a-guid")]
+    [InlineData($"agent-runs/runs/{Id}/output")]
+    public void RejectsUnsupportedAgentRunShapes(string path) =>
+        Assert.Null(new PaneRoutes([new AgentRunsPaneView()]).Match(path));
+
+    [Theory]
     [InlineData("workstreams")]
     [InlineData("overview")]
     [InlineData("mail")]
@@ -42,6 +63,29 @@ public sealed class PaneRoutesTests
     [InlineData("queue/jobs/%2e%2e")]
     [InlineData("/queue")]
     public void RejectsUnregisteredPanesAndUnsupportedShapes(string path) => Assert.Null(_routes.Match(path));
+
+    [Theory]
+    [InlineData("weather", null)]
+    [InlineData("weather/places/5128581", "5128581")]
+    [InlineData("weather/places/0", "0")]
+    [InlineData("weather/places/05128581", null)]
+    [InlineData("weather/places/-1", null)]
+    [InlineData("weather/places/45.52,-122.68", null)]
+    [InlineData("weather/places/Portland", null)]
+    [InlineData("weather/places/99999999999999999999", null)]
+    public void WeatherPlaceLinksUseOnlyTheCanonicalSavedPlaceId(string path, string? id)
+    {
+        var routes = new PaneRoutes([new WeatherPaneView()]);
+        var destination = routes.Match(path);
+        if (id is null && path != "weather")
+        {
+            Assert.Null(destination);
+            return;
+        }
+
+        Assert.Equal(new PaneDestination(WeatherPaneView.PaneId, ItemId: id), destination);
+        Assert.Equal($"./{path}", routes.Href(destination!));
+    }
 
     [Fact]
     public void RejectsDuplicateCanonicalSegmentsAndOverlappingDetailTemplates()

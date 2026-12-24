@@ -4,7 +4,7 @@ using TayOs.Plugins;
 
 namespace TayOs.Google;
 
-/// <summary>Gmail and Google Calendar accounts.</summary>
+/// <summary>Gmail, Google Calendar and Google Tasks accounts.</summary>
 internal sealed class GoogleAccountProvider : IAccountProvider
 {
     private static readonly MailThreadSource ThreadSource = new(new("Gmail"));
@@ -68,7 +68,7 @@ internal sealed class GoogleAccountProvider : IAccountProvider
         !string.IsNullOrEmpty(value) && value.All(c => c is > ' ' and <= '~');
 }
 
-/// <summary>Binds Gmail and Google Calendar features to Google accounts, and stands aside for every other account.</summary>
+/// <summary>Binds Gmail, Google Calendar and Google Tasks features to Google accounts, and stands aside for every other account.</summary>
 internal sealed class GoogleAccountFeatures : IFeatureProvider<IAccountFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
@@ -90,6 +90,12 @@ internal sealed class GoogleAccountFeatures : IFeatureProvider<IAccountFeatureCo
         context.Bind<IMailMoveFeature>(() =>
             context.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google) is { } writer
                 ? new MailMoveFeature(context, writer) : null);
+        context.Bind<ITaskReadFeature>(() =>
+            context.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GoogleTaskReadFeature(context, http.CreateClient(GoogleExtensions.TasksClientName)) : null);
+        context.Bind<ITaskWriteFeature>(() =>
+            context.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GoogleTaskWriteFeature(context, http.CreateClient(GoogleExtensions.TasksWriteClientName)) : null);
         return ValueTask.CompletedTask;
     }
 }
