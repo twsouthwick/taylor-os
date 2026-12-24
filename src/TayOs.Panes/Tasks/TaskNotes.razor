@@ -1,0 +1,16 @@
+@inherits PaneControlComponent<TaskNotesData>
+
+<div class="task-notes-detail">
+    <PaneCard Title="@Model.Title" HeadingId="task-notes-title">
+        <p>@Model.Source</p>
+        <h4>Notes</h4>
+        @if (string.IsNullOrWhiteSpace(Model.Notes))
+        {
+            <p>No notes for this task.</p>
+        }
+        else
+        {
+            <p class="task-notes">@Model.Notes</p>
+        }
+    </PaneCard>
+</div>

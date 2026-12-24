@@ -6,6 +6,7 @@ using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Weather;
 using TayOs.Components.Panes.Workstreams;
 using Xunit;
 
@@ -74,6 +75,29 @@ public sealed class PaneRoutesTests
     [InlineData("queue/jobs/%2e%2e")]
     [InlineData("/queue")]
     public void RejectsUnregisteredPanesAndUnsupportedShapes(string path) => Assert.Null(_routes.Match(path));
+
+    [Theory]
+    [InlineData("weather", null)]
+    [InlineData("weather/places/5128581", "5128581")]
+    [InlineData("weather/places/0", "0")]
+    [InlineData("weather/places/05128581", null)]
+    [InlineData("weather/places/-1", null)]
+    [InlineData("weather/places/45.52,-122.68", null)]
+    [InlineData("weather/places/Portland", null)]
+    [InlineData("weather/places/99999999999999999999", null)]
+    public void WeatherPlaceLinksUseOnlyTheCanonicalSavedPlaceId(string path, string? id)
+    {
+        var routes = new PaneRoutes([new WeatherPaneView()]);
+        var destination = routes.Match(path);
+        if (id is null && path != "weather")
+        {
+            Assert.Null(destination);
+            return;
+        }
+
+        Assert.Equal(new PaneDestination(WeatherPaneView.PaneId, ItemId: id), destination);
+        Assert.Equal($"./{path}", routes.Href(destination!));
+    }
 
     [Fact]
     public void RejectsDuplicateCanonicalSegmentsAndOverlappingDetailTemplates()

@@ -11,9 +11,15 @@ public sealed record WeatherEditorControl(long PlaceId, string PlaceName, string
 /// <summary>One saved place's tab. <paramref name="Name"/> is shown and may be truncated; <paramref name="FullName"/> is always available.</summary>
 public sealed record WeatherPlaceTab(long Id, string Name, string FullName, bool IsDefault, int ActiveAlerts, AlertSeverity? AlertSeverity);
 
-/// <summary>The saved places, the default first, and the one whose weather is shown.</summary>
+/// <summary>
+/// The saved places, the default first, and the one whose weather is shown. A null <paramref name="Selected"/> shows the
+/// Overview unless <see cref="NoneSelected"/>, such as for a link to an unavailable place.
+/// </summary>
 public sealed record WeatherTabsControl(IReadOnlyList<WeatherPlaceTab> Places, long? Selected, EventCallback<long> Select,
-    EventCallback ShowOverview);
+    EventCallback ShowOverview)
+{
+    public bool NoneSelected { get; init; }
+}
 
 public sealed record WeatherOverviewControl(IReadOnlyList<WeatherOverviewPlace> Places, EventCallback<long> Select);
 
