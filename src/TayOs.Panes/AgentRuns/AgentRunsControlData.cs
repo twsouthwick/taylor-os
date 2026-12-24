@@ -32,6 +32,7 @@ public sealed record RunHistoryData(AgentRunPage? Page, bool Newest, Guid? Selec
 
 public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool Loading, bool Failed)
 {
+    public FocusRequest? Focus { get; init; }
     public bool Queued { get; init; }
     public bool Cancelling { get; init; }
     public string? CancelNotice { get; init; }

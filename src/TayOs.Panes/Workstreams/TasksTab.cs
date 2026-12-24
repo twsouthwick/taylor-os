@@ -8,6 +8,7 @@ public sealed class TasksTab : ControlPane
     private JobFilter _filter = JobFilter.All;
     private string? _selectedId;
     private PaneDestination? _destination;
+    private string? _pendingDetailId;
 
     protected override string Badge => $"{Context.WorkItems.Count(item => !item.IsTerminal)} in flight";
     protected override string RailSummary => _filter.Label();
@@ -18,18 +19,23 @@ public sealed class TasksTab : ControlPane
 
     protected override void OnParametersSet()
     {
-        if (Navigation?.Current is { } destination && destination != _destination)
+        var destination = Navigation?.Current;
+        if (destination != _destination)
         {
             _destination = destination;
+            _pendingDetailId = null;
             if (destination is { PaneId: "workstreams", ItemId: { } jobId })
             {
                 _filter = JobFilter.All;
                 _selectedId = jobId;
-                if (Context.WorkItems.Any(item => item.Id == jobId))
-                {
-                    ShowDetail();
-                }
+                _pendingDetailId = jobId;
             }
+        }
+
+        if (_pendingDetailId is { } pending && Context.WorkItems.Any(item => item.Id == pending))
+        {
+            _pendingDetailId = null;
+            ShowDetail();
         }
     }
 
@@ -41,6 +47,7 @@ public sealed class TasksTab : ControlPane
         yield return PaneControl.For<JobRail, JobRailData>("job-filters", PaneRegion.Rail,
             new(Context.WorkItems, _filter, Handle<JobFilter>(filter =>
             {
+                _pendingDetailId = null;
                 _filter = filter;
                 return Task.CompletedTask;
             })));
@@ -50,6 +57,7 @@ public sealed class TasksTab : ControlPane
             : PaneControl.For<JobList, JobListData>("jobs", PaneRegion.Main,
                 new(visible, _selectedId, Handle<WorkItemProgress>(item =>
                 {
+                    _pendingDetailId = null;
                     _selectedId = item.Id;
                     ShowDetail();
                     return Task.CompletedTask;

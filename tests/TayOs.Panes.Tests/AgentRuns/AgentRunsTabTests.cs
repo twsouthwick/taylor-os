@@ -471,6 +471,8 @@ public sealed class AgentRunsTabTests
 
         AssertView(tab, "Run history");
         Assert.Equal("true", tab.Find($"[data-run-id='{run.Id}']").GetAttribute("aria-current"));
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        ui.JSInterop.VerifyFocusAsyncInvoke();
         Assert.Contains("Agent run queued.", tab.Find(".pane-layout__detail").TextContent);
     }
 
@@ -506,6 +508,7 @@ public sealed class AgentRunsTabTests
         await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
         AssertView(tab, "Run history");
         Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
+        ui.JSInterop.VerifyFocusAsyncInvoke();
         Assert.DoesNotContain("Agent run queued.", tab.Find(".pane-layout__detail").TextContent);
 
         Show(tab, "Schedules");
@@ -518,10 +521,10 @@ public sealed class AgentRunsTabTests
         tab.WaitForAssertion(() => Assert.Contains("Pause schedule", section().TextContent));
 
         Button("Edit schedule").Click();
-        ui.JSInterop.VerifyFocusAsyncInvoke(1);
+        ui.JSInterop.VerifyFocusAsyncInvoke(2);
         Button("Cancel").Click();
         Button("New schedule").Click();
-        ui.JSInterop.VerifyFocusAsyncInvoke(2);
+        ui.JSInterop.VerifyFocusAsyncInvoke(3);
         section().QuerySelector("input[maxlength='120']")!.Change("bad");
         Show(tab, "Built-in agents");
         Show(tab, "Schedules");

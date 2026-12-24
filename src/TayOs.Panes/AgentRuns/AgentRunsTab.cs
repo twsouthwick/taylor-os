@@ -21,6 +21,7 @@ public sealed class AgentRunsTab : ControlPane
     private AgentSchedulesState? _schedules;
 
     private AgentRunsView _view;
+    private FocusRequest? _detailFocus;
     private FocusRequest? _privateFocus;
     private FocusRequest? _editorFocus;
 
@@ -75,6 +76,7 @@ public sealed class AgentRunsTab : ControlPane
         yield return PaneControl.For<RunDetail, RunDetailData>("run-detail", PaneRegion.Detail,
             new(history.Selected, history.Detail, history.DetailLoading, history.DetailFailed)
             {
+                Focus = _detailFocus,
                 Queued = history.RunQueued,
                 Cancelling = history.Cancelling,
                 CancelNotice = history.CancelNotice,
@@ -251,6 +253,10 @@ public sealed class AgentRunsTab : ControlPane
 
     private Task FollowRunAsync(Guid run, bool queued)
     {
+        if (_view != AgentRunsView.History)
+        {
+            _detailFocus = new();
+        }
         _view = AgentRunsView.History;
         ShowDetail();
         return _history.FollowAsync(run, queued);

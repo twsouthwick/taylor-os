@@ -1,6 +1,6 @@
 @inherits PaneControlComponent<RunDetailData>
 
-<AgentRunsRegion Id="agent-run-detail" Class="run-detail" Label="Run details">
+<AgentRunsRegion Id="agent-run-detail" Class="run-detail" Label="Run details" Focusable="true" Focus="@Model.Focus">
     @if (Model.Selected is null)
     {
         <PaneDetail EmptyText="Select a run to see its status and result." />
