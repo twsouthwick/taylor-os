@@ -146,24 +146,33 @@ internal sealed class ConnectedAccountRevisions(AccountConnections accounts, ISe
         return account?.Features.Get<TFeature>() is not null ? revision : null;
     }
 
-    public async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> BindAsync(string alias, Guid revision, CancellationToken ct)
+    public async Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(string alias, Guid revision, CancellationToken ct)
     {
-        var (account, providerUnavailable, _) = await ResolveAsync(alias, revision, ct);
-        return (account, providerUnavailable);
+        var (account, status, _) = await ResolveAsync(alias, revision, ct);
+        return (account, status);
     }
 
-    internal async Task<(IConnectedAccount? Account, bool ProviderUnavailable, Guid? Revision)> ResolveAsync(
+    internal async Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status, Guid? Revision)> ResolveAsync(
         string alias, Guid? expectedRevision, CancellationToken ct)
     {
         var changed = changes.Watch(ChangeTopic.Account(alias));
         if (await accounts.GetGrantAsync(alias, ct) is not { } grant || grant.ConnectionId != alias
-            || grant.Revision == Guid.Empty || expectedRevision is { } revision && grant.Revision != revision)
+            || grant.Revision == Guid.Empty)
         {
-            return (null, false, null);
+            return (null, AccountGrantBindingStatus.GrantMissing, null);
+        }
+        if (expectedRevision is { } revision && grant.Revision != revision)
+        {
+            return (null, AccountGrantBindingStatus.RevisionChanged, null);
         }
 
         var account = await services.GetRequiredService<IConnectedAccountBinder>().BindAsync(grant, changed, ct);
-        return (account?.Alias == alias ? account : null, account is null, grant.Revision);
+        return account switch
+        {
+            null => (null, AccountGrantBindingStatus.ProviderUnavailable, grant.Revision),
+            _ when account.Alias == alias => (account, AccountGrantBindingStatus.Bound, grant.Revision),
+            _ => (null, AccountGrantBindingStatus.GrantMissing, null)
+        };
     }
 }
 

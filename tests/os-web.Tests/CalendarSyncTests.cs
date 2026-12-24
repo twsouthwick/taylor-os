@@ -35,7 +35,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await using var database = await postgres.CreateEmptyAsync();
         await using var model = services.BuildServiceProvider();
         var plugins = model.GetServices<IDbModelBuilderPlugin>().ToArray();
-        var factory = database.CreateContextFactory(plugins);
+        var faults = new FaultInterceptor();
+        var factory = database.CreateContextFactory(plugins, [faults]);
         await PostgresTestDatabase.ApplyMigrationsAsync(factory, services);
         var contexts = new OwnerContexts(factory);
         var signals = new JobSignals();
@@ -203,11 +204,22 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("Other owner", Assert.Single(Assert.Single(Assert.Single(await calendars(other).ReadAsync(default))
             .Snapshot!.Calendars).Events).Title);
 
+        // Reconnecting after the job reads the revision but before it binds must not ask for another reconnect.
+        await QueueAsync(owner, graphAlias);
+        faults.ArmBefore(sql => sql.Contains("FROM microsoft.accounts", StringComparison.Ordinal)
+            && sql.Contains("\"ProtectedTokens\"", StringComparison.Ordinal) && sql.Contains("LIMIT 2", StringComparison.Ordinal),
+            async () =>
+            {
+                var accounts = connections(owner);
+                var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Graph, graphAlias, default);
+                Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
+                    new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
+                    access: GraphMailAndCalendar));
+            });
+        var superseded = await Assert.ThrowsAsync<JobFailedException>(RunNextAsync);
+        Assert.Equal("calendar_connection_changed", superseded.ErrorCode);
+
         // Reconnecting bumps the cache generation: the old agenda is unreachable, while settings and freshness stay.
-        var target = await connections(owner).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, graphAlias, default);
-        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
-            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            access: GraphMailAndCalendar));
         var reconnected = await ReadCalendarAccountAsync(graphAlias);
         Assert.Null(reconnected.Snapshot);
         Assert.Equal(now, reconnected.SyncedAt);

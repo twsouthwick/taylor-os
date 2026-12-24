@@ -36,6 +36,8 @@ public sealed class AccountSyncSchedulerTests : IDisposable
         [Bob] = new() { ["mail"] = [] },
     };
     private readonly ServiceProvider _services;
+    private readonly List<Guid> _openedOwners = [];
+    private Action<ITayOsUser>? _configureUser;
 
     public AccountSyncSchedulerTests()
     {
@@ -45,7 +47,10 @@ public sealed class AccountSyncSchedulerTests : IDisposable
         services.AddScoped(sp =>
         {
             var owner = sp.GetRequiredService<ICurrentUser>().User.Id;
-            return TestUsers.Features(owner, _accounts[owner].Select(account => CreateAccount(account.Key, account.Value)));
+            _openedOwners.Add(owner);
+            var user = TestUsers.Features(owner, _accounts[owner].Select(account => CreateAccount(account.Key, account.Value)));
+            _configureUser?.Invoke(user);
+            return user;
         });
         _services = services.BuildServiceProvider(validateScopes: true);
     }
@@ -56,10 +61,11 @@ public sealed class AccountSyncSchedulerTests : IDisposable
     public async Task OnlyDueAccountsWithTheFeatureAreQueuedInTheirOwnersScopeOncePerSlot()
     {
         _store.ListDueAsync(default, default, default).ReturnsForAnyArgs(
-            [(Alice, "mail"), (Alice, "calendar-only"), (Bob, "mail")]);
+            [(Alice, "mail"), (Bob, "mail"), (Alice, "calendar-only")]);
         var scheduler = Scheduler(Inbox);
 
         Assert.Equal(1, await scheduler.EnqueueDueAsync(Inbox, default));
+        Assert.Equal([Alice, Bob], _openedOwners);
 
         await _store.Received(1).ListDueAsync(MailJobKinds.SyncInbox, _time.GetUtcNow() - Inbox.Interval, Arg.Any<CancellationToken>());
         var slot = _time.GetUtcNow().UtcTicks / Inbox.Interval.Ticks;
@@ -82,15 +88,31 @@ public sealed class AccountSyncSchedulerTests : IDisposable
     }
 
     [Fact]
-    public async Task AnAccountRemovedAfterItWasListedIsSkipped()
+    public async Task RemovedOrRejectedAliasesDoNotPreventLaterJobsInTheSameScope()
     {
+        _accounts[Alice]["removed"] = [typeof(IInboxChangesFeature)];
+        _accounts[Alice]["second"] = [typeof(IInboxChangesFeature)];
         _accounts[Bob]["mail"] = [typeof(IInboxChangesFeature)];
         _store.ListDueAsync(default, default, default).ReturnsForAnyArgs(
-            [(Alice, "removed"), (Alice, "mail"), (Bob, "mail")]);
+            [(Alice, "mail"), (Bob, "mail"), (Alice, "removed"), (Alice, "second")]);
         _orchestrators[Alice].QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "mail"), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("The selected connection does not belong to this owner."));
+        _configureUser = user =>
+        {
+            var refresh = Substitute.For<IUserAccountRefresh>();
+            refresh.RefreshAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            {
+                user.Features.RemoveKeyed<IConnectedAccount>("removed");
+                return Task.CompletedTask;
+            });
+            user.Features.Set(refresh);
+        };
 
-        Assert.Equal(1, await Scheduler(Inbox).EnqueueDueAsync(Inbox, default));
+        Assert.Equal(2, await Scheduler(Inbox).EnqueueDueAsync(Inbox, default));
+        await _orchestrators[Alice].DidNotReceive().QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "removed"),
+            Arg.Any<CancellationToken>());
+        await _orchestrators[Alice].Received(1).QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "second"),
+            Arg.Any<CancellationToken>());
         await _orchestrators[Bob].Received(1).QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>());
     }
 

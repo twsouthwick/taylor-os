@@ -5,8 +5,8 @@ using TayOs.Models;
 namespace TayOs.Jobs;
 
 /// <summary>
-/// Runs every registered <see cref="AccountSyncSchedule"/>: it lists each owner's due connections, binds each account in
-/// its owner's scope and queues the schedule's job when the account has the schedule's feature. It never reads account
+/// Runs every registered <see cref="AccountSyncSchedule"/>: it lists due connections, opens one scope per owner
+/// and queues the schedule's job when an account has the schedule's feature. It never reads account
 /// data itself.
 /// </summary>
 internal sealed class AccountSyncScheduler(
@@ -64,26 +64,43 @@ internal sealed class AccountSyncScheduler(
         // One request per account and interval slot, so a replay in the same slot returns the same job.
         var slot = now.UtcTicks / schedule.Interval.Ticks;
         var queued = 0;
-        foreach (var (ownerId, alias) in due)
+        foreach (var owner in due.GroupBy(connection => connection.OwnerId))
         {
+            AsyncServiceScope ownerScope;
             try
             {
-                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId, ct);
-                var services = userScope.ServiceProvider;
-                var account = services.GetRequiredService<ITayOsUser>().Account(alias);
+                ownerScope = await scopes.CreateOwnerScopeAsync(owner.Key, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                logger.LogDebug(ex, "Could not open an owner scope for scheduled {Kind} jobs.", schedule.Kind);
+                continue;
+            }
+
+            await using var userScope = ownerScope;
+            var services = userScope.ServiceProvider;
+            var user = services.GetRequiredService<ITayOsUser>();
+            foreach (var (_, alias) in owner)
+            {
+                var account = await user.ReadAccountAsync(alias, ct);
                 if (account?.Features[schedule.Feature] is null)
                 {
                     continue;
                 }
 
-                await services.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new TabWorkRequest(
-                    $"account-sync:{schedule.Kind}:{alias}:{slot}", schedule.Source, schedule.Title,
-                    Kind: schedule.Kind, ConnectionAlias: alias), ct);
-                queued++;
-            }
-            catch (InvalidOperationException)
-            {
-                // The account was removed or changed after it was listed.
+                var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+                try
+                {
+                    await orchestrator.QueueAsync(new TabWorkRequest(
+                        $"account-sync:{schedule.Kind}:{alias}:{slot}", schedule.Source, schedule.Title,
+                        Kind: schedule.Kind, ConnectionAlias: alias), ct);
+                    queued++;
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // Admission can reject an account that was changed or removed after it was listed.
+                    logger.LogDebug(ex, "Could not queue a scheduled {Kind} job for an account.", schedule.Kind);
+                }
             }
         }
         return queued;

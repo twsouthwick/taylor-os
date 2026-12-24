@@ -266,10 +266,11 @@ public sealed class ConnectedAccountResolverTests
         _accounts[Owner].GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(grant);
         var resolver = CreateResolver();
 
-        Assert.Equal((null, false), await resolver.Revisions.BindAsync(grant.ConnectionId, Guid.NewGuid(), default));
-        var (bound, unavailable) = await resolver.Revisions.BindAsync(grant.ConnectionId, grant.Revision, default);
+        Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
+            await resolver.Revisions.BindAsync(grant.ConnectionId, Guid.NewGuid(), default));
+        var (bound, status) = await resolver.Revisions.BindAsync(grant.ConnectionId, grant.Revision, default);
 
-        Assert.False(unavailable);
+        Assert.Equal(AccountGrantBindingStatus.Bound, status);
         Assert.NotNull(bound?.Inbox);
         Assert.Equal(Mail, bound!.Access);
         await _accounts[Owner].Received(2).GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>());
@@ -485,8 +486,8 @@ public sealed class ConnectedAccountResolverTests
 
         public async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(string alias, CancellationToken ct)
         {
-            var (account, unavailable, _) = await Revisions.ResolveAsync(alias, null, ct);
-            return (account, unavailable);
+            var (account, status, _) = await Revisions.ResolveAsync(alias, null, ct);
+            return (account, status == AccountGrantBindingStatus.ProviderUnavailable);
         }
     }
 

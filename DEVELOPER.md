@@ -1222,7 +1222,8 @@ use an account-chain decorator for a customization that should run again on each
 Jobs that fence their work on a revision use
 `IConnectedAccountRevisions.BindAsync(alias, revision, ct)` instead of the scope's entry. It reads
 the matching stored grant, then passes it to `IConnectedAccountBinder` without another grant query.
-The scope and job paths both use the same account chain and its scope filter.
+It reports a changed revision separately from a missing grant or unavailable provider. The scope and
+job paths both use the same account chain and its scope filter.
 
 Binding builds the account (alias, provider kind and display name) with writable `Features` and
 runs the `IAccountFeatureContext` chain. The context gives links the grant's `Access` and

@@ -54,5 +54,13 @@ public interface IConnectedAccountRevisions
     Task<Guid?> ReadAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class;
 
     /// <summary>Binds the stored grant only if it matches the revision the caller is fencing its work on.</summary>
-    Task<(IConnectedAccount? Account, bool ProviderUnavailable)> BindAsync(string alias, Guid revision, CancellationToken ct);
+    Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(string alias, Guid revision, CancellationToken ct);
+}
+
+public enum AccountGrantBindingStatus
+{
+    GrantMissing,
+    RevisionChanged,
+    ProviderUnavailable,
+    Bound
 }
