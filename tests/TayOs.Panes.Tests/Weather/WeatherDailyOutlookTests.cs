@@ -40,6 +40,7 @@ public sealed class WeatherDailyOutlookTests
         Assert.Equal("date", outlook.Find(".weather-daily__day").GetAttribute("aria-current"));
         Assert.Single(outlook.FindAll("[aria-current]"));
         Assert.Equal("weather-daily-title", outlook.Find(".weather-daily").GetAttribute("aria-labelledby"));
+        Assert.Equal("list", outlook.Find(".weather-daily").GetAttribute("role"));
         Assert.All(outlook.FindAll(".weather-daily__range"), range => Assert.Equal("true", range.GetAttribute("aria-hidden")));
     }
 

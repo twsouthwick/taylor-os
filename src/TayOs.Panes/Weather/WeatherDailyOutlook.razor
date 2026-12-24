@@ -7,7 +7,8 @@
 else
 {
     var scale = Scale;
-    <ol class="weather-daily" aria-labelledby="@HeadingId">
+    @* role="list" keeps list semantics in Safari, which drops them for unstyled lists. *@
+    <ol class="weather-daily" role="list" aria-labelledby="@HeadingId">
         @foreach (var day in Ordered)
         {
             <li @key="day.Date" class="weather-daily__day" aria-current="@(day.Date == Today ? "date" : null)">

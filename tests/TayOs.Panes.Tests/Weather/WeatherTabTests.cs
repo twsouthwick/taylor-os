@@ -1073,10 +1073,6 @@ public sealed class WeatherTabTests
         tab.FindAll(".weather-tabs__tab").Single(button => button.GetAttribute("aria-label")!.StartsWith(name, StringComparison.Ordinal))
             .ClickAsync(new()));
 
-    private static string[][] Rows(IElement forecast, string heading) =>
-        forecast.QuerySelectorAll($"[aria-labelledby={heading}] tbody tr")
-            .Select(row => row.Children.Select(cell => cell.TextContent.Trim()).ToArray()).ToArray();
-
     private static Task Button(IRenderedComponent<WeatherTab> tab, string name) => tab.InvokeAsync(() =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == name).ClickAsync(new()));
 
