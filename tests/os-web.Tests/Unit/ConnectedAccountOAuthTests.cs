@@ -165,19 +165,18 @@ public sealed class ConnectedAccountOAuthTests
     }
 
     [Theory]
-    [InlineData("graph", "Mail.Read", "Mail.ReadWrite", "Calendars.Read", "Calendars.ReadWrite")]
+    [InlineData("graph", "Mail.Read", "Mail.ReadWrite", "Calendars.Read", "Calendars.ReadWrite", "Tasks.Read", "Tasks.ReadWrite")]
     [InlineData("google", "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify",
-        "https://www.googleapis.com/auth/calendar.readonly", null)]
+        "https://www.googleapis.com/auth/calendar.readonly", null, null, null)]
     public async Task RequestedScopesMatchTheProviderAndSelection(string provider, string mailRead, string mailWrite,
-        string calendarRead, string? calendarWrite)
+        string calendarRead, string? calendarWrite, string? tasksRead, string? tasksWrite)
     {
         var store = new OwnerStores();
         await using var test = await ConnectedAccountTestHost.StartAsync(store, new FakeTimeProvider(), provider);
         using var owner = await test.SignInAsync(Guid.NewGuid());
         var signIn = provider == "graph" ? new[] { "openid", "profile", "email", "offline_access" } : ["openid", "profile", "email"];
         var path = $"/auth/accounts/{provider}/connect";
-        string[] all = calendarWrite is null ? [.. signIn, mailRead, mailWrite, calendarRead]
-            : [.. signIn, mailRead, mailWrite, calendarRead, calendarWrite];
+        string[] all = [.. signIn, mailRead, mailWrite, calendarRead, .. new[] { calendarWrite, tasksRead, tasksWrite }.OfType<string>()];
         await test.BeginAsync(owner, path, expectedScopes: all);
         await test.BeginAsync(owner, path, ConnectedAccountAccess.CalendarRead, [.. signIn, calendarRead]);
         await test.BeginAsync(owner, path, ConnectedAccountAccess.MailWrite, [.. signIn, mailRead, mailWrite]);
@@ -189,6 +188,35 @@ public sealed class ConnectedAccountOAuthTests
             using var unsupported = await owner.PostAsync(path, access: ConnectedAccountAccess.CalendarWrite);
             Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
         }
+    }
+
+    [Theory]
+    [InlineData("0", "Mail.Read", ConnectedAccountAccess.MailRead)]
+    [InlineData("16", "Mail.Read Tasks.Read", ConnectedAccountAccess.MailRead | ConnectedAccountAccess.TasksRead)]
+    [InlineData("32", "Mail.Read Tasks.Read Tasks.ReadWrite",
+        ConnectedAccountAccess.MailRead | ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite)]
+    public async Task ChangeAccessCanAddOrRemoveTasksWithoutChangingMail(string choice, string requested, ConnectedAccountAccess expected)
+    {
+        var store = new OwnerStores();
+        await using var test = await ConnectedAccountTestHost.StartAsync(store, new FakeTimeProvider(), "graph");
+        var ownerId = Guid.NewGuid();
+        using var owner = await test.SignInAsync(ownerId);
+        var target = new ReconnectTarget(Guid.NewGuid().ToString("N"), Guid.NewGuid());
+        store[ownerId].GetReconnectTargetAsync(target.Id, Arg.Any<CancellationToken>()).Returns(target);
+        store[ownerId].SaveGrantAsync(target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
+            expected).Returns(new ConnectedAccountSave("reconnected", Saved));
+
+        var path = $"/auth/accounts/graph/reconnect/{target.Id}";
+        using var response = await owner.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent(
+            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("mailAccess", "1"), new("tasksAccess", choice)]));
+        var start = test.ReadChallenge(response,
+            [.. test.Registration.Provider.SignInScopes, .. requested.Split(' ')]);
+        var profile = test.Provider.Seed(ownerId, "provider-subject", "synthetic");
+        // Earlier provider consent may still appear in the token response after the owner turns Tasks off.
+        var returned = choice == "16" ? "Mail.Read Tasks.Read" : "Mail.Read https://graph.microsoft.com/Tasks.ReadWrite";
+        Assert.Equal("/?accounts=reconnected", await owner.CallbackAsync(test.Authorize(start, profile, "tasks-access", scope: returned)));
+        await store[ownerId].Received(1).SaveGrantAsync(target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
+            Arg.Any<CancellationToken>(), expected);
     }
 
     [Fact]

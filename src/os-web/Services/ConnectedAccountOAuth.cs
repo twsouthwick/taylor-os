@@ -30,6 +30,7 @@ internal static class ConnectedAccountOAuth
     [
         ("mailAccess", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite),
         ("calendarAccess", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite),
+        ("tasksAccess", ConnectedAccountAccess.TasksRead, ConnectedAccountAccess.TasksWrite),
     ];
 
     extension(IHostApplicationBuilder builder)
