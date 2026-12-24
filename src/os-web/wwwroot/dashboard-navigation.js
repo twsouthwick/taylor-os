@@ -1,13 +1,59 @@
 const storageKey = "tayos.dashboard.pane-list-collapsed";
 
-export function connect(dotnet) {
+export function connect(dotnet, sidebar) {
     const media = matchMedia("(max-width: 56rem)");
-    const list = document.getElementById("pane-list");
+    const list = sidebar.querySelector(".tab-bar");
     const onChange = (event) => {
         dotnet.invokeMethodAsync("SetNarrowLayout", event.matches, list.contains(document.activeElement))
             .catch(error => console.warn("Could not update pane navigation.", error));
     };
+    const closeOutsideDrawer = (event) => {
+        if (media.matches && !list.hidden && !sidebar.contains(event.target)) {
+            dotnet.invokeMethodAsync("CloseDrawer")
+                .catch(error => console.warn("Could not close the pane drawer.", error));
+        }
+    };
+    const scrollport = sidebar.closest(".app-shell");
+    const fitDrawer = () => {
+        const space = scrollport.getBoundingClientRect().bottom - sidebar.getBoundingClientRect().bottom;
+        sidebar.style.setProperty("--drawer-space", `${space}px`);
+    };
+    const prepareDrawer = (event) => {
+        if (media.matches && list.hidden && event.target.closest(".pane-list-toggle")) {
+            const port = scrollport.getBoundingClientRect();
+            const bar = sidebar.getBoundingClientRect();
+            if (port.bottom - bar.bottom < bar.height * 1.5) {
+                // Pin the switcher first if the masthead leaves too little room for the drawer.
+                scrollport.scrollTop += bar.top - port.top;
+            }
+            fitDrawer();
+        }
+    };
+    const fitOpenDrawer = () => {
+        if (media.matches && !list.hidden) {
+            fitDrawer();
+        }
+    };
+    let bottom = scrollport.getBoundingClientRect().bottom;
+    const keepFocusVisible = new ResizeObserver(() => {
+        const nextBottom = scrollport.getBoundingClientRect().bottom;
+        const focused = document.activeElement;
+        if (focused && scrollport.contains(focused) && nextBottom < bottom) {
+            const bounds = focused.getBoundingClientRect();
+            if (bounds.bottom <= bottom && bounds.bottom > nextBottom) {
+                focused.scrollIntoView({ block: "nearest" });
+            }
+        }
+        bottom = nextBottom;
+        fitOpenDrawer();
+    });
+    keepFocusVisible.observe(scrollport);
+    keepFocusVisible.observe(sidebar);
     media.addEventListener("change", onChange);
+    document.addEventListener("focusin", closeOutsideDrawer);
+    document.addEventListener("pointerdown", closeOutsideDrawer);
+    sidebar.addEventListener("click", prepareDrawer);
+    scrollport.addEventListener("scroll", fitOpenDrawer, { passive: true });
 
     return {
         read() {
@@ -26,8 +72,19 @@ export function connect(dotnet) {
                 console.warn("Could not save the pane list preference.", error);
             }
         },
+        scrollToStart(heading) {
+            scrollport.scrollTop = 0;
+            if (document.activeElement === document.body) {
+                heading.focus({ preventScroll: true });
+            }
+        },
         disconnect() {
             media.removeEventListener("change", onChange);
+            document.removeEventListener("focusin", closeOutsideDrawer);
+            document.removeEventListener("pointerdown", closeOutsideDrawer);
+            sidebar.removeEventListener("click", prepareDrawer);
+            scrollport.removeEventListener("scroll", fitOpenDrawer);
+            keepFocusVisible.disconnect();
         }
     };
 }

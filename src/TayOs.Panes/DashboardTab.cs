@@ -11,5 +11,6 @@ public sealed class DashboardTab
     public string? TabGroup { get; init; }
     public string? NavigationAlias { get; init; }
     public string? LinkId { get; init; }
+    public bool ShowsWorkQueue { get; init; }
     public required PaneControlPage ControlPage { get; init; }
 }

@@ -616,10 +616,13 @@ one could regress.
 
 ## Dashboard panes
 
-The shell remembers the browser's compact pane list preference. On narrow screens, the same
-navigation opens as a drawer. For transient action feedback, inject the circuit-scoped
+The shell remembers the browser's compact pane list preference. On narrow screens, the active
+pane and its drawer switcher stay visible while the workspace scrolls. The pane that supplies
+the work queue sets `ShowsWorkQueue` on its descriptor to make the shell's job status a link.
+For transient action feedback, inject the circuit-scoped
 `PaneNotifications` service and call `ShowAsync` with a `PaneNotification`. A notification can
-include one `NotificationAction` targeting a `PaneDestination`. Keep loading, empty and persistent
+include one `NotificationAction` targeting a `PaneDestination`. Toasts are docked below the
+workspace scrollport so they don't cover pane controls. Keep loading, empty and persistent
 error states in the pane rather than publishing them as toasts.
 
 1. Put the controller, descriptor, and any pane-specific renderers, styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Inherit `ControlPane` for the controller and `ControlPaneView<YourController>, IPaneView` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace.

@@ -216,6 +216,9 @@ public sealed class PaneViewCompositionTests
         var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, ComposeNavigationTabsWithManage()));
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
+        Assert.Equal("Switch pane", shell.Find(".drawer-label").TextContent);
+        Assert.Equal("Today", shell.Find("#active-pane-name").TextContent);
+        Assert.Empty(shell.FindAll("a.header-status"));
 
         await shell.Find(".pane-list-toggle").ClickAsync(new());
         Assert.Equal("true", shell.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
@@ -228,9 +231,39 @@ public sealed class PaneViewCompositionTests
         await shell.Find(".pane-list-toggle").ClickAsync(new());
         await shell.Find("#pane-list [aria-label=Manage] button").ClickAsync(new());
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
+        Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
         Assert.Equal("workstreams::", shell.Find("main .control-text").TextContent);
         Assert.Equal(2, focus.Invocations.Count);
         Assert.DoesNotContain(browser.Invocations, invocation => invocation.Identifier == "save");
+    }
+
+    [Fact]
+    public async Task WorkStatusLinksToQueueAndRouteChangesDismissTheDrawer()
+    {
+        await using var context = new BunitContext();
+        context.AddDashboardShell(narrow: true);
+        context.Services.AddPaneViews();
+        var manager = context.Services.GetRequiredService<PaneViewManager>();
+        var item = new WorkItemProgress("job-1", "test", "Test job", WorkItemStatus.Queued, 0,
+            "Queued", DateTimeOffset.UnixEpoch, [], []);
+        var shell = context.Render<DashboardShell>(p => p
+            .Add(c => c.Tabs, manager.Compose(new([item], null, default, default)))
+            .Add(c => c.WorkItems, [item])
+            .Add(c => c.DefaultTabId, "today")
+            .Add(c => c.ShowActivePane, false));
+
+        var status = shell.Find("a.header-status");
+        Assert.Contains("0 running / 1 queued", status.TextContent);
+        Assert.Contains("View Queue", status.TextContent);
+        Assert.Equal("./?pane=queue", status.GetAttribute("href"));
+
+        await shell.Find(".pane-list-toggle").ClickAsync(new());
+        await shell.InvokeAsync(() => context.Services.GetRequiredService<NavigationManager>().NavigateTo(status.GetAttribute("href")!));
+        shell.Render(p => p.Add(c => c.DefaultTabId, "queue"));
+
+        Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
+        Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
+        Assert.Equal("Dashboard: Queue", shell.Find("h1").GetAttribute("aria-label"));
     }
 
     [Fact]
