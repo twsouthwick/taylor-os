@@ -150,9 +150,15 @@ Restarting Taylor OS revokes its locally stored sign-in sessions, which signs ou
 
 The dashboard opens on **Today**, which shows your schedule and Inbox when those features are enabled,
 plus jobs that need attention and up to three recommendations. The other dashboard tabs are
-**Calendar**, **Mail**, **News**, and **Messages**, subject to the enabled features. Below the divider
+**Calendar**, **Tasks**, **Mail**, **News**, and **Messages**, subject to the enabled features. Below the divider
 are **Agent activity**, **Queue**, and **Accounts**. In **Agent activity**, you can switch between
 **Agent runs** and **Copilot sessions**.
+
+In **Tasks**, pick an account and list to browse or refresh its tasks. To create, edit, complete, or
+reopen tasks, grant **Read and change** under **Accounts → Change access → Tasks**. Each change saves
+to the selected account and list. If the task changed elsewhere, review the current version before
+retrying. If a creation isn't confirmed, refresh and check the list before creating it again.
+
 In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds
 the feeds newly listed and unfollows the ones removed from it. You can rename, group, pause, or remove

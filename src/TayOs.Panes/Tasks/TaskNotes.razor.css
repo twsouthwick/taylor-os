@@ -5,3 +5,9 @@
 .task-notes-detail {
     overflow-wrap: anywhere;
 }
+
+.task-note-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}

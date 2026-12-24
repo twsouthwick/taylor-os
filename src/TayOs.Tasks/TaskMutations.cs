@@ -8,28 +8,25 @@ using TayOs.Services;
 namespace TayOs.Tasks;
 
 internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, IConnectedAccountRevisions revisions,
-    IOwnerChangePublisher changes, ILogger<TaskMutations> logger) : ITaskMutations
+    IJobStateStore jobs, IOwnerChangePublisher changes, ILogger<TaskMutations> logger) : ITaskMutations
 {
-    public Task<TaskMutationResult> CreateAsync(TaskSourceKey source, TaskListKey list, TaskDraft draft, CancellationToken ct)
-    {
-        ValidateDraft(draft, null);
-        return WriteAsync(source, list, null, null, (write, _, token) => write.CreateAsync(list, draft, token), null, ct);
-    }
+    public Task<TaskMutationResult> CreateAsync(TaskSourceKey source, TaskListKey list, TaskDraft draft, CancellationToken ct) =>
+        RunAsync(new(source, list, TaskWriteAction.Create, draft), null, ct);
 
     public Task<TaskMutationResult> EditAsync(TaskSourceKey source, TaskKey task, string version, TaskDraft updated, CancellationToken ct) =>
-        WriteAsync(source, task.List, task, version, (write, current, token) => write.EditAsync(current!, updated, token),
-            current => ValidateDraft(updated, current!.Fields.Due), ct);
+        RunAsync(new(source, task.List, TaskWriteAction.Edit, updated, task.TaskId, version), null, ct);
 
     public Task<TaskMutationResult> SetCompletedAsync(TaskSourceKey source, TaskKey task, string version, bool completed,
         CancellationToken ct) =>
-        WriteAsync(source, task.List, task, version, (write, current, token) => write.SetCompletedAsync(current!, completed, token), null, ct);
+        RunAsync(new(source, task.List, completed ? TaskWriteAction.Complete : TaskWriteAction.Reopen, null, task.TaskId, version), null, ct);
 
-    private async Task<TaskMutationResult> WriteAsync(TaskSourceKey source, TaskListKey list, TaskKey? key, string? version,
-        Func<IPreparedTaskWrite, TaskItem?, CancellationToken, Task<TaskWriteResult>> send, Action<TaskItem?>? validate,
-        CancellationToken ct)
+    internal async Task<TaskMutationResult> RunAsync(TaskWriteRequest request, JobLease? lease, CancellationToken ct)
     {
+        var (source, list, action, draft, taskId, version) = request;
         if (source.OwnerId != currentUser.User.Id || source.AccountAlias != list.AccountAlias)
             throw new UnauthorizedAccessException("The task must belong to the current owner and selected account.");
+        if (action == TaskWriteAction.Create)
+            ValidateDraft(draft!, null);
 
         TaskItem? current = null;
         Guid generation;
@@ -43,24 +40,29 @@ internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, I
                 return new TaskSnapshotChanged();
             generation = snapshot.Generation;
 
-            if (key is not null)
+            if (taskId is not null)
             {
                 var item = await db.Set<TaskItemRow>().SingleOrDefaultAsync(row => row.AccountAlias == list.AccountAlias &&
-                    row.ListId == list.ListId && row.TaskId == key.TaskId, ct);
-                if (item is null || item.Version != version)
+                    row.ListId == list.ListId && row.TaskId == taskId, ct);
+                if (item is null)
                     return new TaskSnapshotChanged();
                 current = item.ToItem();
+                if (current.Version != version)
+                    return new TaskConflict(current);
+                if (action == TaskWriteAction.Edit)
+                    ValidateDraft(draft!, current.Fields.Due);
+                if (action == (current.IsCompleted ? TaskWriteAction.Complete : TaskWriteAction.Reopen))
+                    return current;
             }
         }
-        validate?.Invoke(current);
 
-        if (await BindWriteAsync(source, ct) is not { } feature)
+        if (await BindAsync(source, ct) is not { } features)
             return new TaskAccessLost(false);
         IPreparedTaskWrite prepared;
         try
         {
             // Token renewal can itself take the owner lock when saving a rotated token.
-            prepared = await feature.PrepareAsync(ct);
+            prepared = await features.Write.PrepareAsync(ct);
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
@@ -81,6 +83,8 @@ internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, I
             var row = await TaskStore.SourceAsync(db, source.AccountAlias, ct);
             if (row?.Generation != generation || row.Revision != source.Revision)
                 return new TaskSnapshotChanged();
+            if (lease is { } attemptLease && !await jobs.HoldsLeaseAsync(db, attemptLease, lockForCommit: true, ct))
+                throw new OperationCanceledException("The task change lost its job lease before the request was sent.", ct);
 
             // Commit the receipt before contacting the provider so a crash can't leave a write looking safe to repeat.
             row.Status = TaskSourceStatus.OutcomeUnconfirmed;
@@ -90,28 +94,43 @@ internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, I
         changes.Publish(source.OwnerId, TaskChangeTopics.Sources(source.AccountAlias));
 
         TaskMutationResult result;
+        var receipt = Guid.NewGuid();
         await using (var db = await store.OpenAsync(CancellationToken.None, locked: true))
         {
             var row = await TaskStore.SourceAsync(db, source.AccountAlias, CancellationToken.None);
             if (row?.Generation != attempt)
                 return new TaskSnapshotChanged();
             if (!TaskStore.CanWrite(await store.AccountAsync(db, source.AccountAlias, CancellationToken.None), source) ||
-                await BindWriteAsync(source, CancellationToken.None) is null)
+                await BindAsync(source, CancellationToken.None) is null)
                 result = new TaskAccessLost(false);
-            else if (ct.IsCancellationRequested)
+            else if (ct.IsCancellationRequested || lease is { } sendLease &&
+                !await jobs.HoldsLeaseAsync(db, sendLease, lockForCommit: false, CancellationToken.None))
                 result = new TaskWriteUnavailable();
             else
-                result = await SendOnceAsync(prepared, current, list, key, send, ct);
+                result = await SendOnceAsync(prepared, current, request, ct);
 
             row.Status = result switch
             {
                 TaskAccessLost { Reconnect: true } => TaskSourceStatus.Reconnect,
                 TaskOutcomeUnconfirmed => TaskSourceStatus.OutcomeUnconfirmed,
+                TaskWriteUnavailable => TaskSourceStatus.Fresh,
                 _ => TaskSourceStatus.Stale
             };
-            row.Generation = Guid.NewGuid();
+            row.Generation = receipt;
             try
             {
+                var confirmed = result switch
+                {
+                    TaskItem saved => saved,
+                    TaskConflict conflict when conflict.Current.Version != current?.Version => conflict.Current,
+                    _ => null
+                };
+                if (confirmed is not null)
+                {
+                    await TaskStore.Items(db, list).Where(item => item.TaskId == confirmed.Key.TaskId)
+                        .ExecuteDeleteAsync(CancellationToken.None);
+                    db.Set<TaskItemRow>().Add(TaskItemRow.FromItem(source.OwnerId, confirmed));
+                }
                 await CommitAsync(db, CancellationToken.None);
             }
             catch (Exception ex) when (ex is DbException or DbUpdateException)
@@ -122,15 +141,64 @@ internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, I
             }
         }
         changes.Publish(source.OwnerId, TaskChangeTopics.Sources(source.AccountAlias));
+        if (result is TaskItem or TaskConflict && !ct.IsCancellationRequested)
+            await RefreshListAsync(source, list, features.Read, receipt, ct);
         return result;
     }
 
-    private async Task<TaskMutationResult> SendOnceAsync(IPreparedTaskWrite prepared, TaskItem? current, TaskListKey list,
-        TaskKey? key, Func<IPreparedTaskWrite, TaskItem?, CancellationToken, Task<TaskWriteResult>> send, CancellationToken ct)
+    private async Task RefreshListAsync(TaskSourceKey source, TaskListKey list, ITaskReadFeature read, Guid receipt, CancellationToken ct)
+    {
+        TaskItemRow[] items;
+        try
+        {
+            items = await TaskRefresh.ReadItemsAsync(source.OwnerId, list, read, ct);
+        }
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
+        {
+            await store.MarkReconnectAsync(source, receipt);
+            return;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Cannot reread the affected task list ({FailureType}).", ex.GetType().Name);
+            return;
+        }
+
+        try
+        {
+            await using var db = await store.OpenAsync(ct, locked: true);
+            var row = await TaskStore.SourceAsync(db, source.AccountAlias, ct);
+            if (row?.Generation != receipt || (await store.AccountAsync(db, source.AccountAlias, ct))?.Revision != source.Revision)
+                return;
+            await TaskStore.Items(db, list).ExecuteDeleteAsync(ct);
+            db.Set<TaskItemRow>().AddRange(items);
+            row.Status = TaskSourceStatus.Fresh;
+            row.Generation = Guid.NewGuid();
+            await CommitAsync(db, ct);
+            changes.Publish(source.OwnerId, TaskChangeTopics.Sources(source.AccountAlias));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            logger.LogWarning("Cannot save the affected task list ({FailureType}).", ex.GetType().Name);
+        }
+    }
+
+    private async Task<TaskMutationResult> SendOnceAsync(IPreparedTaskWrite prepared, TaskItem? current, TaskWriteRequest request,
+        CancellationToken ct)
     {
         try
         {
-            return (await send(prepared, current, ct)) switch
+            var result = request.Action switch
+            {
+                TaskWriteAction.Create => await prepared.CreateAsync(request.List, request.Draft!, ct),
+                TaskWriteAction.Edit => await prepared.EditAsync(current!, request.Draft!, ct),
+                TaskWriteAction.Complete or TaskWriteAction.Reopen => await prepared.SetCompletedAsync(current!,
+                    request.Action == TaskWriteAction.Complete, ct),
+                _ => throw new InvalidOperationException("Invalid task action.")
+            };
+            return result switch
             {
                 TaskItem item when Matches(item) => item,
                 TaskConflict conflict when Matches(conflict.Current) => conflict,
@@ -144,15 +212,16 @@ internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, I
             return new TaskOutcomeUnconfirmed();
         }
 
-        bool Matches(TaskItem item) => item.Key.List == list && !string.IsNullOrEmpty(item.Key.TaskId) &&
-            (key is null || item.Key == key);
+        bool Matches(TaskItem item) => item.Key.List == request.List && !string.IsNullOrEmpty(item.Key.TaskId) &&
+            (request.TaskId is null || item.Key.TaskId == request.TaskId);
     }
 
-    private async Task<ITaskWriteFeature?> BindWriteAsync(TaskSourceKey source, CancellationToken ct)
+    private async Task<(ITaskReadFeature Read, ITaskWriteFeature Write)?> BindAsync(TaskSourceKey source, CancellationToken ct)
     {
         var (account, status) = await revisions.BindAsync(source.AccountAlias, source.Revision, ct);
         return status == AccountGrantBindingStatus.Bound && account?.Alias == source.AccountAlias &&
-            account.Features.Get<ITaskReadFeature>() is not null ? account.Features.Get<ITaskWriteFeature>() : null;
+            account.Features.Get<ITaskReadFeature>() is { } read && account.Features.Get<ITaskWriteFeature>() is { } write
+            ? (read, write) : null;
     }
 
     private static async Task CommitAsync(TayOsDbContextBase db, CancellationToken ct)
