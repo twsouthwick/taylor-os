@@ -12,9 +12,22 @@
                 <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
             }
         </p>
-        <dl class="weather-conditions__grid">
-            @Reading("Temperature", WeatherFormat.Temperature(current.Temperature, Model.Unit))
-            @Reading("Feels like", WeatherFormat.Temperature(current.FeelsLike, Model.Unit))
+        <div class="weather-conditions__hero">
+            <p class="weather-conditions__sky"><WeatherConditionLabel Condition="current.Condition" IsDay="current.IsDay" /></p>
+            <dl class="weather-conditions__temperatures">
+                <div class="weather-conditions__now @(current.Temperature is null ? "weather-conditions__now--unavailable" : null)">
+                    <dt>Temperature</dt>
+                    <dd>@WeatherFormat.Temperature(current.Temperature, Model.Unit)</dd>
+                </div>
+                @Reading("Feels like", WeatherFormat.Temperature(current.FeelsLike, Model.Unit))
+                @if (Model.Today is { } today)
+                {
+                    @Reading("High", WeatherFormat.Temperature(today.High, Model.Unit, whole: true))
+                    @Reading("Low", WeatherFormat.Temperature(today.Low, Model.Unit, whole: true))
+                }
+            </dl>
+        </div>
+        <dl class="weather-conditions__facts">
             @Reading("Wind", WeatherFormat.Wind(current.WindSpeed, Model.Unit))
             @Reading("Humidity", WeatherFormat.Percent(current.Humidity))
             @Reading("Precipitation", WeatherFormat.Precipitation(current.Precipitation, Model.Unit))

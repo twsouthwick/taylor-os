@@ -56,7 +56,7 @@ public sealed class WeatherOverviewLayoutTests : IAsyncLifetime
     {
         var html = await RenderAsync();
         var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
-        await page.RouteAsync("https://weather.test/**", route => Serve(route, html));
+        await page.RouteAsync("https://weather.test/**", route => PaneLayoutPage.Serve(route, html));
         await page.GotoAsync("https://weather.test/");
         await page.WaitForFunctionAsync("""
             () => [...document.querySelectorAll('.weather-overview__outline')].every(img => img.complete && img.naturalWidth > 0)
@@ -123,53 +123,7 @@ public sealed class WeatherOverviewLayoutTests : IAsyncLifetime
             .Add(p => p.Model, new WeatherOverviewControl(places, EventCallback<long>.Empty)));
         await overview.Find(".weather-overview__pin--cluster").ClickAsync(new());
         // The 30 px inset matches the dashboard shell around a pane card on a phone.
-        return $$"""
-            <!DOCTYPE html>
-            <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="/">
-            <link rel="stylesheet" href="themes.css"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="panes.css">
-            </head><body><main style="padding: 0 30px">{{overview.Markup}}</main></body></html>
-            """;
-    }
-
-    private static Task Serve(IRoute route, string html)
-    {
-        var path = new Uri(route.Request.Url).AbsolutePath;
-        if (path == "/")
-            return route.FulfillAsync(new() { ContentType = "text/html", Body = html });
-        var file = path switch
-        {
-            "/app.css" or "/themes.css" => Path.Combine(Repository, "src", "os-web", "wwwroot", path[1..]),
-            "/panes.css" => ScopedStyles(),
-            _ when path.StartsWith("/_content/TayOs.Panes/", StringComparison.Ordinal)
-                => Path.Combine(Repository, "src", "TayOs.Panes", "wwwroot", path["/_content/TayOs.Panes/".Length..]),
-            _ => null
-        };
-        if (file is null || !File.Exists(file))
-            return route.FulfillAsync(new() { Status = 404 });
-        return route.FulfillAsync(new()
-        {
-            ContentType = file.EndsWith(".svg", StringComparison.Ordinal) ? "image/svg+xml" : "text/css",
-            BodyBytes = File.ReadAllBytes(file)
-        });
-    }
-
-    // The component styles the build scoped to TayOs.Panes, from whichever configuration was built last.
-    private static string? ScopedStyles() => new DirectoryInfo(Path.Combine(Repository, "artifacts", "obj", "TayOs.Panes"))
-        .EnumerateFiles("TayOs.Panes.bundle.scp.css", SearchOption.AllDirectories)
-        .OrderByDescending(file => file.LastWriteTimeUtc)
-        .FirstOrDefault()?.FullName;
-
-    private static string Repository
-    {
-        get
-        {
-            for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            {
-                if (File.Exists(Path.Combine(directory.FullName, "taylor-os.slnx")))
-                    return directory.FullName;
-            }
-            throw new InvalidOperationException("The repository root was not found.");
-        }
+        return PaneLayoutPage.Html($"""<main style="padding: 0 30px">{overview.Markup}</main>""");
     }
 
     private static IEnumerable<(T, T)> Pairs<T>(T[] items) =>
