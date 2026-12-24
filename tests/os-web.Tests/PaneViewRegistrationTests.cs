@@ -135,6 +135,7 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(expectedControllers, tabs.Select(tab => tab.ControlPage.ControllerType));
         List<(string, PaneRegion)> expectedToday = [];
         if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
+        if (tasks) expectedToday.Add(("tasks-today", PaneRegion.Side));
         if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
     }

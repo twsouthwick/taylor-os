@@ -1,0 +1,57 @@
+.tasks-today {
+    display: grid;
+    gap: 0.45rem;
+    min-width: 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.tasks-today h3 { margin: 0; font-size: 1rem; }
+.tasks-today p { margin: 0; }
+.tasks-today [data-state] { color: var(--text-muted); }
+
+.tasks-today__notices,
+.tasks-today__list {
+    display: grid;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.tasks-today__notices { font-size: 0.85rem; }
+
+.tasks-today__task {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.tasks-today button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.tasks-today__title { font-weight: 600; }
+
+.tasks-today button:hover,
+.tasks-today button:focus-visible { text-decoration: underline; }
+
+.tasks-today__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.5rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.tasks-today .tasks-today__source { color: var(--text-muted); }

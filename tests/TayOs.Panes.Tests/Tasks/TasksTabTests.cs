@@ -1,5 +1,6 @@
 using AngleSharp.Dom;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -105,6 +106,28 @@ public sealed class TasksTabTests
         await tab.InvokeAsync(() => changes.Publish(_owner, TaskChangeTopics.Sources("work")));
         tab.WaitForAssertion(() => Assert.Equal(2, inputs.Reads));
         Assert.Empty(tab.FindAll("[data-state=tasks-empty]"));
+    }
+
+    [Fact]
+    public void ATodayDestinationSelectsItsListAndTaskOnce()
+    {
+        var inputs = new Inputs(new([
+            Source("personal", "Personal", TaskSourceStatus.Fresh, List("personal", ("Personal task", null, false, null))),
+            Source("work", "Work", TaskSourceStatus.Fresh, List("work", ("Send report", null, false, "Quarterly numbers")))
+        ], []));
+        using var ui = CreateContext(inputs, out _);
+        var tab = ui.Render<CascadingValue<PaneNavigation>>(parameters => parameters
+            .Add(value => value.Value, new PaneNavigation(new(TasksPaneView.PaneId, "inbox", "work", "Send report"), default))
+            .AddChildContent<TasksTab>(child => child.Add(component => component.Context, View())));
+
+        tab.WaitForAssertion(() => Assert.Equal("Quarterly numbers", tab.Find(".task-notes").TextContent));
+        Assert.Equal(["Send report"], tab.FindAll(".control-list li strong").Select(element => element.TextContent));
+
+        tab.Find("[aria-label=Personal] li button").Click();
+        tab.Render(parameters => parameters.Add(value => value.Value,
+                new PaneNavigation(new(TasksPaneView.PaneId, "inbox", "work", "Send report"), default))
+            .AddChildContent<TasksTab>(child => child.Add(component => component.Context, View())));
+        Assert.Equal(["Personal task"], tab.FindAll(".control-list li strong").Select(element => element.TextContent));
     }
 
     private BunitContext CreateContext(Inputs inputs, out FakeOwnerChanges changes)
