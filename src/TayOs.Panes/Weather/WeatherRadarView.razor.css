@@ -127,6 +127,7 @@
 .weather-radar__view {
     position: relative;
     max-width: 600px;
+    margin-bottom: 0.5rem;
 }
 
 .weather-radar__time {
