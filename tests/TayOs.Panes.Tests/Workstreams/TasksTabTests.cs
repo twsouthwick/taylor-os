@@ -80,6 +80,32 @@ public sealed class TasksTabTests
     }
 
     [Fact]
+    public async Task NarrowJobLinkOpensItsDetailAndBackKeepsTheSelectedJob()
+    {
+        await using var ui = new BunitContext();
+        var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        layout.Setup<bool>("openDetail", _ => true).SetResult(true);
+        layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        layout.SetupVoid("focusDetail", _ => true);
+        layout.SetupVoid("restoreList", _ => true);
+        var queued = Job("queued", WorkItemStatus.Queued);
+        var running = Job("running", WorkItemStatus.Running, percent: 45);
+        var tab = ui.Render<TasksTab>(parameters => parameters
+            .Add(t => t.Title, "Queue")
+            .Add(t => t.Context, new PaneViewContext([queued, running], null, default, default))
+            .AddCascadingValue(new PaneNavigation(new PaneDestination("workstreams", ItemId: running.Id), default)));
+
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal(running.Title, tab.Find(".pane-detail h3").TextContent);
+        Assert.Contains("45% complete", tab.Find(".pane-detail__meta").TextContent);
+        tab.Find(".pane-layout__back").Click();
+
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal(running.Title, tab.Find(".job-row[aria-current=true] .job-row__title").TextContent);
+        Assert.Single(layout.Invocations, call => call.Identifier == "restoreList");
+    }
+
+    [Fact]
     public async Task DetailShowsMessageStepsSummariesAndRecommendations()
     {
         await using var ui = new BunitContext();

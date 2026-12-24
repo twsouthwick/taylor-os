@@ -62,7 +62,7 @@ public sealed class AgentRunsTabTests
         source.ReadAsync(latest.Id, Arg.Any<CancellationToken>()).Returns(
             new AgentRunDetail(latest, null, new("v1", Now.AddDays(-1), "<script>result</script> [unsafe](javascript:alert(1))", sources)));
         var owner = Guid.NewGuid();
-        await using var ui = CreateContext(source, owner, out _);
+        await using var ui = CreateContext(source, owner, out _, narrow: true);
         var tab = Render(ui, owner);
 
         var row = tab.Find("[data-run-id]");
@@ -70,7 +70,7 @@ public sealed class AgentRunsTabTests
         Assert.Contains("v2", row.TextContent);
         row.Click();
         Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
-        ui.JSInterop.VerifyFocusAsyncInvoke();
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
         var detail = tab.Find(".pane-layout__detail");
         Assert.Contains("Check the source permissions.", detail.TextContent);
         Assert.Contains("Revision v1", detail.QuerySelector("section[aria-label='Last successful result']")!.TextContent);
@@ -83,7 +83,9 @@ public sealed class AgentRunsTabTests
         Assert.Equal(4, detail.QuerySelectorAll("dl time").Length);
 
         Button(detail, "Back to run history").Click();
-        ui.JSInterop.VerifyFocusAsyncInvoke(2);
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
+        AssertView(tab, "Run history");
 
         tab.Find("[aria-label='Run history pages'] button").Click();
         Assert.Empty(tab.FindAll("[data-run-id]"));
@@ -172,7 +174,6 @@ public sealed class AgentRunsTabTests
         tab.WaitForAssertion(() => Assert.Equal("Cancelled", tab.Find(".pane-detail__meta .status-chip").TextContent));
         Assert.Equal("Cancelled", tab.Find(".run-list .status-chip").TextContent);
         Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
-        ui.JSInterop.VerifyFocusAsyncInvoke();
     }
 
     [Fact]
@@ -284,9 +285,8 @@ public sealed class AgentRunsTabTests
         await using var ui = CreateContext(history, owner, out _, catalog);
         var tab = Render(ui, owner);
 
-        Assert.NotNull(tab.Find(".pane-layout__rail nav[aria-label='Agent runs navigation']"));
+        Assert.NotNull(tab.Find(".pane-command-bar select[aria-label='Agent runs view']"));
         tab.Find("[data-run-id]").Click();
-        ui.JSInterop.VerifyFocusAsyncInvoke();
 
         Show(tab, "Built-in agents");
         tab.Find("section[aria-label='Built-in agents'] select").Change("0");
@@ -303,7 +303,6 @@ public sealed class AgentRunsTabTests
         Assert.Equal("feed-1", tab.Find(".built-in-source select").GetAttribute("value"));
         Assert.True(tab.Find("section[aria-label='Built-in agents'] input[type=checkbox]").HasAttribute("checked"));
         await catalog.Received(1).LoadAsync(Arg.Any<CancellationToken>());
-        ui.JSInterop.VerifyFocusAsyncInvoke(1);
     }
 
     [Fact]
@@ -472,8 +471,7 @@ public sealed class AgentRunsTabTests
 
         AssertView(tab, "Run history");
         Assert.Equal("true", tab.Find($"[data-run-id='{run.Id}']").GetAttribute("aria-current"));
-        Assert.Contains("Agent run queued.", tab.Find(".pane-layout__main").TextContent);
-        ui.JSInterop.VerifyFocusAsyncInvoke();
+        Assert.Contains("Agent run queued.", tab.Find(".pane-layout__detail").TextContent);
     }
 
     [Fact]
@@ -508,7 +506,7 @@ public sealed class AgentRunsTabTests
         await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
         AssertView(tab, "Run history");
         Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
-        Assert.DoesNotContain("Agent run queued.", tab.Find(".pane-layout__main").TextContent);
+        Assert.DoesNotContain("Agent run queued.", tab.Find(".pane-layout__detail").TextContent);
 
         Show(tab, "Schedules");
         Button("Review and enable").Click();
@@ -520,10 +518,10 @@ public sealed class AgentRunsTabTests
         tab.WaitForAssertion(() => Assert.Contains("Pause schedule", section().TextContent));
 
         Button("Edit schedule").Click();
-        ui.JSInterop.VerifyFocusAsyncInvoke(2);
+        ui.JSInterop.VerifyFocusAsyncInvoke(1);
         Button("Cancel").Click();
         Button("New schedule").Click();
-        ui.JSInterop.VerifyFocusAsyncInvoke(3);
+        ui.JSInterop.VerifyFocusAsyncInvoke(2);
         section().QuerySelector("input[maxlength='120']")!.Change("bad");
         Show(tab, "Built-in agents");
         Show(tab, "Schedules");
@@ -536,9 +534,14 @@ public sealed class AgentRunsTabTests
     }
 
     private static BunitContext CreateContext(IAgentRunHistory source, Guid owner, out FakeOwnerChanges changes,
-        IBuiltInAgents? catalog = null, IPrivateAgents? agents = null, IAgentSchedules? schedules = null)
+        IBuiltInAgents? catalog = null, IPrivateAgents? agents = null, IAgentSchedules? schedules = null, bool narrow = false)
     {
         var ui = new BunitContext();
+        var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        layout.Setup<bool>("openDetail", _ => true).SetResult(narrow);
+        layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        layout.SetupVoid("focusDetail", _ => true);
+        layout.SetupVoid("restoreList", _ => true);
         changes = new FakeOwnerChanges(owner);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
         ui.Services.AddSingleton(source);
@@ -570,10 +573,13 @@ public sealed class AgentRunsTabTests
             .Add(tab => tab.Context, new([], null, default, default, OwnerId: owner)));
 
     private static void Show(IRenderedComponent<AgentRunsTab> tab, string view) =>
-        Button(tab.Find("nav[aria-label='Agent runs navigation']"), view).Click();
+        ViewPicker(tab).Change(ViewPicker(tab).QuerySelectorAll("option").Single(option => option.TextContent == view).GetAttribute("value"));
 
     private static void AssertView(IRenderedComponent<AgentRunsTab> tab, string view) =>
-        Assert.Equal(view, tab.Find("nav[aria-label='Agent runs navigation'] [aria-current='page']").TextContent.Trim());
+        Assert.Equal(view, ViewPicker(tab).QuerySelector($"option[value='{ViewPicker(tab).GetAttribute("value")}']")!.TextContent);
+
+    private static AngleSharp.Dom.IElement ViewPicker(IRenderedComponent<AgentRunsTab> tab) =>
+        tab.Find("select[aria-label='Agent runs view']");
 
     private static AngleSharp.Dom.IElement Button(AngleSharp.Dom.IElement parent, string text) =>
         parent.QuerySelectorAll("button").Single(button => button.TextContent.Trim() == text);

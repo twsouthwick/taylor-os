@@ -21,10 +21,10 @@ public sealed class AgentRunsTab : ControlPane
     private AgentSchedulesState? _schedules;
 
     private AgentRunsView _view;
-    private FocusRequest? _historyFocus;
-    private FocusRequest? _detailFocus;
     private FocusRequest? _privateFocus;
     private FocusRequest? _editorFocus;
+
+    protected override string DetailBackLabel => "Back to run history";
 
     protected override Task OnInitializedAsync()
     {
@@ -35,7 +35,7 @@ public sealed class AgentRunsTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        yield return PaneControl.For<AgentRunsRail, AgentRunsRailData>("agent-runs-views", PaneRegion.Rail,
+        yield return PaneControl.For<AgentRunsViewPicker, AgentRunsViewPickerData>("agent-runs-views", PaneRegion.CommandInfo,
             new(_view, Handle<AgentRunsView>(ShowAsync)));
         var controls = _view switch
         {
@@ -53,10 +53,6 @@ public sealed class AgentRunsTab : ControlPane
     private IEnumerable<PaneControl> HistoryControls()
     {
         var history = _history;
-        if (history.RunQueued)
-        {
-            yield return new PaneStateControl("run-queued", PaneRegion.Top, PaneStateKind.Notice, "Agent run queued.");
-        }
         if (history.ListFailed)
         {
             yield return new PaneStateControl("history-load-failed", PaneRegion.Top, PaneStateKind.Error, history.Page is null
@@ -69,20 +65,20 @@ public sealed class AgentRunsTab : ControlPane
         }
 
         yield return PaneControl.For<RunHistory, RunHistoryData>("run-history", PaneRegion.Main,
-            new(history.Page, history.Cursor is null, history.Selected, _historyFocus,
+            new(history.Page, history.Cursor is null, history.Selected,
                 Handle<Guid>(id =>
                 {
-                    _detailFocus = new();
+                    ShowDetail();
                     return history.SelectAsync(id);
                 }),
                 Handle<long?>(history.PageAsync)));
         yield return PaneControl.For<RunDetail, RunDetailData>("run-detail", PaneRegion.Detail,
-            new(history.Selected, history.Detail, history.DetailLoading, history.DetailFailed, _detailFocus)
+            new(history.Selected, history.Detail, history.DetailLoading, history.DetailFailed)
             {
+                Queued = history.RunQueued,
                 Cancelling = history.Cancelling,
                 CancelNotice = history.CancelNotice,
                 CancelNoticeKind = history.CancelNoticeKind,
-                OnBack = Handle(() => Run(() => _historyFocus = new())),
                 OnRetry = Handle(history.RetryDetailAsync),
                 OnCancel = Handle<Guid>(history.CancelAsync),
             });
@@ -256,7 +252,7 @@ public sealed class AgentRunsTab : ControlPane
     private Task FollowRunAsync(Guid run, bool queued)
     {
         _view = AgentRunsView.History;
-        _detailFocus = new();
+        ShowDetail();
         return _history.FollowAsync(run, queued);
     }
 

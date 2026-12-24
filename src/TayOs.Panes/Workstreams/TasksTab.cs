@@ -25,6 +25,10 @@ public sealed class TasksTab : ControlPane
             {
                 _filter = JobFilter.All;
                 _selectedId = jobId;
+                if (Context.WorkItems.Any(item => item.Id == jobId))
+                {
+                    ShowDetail();
+                }
             }
         }
     }
