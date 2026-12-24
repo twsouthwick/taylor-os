@@ -424,7 +424,7 @@ internal sealed class AgentScheduleScheduler(IOwnerScopeFactory scopes, TimeProv
         {
             try
             {
-                await using var scope = await scopes.CreateOwnerScopeAsync(owner);
+                await using var scope = await scopes.CreateOwnerScopeAsync(owner, ct);
                 if (await scope.ServiceProvider.GetRequiredService<AgentScheduleDispatcher>().DispatchAsync(id, ct) is not null)
                 {
                     queued++;

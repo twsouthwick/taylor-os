@@ -24,17 +24,11 @@ public sealed record ConnectedAccountSummary(string Alias, string Provider, stri
 
 public interface IUserFeeds : IFeedSourceResolver;
 
-/// <summary>Registers factories that are evaluated at most once per user, only when the feature is read.</summary>
-public interface ITayOsUserBuilder
-{
-    Guid Id { get; }
-    void AddFeature<TFeature>(Func<TFeature> create) where TFeature : class;
-}
-
-public interface IUserFeatureContributor
-{
-    void Contribute(ITayOsUserBuilder user);
-}
+/// <summary>
+/// The setup a user is built with. Links registered with <c>AddFeatureProvider&lt;IUserFeatureContext, T&gt;</c> run
+/// when the user's scope opens and change <c>Host.Features</c>.
+/// </summary>
+public interface IUserFeatureContext : IFeatureContext<ITayOsUser>;
 
 public static class TayOsUserExtensions
 {

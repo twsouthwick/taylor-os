@@ -1,14 +1,19 @@
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
+using TayOs.Data;
 using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed class CircuitCurrentUser(AuthenticationStateProvider authentication, CurrentUserScope scope)
-    : CircuitHandler, IDisposable
+/// <summary>
+/// Binds the circuit to its signed-in owner and builds the circuit's user once, before its components run.
+/// </summary>
+internal sealed class CircuitCurrentUser(AuthenticationStateProvider authentication, CurrentUserScope scope,
+    IServiceProvider services) : CircuitHandler, IDisposable
 {
     private readonly Lock _gate = new();
     private Task<TayOsUser>? _current;
+    private Task? _built;
 
     public override Task OnCircuitOpenedAsync(Circuit circuit, CancellationToken cancellationToken)
     {
@@ -17,7 +22,9 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
             authentication.AuthenticationStateChanged += AuthenticationChanged;
             Volatile.Write(ref _current, RequireOwnerAsync(authentication.GetAuthenticationStateAsync()));
             scope.Bind(GetUser);
-            return GetLatest();
+            var built = BuildUserAsync(GetLatest(), cancellationToken);
+            Volatile.Write(ref _built, built);
+            return built;
         }
     }
 
@@ -33,6 +40,10 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
             await current;
             GetUser();
         }
+        if (Volatile.Read(ref _built) is { } built)
+        {
+            await built;
+        }
 
         await next(activity);
     };
@@ -43,6 +54,15 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
         {
             // Validate every transition against the first owner, even if no component read it.
             Volatile.Write(ref _current, RequireSameOwnerAsync(GetLatest(), changed));
+        }
+    }
+
+    private async Task BuildUserAsync(Task<TayOsUser> owner, CancellationToken ct)
+    {
+        await owner;
+        if (services.GetService<TayOsUserHost>() is { } host)
+        {
+            await host.BuildAsync(ct);
         }
     }
 
