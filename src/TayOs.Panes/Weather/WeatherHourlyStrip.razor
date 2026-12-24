@@ -1,0 +1,69 @@
+@using System.Globalization
+
+@if (Hours.Count == 0)
+{
+    <p data-state="weather-hourly-unavailable">The hourly forecast is unavailable.</p>
+}
+else
+{
+    <p class="weather-hourly__hint" aria-hidden="true">Scroll sideways for later hours →</p>
+    <div class="weather-hourly" tabindex="0" role="region" aria-labelledby="@HeadingId">
+        <ol class="weather-hourly__strip">
+            @{
+                DateOnly? previous = null;
+            }
+            @foreach (var hour in Ordered)
+            {
+                var local = WeatherFormat.Local(hour.Time, Zone);
+                var date = DateOnly.FromDateTime(local.DateTime);
+                var dayStart = date != previous;
+                previous = date;
+                var current = IsCurrent(hour);
+                <li @key="hour.Time" class="@CellClass(dayStart, current)" aria-current="@(current ? "time" : null)">
+                    <span class="weather-hourly__marks">
+                        <span class="@(dayStart ? "weather-hourly__day" : "visually-hidden")">@WeatherFormat.Day(date)</span>
+                        @if (current)
+                        {
+                            <span class="weather-hourly__now">Now</span>
+                        }
+                    </span>
+                    <time class="weather-hourly__time" datetime="@hour.Time.ToString("O", CultureInfo.InvariantCulture)">@WeatherFormat.Time(hour.Time, Zone)</time>
+                    <span class="weather-hourly__sky"><WeatherConditionLabel Condition="hour.Condition" IsDay="hour.IsDay" /></span>
+                    <span class="weather-hourly__temperature@(hour.Temperature is null ? " weather-hourly__temperature--unavailable" : "")"><span class="visually-hidden">Temperature </span>@WeatherFormat.Temperature(hour.Temperature, Unit, whole: true)</span>
+                    <span class="weather-hourly__precipitation">
+                        <span class="weather-hourly__bar" aria-hidden="true"><span style="@BarStyle(hour.PrecipitationChance)"></span></span>
+                        <span><span class="visually-hidden">Precipitation chance </span>@WeatherFormat.Percent(hour.PrecipitationChance)</span>
+                    </span>
+                    <span class="weather-hourly__wind"><span class="weather-hourly__label">Wind</span> @WeatherFormat.Wind(hour.WindSpeed, Unit)</span>
+                    <span class="weather-hourly__wind"><span class="weather-hourly__label">Gusts</span> @WeatherFormat.Wind(hour.WindGusts, Unit)</span>
+                </li>
+            }
+        </ol>
+    </div>
+}
+
+@code {
+    /// <summary>The hours to show, in any order; they're shown by time.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<HourlyForecast> Hours { get; set; } = [];
+
+    /// <summary>The place's time zone, used for clock times and day boundaries.</summary>
+    [Parameter, EditorRequired] public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
+
+    [Parameter] public TemperatureUnit Unit { get; set; }
+
+    /// <summary>The current instant; the hour containing it is highlighted. Null highlights no hour.</summary>
+    [Parameter] public DateTimeOffset? Now { get; set; }
+
+    /// <summary>The id of the heading that names the strip.</summary>
+    [Parameter, EditorRequired] public string HeadingId { get; set; } = "";
+
+    private IEnumerable<HourlyForecast> Ordered => Hours.OrderBy(hour => hour.Time);
+
+    private bool IsCurrent(HourlyForecast hour) => Now is { } now && hour.Time <= now && now < hour.Time.AddHours(1);
+
+    private static string CellClass(bool dayStart, bool current) =>
+        "weather-hourly__hour" + (dayStart ? " weather-hourly__hour--day-start" : "") + (current ? " weather-hourly__hour--now" : "");
+
+    private static string BarStyle(double? chance) =>
+        $"width: {Math.Clamp(chance ?? 0, 0, 100).ToString("0.#", CultureInfo.InvariantCulture)}%";
+}

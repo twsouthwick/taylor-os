@@ -200,7 +200,7 @@ public sealed class WeatherTab : ControlPane
             });
         if (forecast is not null && weather.Report is { } report)
             yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
-                new(forecast, report.RetrievedAt, now - report.RetrievedAt >= StaleAfter, _unit));
+                new(forecast, report.RetrievedAt, now - report.RetrievedAt >= StaleAfter, _unit) { Now = now });
         else if (weather.Report is not null)
             yield return new PaneStateControl("weather-forecast-unavailable", PaneRegion.Main, PaneStateKind.Notice,
                 "The forecast is unavailable for this place.");

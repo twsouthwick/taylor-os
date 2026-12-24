@@ -1,3 +1,4 @@
+using AngleSharp.Dom;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 
@@ -20,6 +21,21 @@ internal static class WeatherFakes
             new(new(2026, 12, 22), 12, 4, 60, 15, 35, Now.AddMinutes(-30), Now.AddHours(8.5)),
             new(new(2026, 12, 23), 9, null, null, 10, 25, null, null),
         ]);
+
+    /// <summary>
+    /// Each hour cell of the hourly strip in <paramref name="root"/> as its day, time, condition, temperature, precipitation
+    /// chance, wind and gusts, as a screen reader reads them.
+    /// </summary>
+    public static string[][] HourCells(IParentNode root) => root.QuerySelectorAll(".weather-hourly__hour").Select(cell => new[]
+    {
+        cell.QuerySelector(".weather-hourly__marks > span")!.TextContent,
+        cell.QuerySelector(".weather-hourly__time")!.TextContent,
+        cell.QuerySelector(".weather-condition > span")!.TextContent,
+        cell.QuerySelector(".weather-hourly__temperature")!.TextContent,
+        cell.QuerySelector(".weather-hourly__precipitation > span:last-child")!.TextContent,
+        cell.QuerySelectorAll(".weather-hourly__wind")[0].TextContent,
+        cell.QuerySelectorAll(".weather-hourly__wind")[1].TextContent,
+    }).ToArray();
 
     /// <summary>Three frames five minutes apart ending ten minutes before <see cref="Now"/>.</summary>
     public static RadarReport Radar(params RadarFrameState[] states)
