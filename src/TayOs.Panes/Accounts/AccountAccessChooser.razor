@@ -1,41 +1,96 @@
-@if (Inline)
-{
-    <div class="account-access">@Form</div>
-}
-else
-{
-    <details class="account-access" open="@Open">
-        <summary>@Label</summary>
-        @Form
-    </details>
-}
-
-@code {
-    private RenderFragment Form => @<form method="post" action="@Action">
-        <AntiforgeryToken />
-        <fieldset>
-            <legend>Access for @Provider.Label</legend>
-            <p>Select at least one kind of access. Move or change access includes read access.</p>
-            <div class="account-access__choices">
+<form class="account-access" method="post" action="@Action">
+    <AntiforgeryToken />
+    @if (AddingAccount)
+    {
+        <p class="account-access__step">Step 2 · What can Taylor OS do with it?</p>
+    }
+    @AccessRow("Mail", "mailAccess", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "Read and move",
+        "Read messages and move them between folders, for example during cleanup.", "Read messages without moving them.")
+    @AccessRow("Calendar", "calendarAccess", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "Read and change",
+        "See events and create, update or delete them after you approve.", "See events without changing them.")
+    @foreach (var area in Provider.Areas.Where(area => (area.Access & ConnectedAccountAccess.All) == 0))
+    {
+        <label @key="area.Access" class="account-access__extra">
+            <input type="checkbox" name="access" value="@((int)area.Access)" checked="@_selected.HasFlag(area.Access)"
+                   @onchange="args => SetAccess(area.Access, args.Value is true ? area.Access : ConnectedAccountAccess.None)" />
+            @AreaLabel(area)
+        </label>
+    }
+    <details class="account-access__details">
+        <summary>Technical details: what @Provider.Label will be asked for</summary>
+        <table>
+            <tbody>
                 @foreach (var area in Provider.Areas)
                 {
-                    <label @key="area.Access">
-                        <input type="checkbox" name="access" value="@((int)area.Access)" checked="@_selected.HasFlag(area.Access)"
-                               @onchange="args => SetAccess(area.Access, args.Value is true)" />
-                        <span class="account-access__label">@(area.Label ?? AccountAccessText.Label(area.Access))</span>
-                        @Scopes(area.Scopes)
-                    </label>
+                    <tr><th scope="row">@AreaLabel(area)</th><td>@Scopes(area.Scopes)</td></tr>
                 }
-            </div>
-            <div class="account-access__sign-in">
-                <span>Always requested for sign-in:</span>
-                @Scopes(Provider.SignInScopes)
-            </div>
-        </fieldset>
-        <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">Continue to @Provider.Label</button>
-    </form>;
+                <tr class="account-access__sign-in"><th scope="row">Always, for sign-in</th><td>@Scopes(Provider.SignInScopes)</td></tr>
+            </tbody>
+        </table>
+    </details>
+    @if (_selected == ConnectedAccountAccess.None)
+    {
+        <p class="account-access__note" role="status">Choose at least one kind of access to continue.</p>
+    }
+    <div class="account-access__footer">
+        <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">Continue to @Provider.SignInService sign-in</button>
+        @if (AddingAccount)
+        {
+            <span class="account-access__note">You can change this later under <strong>Change access</strong>.</span>
+        }
+    </div>
+</form>
 
-    // Each scope stays whole; a long one can only wrap after a "." or "/" separator, never mid-word.
+@code {
+    [Parameter, EditorRequired] public AccountProvider Provider { get; set; } = default!;
+    [Parameter, EditorRequired] public string Action { get; set; } = "";
+    [Parameter, EditorRequired] public ConnectedAccountAccess Initial { get; set; }
+    [Parameter] public bool AddingAccount { get; set; }
+
+    private ConnectedAccountAccess _supported;
+    private ConnectedAccountAccess _selected;
+
+    protected override void OnInitialized()
+    {
+        _supported = Provider.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
+        _selected = Initial.IncludingReads() & _supported;
+    }
+
+    private RenderFragment AccessRow(string title, string name, ConnectedAccountAccess read, ConnectedAccountAccess write,
+        string fullLabel, string fullDescription, string readDescription) => @<text>
+        @if ((_supported & (read | write)) != 0)
+        {
+            var selected = _selected.HasFlag(write) ? write : _selected & read;
+            <div class="account-access__row">
+                <h4>@title</h4>
+                <div class="account-access__segments" role="radiogroup" aria-label="@title">
+                    @if (_supported.HasFlag(write))
+                    {
+                        @Segment(name, fullLabel, write, read | write, selected)
+                    }
+                    @if (_supported.HasFlag(read))
+                    {
+                        @Segment(name, "Read only", read, read | write, selected)
+                    }
+                    @Segment(name, "Off", ConnectedAccountAccess.None, read | write, selected)
+                </div>
+                <p>@(_supported.HasFlag(write) ? fullDescription : readDescription)</p>
+            </div>
+        }
+    </text>;
+
+    private RenderFragment Segment(string name, string text, ConnectedAccountAccess value, ConnectedAccountAccess mask,
+        ConnectedAccountAccess selected) => @<label>
+        <input type="radio" name="@name" value="@((int)value)" checked="@(value == selected)"
+               @onchange="() => SetAccess(mask, value)" />
+        <span>@text</span>
+    </label>;
+
+    private void SetAccess(ConnectedAccountAccess mask, ConnectedAccountAccess value) =>
+        _selected = ((_selected & ~mask) | value).IncludingReads() & _supported;
+
+    private static string AreaLabel(AccountAccessArea area) => area.Label ?? AccountAccessText.Label(area.Access);
+
     private static RenderFragment Scopes(IEnumerable<string> scopes) => @<span class="account-access__scopes">
         @foreach (var scope in scopes)
         {
@@ -44,45 +99,18 @@ else
         }
     </span>;
 
+    // Long provider URLs can wrap at separators, not within a scope word.
     private static IEnumerable<string> ScopeParts(string scope)
     {
         var start = 0;
         for (var i = 0; i < scope.Length; i++)
         {
-            if (scope[i] is '.' or '/' && i + 1 < scope.Length)
+            if (scope[i] == '/' && i + 1 < scope.Length)
             {
                 yield return scope[start..(i + 1)];
                 start = i + 1;
             }
         }
         yield return scope[start..];
-    }
-
-    [Parameter, EditorRequired] public AccountProvider Provider { get; set; } = default!;
-    [Parameter, EditorRequired] public string Action { get; set; } = "";
-    [Parameter, EditorRequired] public string Label { get; set; } = "";
-    [Parameter, EditorRequired] public ConnectedAccountAccess Initial { get; set; }
-    [Parameter] public bool Open { get; set; }
-
-    /// <summary>Shows the form directly, for a container that provides its own heading and disclosure.</summary>
-    [Parameter] public bool Inline { get; set; }
-
-    private ConnectedAccountAccess _selected;
-
-    protected override void OnInitialized() =>
-        _selected = Initial.IncludingReads() & Provider.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
-
-    private void SetAccess(ConnectedAccountAccess area, bool enabled)
-    {
-        _selected = enabled ? (_selected | area).IncludingReads() : _selected & ~area;
-        if (!enabled)
-        {
-            _selected &= area switch
-            {
-                ConnectedAccountAccess.MailRead => ~ConnectedAccountAccess.MailWrite,
-                ConnectedAccountAccess.CalendarRead => ~ConnectedAccountAccess.CalendarWrite,
-                _ => ~ConnectedAccountAccess.None
-            };
-        }
     }
 }

@@ -132,13 +132,15 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
         var context = new PaneViewContext([], "removed-google", default, default);
         var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts").Add(t => t.Context, context));
+        await tab.Find(".pane-command-bar button[aria-expanded]").ClickAsync(new());
         tab.WaitForAssertion(() =>
         {
             Assert.NotNull(tab.Find($"form[action='{connect}']"));
             Assert.Single(tab.FindAll($"form[action='{reconnect}']"));
-            Assert.Equal(3, tab.FindAll($"form[action='{connect}'] input[name='access'][checked]").Count);
-            Assert.Single(tab.FindAll($"form[action='{reconnect}'] input[name='access'][checked][value='2']"));
-            Assert.Single(tab.FindAll($"form[action='{reconnect}'] input[name='access'][checked]"));
+            Assert.NotNull(tab.Find($"form[action='{connect}'] input[name=mailAccess][value='4'][checked]"));
+            Assert.NotNull(tab.Find($"form[action='{connect}'] input[name=calendarAccess][value='2'][checked]"));
+            Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name=mailAccess][value='0'][checked]"));
+            Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name=calendarAccess][value='2'][checked]"));
             Assert.Equal(3, tab.FindAll("input[name='__RequestVerificationToken']").Count);
             Assert.Contains("revoke consent", tab.Find("[role=status]").TextContent, StringComparison.OrdinalIgnoreCase);
         });

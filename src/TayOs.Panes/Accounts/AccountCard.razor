@@ -32,7 +32,7 @@
                                     Summary="@AccessSummary"
                                     Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)">
                     <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="accountProvider" Action="@changeAction"
-                                          Label="Change access" Initial="@(Account.Access | (Account.AddAccess ?? 0))" Inline />
+                                          Initial="@(Account.Access | (Account.AddAccess ?? 0))" />
                     @if (accountProvider.PermissionsUrl is { } permissions)
                     {
                         <p class="account-card__notice">Changes here apply to Taylor OS. To revoke permissions at the provider too,
