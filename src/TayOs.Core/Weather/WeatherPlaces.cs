@@ -36,7 +36,7 @@ public interface IWeatherPlaces
     const int MaxPlaces = 50;
 
     /// <summary>Saved places, the default first, then by label or city.</summary>
-    Task<List<SavedWeatherPlace>> ListAsync(CancellationToken ct);
+    Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct);
     Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct);
     Task<bool> RenameAsync(long id, string label, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);

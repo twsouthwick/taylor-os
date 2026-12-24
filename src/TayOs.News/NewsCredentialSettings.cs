@@ -6,7 +6,7 @@ internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetc
 {
     private Guid Owner => currentUser.User.Id;
 
-    public Task<List<NewsCredentialView>> ListAsync(CancellationToken ct) => store.ListAsync(ct);
+    public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct) => store.ListAsync(ct);
 
     public async Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
         NewsCredentialInput input, CancellationToken ct)

@@ -10,7 +10,7 @@ internal sealed class DailyWeatherReader(IWeatherPlaces places, IServiceProvider
 {
     public async Task<DailyWeather?> ReadAsync(DateOnly date, CancellationToken ct)
     {
-        var place = (await places.ListAsync(ct)).Find(saved => saved.IsDefault);
+        var place = (await places.ListAsync(ct)).FirstOrDefault(saved => saved.IsDefault);
         if (place is null)
             return null;
         if (services.GetService<IWeatherProvider>() is not { } provider)

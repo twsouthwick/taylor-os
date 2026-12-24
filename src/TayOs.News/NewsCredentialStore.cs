@@ -19,8 +19,8 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
     internal const string ExpiredExcerptReason = "The saved credentials for this source stopped working, so News shows the feed excerpt.";
     internal const string RevokedExcerptReason = "The saved credentials for this source were revoked, so News shows the feed excerpt.";
 
-    public Task<List<NewsCredentialView>> ListAsync(CancellationToken ct) =>
-        PersistenceAccessException.TranslateAsync(async () =>
+    public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct) =>
+        PersistenceAccessException.TranslateAsync<IReadOnlyList<NewsCredentialView>>(async () =>
         {
             await using var db = await contexts.CreateDbContextAsync(ct);
             return await db.NewsCredentials.Select(row => new NewsCredentialView(

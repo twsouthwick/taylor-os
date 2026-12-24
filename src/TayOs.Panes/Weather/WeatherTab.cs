@@ -12,7 +12,7 @@ public sealed class WeatherTab : ControlPane
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<WeatherTab> Logger { get; set; } = default!;
 
-    private List<SavedWeatherPlace>? _places;
+    private IReadOnlyList<SavedWeatherPlace>? _places;
     private long? _selectedId, _preferredId;
     private int _loadVersion;
     private bool _loadFailed, _writing, _searching, _searchFailed, _weatherFailed, _unitSaving;
@@ -30,7 +30,7 @@ public sealed class WeatherTab : ControlPane
     private CancellationTokenSource? _alertsRequest;
     private bool _alertsFailed;
 
-    private SavedWeatherPlace? Selected => _places?.Find(place => place.Location.Id == _selectedId);
+    private SavedWeatherPlace? Selected => _places?.FirstOrDefault(place => place.Location.Id == _selectedId);
 
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
     internal static readonly TimeSpan RadarDelayedAfter = TimeSpan.FromMinutes(30);
@@ -92,7 +92,7 @@ public sealed class WeatherTab : ControlPane
             yield return new PaneListControl("weather-search-results", PaneRegion.Side, "Choose a search result", "weather-results-title",
                 results.Select(location =>
                 {
-                    var saved = _places?.Exists(place => place.Location.Id == location.Id) == true;
+                    var saved = _places?.Any(place => place.Location.Id == location.Id) == true;
                     return new PaneListRow(location.Id, PlaceName(location), Actions:
                         [new(saved ? "Saved" : "Save place", Bind(location, SaveAsync))
                         {
@@ -103,7 +103,7 @@ public sealed class WeatherTab : ControlPane
             yield return Attribution("weather-search-credit", PaneRegion.Side, geography: true);
         }
 
-        if (_places is { Count: > 0 } available && !available.Exists(place => place.IsDefault))
+        if (_places is { Count: > 0 } available && !available.Any(place => place.IsDefault))
             yield return new PaneStateControl("weather-choose-default", PaneRegion.Main, PaneStateKind.Notice,
                 "No default place is set. Choose a saved place and select Set as default.");
 
@@ -228,8 +228,8 @@ public sealed class WeatherTab : ControlPane
             var previous = Selected;
             _places = places;
             _loadFailed = false;
-            var next = places.Find(place => place.Location.Id == _preferredId) ?? Selected
-                ?? places.Find(place => place.IsDefault);
+            var next = places.FirstOrDefault(place => place.Location.Id == _preferredId) ?? Selected
+                ?? places.FirstOrDefault(place => place.IsDefault);
             _preferredId = null;
             if (_selectedId != next?.Location.Id)
             {
