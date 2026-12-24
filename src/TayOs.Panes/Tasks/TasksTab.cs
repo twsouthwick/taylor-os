@@ -156,17 +156,16 @@ public sealed class TasksTab : ControlPane
             yield return new PaneStateControl("tasks-empty", PaneRegion.Main, PaneStateKind.Empty,
                 list.Items.Count == 0 ? "This list has no tasks." : "This list has no incomplete tasks.");
 
-        var conflict = _write is { Progress.ErrorCode: TaskJobKinds.WriteConflict } failed &&
-            failed.Request.Source == source.Source && failed.Request.List == listKey
-            ? failed.Request : null;
-        if (conflict is not null && conflict.TaskId == _selectedTask?.TaskId)
+        var conflict = ConflictFor(source.Source, _selectedTask);
+        if (conflict is not null)
         {
             var latest = list.Items.FirstOrDefault(item => item.Key == _selectedTask && item.Version != conflict.Version);
             if (latest is not null)
             {
                 var retry = conflict.Action switch
                 {
-                    TaskWriteAction.Edit => new PaneButton("Use current version", Bind(latest, RebaseDraftAsync)),
+                    TaskWriteAction.Edit when _editor is { } draft && draft.Source == source.Source && draft.Original?.Key == latest.Key =>
+                        new PaneButton("Use current version", Bind(latest, RebaseDraftAsync)),
                     TaskWriteAction.Complete when !latest.IsCompleted => CompletionButton(source, latest, "Complete current version"),
                     TaskWriteAction.Reopen when latest.IsCompleted => CompletionButton(source, latest, "Reopen current version"),
                     _ => null
@@ -180,6 +179,8 @@ public sealed class TasksTab : ControlPane
                     conflict.Action == TaskWriteAction.Edit
                         ? "Refresh the account to check the current task. Your draft is kept."
                         : "Refresh the account to check the current task.");
+            yield return new PaneButtonControl("task-dismiss-conflict", PaneRegion.Detail,
+                new("Dismiss conflict", Bind(conflict, DismissConflictAsync)));
         }
 
         if (_editor is { } editor && editor.Source == source.Source && editor.List == listKey &&
@@ -188,11 +189,11 @@ public sealed class TasksTab : ControlPane
             yield return PaneControl.For<TaskEditor, TaskEditorData>("task-editor", PaneRegion.Detail,
                 new(editor.Original is null ? "New task" : "Edit task", sourceLabel, editor.Draft, _zone,
                     _submitting || IsWriting(source.Source),
-                    !CanWrite(source) || _submitting || editor.Unconfirmed || conflict?.Action == TaskWriteAction.Edit,
+                    !CanWrite(source) || _submitting || editor.Unconfirmed ||
+                        ConflictFor(editor.Source, editor.Original?.Key) is not null,
                     editor.Unconfirmed, Handle<TaskDraft>(UpdateDraftAsync), Handle(SaveDraftAsync), Handle(CloseEditorAsync)));
         }
-        else if (conflict?.TaskId != _selectedTask?.TaskId &&
-            list.Items.FirstOrDefault(item => item.Key == _selectedTask) is { } active)
+        else if (conflict is null && list.Items.FirstOrDefault(item => item.Key == _selectedTask) is { } active)
             yield return PaneControl.For<TaskNotes, TaskNotesData>("task-notes", PaneRegion.Detail,
                 new(active.Fields.Title, sourceLabel, active.Fields.Notes, active.Fields.Due?.InTimeZone(_zone), active.IsCompleted,
                     CanWrite(source, active) ? CompletionButton(source, active) : null,
@@ -265,8 +266,12 @@ public sealed class TasksTab : ControlPane
 
     private bool CanWrite(TaskSourceSnapshot source, TaskItem task) =>
         CanWrite(source) && !_submitting && !string.IsNullOrEmpty(task.Version) &&
-        !(_write is { Progress.ErrorCode: TaskJobKinds.WriteConflict } failed && failed.Request.Source == source.Source &&
-            failed.Request.List == task.Key.List && failed.Request.TaskId == task.Key.TaskId);
+        ConflictFor(source.Source, task.Key) is null;
+
+    private TaskWriteRequest? ConflictFor(TaskSourceKey source, TaskKey? key) =>
+        key is not null && _write is { Progress.ErrorCode: TaskJobKinds.WriteConflict } failed &&
+        failed.Request.Source == source && failed.Request.List == key.List && failed.Request.TaskId == key.TaskId
+            ? failed.Request : null;
 
     private WorkItemProgress? LatestRefresh(TaskSourceSnapshot source) =>
         SourceRefresh.LatestSync(Context.WorkItems, TaskJobKinds.Refresh, source.Source.AccountAlias);
@@ -439,8 +444,7 @@ public sealed class TasksTab : ControlPane
     {
         if (_editor is not { Unconfirmed: false } editor || Selection() is not { } selected ||
             editor.Source != selected.Source.Source || editor.List != selected.List.List.Key || !CanWrite(selected.Source) || _submitting ||
-            _write is { Progress.ErrorCode: TaskJobKinds.WriteConflict } failed && failed.Request.Source == editor.Source &&
-                failed.Request.List == editor.List && failed.Request.TaskId == editor.Original?.Key.TaskId)
+            ConflictFor(editor.Source, editor.Original?.Key) is not null)
             return Task.CompletedTask;
         if (string.IsNullOrWhiteSpace(editor.Draft.Title))
         {
@@ -469,13 +473,18 @@ public sealed class TasksTab : ControlPane
         return Task.CompletedTask;
     }
 
+    private Task DismissConflictAsync(TaskWriteRequest request)
+    {
+        if (_write is { Progress.ErrorCode: TaskJobKinds.WriteConflict } failed && failed.Request == request)
+            _write = null;
+        return Task.CompletedTask;
+    }
+
     private Task CloseEditorAsync()
     {
         if (_editor is { } editor && (_submitting || IsWriting(editor.Source)))
             return Task.CompletedTask;
 
-        if (_write?.Progress.ErrorCode == TaskJobKinds.WriteConflict)
-            _write = null;
         _editor = null;
         _writeError = null;
         if (_selectedTask is null)

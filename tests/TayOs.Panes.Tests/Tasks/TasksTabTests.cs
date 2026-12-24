@@ -214,6 +214,63 @@ public sealed class TasksTabTests
         Assert.Equal(completed.Key.TaskId, queued[1].TaskId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnotherTaskOrNewDraftCanBeSavedAfterAnEditConflict(bool create)
+    {
+        var list = List("work", ("First task", null, false, null), ("Other task", null, false, null));
+        var source = Writable(list);
+        var inputs = new Inputs(new([source], []));
+        using var ui = CreateContext(inputs, out _);
+        var tab = Render(ui);
+        var queued = CaptureWrites();
+
+        tab.Find("button[aria-label='Edit First task']").Click();
+        tab.Find("#task-editor-name").Input("My first edit");
+        await tab.Find(".task-editor").SubmitAsync(new());
+        SetProgress(tab, Progress("write-1", WorkItemStatus.Failed, "Review the current task.", TaskJobKinds.WriteConflict));
+        Assert.True(Button(tab, "Save task").HasAttribute("disabled"));
+
+        if (create)
+            Button(tab, "New task").Click();
+        else
+            tab.Find("button[aria-label='Edit Other task']").Click();
+        tab.Find("#task-editor-name").Input("My other draft");
+        Assert.False(Button(tab, "Save task").HasAttribute("disabled"));
+        await tab.Find(".task-editor").SubmitAsync(new());
+        Assert.Equal(2, queued.Count);
+        Assert.Equal(create ? TaskWriteAction.Create : TaskWriteAction.Edit, queued[1].Action);
+        Assert.Equal(create ? null : list.Items[1].Key.TaskId, queued[1].TaskId);
+    }
+
+    [Fact]
+    public async Task DismissingAnAlreadyCompletedConflictRestoresActionsAndKeepsAnotherDraft()
+    {
+        var list = List("work", ("First task", null, false, null), ("Other task", null, false, null));
+        var source = Writable(list);
+        var inputs = new Inputs(new([source], []));
+        using var ui = CreateContext(inputs, out _);
+        var tab = Render(ui);
+        var queued = CaptureWrites();
+
+        tab.Find("button[aria-label='Edit Other task']").Click();
+        tab.Find("#task-editor-name").Input("Keep this draft");
+        await tab.Find("button[aria-label='Complete First task']").ClickAsync(new());
+        var current = list.Items[0] with { IsCompleted = true, Version = "v2" };
+        inputs.Data = new([source with { Lists = [list with { Items = [current, list.Items[1]] }] }], []);
+        SetProgress(tab, Progress("write-1", WorkItemStatus.Failed, "Review the current task.", TaskJobKinds.WriteConflict));
+        Assert.Contains("Completed", tab.Find(".task-notes-detail").TextContent);
+        Assert.Empty(tab.FindAll("button[aria-label='Reopen First task']"));
+
+        Button(tab, "Dismiss conflict").Click();
+        Assert.NotNull(tab.Find(".task-notes-detail button[aria-label='Reopen First task']"));
+        Assert.NotNull(tab.Find(".task-notes-detail button[aria-label='Edit First task']"));
+        tab.Find("button[aria-label='Edit Other task']").Click();
+        Assert.Equal("Keep this draft", tab.Find("#task-editor-name").GetAttribute("value"));
+        Assert.Single(queued);
+    }
+
     private TaskSourceSnapshot Writable(TaskListSnapshot list) =>
         Source("work", "Work", TaskSourceStatus.Fresh, list) with { HasWriteGrant = true };
 
