@@ -8,7 +8,6 @@ namespace TayOs.Weather.Noaa;
 
 /// <summary>Active official alerts for a point from the National Weather Service API, fetched server-side.</summary>
 internal sealed class NwsAlertProvider(IHttpClientFactory clients, TimeProvider clock, ILogger<NwsAlertProvider> logger)
-    : IAlertProvider
 {
     internal const string AlertsClient = "weather-alerts";
     internal const string DefaultUserAgent = "TayOs (+https://github.com/twsouthwick/taylor-os)";

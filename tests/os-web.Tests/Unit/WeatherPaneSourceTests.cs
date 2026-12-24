@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes.Weather;
 using TayOs.Services;
@@ -25,16 +27,22 @@ public sealed class WeatherPaneSourceTests
             Enum.GetValues(pane).Cast<object>().Select(value => (Convert.ToInt32(value), value.ToString())));
 
     [Fact]
-    public async Task ProviderReportsAndFailuresReachThePaneUnchanged()
+    public async Task PlaceFeatureReportsAndFailuresReachThePaneUnchanged()
     {
-        var (inputs, places, weather, radar, alerts, _) = Inputs();
+        var (inputs, places, search, place, _) = Inputs();
+        var weather = Substitute.For<Module.IForecastFeature>();
+        var radar = Substitute.For<Module.IRadarFeature>();
+        var alerts = Substitute.For<Module.IAlertFeature>();
+        place.Features.Set(weather);
+        place.Features.Set(radar);
+        place.Features.Set(alerts);
         var link = new Uri("https://www.weather.gov/pqr/");
-        alerts.ReadAlertsAsync(45.52, -122.68, default).Returns(new Module.AlertReport(Now, Module.AlertCoverage.Covered,
+        alerts.ReadAlertsAsync(default).Returns(new Module.AlertReport(Now, Module.AlertCoverage.Covered,
             [new("a", "Winter Storm Warning", Module.AlertSeverity.Severe, "Snow", "Multnomah", Now, Now.AddHours(1), null,
                 "NWS Portland OR", link, "Heavy snow.", "Avoid travel.")]));
-        radar.ReadRadarAsync(45.52, -122.68, default).Returns(new Module.RadarReport(Now, Module.RadarCoverage.Covered,
+        radar.ReadRadarAsync(default).Returns(new Module.RadarReport(Now, Module.RadarCoverage.Covered,
             [new(Now, Module.RadarFrameState.Unavailable, null)], "/weather/radar/images/base"));
-        weather.ReadWeatherAsync(45.52, -122.68, default).Returns(new Module.WeatherReport(Now,
+        weather.ReadWeatherAsync(default).Returns(new Module.WeatherReport(Now,
             new(Now, 8, null, 10, 90, 0),
             new(TimeZoneInfo.Utc, [new(Now, 8, 20, 10, null)], [new(new(2026, 12, 22), 9, 2, 40, 12, 30, Now, null)])));
         places.ReadUnitAsync(default).Returns(Module.TemperatureUnit.Fahrenheit);
@@ -51,10 +59,10 @@ public sealed class WeatherPaneSourceTests
         Assert.Equal(new DailyForecast(new(2026, 12, 22), 9, 2, 40, 12, 30, Now, null), Assert.Single(report.Forecast.Days));
         Assert.Equal(TemperatureUnit.Fahrenheit, await inputs.ReadUnitAsync(default));
 
-        weather.ReadWeatherAsync(default, default, default).ReturnsForAnyArgs<Module.WeatherReport>(_ => throw new Module.WeatherUnavailableException());
-        weather.SearchAsync(default!, default).ReturnsForAnyArgs<IReadOnlyList<Module.WeatherLocation>>(_ => throw new Module.WeatherUnavailableException());
-        radar.ReadRadarAsync(default, default, default).ReturnsForAnyArgs<Module.RadarReport>(_ => throw new Module.RadarUnavailableException());
-        alerts.ReadAlertsAsync(default, default, default).ReturnsForAnyArgs<Module.AlertReport>(_ => throw new Module.AlertsUnavailableException());
+        weather.ReadWeatherAsync(default).ReturnsForAnyArgs<Module.WeatherReport>(_ => throw new Module.WeatherUnavailableException());
+        search.SearchAsync(default!, default).ReturnsForAnyArgs<IReadOnlyList<Module.WeatherLocation>>(_ => throw new Module.WeatherUnavailableException());
+        radar.ReadRadarAsync(default).ReturnsForAnyArgs<Module.RadarReport>(_ => throw new Module.RadarUnavailableException());
+        alerts.ReadAlertsAsync(default).ReturnsForAnyArgs<Module.AlertReport>(_ => throw new Module.AlertsUnavailableException());
         await Assert.ThrowsAsync<WeatherUnavailableException>(() => inputs.ReadWeatherAsync(Oregon, default));
         await Assert.ThrowsAsync<WeatherUnavailableException>(() => inputs.SearchAsync("Portland", default));
         await Assert.ThrowsAsync<RadarUnavailableException>(() => inputs.ReadRadarAsync(Oregon, default));
@@ -62,9 +70,24 @@ public sealed class WeatherPaneSourceTests
     }
 
     [Fact]
+    public async Task APlaceWithoutRadarOrAlertsIsNotCoveredAndWithoutAForecastIsUnavailable()
+    {
+        var (inputs, _, _, _, _) = Inputs();
+
+        var radar = await inputs.ReadRadarAsync(Oregon, default);
+        Assert.Equal((Now, RadarCoverage.NotCovered, (string?)null), (radar.RetrievedAt, radar.Coverage, radar.BaseMap));
+        Assert.Empty(radar.Frames);
+        var alerts = await inputs.ReadAlertsAsync(Oregon, default);
+        Assert.Equal((Now, AlertCoverage.NotCovered), (alerts.RetrievedAt, alerts.Coverage));
+        Assert.Empty(alerts.Alerts);
+        await Assert.ThrowsAsync<WeatherUnavailableException>(() => inputs.ReadWeatherAsync(Oregon, default));
+        await Assert.ThrowsAsync<WeatherUnavailableException>(() => inputs.ReadWeatherAsync(Oregon with { Id = 2 }, default));
+    }
+
+    [Fact]
     public async Task SavedPlaceChangesNotifyTheOwnerOnlyWhenTheyChangeSomething()
     {
-        var (inputs, places, _, _, _, changes) = Inputs();
+        var (inputs, places, _, _, changes) = Inputs();
         var saved = new Module.WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
         places.SaveAsync(saved, default).Returns(Module.SaveWeatherPlaceResult.Saved, Module.SaveWeatherPlaceResult.AlreadySaved);
         places.ListAsync(default).Returns([new(saved, "Home", true)]);
@@ -80,14 +103,21 @@ public sealed class WeatherPaneSourceTests
 
     private static readonly Guid Owner = Guid.Parse("6d1c9a39-bc64-4a5f-9b4d-0b8b9ad3a1c2");
 
-    private static (WeatherPaneSource, Module.IWeatherPlaces, Module.IWeatherProvider, Module.IRadarProvider,
-        Module.IAlertProvider, IOwnerChangePublisher) Inputs()
+    private static (WeatherPaneSource, Module.IWeatherPlaces, Module.IWeatherPlaceSearch, Module.IWeatherPlace,
+        IOwnerChangePublisher) Inputs()
     {
         var places = Substitute.For<Module.IWeatherPlaces>();
-        var weather = Substitute.For<Module.IWeatherProvider>();
-        var radar = Substitute.For<Module.IRadarProvider>();
-        var alerts = Substitute.For<Module.IAlertProvider>();
+        var search = Substitute.For<Module.IWeatherPlaceSearch>();
+        var place = Substitute.For<Module.IWeatherPlace>();
+        place.Features.Returns(new FeatureCollection());
+        var saved = Substitute.For<Module.IUserWeatherPlaces>();
+        saved.GetAsync(Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns((Module.IWeatherPlace?)null);
+        saved.GetAsync(Oregon.Id, Arg.Any<CancellationToken>()).Returns(place);
+        var owner = Substitute.For<ITayOsUser>();
+        owner.Features.Returns(new FeatureCollection());
+        owner.Features.Set(saved);
         var changes = Substitute.For<IOwnerChangePublisher>();
-        return (new(places, weather, radar, alerts, new TestCurrentUser(Owner), changes), places, weather, radar, alerts, changes);
+        return (new(places, search, owner, new TestCurrentUser(Owner), changes, new FakeTimeProvider(Now)), places, search, place,
+            changes);
     }
 }

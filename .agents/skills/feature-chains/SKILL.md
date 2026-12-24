@@ -19,10 +19,10 @@ Add a link, not a host, when the capability belongs to an existing host:
 | `IUserFeatureContext` | `ITayOsUser` | Migrated; the chain runs when the user scope opens |
 | `IAccountFeatureContext` | `IConnectedAccount` | `AccountBinding`, `IAccountProvider.BindFeatures`, `IAccountFeaturePolicy`, and `IUserAccounts` resolution |
 | `IFeedFeatureContext` | `IFeedSource` | `FeedBinding`, `IFeedProvider.CanRead` / `BindFeatures`, `FeedSourceBinder`, and `IUserFeeds` resolution |
-| `IWeatherPlaceFeatureContext` | `IWeatherPlace` | Global `IWeatherProvider`, `IRadarProvider` and `IAlertProvider`; not yet a place feature host |
+| `IWeatherPlaceFeatureContext` | `IWeatherPlace` | Migrated; places build on the first `user.WeatherPlaces` read |
 
-`IUserFeatureContext` has landed. Do not assume the other three named contexts
-exist until their migration stories land. Calendar capabilities stay on accounts;
+`IUserFeatureContext` and `IWeatherPlaceFeatureContext` have landed. Do not assume the other
+named contexts exist until their migration stories land. Calendar capabilities stay on accounts;
 weather place search stays a module service. Account rows already belong to providers: map an
 internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderPlugin`, using
 `ProviderAccountRow.Configure` for the common columns and connection foreign key. Register it with
@@ -30,6 +30,17 @@ internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderP
 Add columns only for durable provider-specific state. `LoadAllAsync` reads one provider's grants in
 one query; binding a loaded grant does not reread it. When the account context migration lands,
 `ProviderRow<TRow>()` gives only the matching provider's links their row; it replaces `Grant`.
+
+## Weather place links
+
+Bind a place feature (`IForecastFeature`, `IRadarFeature`, `IAlertFeature`) from the provider's
+`IFeatureProvider<IWeatherPlaceFeatureContext>`, capturing only `Host.Latitude` and `Host.Longitude`.
+Bind only where the provider can serve the place, using its own coverage check without a network
+call; readers treat a missing radar or alert feature as not covered. Keep attribution on the feature,
+as `IForecastFeature.Credit`. Place search stays `IWeatherPlaceSearch`. Read places through
+`user.WeatherPlaces` (`ListAsync`, `GetAsync(id)`); they load lazily, are keyed by ID on
+`user.Features`, and rebuild after the store publishes a place change. Test a link with
+`WeatherTestServices.PlaceAsync` in `tests/TayOs.Weather.Tests`.
 
 ## Add a link
 
