@@ -26,9 +26,9 @@
                 {
                     <li @key="calendar.Key">
                         <label>
-                            <input type="checkbox" checked="@IsIncluded(calendar.Key)"
-                                   disabled="@Model.SelectionDisabled"
-                                   @onchange="args => Model.ToggleCalendar.InvokeAsync(new(calendar.Key, bool.TryParse(args.Value?.ToString(), out var included) && included))" />
+                            <input type="checkbox" @bind:get="IsIncluded(calendar.Key)"
+                                   @bind:set="included => Model.ToggleCalendar.InvokeAsync(new(calendar.Key, included))"
+                                   disabled="@Model.SelectionDisabled" />
                             <CalendarSwatch Color="calendar.Color" />
                             <span>@calendar.Calendar.Name</span>
                         </label>

@@ -111,12 +111,12 @@ public sealed class CalendarTabTests
         ((FakeTimeProvider)ui.Services.GetRequiredService<TimeProvider>()).SetUtcNow(new DateTimeOffset(Now.Date, TimeSpan.Zero).AddDays(1).AddHours(hour));
         var tab = Render(ui);
         var module = _module!;
-        Assert.Equal(minutes, module.Invocations["layout"][^1].Arguments[1]);
+        Assert.Equal(minutes, module.Invocations["layout"][^1].Arguments[2]);
 
         tab.Find("[aria-label='Next day']").Click();
-        Assert.Equal(480, module.Invocations["layout"][^1].Arguments[1]);
+        Assert.Equal(480, module.Invocations["layout"][^1].Arguments[2]);
         tab.Render(parameters => parameters.Add(c => c.Context, View()));
-        Assert.Null(module.Invocations["layout"][^1].Arguments[1]);
+        Assert.Null(module.Invocations["layout"][^1].Arguments[2]);
     }
 
     [Fact]
@@ -149,6 +149,25 @@ public sealed class CalendarTabTests
             .Returns(_ => { work.Excluded.Remove("primary"); return Task.FromResult(true); });
         await tab.Find("section[aria-label='Work'] input[type=checkbox]").ChangeAsync(new ChangeEventArgs { Value = true });
         await _source.Received(1).SetIncludedAsync("outlook", "primary", true, Arg.Any<CancellationToken>());
+        Assert.Contains("Work event", tab.Markup);
+    }
+
+    [Fact]
+    public async Task FailedCalendarSelectionRestoresTheSavedChoiceAndExplainsTheFailure()
+    {
+        var work = Account("outlook", "Work", "primary", Event("Work event", 0, 1));
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { work });
+        _source.SetIncludedAsync("outlook", "primary", false, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(false));
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+        var checkbox = tab.Find("section[aria-label='Work'] input[type=checkbox]");
+
+        Assert.True(checkbox.HasAttribute("checked"));
+        await checkbox.ChangeAsync(new ChangeEventArgs { Value = false });
+
+        Assert.True(tab.Find("section[aria-label='Work'] input[type=checkbox]").HasAttribute("checked"));
+        Assert.Contains("couldn't be changed", tab.Find(".desktop-drawer [role=alert]").TextContent);
         Assert.Contains("Work event", tab.Markup);
     }
 
@@ -211,6 +230,7 @@ public sealed class CalendarTabTests
         Assert.Equal(7, tab.FindAll("[data-view=week] .calendar-day").Count);
         tab.FindAll("[aria-label='Calendar view'] button").Single(e => e.TextContent == "Agenda").Click();
         Assert.Equal(7, tab.FindAll(".agenda-day").Count);
+        Assert.NotEmpty(_module!.Invocations["release"]);
         Assert.Contains("Today event", tab.Find(".calendar-agenda").TextContent);
         await tab.Find(".agenda-day button[aria-label^='Open']").ClickAsync(new());
         Assert.Single(tab.FindAll("[data-view=day] .calendar-day"));

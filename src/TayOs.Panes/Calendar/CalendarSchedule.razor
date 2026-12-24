@@ -156,7 +156,6 @@
 @code {
     private ElementReference _scroll;
     private ElementReference _calendar;
-    private ElementReference? _laidOut;
     private IJSObjectReference? _module;
     private string? _shownRange;
     private int MaxOverlap => Model.Days.SelectMany(day => day.Timed).Select(slot => slot.Columns).DefaultIfEmpty(1).Max();
@@ -179,16 +178,11 @@
             await _module.InvokeVoidAsync("watchDetails", _calendar);
             if (Model.View == CalendarView.Agenda)
             {
-                // The agenda flows with the page; the grid it replaced no longer needs fitting.
-                if (_laidOut is { } previous)
-                {
-                    _laidOut = null;
-                    await _module.InvokeVoidAsync("release", previous);
-                }
+                // Release by the persistent root; the grid's ElementReference is already detached here.
+                await _module.InvokeVoidAsync("release", _calendar);
                 return;
             }
-            _laidOut = _scroll;
-            await _module.InvokeVoidAsync("layout", _scroll, scrollTo);
+            await _module.InvokeVoidAsync("layout", _calendar, _scroll, scrollTo);
         }
         // Without the script the grid keeps its CSS default size, so it stays usable.
         catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
@@ -203,8 +197,7 @@
         if (_module is null) return;
         try
         {
-            if (_laidOut is { } scroll)
-                await _module.InvokeVoidAsync("release", scroll);
+            await _module.InvokeVoidAsync("release", _calendar);
             await _module.InvokeVoidAsync("releaseDetails", _calendar);
             await _module.DisposeAsync();
         }

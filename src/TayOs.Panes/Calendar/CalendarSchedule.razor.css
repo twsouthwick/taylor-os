@@ -155,7 +155,7 @@
     overflow-y: auto;
 }
 /* Scroll the row rather than squeezing its events on top of each other. */
-.all-day > ::deep * { flex-shrink: 0; }
+.all-day ::deep > button.event-card { flex-shrink: 0; }
 .timed {
     position: relative;
     /* Keeps the now-line and raised events below the pinned headers and all-day row. */

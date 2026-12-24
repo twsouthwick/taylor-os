@@ -8,6 +8,7 @@ export function getDevice() {
 // Working hours, 8:00–18:00, fit on screen without scrolling the page, with a little room on either side.
 const hoursOnScreen = 10.5;
 const state = new WeakMap();
+const layouts = new WeakMap();
 const detailState = new WeakMap();
 
 /**
@@ -15,7 +16,11 @@ const detailState = new WeakMap();
  * and optionally scrolls to a minute of the day. Re-fits on resize and when the header rows change height, and
  * marks the edges with more days beyond them.
  */
-export function layout(scroll, scrollTo) {
+export function layout(root, scroll, scrollTo) {
+    const previous = layouts.get(root);
+    if (previous && previous !== scroll) releaseGrid(previous);
+    layouts.set(root, scroll);
+
     let current = state.get(scroll);
     if (!current) {
         const fit = () => fitGrid(scroll);
@@ -35,7 +40,14 @@ export function layout(scroll, scrollTo) {
     }
 }
 
-export function release(scroll) {
+export function release(root) {
+    const scroll = layouts.get(root);
+    if (!scroll) return;
+    releaseGrid(scroll);
+    layouts.delete(root);
+}
+
+function releaseGrid(scroll) {
     const current = state.get(scroll);
     if (!current) return;
     current.observer.disconnect();
@@ -50,7 +62,7 @@ export function watchDetails(root) {
     if (!dialog) return;
     let opener;
     const rememberOpener = event => {
-        const button = event.target.closest?.('button[commandfor="calendar-event-detail"]');
+        const button = event.target.closest?.('button[commandfor="calendar-event-detail"][command="show-modal"]');
         if (!button) return;
         const scroll = root.querySelector(".calendar-scroll");
         opener = {
