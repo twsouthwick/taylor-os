@@ -3,6 +3,7 @@
 <div class="task-notes-detail">
     <PaneCard Title="@Model.Title" HeadingId="task-notes-title">
         <p>@Model.Source</p>
+        <p>@(Model.Completed ? "Completed" : "Incomplete")@(Model.Due is { } due ? $" · Due {due:d}" : "")</p>
         <h4>Notes</h4>
         @if (string.IsNullOrWhiteSpace(Model.Notes))
         {
@@ -11,6 +12,12 @@
         else
         {
             <p class="task-notes">@Model.Notes</p>
+        }
+        @if (Model.Edit is not null || Model.Action is not null)
+        {
+            <div class="task-note-actions">
+                <PaneActionGroup Actions="@(new[] { Model.Edit, Model.Action }.OfType<PaneButton>().ToArray())" />
+            </div>
         }
     </PaneCard>
 </div>

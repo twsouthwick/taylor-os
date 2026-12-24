@@ -86,9 +86,17 @@ public interface ITaskMutations
     Task<TaskMutationResult> SetCompletedAsync(TaskSourceKey source, TaskKey task, string version, bool completed, CancellationToken ct);
 }
 
+public enum TaskWriteAction { Create, Edit, Complete, Reopen }
+
+public sealed record TaskWriteRequest(TaskSourceKey Source, TaskListKey List, TaskWriteAction Action,
+    TaskDraft? Draft = null, string? TaskId = null, string? Version = null);
+
 public static class TaskJobKinds
 {
     public static JobKind Refresh { get; } = new("RefreshTasks");
+    public static JobKind Write { get; } = new("WriteTask");
+    public const string WriteConflict = "task_conflict";
+    public const string WriteUnconfirmed = "task_write_unconfirmed";
 }
 
 public static class TaskChangeTopics

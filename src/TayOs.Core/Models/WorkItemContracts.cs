@@ -166,6 +166,7 @@ public sealed record WorkItemProgress(
 
     public DateTimeOffset? CalendarPreviewExpires { get; init; }
     public Guid? ConfirmedCalendarPreviewId { get; init; }
+    public string? ErrorCode { get; init; }
 
     public string StatusLabel => Status switch
     {

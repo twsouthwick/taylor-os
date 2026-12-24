@@ -1,0 +1,49 @@
+@using System.Globalization
+@using TayOs.Tasks
+@inherits PaneControlComponent<TaskEditorData>
+
+<PaneCard Title="@Model.Title" HeadingId="task-editor-title">
+    <p>@Model.Source</p>
+    @if (Model.Unconfirmed)
+    {
+        <p role="alert">This draft will not be submitted again. Refresh and check whether the task was created before starting a new draft.</p>
+    }
+    <form class="task-editor" aria-labelledby="task-editor-title" aria-busy="@Model.Busy.ToString().ToLowerInvariant()"
+          @onsubmit="() => Model.Save.InvokeAsync()" @onsubmit:preventDefault>
+        <label for="task-editor-name">Title</label>
+        <input id="task-editor-name" required value="@Model.Draft.Title" disabled="@Model.Busy"
+               @oninput="e => Model.Change.InvokeAsync(Model.Draft with { Title = e.Value?.ToString() ?? string.Empty })" />
+        <label for="task-editor-notes">Notes (optional)</label>
+        <textarea id="task-editor-notes" rows="4" disabled="@Model.Busy"
+                  @oninput="e => Model.Change.InvokeAsync(Model.Draft with { Notes = e.Value?.ToString() is { Length: > 0 } notes ? notes : null })">@Model.Draft.Notes</textarea>
+        <label for="task-editor-due">Due date (optional)</label>
+        <input id="task-editor-due" type="date" value="@DateInput" disabled="@Model.Busy" @onchange="ChangeDueAsync" />
+        @if (Model.Draft.Due is { } due && due is TimedDue timed)
+        {
+            <small>Currently due at @TimeZoneInfo.ConvertTime(timed.At, Model.Zone).ToString("g").
+                Changing the date replaces the time with a date-only due date.</small>
+        }
+        <div class="task-editor-actions">
+            <button type="submit" class="button-primary" disabled="@Model.SaveDisabled">Save task</button>
+            <PaneControlButton Button="@(new("Discard draft", Model.Close) { Disabled = Model.Busy })" />
+        </div>
+    </form>
+</PaneCard>
+
+@code {
+    private string? DateInput => Model.Draft.Due?.InTimeZone(Model.Zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private Task ChangeDueAsync(ChangeEventArgs args)
+    {
+        var input = args.Value?.ToString();
+        if (input == DateInput)
+            return Task.CompletedTask;
+
+        if (string.IsNullOrEmpty(input))
+            return Model.Change.InvokeAsync(Model.Draft with { Due = null });
+
+        return DateOnly.TryParseExact(input, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? Model.Change.InvokeAsync(Model.Draft with { Due = new TaskDue(new DateDue(date)) })
+            : Task.CompletedTask;
+    }
+}

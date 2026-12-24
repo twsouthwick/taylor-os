@@ -1,0 +1,23 @@
+.task-editor {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.task-editor input,
+.task-editor textarea {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0.5rem;
+}
+
+.task-editor textarea {
+    resize: vertical;
+}
+
+.task-editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}

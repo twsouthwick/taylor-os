@@ -68,6 +68,9 @@ internal sealed class TaskStore(IUserDbContextFactory contexts, IConnectedAccoun
     internal static Task<int> DeleteListsAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
         db.Set<TaskListRow>().Where(list => list.AccountAlias == alias).ExecuteDeleteAsync(ct);
 
+    internal static IQueryable<TaskItemRow> Items(TayOsDbContextBase db, TaskListKey list) =>
+        db.Set<TaskItemRow>().Where(item => item.AccountAlias == list.AccountAlias && item.ListId == list.ListId);
+
     internal async Task MarkReconnectAsync(TaskSourceKey source, Guid? generation)
     {
         // A rejected grant must stop serving data even if the request or job was cancelled.

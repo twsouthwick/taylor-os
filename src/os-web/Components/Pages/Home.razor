@@ -72,6 +72,7 @@
                 AddAccess = int.TryParse(AddAccess, out var access) && (ConnectedAccountAccess)access is
                     ConnectedAccountAccess.MailRead or ConnectedAccountAccess.MailWrite
                     or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite
+                    or ConnectedAccountAccess.TasksWrite
                     ? (ConnectedAccountAccess)access : null
             });
         }
