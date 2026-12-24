@@ -137,6 +137,12 @@
                 _restorePending = false;
                 await (await ModuleAsync()).InvokeVoidAsync("restoreList", _section);
             }
+            else if (_detailOpen && !await (await ModuleAsync()).InvokeAsync<bool>("hasSelection", _section))
+            {
+                // The selected item went away, for example a finished job leaving the Active filter.
+                await BackAsync();
+                StateHasChanged();
+            }
         }
         catch (JSDisconnectedException)
         {

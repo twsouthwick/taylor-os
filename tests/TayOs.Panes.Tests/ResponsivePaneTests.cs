@@ -19,6 +19,7 @@ public sealed class ResponsivePaneTests
         module.Setup<bool>("openDetail", _ => true).SetResult(true);
         module.SetupVoid("focusDetail", _ => true);
         module.SetupVoid("restoreList", _ => true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
         var pane = Render(ui);
 
         await pane.Find("button[aria-label='Show starred']").ClickAsync(new());
@@ -117,6 +118,27 @@ public sealed class ResponsivePaneTests
         Assert.NotNull(pane.Find(".pane-layout__main"));
     }
 
+    [Fact]
+    public async Task NarrowPaneReturnsToTheListWhenTheSelectedItemGoesAway()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.SetupVoid("focusDetail", _ => true);
+        module.SetupVoid("restoreList", _ => true);
+        var selection = module.Setup<bool>("hasSelection", _ => true);
+        selection.SetResult(true);
+        var pane = Render(ui);
+        await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
+        Assert.Equal("detail", pane.Find(".pane-layout__grid").GetAttribute("data-view"));
+
+        selection.SetResult(false);
+        pane.Render(parameters => parameters.Add(test => test.Forget, true));
+
+        pane.WaitForAssertion(() => Assert.Equal("list", pane.Find(".pane-layout__grid").GetAttribute("data-view")));
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "restoreList");
+    }
+
     private static IRenderedComponent<ResponsiveTestPane> Render(BunitContext ui, TestState state = TestState.Ready) =>
         ui.Render<ResponsiveTestPane>(parameters => parameters
             .Add(pane => pane.Title, "Items")
@@ -144,6 +166,15 @@ public sealed class ResponsivePaneTests
         private string? _selected;
 
         [Parameter] public TestState State { get; set; }
+        [Parameter] public bool Forget { get; set; }
+
+        protected override void OnParametersSet()
+        {
+            if (Forget)
+            {
+                _selected = null;
+            }
+        }
 
         protected override string RailSummary => _starredOnly ? "Starred" : "All";
         protected override string DetailBackLabel => "Back to items";

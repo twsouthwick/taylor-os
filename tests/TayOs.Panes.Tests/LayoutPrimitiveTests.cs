@@ -65,6 +65,22 @@ public sealed class LayoutPrimitiveTests
     }
 
     [Fact]
+    public async Task DetailMarksOnlyTheIdlePlaceholderAsNoSelection()
+    {
+        await using var ui = new BunitContext();
+
+        var idle = ui.Render<PaneDetail>();
+        var loading = ui.Render<PaneDetail>(parameters => parameters
+            .Add(detail => detail.EmptyText, "Loading message…")
+            .Add(detail => detail.EmptyState, "loading"));
+
+        Assert.Equal("no-selection", idle.Find(".pane-detail__empty").GetAttribute("data-state"));
+        Assert.Null(idle.Find(".pane-detail__empty").GetAttribute("role"));
+        Assert.Equal("loading", loading.Find(".pane-detail__empty").GetAttribute("data-state"));
+        Assert.Equal("status", loading.Find(".pane-detail__empty").GetAttribute("role"));
+    }
+
+    [Fact]
     public async Task CommandBarIsANamedToolbarWithOptionalBadgeFiltersAndActions()
     {
         await using var ui = new BunitContext();

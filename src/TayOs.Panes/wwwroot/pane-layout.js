@@ -78,3 +78,8 @@ export function restoreList(layout) {
         main.focus({ preventScroll: !!place });
     }
 }
+
+export function hasSelection(layout) {
+    const detail = grid(layout)?.querySelector(":scope > .pane-layout__detail");
+    return !!detail && !detail.querySelector('[data-state="no-selection"]');
+}

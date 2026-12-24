@@ -1,7 +1,7 @@
 <article class="pane-detail" aria-label="@(Title ?? EmptyText)">
     @if (Title is null)
     {
-        <p class="pane-detail__empty" data-state="no-selection">@EmptyText</p>
+        <p class="pane-detail__empty" data-state="@EmptyState" role="@(EmptyState == "no-selection" ? null : "status")">@EmptyText</p>
     }
     else
     {
@@ -35,4 +35,10 @@
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     [Parameter] public string EmptyText { get; set; } = "Select an item to see its details.";
+
+    /// <summary>
+    /// The <c>data-state</c> of <see cref="EmptyText"/>. Use <c>loading</c> or <c>notice</c> when it reports progress or a
+    /// failure; narrow panes hide only the idle <c>no-selection</c> placeholder.
+    /// </summary>
+    [Parameter] public string EmptyState { get; set; } = "no-selection";
 }
