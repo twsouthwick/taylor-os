@@ -105,9 +105,10 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => system.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync());
 
-        var keys = new PostgresXmlRepository(scopes);
+        var keys = new DatabaseXmlRepository(scopes);
         var element = new XElement("key", new XAttribute("id", "synthetic"));
         keys.StoreElement(element, "test-key");
+        keys.StoreElement(new XElement("key", new XAttribute("id", "duplicate")), "test-key");
         Assert.True(XNode.DeepEquals(element, Assert.Single(keys.GetAllElements())));
 
         await using var user = services.CreateAsyncScope();

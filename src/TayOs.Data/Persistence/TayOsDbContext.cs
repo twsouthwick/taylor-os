@@ -47,6 +47,9 @@ internal sealed class TayOsDbContext(
     internal bool IsUniqueViolation(DbUpdateException exception, string constraintName) =>
         Operations.IsUniqueViolation(exception, constraintName);
 
+    internal int StoreDataProtectionKey(string friendlyName, string xml) =>
+        Operations.StoreDataProtectionKey(this, friendlyName, xml);
+
     protected override void ConfigurePlatform(ModelBuilder modelBuilder)
     {
         MapPlatformTables(modelBuilder);
@@ -94,4 +97,5 @@ internal interface IPlatformDatabaseOperations
     ICopilotSessionDatabaseOperations CopilotSessions { get; }
     Task LockOwnerAsync(TayOsDbContext db, CancellationToken ct);
     bool IsUniqueViolation(DbUpdateException exception, string constraintName);
+    int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml);
 }

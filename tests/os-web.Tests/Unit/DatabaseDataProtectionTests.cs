@@ -15,7 +15,7 @@ using Xunit;
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class PostgresDataProtectionTests : IDisposable
+public sealed class DatabaseDataProtectionTests : IDisposable
 {
     private const string Password = "synthetic-pfx-password";
     private readonly string _certificatePath = Path.Combine(Path.GetTempPath(), $"tayos-test-{Guid.NewGuid():N}.pfx");
@@ -25,7 +25,7 @@ public sealed class PostgresDataProtectionTests : IDisposable
     {
         var configuration = new ConfigurationBuilder().Build();
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            new ServiceCollection().AddPostgresDataProtection(configuration, isDevelopment: false));
+            new ServiceCollection().AddDatabaseDataProtection(configuration, isDevelopment: false));
         Assert.Contains("DataProtection:CertificatePath", exception.Message);
     }
 
@@ -34,7 +34,7 @@ public sealed class PostgresDataProtectionTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddPostgresDataProtection(new ConfigurationBuilder().Build(), isDevelopment: true);
+        services.AddDatabaseDataProtection(new ConfigurationBuilder().Build(), isDevelopment: true);
         using var provider = services.BuildServiceProvider();
         // Resolving the provider does not read or write the per-user key ring.
         Assert.IsNotType<EphemeralDataProtectionProvider>(provider.GetRequiredService<IDataProtectionProvider>());
@@ -44,18 +44,18 @@ public sealed class PostgresDataProtectionTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ACertificateEncryptsTheKeyRingStoredInPostgres(bool isDevelopment)
+    public void ACertificateEncryptsTheKeyRingStoredInTheDatabase(bool isDevelopment)
     {
         using var rsa = RSA.Create(2048);
         WriteCertificate(new CertificateRequest("CN=Taylor OS test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
         var database = new UnusedDbContextFactory();
         var services = new ServiceCollection().AddLogging().AddSingleton<IDbContextFactory<TayOsDbContext>>(database);
 
-        services.AddPostgresDataProtection(Configuration(), isDevelopment);
+        services.AddDatabaseDataProtection(Configuration(), isDevelopment);
         using var provider = services.BuildServiceProvider();
 
         var options = provider.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
-        Assert.IsType<PostgresXmlRepository>(options.XmlRepository);
+        Assert.IsType<DatabaseXmlRepository>(options.XmlRepository);
         Assert.Same(provider.GetRequiredService<IXmlRepository>(), options.XmlRepository);
         Assert.IsType<CertificateXmlEncryptor>(options.XmlEncryptor);
         Assert.NotNull(provider.GetRequiredService<ProtectedCache>());
@@ -73,7 +73,7 @@ public sealed class PostgresDataProtectionTests : IDisposable
             Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
             return database;
         });
-        services.AddPostgresDataProtection(Configuration(), isDevelopment: false);
+        services.AddDatabaseDataProtection(Configuration(), isDevelopment: false);
         using var provider = services.BuildServiceProvider(validateScopes: true);
 
         var keyRing = provider.GetRequiredService<IXmlRepository>();
@@ -89,7 +89,7 @@ public sealed class PostgresDataProtectionTests : IDisposable
         WriteCertificate(new CertificateRequest("CN=Taylor OS test", ecdsa, HashAlgorithmName.SHA256));
 
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            new ServiceCollection().AddPostgresDataProtection(Configuration(), isDevelopment: false));
+            new ServiceCollection().AddDatabaseDataProtection(Configuration(), isDevelopment: false));
 
         Assert.Contains("RSA private key", exception.Message);
     }
