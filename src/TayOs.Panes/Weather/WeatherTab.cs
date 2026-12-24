@@ -30,8 +30,16 @@ public sealed class WeatherTab : ControlPane
     private RadarReport? _radarShown;
     private WorkItemProgress? _queuedRefresh;
     private string? _refreshFingerprint;
+    private PaneDestination? _destination;
+    private bool _routeApplied, _routed, _overviewRequested;
+    private long? _routeId;
 
     private SavedWeatherPlace? Selected => _places?.FirstOrDefault(place => place.Location.Id == _selectedId);
+
+    // A place link resolves only against the owner's saved places; unknown and inaccessible places look the same.
+    private bool RouteUnavailable => _routed && _places is not null && Selected is null && !_overviewRequested;
+
+    private PaneNavigation? Navigator => Navigation is { Navigate.HasDelegate: true } navigation ? navigation : null;
 
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
     internal static readonly TimeSpan RadarDelayedAfter = TimeSpan.FromMinutes(30);
@@ -65,11 +73,13 @@ public sealed class WeatherTab : ControlPane
         Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged], LoadSavedAsync);
         Watch(WeatherPaneView.ReadingsChanged, LoadReadingsAsync);
         _refreshFingerprint = RefreshFingerprint();
+        ApplyRoute();
         await LoadSavedAsync();
     }
 
     protected override async Task OnParametersSetAsync()
     {
+        ApplyRoute();
         // A refresh that changes state may have updated places this scope didn't hear about, such as after a reconnect.
         if (_queuedRefresh is { } queued && Context.WorkItems.Any(job => job.Id == queued.Id)) _queuedRefresh = null;
         var fingerprint = RefreshFingerprint();
@@ -104,7 +114,10 @@ public sealed class WeatherTab : ControlPane
 
         if (_places is { Count: > 0 } tabs)
             yield return PaneControl.For<WeatherPlaceTabs, WeatherTabsControl>("weather-places", PaneRegion.Top,
-                new([.. tabs.Select(place => Tab(place, tabs))], _selectedId, Handle<long>(SelectTabAsync), Handle(ShowOverviewAsync)));
+                new([.. tabs.Select(place => Tab(place, tabs))], _selectedId, Handle<long>(SelectTabAsync), Handle(ShowOverviewAsync))
+                {
+                    NoneSelected = RouteUnavailable,
+                });
         if (_loadFailed)
             yield return new PaneStateControl("weather-saved-unavailable", PaneRegion.Top, PaneStateKind.Error,
                 "Saved places are temporarily unavailable.", new("Try again", Handle(LoadSavedAsync)));
@@ -118,7 +131,7 @@ public sealed class WeatherTab : ControlPane
 
         if (_places is null && !_loadFailed)
             yield return new PaneStateControl("weather-saved-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading saved places…");
-        if (_places is { Count: 0 })
+        if (_places is { Count: 0 } && !RouteUnavailable)
             yield return new PaneStateControl("weather-saved-empty", PaneRegion.Main, PaneStateKind.Empty,
                 "No saved places yet. Search for a city or postal code to add one.");
         var now = Clock.GetUtcNow();
@@ -135,6 +148,13 @@ public sealed class WeatherTab : ControlPane
                 forecasts = [credit];
             showAlertsCredit = weather.Alerts?.Coverage == AlertCoverage.Covered && (!weather.AlertsFailed || active.Count > 0);
             showRadarCredit = weather.Radar?.Coverage == RadarCoverage.Covered;
+        }
+        else if (RouteUnavailable)
+        {
+            yield return new PaneStateControl("weather-place-unavailable", PaneRegion.Main, PaneStateKind.Notice,
+                "This place isn't available. It may have been removed.",
+                Navigator is { } navigator ? new("Back to Weather", Bind(new PaneDestination(WeatherPaneView.PaneId),
+                    navigator.Navigate.InvokeAsync)) : null);
         }
         else if (_places is { Count: > 0 } available)
         {
@@ -390,10 +410,12 @@ public sealed class WeatherTab : ControlPane
                 _weather.TryAdd(place.Location.Id, new());
 
             // Without a default place, Weather opens on the Overview rather than a remembered place.
+            // A place link takes precedence over the remembered and default places.
             var remembered = places.Any(place => place.IsDefault) ? _rememberedId : null;
-            var next = places.FirstOrDefault(place => place.Location.Id == _preferredId) ?? Selected
-                ?? places.FirstOrDefault(place => place.Location.Id == remembered)
-                ?? (selectDefault ? places.FirstOrDefault(place => place.IsDefault) : null);
+            var next = places.FirstOrDefault(place => place.Location.Id == _preferredId)
+                ?? (_routed ? places.FirstOrDefault(place => place.Location.Id == _routeId)
+                    : Selected ?? places.FirstOrDefault(place => place.Location.Id == remembered)
+                        ?? (selectDefault ? places.FirstOrDefault(place => place.IsDefault) : null));
             _preferredId = _rememberedId = null;
             if (_selectedId != next?.Location.Id)
                 Show(next);
@@ -476,13 +498,53 @@ public sealed class WeatherTab : ControlPane
         if (_places?.FirstOrDefault(place => place.Location.Id == id) is not { } place) return;
         if (id != _selectedId) Show(place);
         ReadMissing(place);
+        if (Navigator is { } navigator) await navigator.Navigate.InvokeAsync(WeatherPaneView.Place(id));
         await SaveLastViewedAsync(id);
     }
 
-    private Task ShowOverviewAsync()
+    private async Task ShowOverviewAsync()
     {
         if (_selectedId is not null) Show(null);
-        return Task.CompletedTask;
+        if (_routed && Navigator is { } navigator)
+        {
+            _overviewRequested = true;
+            await navigator.Navigate.InvokeAsync(new PaneDestination(WeatherPaneView.PaneId));
+        }
+    }
+
+    /// <summary>
+    /// Selects the place named by the current link. On a later return to <c>/weather</c>, such as with Back, the pane shows the
+    /// default place as it does when opened, or the Overview when that's what was chosen.
+    /// </summary>
+    private void ApplyRoute()
+    {
+        var destination = Navigation?.Current is { PaneId: WeatherPaneView.PaneId } current ? current : null;
+        if (_routeApplied && destination == _destination) return;
+        var arrival = _routeApplied;
+        var overview = _overviewRequested;
+        _routeApplied = true;
+        _destination = destination;
+        _overviewRequested = false;
+
+        SavedWeatherPlace? next;
+        if (destination?.ItemId is { } item)
+        {
+            _routed = true;
+            _routeId = WeatherPaneView.TryParsePlaceId(item, out var id) ? id : null;
+            _preferredId = null;
+            next = _places?.FirstOrDefault(place => place.Location.Id == _routeId);
+        }
+        else
+        {
+            _routed = false;
+            _routeId = null;
+            if (!arrival) return;
+            next = overview ? null : _places?.FirstOrDefault(place => place.IsDefault);
+        }
+
+        if (_places is null) return;
+        if (next?.Location.Id != _selectedId) Show(next);
+        if (next is not null) ReadMissing(next);
     }
 
     /// <summary>
@@ -512,7 +574,7 @@ public sealed class WeatherTab : ControlPane
                 // Saved places may still be loading; the load then selects the remembered place.
                 if (_places is null)
                     _rememberedId ??= id;
-                else if (_places.Any(place => place.IsDefault)
+                else if (!_routed && _places.Any(place => place.IsDefault)
                     && _places.FirstOrDefault(place => place.Location.Id == id) is { } place && id != _selectedId)
                     Show(place);
             }
@@ -672,22 +734,37 @@ public sealed class WeatherTab : ControlPane
         }
     }
 
-    private Task SaveAsync(WeatherLocation location) => WriteAsync(async () =>
+    private async Task SaveAsync(WeatherLocation location)
     {
-        switch (await Inputs.SaveAsync(location, Lifetime))
+        var origin = _destination;
+        var saved = false;
+        await WriteAsync(async () =>
         {
-            case SaveWeatherPlaceResult.Saved:
-                _preferredId = location.Id;
-                _notice = "Place saved.";
-                break;
-            case SaveWeatherPlaceResult.AlreadySaved:
-                _notice = "That place is already saved.";
-                break;
-            case SaveWeatherPlaceResult.LimitReached:
-                _writeError = "Your saved places are full. Remove one before adding another.";
-                break;
-        }
-    });
+            switch (await Inputs.SaveAsync(location, Lifetime))
+            {
+                case SaveWeatherPlaceResult.Saved:
+                    _preferredId = location.Id;
+                    _notice = "Place saved.";
+                    saved = true;
+                    break;
+                case SaveWeatherPlaceResult.AlreadySaved:
+                    _notice = "That place is already saved.";
+                    break;
+                case SaveWeatherPlaceResult.LimitReached:
+                    _writeError = "Your saved places are full. Remove one before adding another.";
+                    break;
+            }
+        });
+        // The new place is shown, so its link replaces the one in the address bar.
+        if (saved && _selectedId == location.Id)
+            await NavigateFromAsync(origin, WeatherPaneView.Place(location.Id));
+    }
+
+    // Follows up an action only while the pane is open and nothing has navigated since it started.
+    private Task NavigateFromAsync(PaneDestination? origin, PaneDestination destination) =>
+        !Lifetime.IsCancellationRequested && _destination == origin && Navigator is { } navigator
+            ? navigator.Navigate.InvokeAsync(destination)
+            : Task.CompletedTask;
 
     private async Task SetUnitAsync(TemperatureUnit unit)
     {
@@ -727,10 +804,26 @@ public sealed class WeatherTab : ControlPane
         return UpdateAsync(() => Inputs.RenameAsync(id, label, Lifetime), "Place name updated.");
     }
 
-    private Task RemoveAsync(SavedWeatherPlace place) =>
-        UpdateAsync(() => Inputs.RemoveAsync(place.Location.Id, Lifetime), !place.IsDefault ? "Place removed."
+    private async Task RemoveAsync(SavedWeatherPlace place)
+    {
+        var id = place.Location.Id;
+        var origin = _destination;
+        var leaveLink = false;
+        await UpdateAsync(async () =>
+        {
+            if (!await Inputs.RemoveAsync(id, Lifetime)) return false;
+            // Removing the linked place returns to Weather rather than showing its link as unavailable.
+            if (_routed && _routeId == id)
+            {
+                (_routed, _routeId, leaveLink) = (false, null, true);
+            }
+            return true;
+        }, !place.IsDefault ? "Place removed."
             : _places?.Count == 1 ? "Default place removed. Save another place to set a new default."
             : "Default place removed.");
+        if (leaveLink)
+            await NavigateFromAsync(origin, new PaneDestination(WeatherPaneView.PaneId));
+    }
 
     private Task UpdateAsync(Func<Task<bool>> update, string success) => WriteAsync(async () =>
     {

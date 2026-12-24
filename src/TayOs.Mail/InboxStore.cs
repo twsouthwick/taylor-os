@@ -133,6 +133,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
         }
 
         await db.SaveChangesAsync(ct);
+        await MessageBodyStore.PurgeOrphansAsync(db, alias, ct);
         await transaction.CommitAsync(ct);
         ownerChanges.Publish(ownerId, MailChangeTopics.Inbox(alias));
         if (batch.RemovedFromAllFolders.Count > 0) ownerChanges.Publish(ownerId, MailChangeTopics.Folders(alias));

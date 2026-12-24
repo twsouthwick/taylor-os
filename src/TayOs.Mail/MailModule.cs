@@ -19,6 +19,7 @@ public static class MailModule
             .AddTodayPaperContributor<MailPaperContributor>()
             .AddInboxSync()
             .AddMailFolders()
+            .AddSentMailAndBodies()
             .AddInboxBriefing()
             .AddCleanup()
             .AddCleanupInstructions()

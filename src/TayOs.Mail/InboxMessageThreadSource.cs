@@ -6,9 +6,9 @@ using System.Text;
 namespace TayOs.Mail;
 
 /// <summary>
-/// Exposes the owner's synced Inbox threads through <see cref="IMessageThreadSource"/>. It reads only
-/// what Inbox sync already saved (subjects, senders and bounded previews) through the owner- and connection-scoped
-/// Inbox store, and never contacts or writes to a provider. Threads keep the Copilot thread summary's shape
+/// Exposes the owner's synced mail threads through <see cref="IMessageThreadSource"/>: the Inbox, watched folders and Sent. It
+/// reads only what sync already saved (subjects, senders, bounded previews and, for one thread, saved bodies) through the owner-
+/// and connection-scoped Inbox store, and never contacts or writes to a provider. Threads keep the Copilot thread summary's shape
 /// (<see cref="IMailContentSource.ReadThreadAsync"/>): the latest <see cref="MessageThreadLimits.MaxMessages"/> synced
 /// messages that share a provider thread id, oldest first.
 /// </summary>
@@ -38,7 +38,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrent
             .OrderByDescending(h => h.NeedsYou).ThenByDescending(h => h.LatestActivity).ThenBy(h => h.Key, StringComparer.Ordinal)
             .Take(maxThreads)
             .ToList();
-        var threads = await ReadAsync(heads, connections, cancellationToken);
+        var threads = await ReadAsync(heads, connections, includeBodies: false, cancellationToken);
         return new MessageThreadList(threads, connections.Values.ToList());
     }
 
@@ -59,7 +59,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrent
         // The key hashes the owner and connection, so a key from either never matches here.
         var head = Group(currentUser.User.Id, await index.ListThreadMessagesAsync(alias, null, cancellationToken))
             .FirstOrDefault(h => string.Equals(h.Key, threadKey, StringComparison.Ordinal));
-        return head is null ? null : (await ReadAsync([head], connections, cancellationToken)).SingleOrDefault();
+        return head is null ? null : (await ReadAsync([head], connections, includeBodies: true, cancellationToken)).SingleOrDefault();
     }
 
     private async Task<Dictionary<string, MessageConnection>> ReadConnectionsAsync(CancellationToken cancellationToken)
@@ -78,21 +78,32 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrent
         return connections;
     }
 
-    /// <summary>Reads every selected thread's previews in one query, keeping the threads' order.</summary>
+    /// <summary>
+    /// Reads every selected thread's previews in one query, keeping the threads' order. Bodies are read only with
+    /// <paramref name="includeBodies"/>, for a single thread.
+    /// </summary>
     private async Task<List<MessageThread>> ReadAsync(IReadOnlyList<ThreadHead> heads,
-        IReadOnlyDictionary<string, MessageConnection> connections, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, MessageConnection> connections, bool includeBodies, CancellationToken cancellationToken)
     {
         var wanted = heads.SelectMany(h => h.Messages.Select(m => (h.Alias, m.MessageId))).ToList();
         var previews = (await index.ReadPreviewsAsync(wanted, cancellationToken))
             .ToDictionary(p => (p.MailboxAlias, p.MessageId), p => p.Preview);
+        var bodies = includeBodies
+            ? (await index.ReadBodiesAsync(wanted, cancellationToken)).ToDictionary(b => (b.MailboxAlias, b.MessageId))
+            : null;
 
         List<MessageThread> threads = [];
         foreach (var head in heads)
         {
             // A message removed by a sync since the facts were read is left out.
             var messages = head.Messages.Where(m => previews.ContainsKey((head.Alias, m.MessageId)))
-                .Select(m => new ThreadMessage(Participant(m.Sender), m.ReceivedAtUtc,
-                    InboxText.Clean(previews[(head.Alias, m.MessageId)], MessageThreadLimits.MaxTextLength)))
+                .Select(m =>
+                {
+                    var message = new ThreadMessage(Participant(m.Sender), m.ReceivedAtUtc,
+                        InboxText.Clean(previews[(head.Alias, m.MessageId)], MessageThreadLimits.MaxTextLength)) { IsFromOwner = m.IsSent };
+                    return bodies?.GetValueOrDefault((head.Alias, m.MessageId)) is not { } body ? message
+                        : message with { BodyState = body.State, Body = body.Text, BodyTruncated = body.Truncated };
+                })
                 .ToList();
             if (messages.Count == 0)
             {

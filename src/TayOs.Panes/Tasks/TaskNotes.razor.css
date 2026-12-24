@@ -1,0 +1,7 @@
+.task-notes {
+    white-space: pre-wrap;
+}
+
+.task-notes-detail {
+    overflow-wrap: anywhere;
+}
