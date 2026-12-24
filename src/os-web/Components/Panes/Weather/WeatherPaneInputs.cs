@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Weather;
@@ -22,7 +23,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
         _ = user.User;
         try
         {
-            return [.. (await search.SearchAsync(query, ct)).Select(ToPane)];
+            return [.. (await search.SearchAsync(query, ct)).Select(location => ToPane(location))];
         }
         catch (Module.WeatherUnavailableException)
         {
@@ -45,20 +46,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
             throw new WeatherUnavailableException();
         }
 
-        return new(report.RetrievedAt,
-            report.Current is { } current
-                ? new(current.ModelTime, current.Temperature, current.FeelsLike, current.WindSpeed, current.Humidity, current.Precipitation)
-                : null,
-            report.Forecast is { } forecast
-                ? new(forecast.TimeZone,
-                    [.. forecast.Hours.Select(hour => new HourlyForecast(hour.Time, hour.Temperature, hour.PrecipitationChance,
-                        hour.WindSpeed, hour.WindGusts))],
-                    [.. forecast.Days.Select(day => new DailyForecast(day.Date, day.High, day.Low, day.PrecipitationChance,
-                        day.WindSpeed, day.WindGusts, day.Sunrise, day.Sunset))])
-                : null)
-        {
-            Credit = new(feature.Credit.Source, feature.Credit.SourceUrl, feature.Credit.Licence, feature.Credit.LicenceUrl),
-        };
+        return ToPane(report, feature.Credit);
     }
 
     public async Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct)
@@ -75,9 +63,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
             throw new RadarUnavailableException();
         }
 
-        return new(report.RetrievedAt, (RadarCoverage)report.Coverage,
-            [.. report.Frames.Select(frame => new RadarFrame(frame.CapturedAt, (RadarFrameState)frame.State, frame.Image))],
-            report.BaseMap);
+        return ToPane(report);
     }
 
     public async Task<AlertReport> ReadAlertsAsync(WeatherLocation location, CancellationToken ct)
@@ -94,11 +80,42 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
             throw new AlertsUnavailableException();
         }
 
-        return new(report.RetrievedAt, (AlertCoverage)report.Coverage,
-            [.. report.Alerts.Select(alert => new WeatherAlert(alert.Id, alert.Event, (AlertSeverity)alert.Severity, alert.Headline,
-                alert.Area, alert.Effective, alert.Expires, alert.Ends, alert.Issuer, alert.IssuerLink, alert.Description,
-                alert.Instruction))]);
+        return ToPane(report);
     }
+
+    public async Task<PlaceReadings> ReadLatestAsync(WeatherLocation location, CancellationToken ct)
+    {
+        Module.IWeatherPlace? place;
+        try
+        {
+            place = await PlaceAsync(location, ct);
+        }
+        catch (SavedPlacesUnavailableException)
+        {
+            return PlaceReadings.None;
+        }
+        if (place is null)
+            return PlaceReadings.None;
+
+        var features = place.Features;
+        var latest = features.Get<Module.ILatestWeatherFeature>()?.Read() ?? Module.LatestWeather.None;
+        var now = clock.GetUtcNow();
+        // An unchanged reading maps to the same pane report, so the pane doesn't treat it as new (and restart radar playback).
+        return new(
+            latest.Weather is { } weather && features.Get<Module.IForecastFeature>() is { } forecast
+                ? _weatherReadings.GetValue(weather, report => ToPane(report, forecast.Credit)) : null,
+            latest.WeatherFailed,
+            features.Get<Module.IAlertFeature>() is null ? AlertReport.NotCovered(now)
+                : latest.Alerts is { } alerts ? _alertReadings.GetValue(alerts, ToPane) : null,
+            latest.AlertsFailed,
+            features.Get<Module.IRadarFeature>() is null ? RadarReport.NotCovered(now)
+                : latest.Radar is { } radar ? _radarReadings.GetValue(radar, ToPane) : null,
+            latest.RadarFailed);
+    }
+
+    private readonly ConditionalWeakTable<Module.WeatherReport, WeatherReport> _weatherReadings = new();
+    private readonly ConditionalWeakTable<Module.AlertReport, AlertReport> _alertReadings = new();
+    private readonly ConditionalWeakTable<Module.RadarReport, RadarReport> _radarReadings = new();
 
     public async Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => (TemperatureUnit)await places.ReadUnitAsync(ct);
 
@@ -148,6 +165,33 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWe
     }
 
     private sealed class SavedPlacesUnavailableException(Exception inner) : Exception("Saved weather places are unavailable.", inner);
+
+    private static WeatherReport ToPane(Module.WeatherReport report, TayOs.Services.Weather.WeatherCredit credit) =>
+        new(report.RetrievedAt,
+            report.Current is { } current
+                ? new(current.ModelTime, current.Temperature, current.FeelsLike, current.WindSpeed, current.Humidity, current.Precipitation)
+                : null,
+            report.Forecast is { } forecast
+                ? new(forecast.TimeZone,
+                    [.. forecast.Hours.Select(hour => new HourlyForecast(hour.Time, hour.Temperature, hour.PrecipitationChance,
+                        hour.WindSpeed, hour.WindGusts))],
+                    [.. forecast.Days.Select(day => new DailyForecast(day.Date, day.High, day.Low, day.PrecipitationChance,
+                        day.WindSpeed, day.WindGusts, day.Sunrise, day.Sunset))])
+                : null)
+        {
+            Credit = new(credit.Source, credit.SourceUrl, credit.Licence, credit.LicenceUrl),
+        };
+
+    private static RadarReport ToPane(Module.RadarReport report) =>
+        new(report.RetrievedAt, (RadarCoverage)report.Coverage,
+            [.. report.Frames.Select(frame => new RadarFrame(frame.CapturedAt, (RadarFrameState)frame.State, frame.Image))],
+            report.BaseMap);
+
+    private static AlertReport ToPane(Module.AlertReport report) =>
+        new(report.RetrievedAt, (AlertCoverage)report.Coverage,
+            [.. report.Alerts.Select(alert => new WeatherAlert(alert.Id, alert.Event, (AlertSeverity)alert.Severity, alert.Headline,
+                alert.Area, alert.Effective, alert.Expires, alert.Ends, alert.Issuer, alert.IssuerLink, alert.Description,
+                alert.Instruction))]);
 
     private static WeatherLocation ToPane(Module.WeatherLocation location) =>
         new(location.Id, location.City, location.Region, location.Country, location.Latitude, location.Longitude);

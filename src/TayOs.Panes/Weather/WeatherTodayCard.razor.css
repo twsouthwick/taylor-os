@@ -41,3 +41,28 @@
     gap: 0.35rem;
     color: var(--text-muted);
 }
+
+.weather-today__alerts {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0.4rem 0;
+    padding: 0;
+    list-style: none;
+}
+
+.weather-today__alert {
+    --alert-tone: var(--accent);
+    padding: 0.35rem 0.6rem;
+    border-inline-start: 0.3rem solid var(--alert-tone);
+    border-radius: var(--radius-small, 0.4rem);
+    background: color-mix(in srgb, var(--alert-tone) 10%, var(--surface));
+}
+
+.weather-today__alert[data-severity="Extreme"],
+.weather-today__alert[data-severity="Severe"] {
+    --alert-tone: var(--danger);
+}
+
+.weather-today__alert[data-severity="Moderate"] {
+    --alert-tone: var(--warning);
+}
