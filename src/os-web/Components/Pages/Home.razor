@@ -149,6 +149,11 @@
         {
             return null;
         }
+        catch (Exception exception) when (TransientFailures.IsTransient(exception))
+        {
+            Logger.LogWarning("Could not load the job ({ExceptionType}).", exception.GetType().Name);
+            return null;
+        }
     }
 
     private async Task<IReadOnlyList<JobLogEntry>?> ReadJobLogAsync(DashboardJobWatcher.OwnerScope owner, string id, CancellationToken ct)

@@ -237,6 +237,12 @@ public sealed class PaneViewCompositionTests
         Assert.Equal("workstreams::", shell.Find("main .control-text").TextContent);
         Assert.Equal(2, focus.Invocations.Count);
         Assert.DoesNotContain(browser.Invocations, invocation => invocation.Identifier == "save");
+
+        await shell.Find(".pane-list-toggle").ClickAsync(new());
+        await shell.Find("#pane-list [aria-current=true]").ClickAsync(new());
+        Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
+        Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
+        Assert.Equal(3, focus.Invocations.Count);
     }
 
     [Fact]

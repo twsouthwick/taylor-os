@@ -162,7 +162,8 @@ else
             var label = first.TabGroup ?? first.Title;
             var selected = entry.Any(tab => tab.Id == SelectedTabId);
             <a @key="first.Id" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
-               aria-label="@CompactLabel(label)" title="@CompactLabel(label)" href="@GetPaneHref(first)">
+               aria-label="@CompactLabel(label)" title="@CompactLabel(label)" href="@GetPaneHref(first)"
+               @onclick="CloseDrawerForNavigation">
                 @Entry(label, first.Icon)
             </a>
         }

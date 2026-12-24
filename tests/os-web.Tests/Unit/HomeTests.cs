@@ -197,6 +197,23 @@ public sealed class HomeTests
         Assert.Equal(accountsOutcome, activePane.Context.AccountsOutcome);
     }
 
+    [Fact]
+    public async Task TransientJobLookupFailureLeavesTheJobUnavailableForALaterRetry()
+    {
+        await using var ui = new BunitContext();
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        orchestrator.GetByIdAsync(OriginalJobId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<WorkItemProgress?>(new Npgsql.NpgsqlException("Unavailable", new TimeoutException())));
+        RegisterServices(ui, orchestrator, new FakeTimeProvider());
+        var home = ui.Render<Home>();
+
+        var read = home.FindComponent<OwnerPane>().Instance.Context.ReadJob!;
+
+        Assert.Null(await home.InvokeAsync(() => read(OriginalJobId, default)));
+    }
+
     private static Task FollowAsync<T>(BunitContext ui, IRenderedComponent<T> page, string selector) where T : IComponent =>
         page.InvokeAsync(() => ui.Services.GetRequiredService<NavigationManager>().NavigateTo(page.Find(selector).GetAttribute("href")!));
 

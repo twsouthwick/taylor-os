@@ -192,6 +192,24 @@ public sealed class TodayPaperCurationTests
     }
 
     [Fact]
+    public void ReadsPaneIdsFromSectionLinksInEditionsSavedBeforeCanonicalPaths()
+    {
+        var result = JsonSerializer.Deserialize<JobResult>("""
+            {"todayPaper":{
+              "PreparedAt":"2026-12-22T01:30:00Z","ZoneId":"UTC","ZoneNotice":null,"Lead":null,
+              "Curation":{"CuratedAt":"2026-12-22T01:40:00Z","Standfirst":"Saved edition","Layout":0},
+              "Sections":[{"Descriptor":{"Id":"agenda","Label":"Calendar","Order":10,"Presentation":1,"KeepAll":true,
+                "Display":{"Heading":"Today at a glance","Kicker":"On the calendar","LeadLabel":"Calendar","Empty":"None.",
+                  "Link":"./?pane=calendar","LinkLabel":"Open Calendar"}},
+                "Content":{"Items":[],"Notices":[]}}]
+            }}
+            """);
+
+        var section = Assert.Single(TodayPaperSnapshot.ReadEdition(result)!.Sections);
+        Assert.Equal("calendar", section.Descriptor.Display!.PaneId);
+    }
+
+    [Fact]
     public async Task CurationLoadsOnlyCurrentNominatedMessagesAndSavesARebuildableSnapshot()
     {
         var edition = CurationEdition(out var proofs, out var invoice) with { Weather = new([Forecast], []) };
