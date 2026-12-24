@@ -100,7 +100,7 @@ public sealed class TasksTabTests
 
         if (!initiallyLoaded)
         {
-            Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+            Assert.Contains("This job is unavailable.", tab.Markup);
             tab.Render(parameters => parameters.Add(t => t.Context, context with { WorkItems = [queued, running] }));
         }
 
@@ -140,6 +140,49 @@ public sealed class TasksTabTests
 
         Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
         Assert.Equal(queued.Title, tab.Find(".job-row[aria-current=true] .job-row__title").TextContent);
+    }
+
+    [Fact]
+    public async Task DeepLinkReadsOutsideTheListAndDiscardsAnObsoleteRead()
+    {
+        await using var ui = new BunitContext();
+        var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        layout.Setup<bool>("openDetail", _ => true).SetResult(false);
+        var first = Job("first", WorkItemStatus.Completed);
+        var saved = Job("saved", WorkItemStatus.Completed);
+        var late = new TaskCompletionSource<WorkItemProgress?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstRead = CancellationToken.None;
+        var context = new PaneViewContext([], null, default, default)
+        {
+            ReadJob = (id, ct) =>
+            {
+                if (id != first.Id)
+                    return Task.FromResult(id == saved.Id ? saved : null);
+                firstRead = ct;
+                return late.Task;
+            }
+        };
+
+        var tab = ui.Render<TasksTab>(p => p.Add(t => t.Context, context).AddCascadingValue(Selection(first.Id)));
+        Assert.Contains("Loading job", tab.Markup);
+
+        tab.Render(p => p.AddCascadingValue(Selection(saved.Id)));
+        Assert.True(firstRead.IsCancellationRequested);
+        Assert.Equal(saved.Title, tab.Find(".pane-detail h3").TextContent);
+        Assert.Contains("No jobs yet.", tab.Markup);
+
+        await tab.InvokeAsync(() => late.SetResult(first));
+        Assert.Equal(saved.Title, tab.Find(".pane-detail h3").TextContent);
+
+        tab.Render(p => p.AddCascadingValue(Selection("missing")));
+        Assert.Contains("This job is unavailable.", tab.Markup);
+        Assert.Empty(tab.FindAll(".pane-detail__actions button, .action-confirmation button"));
+        Assert.DoesNotContain(saved.Title, tab.Markup);
+
+        tab.Render(p => p.AddCascadingValue(Selection(null)));
+        Assert.NotNull(tab.Find("[data-state=no-selection]"));
+
+        static PaneNavigation Selection(string? id) => new(new PaneDestination("workstreams", ItemId: id), default);
     }
 
     [Fact]
@@ -320,7 +363,7 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task RailFiltersTheListAndClearsASelectionItHides()
+    public async Task RailFiltersTheListWithoutClearingTheSelectedJob()
     {
         await using var ui = new BunitContext();
         var rendered = Render(ui,
@@ -339,7 +382,7 @@ public sealed class TasksTabTests
 
         Assert.Equal("page", Rail(rendered, "Needs attention").GetAttribute("aria-current"));
         Assert.Equal(["Job f", "Job x"], Titles(rendered));
-        Assert.NotNull(rendered.Find("[data-state=no-selection]"));
+        Assert.Equal("Job q", rendered.Find(".pane-detail h3").TextContent);
 
         await Rail(rendered, "Finished").ClickAsync(new());
         Assert.Equal(["Job c", "Job k"], Titles(rendered));

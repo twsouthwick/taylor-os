@@ -91,11 +91,11 @@ public static class PaperPrint
     private static PaperSectionDisplay LegacyDisplay(PaperSectionPresentation presentation) => presentation switch
     {
         PaperSectionPresentation.Schedule => new("Today at a glance", "On the calendar", "Calendar",
-            "No events today on your selected calendars.", Link: "./?pane=calendar", LinkLabel: "Open Calendar"),
+            "No events today on your selected calendars.", PaneId: "calendar", LinkLabel: "Open Calendar"),
         PaperSectionPresentation.Correspondence => new("Needs you", "From your Inbox", "Needs you", "No saved Needs you items.",
-            "Copilot didn't choose any Inbox items for this edition.", "./?pane=mail", "Open Mail"),
+            "Copilot didn't choose any Inbox items for this edition.", "mail", "Open Mail"),
         PaperSectionPresentation.Reports => new("Worth reading", "From your feeds", "News", "No saved stories match your News preferences.",
-            "Copilot didn't choose any feed stories for this edition.", "./?pane=news", "Open News"),
+            "Copilot didn't choose any feed stories for this edition.", "news", "Open News"),
         _ => throw new ArgumentOutOfRangeException(nameof(presentation)),
     };
 
@@ -174,9 +174,6 @@ public static class PaperPrint
 
     public static string? WebUrl(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && uri.Scheme is "https" or "http" && uri.Host.Length > 0 && uri.UserInfo.Length == 0 ? uri.AbsoluteUri : null;
-
-    internal static string? PaneLink(PaperSectionDisplay display) =>
-        display.Link is { } link && link.StartsWith("./?pane=", StringComparison.Ordinal) ? link : null;
 
     private static string Shorten(string text) => text.Length <= 90 ? text : string.Concat(text.AsSpan(0, 89).TrimEnd(), "…");
 

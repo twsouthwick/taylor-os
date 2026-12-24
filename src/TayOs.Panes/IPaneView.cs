@@ -9,8 +9,9 @@ public interface IPaneView
     string Icon { get; }
     PaneGroup Group => PaneGroup.Main;
     string? TabGroup => null;
-    string? NavigationAlias => null;
-    string? LinkId => null;
+    string RouteSegment => Id;
+    bool IsDefaultRoute => false;
+    IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     bool ShowsWorkQueue => false;
     Type ControlPaneType { get; }
 

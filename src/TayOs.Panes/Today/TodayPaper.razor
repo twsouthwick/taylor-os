@@ -2,10 +2,11 @@
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject IJSRuntime JS
+@inject PaneRoutes PaneRoutes
 
 <main class="paper-reader">
     <div class="paper-toolbar">
-        <a href="./?pane=today">Back to Today</a>
+        <a href="@PaneRoutes.Href(new(TodayPaneView.PaneId))">Back to Today</a>
         <div class="paper-layouts" role="group" aria-label="Edition layout">
             <button type="button" aria-pressed="@(!_desk ? "true" : "false")" @onclick="() => _chosen = PaperLayout.FrontPage">Front Page</button>
             <button type="button" aria-pressed="@(_desk ? "true" : "false")" @onclick="() => _chosen = PaperLayout.DeskEdition">Desk Edition</button>
@@ -199,6 +200,9 @@
 </main>
 
 @code {
+    private string? PaneLink(PaperSectionDisplay display) =>
+        display.PaneId is { } id ? PaneRoutes.Href(new(id)) : null;
+
     [Parameter, EditorRequired] public TodayPaperEdition Edition { get; set; } = default!;
 
     /// <summary>Edition maintenance actions and status, separate from the reading and print controls.</summary>
@@ -348,7 +352,7 @@
         {
             <p>@ScheduleDisplay.Empty</p>
         }
-        @if (!IsDisabled(Edition.Agenda) && PaperPrint.PaneLink(ScheduleDisplay) is { } link)
+        @if (!IsDisabled(Edition.Agenda) && PaneLink(ScheduleDisplay) is { } link)
         {
             <a class="paper-more" href="@link">@ScheduleDisplay.LinkLabel</a>
         }
@@ -378,7 +382,7 @@
         {
             <p>@CorrespondenceDisplay.Empty</p>
         }
-        @if (!IsDisabled(Edition.Correspondence) && PaperPrint.PaneLink(CorrespondenceDisplay) is { } link)
+        @if (!IsDisabled(Edition.Correspondence) && PaneLink(CorrespondenceDisplay) is { } link)
         {
             <a class="paper-more" href="@link">@CorrespondenceDisplay.LinkLabel</a>
         }
@@ -415,7 +419,10 @@
         }
         else if (story.FullText is { State: PaperFullTextState.Unavailable })
         {
-            <a class="paper-more" href="./?pane=mail">Open in Mail<span class="paper-sr-only">: @Subject(story)</span></a>
+            @if (PaneRoutes.Href(new("mail")) is { } mailLink)
+            {
+                <a class="paper-more" href="@mailLink">Open in Mail<span class="paper-sr-only">: @Subject(story)</span></a>
+            }
         }
     </text>;
 
@@ -440,7 +447,7 @@
         {
             <p>@ReportsDisplay.Empty</p>
         }
-        @if (PaperPrint.PaneLink(ReportsDisplay) is { } link)
+        @if (PaneLink(ReportsDisplay) is { } link)
         {
             <a class="paper-more" href="@link">@ReportsDisplay.LinkLabel</a>
         }
