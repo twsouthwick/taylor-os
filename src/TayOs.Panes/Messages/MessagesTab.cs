@@ -82,7 +82,7 @@ public sealed class MessagesTab : ControlPane
         {
             Kind = PaneActionKind.Refresh,
             Class = "refresh-digest",
-            AccessibleLabel = "Refresh conversation digest",
+            AccessibleLabel = "Refresh digest: conversations",
             Disabled = !_state.CanRefresh(Context.WorkItems),
             Busy = job is { IsTerminal: false },
         } : null;

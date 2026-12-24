@@ -166,6 +166,7 @@ public sealed class NewsTabTests
         var tab = Render(context);
         await Navigate(tab, "Grouped digest");
         Assert.Contains("Refresh the digest", Text(tab));
+        Assert.Equal("Refresh digest: grouped News", Button(tab, "Refresh digest").GetAttribute("aria-label"));
 
         await tab.InvokeAsync(() => Button(tab, "Refresh digest").Click());
         Assert.Equal(1, digestRuns.Starts);
