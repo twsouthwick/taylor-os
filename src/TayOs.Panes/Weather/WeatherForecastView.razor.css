@@ -29,13 +29,6 @@ h3 {
     font-size: 0.85rem;
 }
 
-@media (min-width: 56.001rem) {
-    .weather-forecast__scroll--hourly {
-        max-height: 26rem;
-        overflow-y: auto;
-    }
-}
-
 @media (max-width: 40rem) {
     .weather-forecast__hint {
         display: block;

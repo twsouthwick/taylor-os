@@ -1,0 +1,153 @@
+.weather-hourly__hint {
+    margin: 0 0 0.4rem;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+.weather-hourly {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    margin-bottom: 0.75rem;
+    border-radius: 0.5rem;
+    /* Shadows at an edge with more hours past it, so sideways scrolling is visible. */
+    background:
+        linear-gradient(to right, var(--surface) 30%, transparent) left / 2rem 100% no-repeat local,
+        linear-gradient(to left, var(--surface) 30%, transparent) right / 2rem 100% no-repeat local,
+        radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--text) 25%, transparent), transparent) left / 0.75rem 100% no-repeat scroll,
+        radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--text) 25%, transparent), transparent) right / 0.75rem 100% no-repeat scroll;
+}
+
+.weather-hourly:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.weather-hourly__strip {
+    display: flex;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-variant-numeric: tabular-nums;
+}
+
+.weather-hourly__hour {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    box-sizing: border-box;
+    width: 6rem;
+    padding: 0.4rem 0.4rem 0.5rem;
+    position: relative;
+    border-inline-start: 1px solid var(--line);
+    text-align: center;
+}
+
+.weather-hourly__hour:first-child {
+    border-inline-start: none;
+}
+
+.weather-hourly__hour--day-start {
+    border-inline-start: 2px solid var(--text-muted);
+}
+
+.weather-hourly__hour--now {
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.weather-hourly__marks {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    justify-content: center;
+    gap: 0 0.35rem;
+    min-height: 2.1rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.05rem;
+}
+
+.weather-hourly__now {
+    color: var(--accent);
+}
+
+.weather-hourly__time {
+    font-weight: 600;
+}
+
+.weather-hourly__sky {
+    min-height: 3.3rem;
+    line-height: 1.1;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+.weather-hourly__sky ::deep .weather-condition {
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.weather-hourly__sky ::deep .weather-condition > svg {
+    color: var(--text);
+}
+
+.weather-hourly__temperature {
+    font-size: 1.15rem;
+    font-weight: 600;
+}
+
+.weather-hourly__temperature--unavailable {
+    font-size: 0.85rem;
+    font-weight: 400;
+    color: var(--text-muted);
+}
+
+.weather-hourly__precipitation {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.15rem;
+    width: 100%;
+    font-size: 0.85rem;
+}
+
+.weather-hourly__bar {
+    display: block;
+    width: 100%;
+    height: 0.4rem;
+    overflow: hidden;
+    border-radius: 0.2rem;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.weather-hourly__bar > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+}
+
+.weather-hourly__wind {
+    display: flex;
+    flex-direction: column;
+    font-size: 0.75rem;
+    line-height: 1.25;
+    white-space: nowrap;
+    color: var(--text-muted);
+}
+
+.weather-hourly__label {
+    font-weight: 600;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

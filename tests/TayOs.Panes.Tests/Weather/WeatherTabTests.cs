@@ -438,8 +438,11 @@ public sealed class WeatherTabTests
         Assert.Contains("Times in America/Los_Angeles.", forecast.TextContent);
         Assert.Equal(Now.ToString("O"), forecast.QuerySelector(".weather-forecast__source time")?.GetAttribute("datetime"));
         Assert.Contains("Tue 22 Dec 08:00", forecast.QuerySelector(".weather-forecast__source")!.TextContent);
-        Assert.Equal([["Tue 08:00", "10 °C", "40 %", "8 km/h", "20 km/h"], ["Tue 09:00", "Unavailable", "45 %", "9 km/h", "Unavailable"]],
-            Rows(forecast, "weather-hourly-title"));
+        Assert.Equal([
+                ["Tue 22 Dec", "08:00", "Condition unavailable", "Temperature 10 °C", "Precipitation chance 40 %", "Wind 8 km/h", "Gusts 20 km/h"],
+                ["Tue 22 Dec", "09:00", "Condition unavailable", "Temperature Unavailable", "Precipitation chance 45 %", "Wind 9 km/h", "Gusts Unavailable"],
+            ], WeatherFakes.HourCells(forecast));
+        Assert.Equal("time", forecast.QuerySelector(".weather-hourly__hour")!.GetAttribute("aria-current"));
         Assert.Equal([
                 ["Tue 22 Dec", "12 °C", "4 °C", "60 %", "15 km/h", "35 km/h", "07:30", "16:30"],
                 ["Wed 23 Dec", "9 °C", "Unavailable", "Unavailable", "10 km/h", "25 km/h", "Unavailable", "Unavailable"],
@@ -509,8 +512,7 @@ public sealed class WeatherTabTests
         await using var context = CreateContext(inputs);
         var forecast = Render(context).Find("[aria-labelledby=weather-forecast-title]");
 
-        Assert.Equal(["Sun 01:00 (UTC-04:00)", "Sun 01:00 (UTC-05:00)", "Sun 02:00"],
-            Rows(forecast, "weather-hourly-title").Select(row => row[0]));
+        Assert.Equal(["01:00 (UTC-04:00)", "01:00 (UTC-05:00)", "02:00"], WeatherFakes.HourCells(forecast).Select(cell => cell[1]));
         Assert.Contains("unavailable", forecast.QuerySelector("[data-state=weather-daily-unavailable]")!.TextContent);
     }
 
@@ -523,15 +525,15 @@ public sealed class WeatherTabTests
         string[] Readings() => tab.FindAll("[aria-labelledby=weather-conditions-title] dd").Select(dd => dd.TextContent).ToArray();
 
         Assert.Equal(["50 °F", "Unavailable", "54 °F", "39 °F", "5 mph", "91 %", "0 in"], Readings());
-        Assert.Equal(["Tue 08:00", "50 °F", "40 %", "5 mph", "12 mph"],
-            Rows(tab.Find("[aria-labelledby=weather-forecast-title]"), "weather-hourly-title")[0]);
+        Assert.Equal(["Tue 22 Dec", "08:00", "Condition unavailable", "Temperature 50 °F", "Precipitation chance 40 %", "Wind 5 mph", "Gusts 12 mph"],
+            WeatherFakes.HourCells(tab.Find("[aria-labelledby=weather-forecast-title]"))[0]);
         Assert.True(tab.Find("input[value=Fahrenheit]").HasAttribute("checked"));
 
         await tab.Find("input[value=Celsius]").ChangeAsync(new() { Value = "Celsius" });
 
         Assert.Equal([TemperatureUnit.Celsius], inputs.UnitWrites);
         Assert.Equal("10 °C", Readings()[0]);
-        Assert.Equal("10 °C", Rows(tab.Find("[aria-labelledby=weather-forecast-title]"), "weather-hourly-title")[0][1]);
+        Assert.Equal("Temperature 10 °C", WeatherFakes.HourCells(tab.Find("[aria-labelledby=weather-forecast-title]"))[0][3]);
         Assert.Single(inputs.Reads);
     }
 

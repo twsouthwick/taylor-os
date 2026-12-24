@@ -35,7 +35,11 @@ public sealed record WeatherConditionsControl(string Place, CurrentWeather? Curr
     public DailyForecast? Today { get; init; }
 }
 
-public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOffset RetrievedAt, bool IsStale, TemperatureUnit Unit);
+public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOffset RetrievedAt, bool IsStale, TemperatureUnit Unit)
+{
+    /// <summary>The current instant, whose hour the hourly strip highlights. Null highlights no hour.</summary>
+    public DateTimeOffset? Now { get; init; }
+}
 
 public sealed record WeatherCreditsControl(IReadOnlyList<WeatherCredit> Forecasts, bool Alerts, bool Radar, bool PlaceSearch);
 
