@@ -139,6 +139,7 @@ else
             null => "Copilot can choose the lead and which emails to read in full. Nothing runs until you ask.",
             { IsActive: true } => $"Copilot is curating this edition. Showing {shown} until it finishes.",
             { Status: WorkItemStatus.Completed } when Shown(baseline).Curation is not null => "Curated by Copilot.",
+            { Status: WorkItemStatus.Completed } when _state.Completed?.Date == baseline.Date => "Saved without using Copilot.",
             { Status: WorkItemStatus.Completed } when _schedule is { Enabled: true } =>
                 "The last curated edition was for another day. Today's will be curated on schedule, or curate it now.",
             { Status: WorkItemStatus.Completed } => "The last curated edition was for another day. Curate again for today.",

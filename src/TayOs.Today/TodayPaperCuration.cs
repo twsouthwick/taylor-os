@@ -45,8 +45,16 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
         var candidates = Candidates(edition, owners);
         if (candidates.Count == 0)
         {
-            throw new JobFailedException("today_paper_empty",
-                "Your saved sources have nothing to curate yet, so the edition was left as it is.");
+            var retained = edition.Sections.Where(section => section.Descriptor.KeepAll).ToArray();
+            if (!retained.Any(section => section.Content.Items.Count > 0))
+                throw new JobFailedException("today_paper_empty",
+                    "Your saved sources have nothing to curate yet, so the edition was left as it is.");
+
+            await RecheckSourcesAsync(retained.SelectMany(section =>
+                section.Content.Items.Select(story => (owners[section.Descriptor.Id], story))), ct);
+            return Save(new(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, edition.Sections.Select(section =>
+                section.Descriptor.KeepAll ? section : section with { Content = section.Content with { Items = [] } }).ToArray(),
+                null, null, edition.Weather), "Saved the edition without using Copilot.");
         }
 
         var candidateAccess = candidates.Values.Select(candidate => (candidate.Owner, candidate.Value.Story)).ToArray();
@@ -103,9 +111,11 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
             new(clock.GetUtcNow(), selection.Standfirst, selection.Layout), edition.Weather);
         context.Log.LogInformation("Curated {Selected} of {Candidates} saved stories with {FullText} full-text stories.",
             selection.Stories.Count, candidates.Count, nominated);
-        return new(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot),
-            $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");
+        return Save(snapshot, $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");
     }
+
+    private static JobOutcome Save(TodayPaperSnapshot snapshot, string message) =>
+        new(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot), message);
 
     private static async Task RecheckSourcesAsync(IEnumerable<(ITodayPaperContributor Owner, PaperStory Story)> stories,
         CancellationToken ct)

@@ -9,6 +9,7 @@ using TayOs.Calendar;
 using TayOs.Mail;
 using TayOs.Services.News;
 using TayOs.Services.Weather;
+using TayOs.Tasks;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -344,6 +345,123 @@ public sealed class TodayPaperCurationTests
         await owner.Received(1).HasAccessAsync(
             Arg.Is<IReadOnlyList<PaperStory>>(stories => stories.Count == 1 && ReferenceEquals(stories[0], retained)),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task TaskTitlesAndAttributionAreSavedButNeverSentToCopilot()
+    {
+        var tasks = TaskSnapshot(TaskSourceStatus.Fresh,
+            ("Private overdue", new DateDue(new(2026, 12, 20)), false),
+            ("Private timed today", new TimedDue(Now), false),
+            ("Private date only", new DateDue(new(2026, 12, 21)), false),
+            ("Private fourth", new DateDue(new(2026, 12, 21)), false),
+            ("Private omitted", new DateDue(new(2026, 12, 21)), false),
+            ("Private future date", new DateDue(new(2026, 12, 22)), false),
+            ("Private future time", new TimedDue(Now.AddHours(8)), false),
+            ("Private completed", new DateDue(new(2026, 12, 20)), true),
+            ("Private no date", null, false));
+        var unavailable = TaskSnapshot(TaskSourceStatus.Unavailable) with
+        {
+            Source = tasks.Source with { AccountAlias = "unavailable" },
+        };
+        await using var services = TaskServices(tasks, unavailable);
+        var edition = await Source(services).ReadAsync(Pacific, null, default);
+        var owner = Assert.Single(services.GetServices<ITodayPaperContributor>());
+        var taskSection = Assert.Single(edition.Sections).Content;
+        Assert.Equal(1, taskSection.MoreCount);
+        Assert.Equal(PaperSourceState.Failed, Assert.Single(taskSection.Notices).State);
+        Assert.Equal(["Private overdue", "Private timed today", "Private date only", "Private fourth"],
+            taskSection.Items.Cast<PaperArticle>().Select(article => article.Title));
+        Assert.All(taskSection.Items.Cast<PaperArticle>(), article => Assert.Contains("Private account · Private list", article.Text));
+        Assert.StartsWith("Overdue", ((PaperArticle)taskSection.Items[0]).Text);
+        Assert.StartsWith("Due today", ((PaperArticle)taskSection.Items[1]).Text);
+
+        var baseline = CurationEdition(out var proofs, out _);
+        var curation = new CurationHost(baseline with { Sections = [..baseline.Sections, ..edition.Sections] }, """
+            {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due.","standfirstIds":["m1"],
+             "stories":[{"id":"m1","priority":1,"fullText":false}]}
+            """, [proofs], extra: owner);
+        var result = await curation.RunAsync();
+
+        var dispatch = Assert.Single(curation.Chat.Sent);
+        Assert.DoesNotContain("Private", dispatch.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("Private", dispatch.Options.Instructions!, StringComparison.Ordinal);
+        var saved = TodayPaperSnapshot.ReadEdition(result.Result)!;
+        var savedTasks = Assert.Single(saved.Sections, section => section.Descriptor.Id == owner.Section.Id).Content;
+        Assert.Equal(taskSection.Items, savedTasks.Items);
+        Assert.Equal(taskSection.Notices, savedTasks.Notices);
+        Assert.Equal(1, savedTasks.MoreCount);
+
+        var tasksOnly = new CurationHost(edition, "", [], extra: owner);
+        var local = TodayPaperSnapshot.ReadEdition((await tasksOnly.RunAsync()).Result)!;
+        Assert.Null(local.Curation);
+        Assert.Equal(taskSection.Items, Assert.Single(local.Sections).Content.Items);
+        Assert.Empty(tasksOnly.Chat.Sent);
+
+        services.GetRequiredService<IConnectedAccountRevisions>().ReadAsync<ITaskReadFeature>(tasks.Source.AccountAlias, default)
+            .Returns((Guid?)null);
+        var failure = await Assert.ThrowsAsync<JobFailedException>(tasksOnly.RunAsync);
+        Assert.Equal("today_paper_access_changed", failure.ErrorCode);
+        Assert.Empty(tasksOnly.Chat.Sent);
+    }
+
+    [Theory]
+    [InlineData(null, PaperSourceState.Disabled)]
+    [InlineData(TaskSourceStatus.Unavailable, PaperSourceState.Failed)]
+    [InlineData(TaskSourceStatus.Reconnect, PaperSourceState.Failed)]
+    [InlineData(TaskSourceStatus.NotRefreshed, PaperSourceState.Failed)]
+    [InlineData(TaskSourceStatus.Fresh, null)]
+    [InlineData(TaskSourceStatus.Stale, PaperSourceState.Stale)]
+    public async Task TaskSectionDistinguishesUnavailableAccessFromASuccessfulEmptySnapshot(
+        TaskSourceStatus? status, PaperSourceState? expected)
+    {
+        await using var services = TaskServices(status is { } value ? [TaskSnapshot(value)] : []);
+        var section = Assert.Single((await Source(services).ReadAsync(Pacific, null, default)).Sections).Content;
+        Assert.Empty(section.Items);
+        if (expected is { } state)
+            Assert.Equal(state, Assert.Single(section.Notices).State);
+        else
+            Assert.Empty(section.Notices);
+    }
+
+    [Fact]
+    public async Task EmptySavedTasksWarnWhenAnotherAccountLacksTasksAccess()
+    {
+        var gaps = Substitute.For<IConnectedAccountAccessGaps>();
+        gaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, default)
+            .Returns([new("ungranted", "Mail only", ConnectedAccountAccess.TasksRead)]);
+        await using var services = TaskServices([TaskSnapshot(TaskSourceStatus.Fresh)], gaps);
+        var section = Assert.Single((await Source(services).ReadAsync(Pacific, null, default)).Sections).Content;
+
+        Assert.Empty(section.Items);
+        Assert.Equal(PaperSourceState.Missing, Assert.Single(section.Notices).State);
+    }
+
+    private static TaskSourceSnapshot TaskSnapshot(TaskSourceStatus status,
+        params (string Title, TaskDue? Due, bool Completed)[] items)
+    {
+        var list = new TaskListKey("test-account", "test-list");
+        return new(new(Guid.NewGuid(), list.AccountAlias, Guid.NewGuid()), "Private account", false, status,
+            status is TaskSourceStatus.Fresh or TaskSourceStatus.Stale ? Now : null,
+            [new(new(list, "Private list"), items.Select((item, i) =>
+                new TaskItem(new(list, $"{i}"), new(item.Title, "Private notes", item.Due), item.Completed, "v1")).ToArray())]);
+    }
+
+    private static ServiceProvider TaskServices(params TaskSourceSnapshot[] sources) => TaskServices(sources, null);
+
+    private static ServiceProvider TaskServices(TaskSourceSnapshot[] sources, IConnectedAccountAccessGaps? gaps)
+    {
+        var host = Host.CreateApplicationBuilder();
+        var snapshots = Substitute.For<ITaskSnapshots>();
+        snapshots.ReadAsync(default).Returns(sources);
+        var revisions = Substitute.For<IConnectedAccountRevisions>();
+        foreach (var source in sources)
+            revisions.ReadAsync<ITaskReadFeature>(source.Source.AccountAlias, default).Returns(source.Source.Revision);
+        host.TayOs.AddTasks();
+        host.Services.AddSingleton(snapshots).AddSingleton(revisions);
+        if (gaps is not null)
+            host.Services.AddSingleton(gaps);
+        return BuildSourceServices(host);
     }
 
     private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5));

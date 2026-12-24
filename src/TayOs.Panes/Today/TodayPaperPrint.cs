@@ -20,8 +20,8 @@ public sealed record PaperPrintFit(string State, IReadOnlyList<string> Dropped, 
 
 /// <summary>
 /// Stable print identities and fit priorities for an edition's stories. The lead, each event's time and title and the
-/// nominated full messages are required. Feed stories are removed first, then other Needs you items, then calendar names
-/// and locations, before any full message is shortened.
+/// nominated full messages are required. Optional editorial stories are removed before retained article rows, then
+/// calendar names and locations, before any full message is shortened.
 /// </summary>
 public static class PaperPrint
 {
@@ -109,9 +109,12 @@ public static class PaperPrint
     {
         if (ReferenceEquals(story, edition.Lead) || story is PaperAppointment || story is PaperCorrespondence { FullText: not null })
             return null;
-        var optional = edition.Correspondence.Items.Where(mail => mail.FullText is null).Cast<PaperStory>()
+        var optional = edition.Sections.Where(section => section.Descriptor.KeepAll)
+            .SelectMany(section => section.Content.Items.OfType<PaperArticle>()).Cast<PaperStory>()
+            .Concat(edition.Correspondence.Items.Where(mail => mail.FullText is null))
             .Concat(edition.Reports.Items)
-            .Concat(edition.Sections.SelectMany(section => section.Content.Items.OfType<PaperArticle>()))
+            .Concat(edition.Sections.Where(section => !section.Descriptor.KeepAll)
+                .SelectMany(section => section.Content.Items.OfType<PaperArticle>()))
             .Where(item => !ReferenceEquals(item, edition.Lead)).ToList();
         var index = optional.FindIndex(item => ReferenceEquals(item, story));
         return index < 0 ? null : edition.Agenda.Items.Count + index + 1;
