@@ -30,6 +30,9 @@ public sealed record WeatherConditionsControl(string Place, CurrentWeather? Curr
 {
     public TemperatureUnit Unit { get; init; }
     public TimeZoneInfo? TimeZone { get; init; }
+
+    /// <summary>The forecast for the place's current day, or null when the forecast doesn't include it.</summary>
+    public DailyForecast? Today { get; init; }
 }
 
 public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOffset RetrievedAt, bool IsStale, TemperatureUnit Unit);

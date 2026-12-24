@@ -196,6 +196,7 @@ public sealed class WeatherTab : ControlPane
             new(Name(selected), current, current is not null && now - current.ModelTime >= StaleAfter)
             {
                 Unit = _unit, TimeZone = zone,
+                Today = forecast?.Days.FirstOrDefault(day => day.Date == DateOnly.FromDateTime(WeatherFormat.Local(now, forecast.TimeZone).DateTime)),
             });
         if (forecast is not null && weather.Report is { } report)
             yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,

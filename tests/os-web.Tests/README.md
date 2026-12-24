@@ -51,6 +51,9 @@ must not need PostgreSQL or Aspire:
   through headless Chromium with Playwright and reads the PDF with PdfPig. It uses `TAYOS_CHROMIUM`, an installed
   Chrome or Chromium, or a Playwright browser download; without one it skips locally and fails in CI. PDFs and preview
   screenshots go to `TAYOS_PRINT_ARTIFACTS`, or `today-paper-print` under the test output.
+- `WeatherOverviewLayoutTests` and `WeatherConditionsLayoutTests` carry the same traits and find Chromium the same
+  way. They lay out bUnit-rendered Weather markup at 375, 768, 1280 and 1920 CSS px with the app's style sheets,
+  served by `PaneLayoutPage`, and check that nothing overflows. Build `TayOs.Panes` first so its scoped styles exist.
 
 Unit tests in a class that also has PostgreSQL tests carry the `Unit` trait on the method.
 Prefer a separate unit class when the tests don't need the fixture, as in

@@ -398,7 +398,7 @@ public sealed class WeatherTabTests
         Assert.Contains("As of 07:15", conditions().TextContent);
         Assert.DoesNotContain("Model estimates", conditions().TextContent);
         Assert.Equal(Estimate.ModelTime.ToString("O"), conditions().QuerySelector("time")?.GetAttribute("datetime"));
-        Assert.Equal(["10 °C", "Unavailable", "8 km/h", "91 %", "0 mm"],
+        Assert.Equal(["10 °C", "Unavailable", "12 °C", "4 °C", "8 km/h", "91 %", "0 mm"],
             conditions().QuerySelectorAll("dd").Select(reading => reading.TextContent));
         Assert.DoesNotContain("Stale", conditions().TextContent);
 
@@ -411,6 +411,21 @@ public sealed class WeatherTabTests
         Assert.NotNull(tab.Find("[data-state=weather-unavailable]"));
         Assert.DoesNotContain("Stale", conditions().TextContent);
         Assert.Empty(conditions().QuerySelectorAll("time, dd"));
+    }
+
+    [Fact]
+    public async Task ConditionsTakeTodaysHighAndLowFromThePlacesCurrentDay()
+    {
+        var forecast = WeatherFakes.Forecast;
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true))
+        {
+            Report = WeatherFakes.Report(forecast: forecast with { Days = [forecast.Days[1]] }),
+        };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+
+        var labels = tab.FindAll("[aria-labelledby=weather-conditions-title] dt").Select(dt => dt.TextContent.Trim()).ToArray();
+        Assert.Equal(["Temperature", "Feels like", "Wind", "Humidity", "Precipitation"], labels);
     }
 
     [Fact]
@@ -507,7 +522,7 @@ public sealed class WeatherTabTests
         var tab = Render(context);
         string[] Readings() => tab.FindAll("[aria-labelledby=weather-conditions-title] dd").Select(dd => dd.TextContent).ToArray();
 
-        Assert.Equal(["50 °F", "Unavailable", "5 mph", "91 %", "0 in"], Readings());
+        Assert.Equal(["50 °F", "Unavailable", "54 °F", "39 °F", "5 mph", "91 %", "0 in"], Readings());
         Assert.Equal(["Tue 08:00", "50 °F", "40 %", "5 mph", "12 mph"],
             Rows(tab.Find("[aria-labelledby=weather-forecast-title]"), "weather-hourly-title")[0]);
         Assert.True(tab.Find("input[value=Fahrenheit]").HasAttribute("checked"));
