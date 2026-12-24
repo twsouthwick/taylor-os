@@ -13,8 +13,10 @@ public enum ConnectedAccountAccess
     CalendarRead = 2,
     MailWrite = 4,
     CalendarWrite = 8,
+    TasksRead = 16,
+    TasksWrite = 32,
 
-    All = MailRead | CalendarRead | MailWrite | CalendarWrite,
+    All = MailRead | CalendarRead | MailWrite | CalendarWrite | TasksRead | TasksWrite,
 }
 
 public static class ConnectedAccountAccessExtensions
@@ -23,7 +25,8 @@ public static class ConnectedAccountAccessExtensions
     {
         public ConnectedAccountAccess IncludingReads() =>
             access | (access.HasFlag(ConnectedAccountAccess.MailWrite) ? ConnectedAccountAccess.MailRead : 0)
-                | (access.HasFlag(ConnectedAccountAccess.CalendarWrite) ? ConnectedAccountAccess.CalendarRead : 0);
+                | (access.HasFlag(ConnectedAccountAccess.CalendarWrite) ? ConnectedAccountAccess.CalendarRead : 0)
+                | (access.HasFlag(ConnectedAccountAccess.TasksWrite) ? ConnectedAccountAccess.TasksRead : 0);
     }
 }
 

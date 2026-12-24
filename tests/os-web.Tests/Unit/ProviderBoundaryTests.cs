@@ -23,6 +23,7 @@ using TayOs.News.Rss;
 using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
+using TayOs.Tasks;
 using TayOs.Today;
 using TayOs.Weather;
 using TayOs.Weather.Noaa;
@@ -37,7 +38,7 @@ public sealed partial class ProviderBoundaryTests
     private static readonly Type[] ProviderEntryPoints =
         [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions), typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
     private static readonly Type[] ModuleEntryPoints =
-        [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TodayModule)];
+        [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TasksModule), typeof(TodayModule)];
 
     // Each platform service's reviewed public surface: its builder entry point, its options and the read APIs panes use.
     // The host reaches TayOs.Data's internals as its friend assembly, so Data exports nothing.
@@ -259,7 +260,7 @@ public sealed partial class ProviderBoundaryTests
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
-            .AddMail().AddCalendar().AddWeather().AddToday().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
+            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
         builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
         builder.Services.AddLogging();
         builder.TayOs.AddPostgres();
@@ -283,6 +284,7 @@ public sealed partial class ProviderBoundaryTests
         Assert.Equal(typeof(MailModule).Assembly, modelPlugins["mail"].GetType().Assembly);
         Assert.Equal(typeof(CalendarModule).Assembly, modelPlugins["calendar"].GetType().Assembly);
         Assert.Equal(typeof(WeatherModule).Assembly, modelPlugins["weather"].GetType().Assembly);
+        Assert.Equal(typeof(TasksModule).Assembly, modelPlugins["tasks"].GetType().Assembly);
         Assert.Equal(typeof(TodayModule).Assembly, modelPlugins["today"].GetType().Assembly);
         foreach (var migration in migrations)
         {
