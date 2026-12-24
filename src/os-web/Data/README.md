@@ -844,7 +844,11 @@ and backups for the entire database.
 - Inbox data and suggestions remain while the local snapshot contains the message. An Inbox
   removal event or a successful replacement snapshot deletes the corresponding messages and
   their embeddings. A failed refresh leaves the last good snapshot intact.
-- Removing a web connection deletes its local credentials, Inbox and sync state, suggestions,
+- Saved message bodies (`mail.message_bodies`) remain only while their message is in the Inbox,
+  a watched folder or Sent (`mail.sent_messages`). The transaction that removes a message's last
+  synced copy deletes its body, and a fenced sync can't save it again. Hourly retention also
+  deletes the bodies of connections that can no longer read mail.
+- Removing a web connection deletes its local credentials, Inbox, Sent copy, message bodies and sync state, suggestions,
   embeddings, approvals, jobs, the jobs' Copilot sessions and the owner's cross-connection Copilot
   sessions in PostgreSQL, without deleting another owner's data or changing
   the provider mailbox. Deletion covers the live database; deployment-managed backups follow their

@@ -111,16 +111,15 @@ public sealed class MessagesTab : ControlPane
             yield return threads.Count == 0
                 ? new PaneStateControl(emptyState, PaneRegion.Main, PaneStateKind.Empty, emptyText)
                 : PaneControl.For<ThreadList, ThreadListData>($"conversation-list-{_view}", PaneRegion.Main,
-                    new(threads, messages.Connections, now, _selectedKey, Handle<PaneMessageThread>(thread =>
-                    {
-                        SelectThread(thread.Key);
-                        return Task.CompletedTask;
-                    }), label, cssClass));
+                    new(threads, messages.Connections, now, _selectedKey, Handle<PaneMessageThread>(thread => SelectThreadAsync(thread.Key)),
+                    label, cssClass));
             var selected = _selectedKey is null ? null : _state.FindThread(_selectedKey);
             yield return PaneControl.For<ThreadDetail, ThreadDetailData>("conversation-detail", PaneRegion.Detail,
                 new(selected, selected is null ? null : _state.ConnectionFor(selected), now,
                     selected is null ? null : _state.SummaryFor(selected.Key),
-                    selected is null ? [] : _state.ActionItemsFor(selected.Key), _state.IsSaving, changeAction));
+                    selected is null ? [] : _state.ActionItemsFor(selected.Key), _state.IsSaving, changeAction,
+                    selected is not null && _state.ThreadMessagesKey == selected.Key ? _state.ThreadMessages : null,
+                    selected is not null && _state.ThreadMessagesKey == selected.Key && _state.ThreadMessagesFailed));
         }
         else if (_state.DigestFailed)
         {
@@ -158,14 +157,16 @@ public sealed class MessagesTab : ControlPane
     private Task OpenThreadAsync(string key)
     {
         _view = _state.Messages?.Threads.Any(thread => thread.Key == key) == true ? MessagesView.Recent : MessagesView.Older;
-        SelectThread(key);
-        return Task.CompletedTask;
+        return SelectThreadAsync(key);
     }
 
-    private void SelectThread(string key)
+    private Task SelectThreadAsync(string key)
     {
         _selectedKey = key;
         ShowDetail();
+        var load = _state.SelectThreadAsync(key);
+        StateHasChanged();
+        return load;
     }
 
     private async Task RefreshDigestAsync()

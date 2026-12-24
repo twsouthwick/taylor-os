@@ -103,6 +103,37 @@ public sealed class MessagesTabTests
         Assert.Equal("Budget review", tab.Find(".thread-row[aria-current=true] .thread-row__subject").TextContent);
     }
 
+    [Fact]
+    public async Task SelectingAThreadShowsSavedTextInOrderAndLabelsPreviewFallbacks()
+    {
+        var source = new FakeSource(Three);
+        source.Messages["mail.work.needs"] =
+        [
+            new("Dana", Now.AddHours(-5), false, "Preview one", PaneMessageBodyState.Saved, "Line one\n<b>not bold</b>"),
+            new("Alice", Now.AddHours(-4), true, "Preview two", PaneMessageBodyState.Saved, "", false),
+            new("Dana", Now.AddHours(-3), false, "Preview three", PaneMessageBodyState.Failed),
+            new("Dana", Now.AddHours(-2), false, "Preview four", PaneMessageBodyState.Pending),
+            new("Dana", Now.AddHours(-1), false, "Preview five", PaneMessageBodyState.Saved, "Long start", BodyTruncated: true),
+        ];
+        await using var context = CreateContext(source);
+        var tab = Render(context);
+
+        await tab.FindAll(".thread-row")[1].ClickAsync(new());
+
+        Assert.Equal(["mail.work.needs"], source.MessageReads);
+        var messages = tab.FindAll("[aria-label=Details] .thread-message");
+        Assert.Equal(["Dana", "You", "Dana", "Dana", "Dana"], messages.Select(m => m.QuerySelector(".thread-message__sender")!.TextContent));
+        Assert.Equal("Line one\n<b>not bold</b>", messages[0].QuerySelector(".thread-message__body")!.TextContent);
+        Assert.Empty(messages[0].QuerySelectorAll("b"));
+        Assert.Contains("thread-message--sent", messages[1].ClassName);
+        Assert.Equal("This message has no text.", messages[1].QuerySelector(".thread-message__label")!.TextContent);
+        Assert.Equal(["The full text couldn't be read. Showing a preview.", "Preview three"],
+            [messages[2].QuerySelector(".thread-message__label")!.TextContent, messages[2].QuerySelector(".thread-message__body--preview")!.TextContent]);
+        Assert.Equal("Full text not saved yet. Showing a preview.", messages[3].QuerySelector(".thread-message__label")!.TextContent);
+        Assert.Equal("Only the start of this long message was saved.", messages[4].QuerySelector(".thread-message__label")!.TextContent);
+        Assert.Contains("Older mail and other folders aren't included", tab.Find("[aria-label=Details]").TextContent);
+    }
+
     [Theory]
     [InlineData(MessageConnectionState.NeedsReconnect, "needs reconnecting")]
     [InlineData(MessageConnectionState.Disconnected, "is no longer connected")]
@@ -724,6 +755,15 @@ public sealed class MessagesTabTests
         {
             ReadKeys.Add([.. keys.Order(StringComparer.Ordinal)]);
             return Task.FromResult<IReadOnlyList<PaneMessageThread>>([.. Older.Where(thread => keys.Contains(thread.Key))]);
+        }
+
+        public Dictionary<string, IReadOnlyList<PaneThreadMessage>> Messages { get; } = new(StringComparer.Ordinal);
+        public List<string> MessageReads { get; } = [];
+
+        public Task<IReadOnlyList<PaneThreadMessage>?> ReadMessagesAsync(string key, CancellationToken ct)
+        {
+            MessageReads.Add(key);
+            return Task.FromResult(Messages.GetValueOrDefault(key));
         }
     }
 

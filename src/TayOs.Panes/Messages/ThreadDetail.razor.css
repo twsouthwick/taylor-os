@@ -17,3 +17,51 @@
     padding: 0;
     list-style: none;
 }
+.thread-messages {
+    margin: 0.5rem 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.thread-message {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+}
+
+.thread-message--sent {
+    background: var(--surface-muted);
+}
+
+.thread-message__meta {
+    display: flex;
+    gap: 0.5rem;
+    justify-content: space-between;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.thread-message__sender {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.thread-message__body {
+    margin: 0.25rem 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.thread-message__body--preview {
+    color: var(--text-muted);
+}
+
+.thread-message__label {
+    margin: 0.25rem 0 0;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-style: italic;
+}

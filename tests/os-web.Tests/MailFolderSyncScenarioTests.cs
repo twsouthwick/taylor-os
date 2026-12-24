@@ -404,6 +404,9 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         private long _sequence;
 
         public List<MailFolder> Tree { get; } = [];
+
+        /// <summary>The folder synced as Sent, which isn't in <see cref="Tree"/> unless a test adds it.</summary>
+        public string? SentFolderId { get; set; }
         public int PageSize { get; set; } = 50;
         public List<(string Folder, string? Cursor)> Reads { get; } = [];
         public Dictionary<string, AccountProviderFailure> Failures { get; } = new(StringComparer.Ordinal);
@@ -474,7 +477,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
             {
                 throw new AccountProviderException(failure);
             }
-            if (Tree.All(f => f.Id != folderId))
+            if (folderId != SentFolderId && Tree.All(f => f.Id != folderId))
             {
                 throw new AccountProviderException(AccountProviderFailure.NotFound);
             }
