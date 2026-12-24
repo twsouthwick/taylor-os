@@ -7,6 +7,8 @@ namespace TayOs.Google;
 public static class GoogleExtensions
 {
     internal const string CalendarClientName = "GoogleCalendarProvider";
+    internal const string TasksClientName = "GoogleTasksProvider";
+    internal const string TasksWriteClientName = "GoogleTasksChanges";
 
     extension(ITayOsBuilder tayOs)
     {
@@ -16,7 +18,12 @@ public static class GoogleExtensions
             {
                 return tayOs;
             }
-            tayOs.Builder.Services.TryAddKeyedSingleton<IMailboxCleanupWriter, GmailMailboxCleanupWriter>(ConnectedAccountProviders.Google);
+            var services = tayOs.Builder.Services;
+            services.TryAddKeyedSingleton<IMailboxCleanupWriter, GmailMailboxCleanupWriter>(ConnectedAccountProviders.Google);
+            // Tasks writes are sent once: no resilience retries, no redirects, and their own 25-second budget.
+            services.AddHttpClient(TasksWriteClientName, client => client.Timeout = TimeSpan.FromSeconds(25))
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+                .RemoveAllLoggers();
             return tayOs.AddDbModelPlugin<GoogleAccountModel>()
                 .AddAccountProvider<GoogleAccountProvider, GoogleAccountRow>(GoogleAccountProvider.ProviderKind,
                     GoogleAccountProvider.ReadConfiguration, GoogleAccountProvider.Metadata)
@@ -27,8 +34,13 @@ public static class GoogleExtensions
                     [GoogleAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.CalendarRead,
                     [GoogleAccountProvider.CalendarReadScope], typeof(ICalendarReadFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.TasksRead,
+                    [GoogleTasks.ReadScope], typeof(ITaskReadFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.TasksWrite,
+                    [GoogleTasks.WriteScope], typeof(ITaskWriteFeature))
                 .AddFeatureProvider<IAccountFeatureContext, GoogleAccountFeatures>()
-                .AddProviderHttpClient(CalendarClientName);
+                .AddProviderHttpClient(CalendarClientName)
+                .AddProviderHttpClient(TasksClientName);
         }
     }
 }

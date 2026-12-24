@@ -167,20 +167,27 @@ public sealed class ConnectedAccountOAuthTests
     [Theory]
     [InlineData("graph", "Mail.Read", "Mail.ReadWrite", "Calendars.Read", "Calendars.ReadWrite")]
     [InlineData("google", "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify",
-        "https://www.googleapis.com/auth/calendar.readonly", null)]
+        "https://www.googleapis.com/auth/calendar.readonly", null,
+        "https://www.googleapis.com/auth/tasks.readonly", "https://www.googleapis.com/auth/tasks")]
     public async Task RequestedScopesMatchTheProviderAndSelection(string provider, string mailRead, string mailWrite,
-        string calendarRead, string? calendarWrite)
+        string calendarRead, string? calendarWrite, string? tasksRead = null, string? tasksWrite = null)
     {
         var store = new OwnerStores();
         await using var test = await ConnectedAccountTestHost.StartAsync(store, new FakeTimeProvider(), provider);
         using var owner = await test.SignInAsync(Guid.NewGuid());
         var signIn = provider == "graph" ? new[] { "openid", "profile", "email", "offline_access" } : ["openid", "profile", "email"];
         var path = $"/auth/accounts/{provider}/connect";
-        string[] all = calendarWrite is null ? [.. signIn, mailRead, mailWrite, calendarRead]
-            : [.. signIn, mailRead, mailWrite, calendarRead, calendarWrite];
+        string[] all = [.. signIn, mailRead, mailWrite, calendarRead,
+            .. new[] { calendarWrite, tasksRead, tasksWrite }.OfType<string>()];
         await test.BeginAsync(owner, path, expectedScopes: all);
         await test.BeginAsync(owner, path, ConnectedAccountAccess.CalendarRead, [.. signIn, calendarRead]);
         await test.BeginAsync(owner, path, ConnectedAccountAccess.MailWrite, [.. signIn, mailRead, mailWrite]);
+        if (tasksRead is not null && tasksWrite is not null)
+        {
+            await test.BeginAsync(owner, path, ConnectedAccountAccess.TasksRead, [.. signIn, tasksRead]);
+            await test.BeginAsync(owner, path, ConnectedAccountAccess.TasksWrite | ConnectedAccountAccess.TasksRead,
+                [.. signIn, tasksRead, tasksWrite]);
+        }
 
         using var none = await owner.PostAsync(path);
         Assert.Equal("/?accounts=select-access", none.Headers.Location?.OriginalString);

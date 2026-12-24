@@ -40,7 +40,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces, and the contracts a module's providers implement live with them (such as the weather provider contracts in `TayOs.Weather`). Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention, startup migration orchestration, the Data Protection key repository and EF readiness check registration. Exports no public types. |
 | `src/TayOs.Data.Postgres` | PostgreSQL operations (including atomic key inserts), model mappings, all production migrations and their design-time tooling, and the probe's PostgreSQL connection settings. The host selects it with `builder.TayOs.AddPostgres()`. |
-| `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. Named for its vendor because it serves several modules. |
+| `src/TayOs.Google` | Google OAuth registration data and Gmail, Calendar and Tasks features. Uses the provider SDK and the Gmail, Calendar and Tasks SDKs, not the web host. Named for its vendor because it serves several modules. |
 | `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its module because it serves only News. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
@@ -60,7 +60,7 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.AI.Tests` | `TayOs.AI` tests: the Copilot SDK adapter, chat and embedding clients, and session journaling and export, with fakes for the SDK. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
-| `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
+| `tests/TayOs.Google.Tests` | Google configuration and Gmail, Calendar and Tasks adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail and calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Agents.Tests` | Agent runs module tests: admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.News.Tests` | News module tests: fetching and the SSRF policy, robots handling, refresh, OPML, subscriptions, publishers, the digest agent and the news stores, plus the News pane against the module's real inputs. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
@@ -1091,6 +1091,13 @@ requires a fresh read, never a replay. Date-only values never shift; classify ti
 `TaskDue.InTimeZone`. A timed value can be kept unchanged or replaced with a date-only value or
 no due date, but never sent as a timed write.
 
+Google Tasks binds both features from `GoogleAccountFeatures`, covered by `tasks.readonly` (read) and
+`tasks` (write). Reads page through every list and task, skip deleted and hidden tasks, and read `due`
+as the date it names, since Google keeps no time of day. Edits patch only the changed title, notes or
+due date (completion sets `status`), so subtasks, links, assignment, deadlines and position stay as
+Google has them, and send the task's etag as `If-Match`. A 409 or 412 returns the task as Google has it
+now as a conflict; a 401 needs a reconnect and a 403 means the grant lacks Tasks write access.
+
 `TayOs.Mail` owns the Inbox, triage, cleanup, digest, embedding, mail settings and mailbox tool
 tables in the `mail` schema, with its own `mail.__ef_migrations_mail` history. Its `InitialCreate`
 creates the pgvector extension and the 1536-dimension HNSW index. Raw SQL in the
@@ -1530,13 +1537,13 @@ collection path. Path and loop checks compare each path segment in a canonical e
 check and the full link and request URLs, including IDs and query values, with only URL credentials
 removed. Tokens are never logged.
 
-## Gmail and Google Calendar requests
+## Gmail, Google Calendar and Google Tasks requests
 
-Gmail and Google Calendar requests use the official Gmail v1 and Calendar v3 .NET clients through
+Gmail, Google Calendar and Google Tasks requests use the official Gmail v1, Calendar v3 and Tasks v1 .NET clients through
 `GoogleSdkSession` in `src/TayOs.Google`. Build each request with the SDK's
 request builders and decode responses into its models, but send it with `SendRawAsync` or
 `GetAsync`, which send it once through the caller's typed `HttpClient` with one connected-account
-grant, only to `gmail.googleapis.com` or `www.googleapis.com`. The SDK's own transport, with its
+grant, only to `gmail.googleapis.com`, `tasks.googleapis.com` or `www.googleapis.com`. The SDK's own transport, with its
 retries, back-off, redirects and credential refresh, refuses to send, so a write can't be replayed.
 `GetAsync` keeps the Inbox readers' status mapping and returns the provider's error text for the
 adapter's own failure mapping. An unreadable success throws `GooglePayloadException`. SDK types
