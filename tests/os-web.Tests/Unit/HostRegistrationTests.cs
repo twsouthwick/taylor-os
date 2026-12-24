@@ -19,6 +19,7 @@ using TayOs.Services;
 using TayOs.News;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
+using TayOs.Tasks;
 using TayOs.Today;
 using TayOs.Weather;
 using TayOs.Weather.Noaa;
@@ -36,11 +37,11 @@ public sealed class HostRegistrationTests
         var builder = NewBuilder();
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        builder.TayOs.AddPlatform().AddPostgres().AddNews().AddCalendar().AddWeather().AddToday().AddOpenMeteo().AddNoaa().AddAgents();
+        builder.TayOs.AddPlatform().AddPostgres().AddNews().AddCalendar().AddWeather().AddTasks().AddToday().AddOpenMeteo().AddNoaa().AddAgents();
         var registered = Describe(builder.Services);
         builder.AddDashboard();
         builder.AddConnectedAccounts();
-        builder.TayOs.AddAgents().AddNoaa().AddOpenMeteo().AddToday().AddWeather().AddCalendar().AddNews().AddPostgres().AddPlatform();
+        builder.TayOs.AddAgents().AddNoaa().AddOpenMeteo().AddToday().AddTasks().AddWeather().AddCalendar().AddNews().AddPostgres().AddPlatform();
 
         Assert.Equal(registered, Describe(builder.Services));
     }
@@ -202,7 +203,11 @@ public sealed class HostRegistrationTests
         var agentRun = Assert.Single(registrations, r => r.Kind == new JobKind("RunAgent"));
         Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, true),
             (agentRun.ReplaySafe, agentRun.Lane, agentRun.Connection, agentRun.Coalescing, agentRun.RecordCopilotSessions));
-        Assert.All(registrations.Where(r => r != calendarApply && r != agentRun && !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
+        var tasksRefresh = Assert.Single(registrations, r => r.Kind == TaskJobKinds.Refresh);
+        Assert.Equal((true, JobConnection.Required, JobCoalescing.SameKindAndConnection, false),
+            (tasksRefresh.ReplaySafe, tasksRefresh.Connection, tasksRefresh.Coalescing, tasksRefresh.RecordCopilotSessions));
+        Assert.All(registrations.Where(r => r != calendarApply && r != agentRun && r != tasksRefresh &&
+                !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
             r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required, null, true),
                 (r.Lane, r.Coalescing, r.IdempotencyKey, r.Connection, r.Labels, r.RecordCopilotSessions)));
         Assert.All(registrations.Where(r => !r.Kind.IsAnyOf(CalendarJobKinds.PreviewCalendarChanges, CalendarJobKinds.ApplyCalendarChanges)),

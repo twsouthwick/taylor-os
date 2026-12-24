@@ -19,6 +19,6 @@ public sealed record ActionItemListData(IReadOnlyList<PaneActionItem> Items, Fun
     EventCallback<(PaneActionItem Item, PaneActionItemState State)> OnStateChanged);
 
 public sealed record DigestTopicsData(PaneMessageDigest Digest, DateTimeOffset Now, Func<string, bool> CanOpen,
-    EventCallback<string> OnOpenThread);
+    EventCallback<string> OnOpenThread, DigestStatusData Status);
 
 public sealed record DigestStatusData(WorkItemProgress? Job, string? Notice, bool HasDigest, PaneButton? Refresh = null);

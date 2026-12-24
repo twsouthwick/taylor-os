@@ -25,6 +25,7 @@
     <Project Path="src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj" />
     <Project Path="src/TayOs.Today/TayOs.Today.csproj" />
     <Project Path="src/TayOs.Weather/TayOs.Weather.csproj" />
+    <Project Path="src/TayOs.Tasks/TayOs.Tasks.csproj" />
     <Project Path="src/TayOs.Weather.Noaa/TayOs.Weather.Noaa.csproj" />
     <Project Path="src/TayOs.Weather.OpenMeteo/TayOs.Weather.OpenMeteo.csproj" />
   </Folder>

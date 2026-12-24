@@ -7,10 +7,16 @@
 
 <section class="inbox-briefing" aria-labelledby="inbox-briefing-title">
     <header>
-        <div class="briefing-title">
-            <h3 id="inbox-briefing-title">Inbox briefing</h3>
-            @if (_state.Mailboxes.Count > 0)
-            {
+        <h3 id="inbox-briefing-title">Inbox briefing</h3>
+        @if (_state.Mailboxes.Count > 0)
+        {
+            <div class="briefing-scope">
+                <select aria-label="Briefing mailbox" value="@_state.Alias" @onchange="e => _state.ChangeMailboxAsync(e.Value?.ToString())" disabled="@_state.Busy">
+                    @foreach (var mailbox in _state.Mailboxes)
+                    {
+                        <option value="@mailbox.Alias">@mailbox.DisplayName (@mailbox.ProviderLabel)</option>
+                    }
+                </select>
                 @if (_state.Triage?.Enabled == true)
                 {
                     <PaneRefreshButton Label="Sync Inbox" Busy="@_state.Active(MailJobKinds.SyncInbox)" Disabled="@_state.Busy" OnClick="RefreshAsync" />
@@ -20,16 +26,7 @@
                     <PaneRefreshButton Label="Refresh briefing" Busy="@_state.Active(MailJobKinds.DigestInboxBriefing)" Disabled="@_state.Busy"
                                        OnClick="RefreshAsync" />
                 }
-            }
-        </div>
-        @if (_state.Mailboxes.Count > 0)
-        {
-            <select aria-label="Briefing mailbox" value="@_state.Alias" @onchange="e => _state.ChangeMailboxAsync(e.Value?.ToString())" disabled="@_state.Busy">
-                @foreach (var mailbox in _state.Mailboxes)
-                {
-                    <option value="@mailbox.Alias">@mailbox.DisplayName (@mailbox.ProviderLabel)</option>
-                }
-            </select>
+            </div>
         }
     </header>
     @if (_state.Mailboxes.Count > 0)

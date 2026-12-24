@@ -27,6 +27,7 @@ public sealed partial class ProviderBoundaryTests
         ["Mail"] = ["TayOs.Mail", "TayOs.Models.InboxBriefing", "TayOs.Models.Briefing*", "TayOs.Models.InboxTriageStatus",
             "TayOs.Models.InboxDigestSummary", "TayOs.Models.CleanupChatTurn", "TayOs.Services.InboxText"],
         ["News"] = ["TayOs.Services.News", "TayOs.Models.News*", "TayOs.Models.RankedNewsDevelopment"],
+        ["Tasks"] = ["TayOs.Tasks"],
         ["Today"] = ["TayOs.Today", "TayOs.Models.TodayPaper*"],
         ["Weather"] = ["TayOs.Weather", "TayOs.Services.Weather"],
     };

@@ -8,6 +8,7 @@ using TayOs.Providers.Microsoft;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.News;
+using TayOs.Tasks;
 using TayOs.Today;
 using TayOs.Weather;
 using TayOs.Weather.Noaa;
@@ -33,7 +34,7 @@ internal static class DashboardHost
             .AddOpenMeteo()
             .AddNoaa();
 
-        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddToday().AddAgents();
+        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTasks().AddToday().AddAgents();
 
         var app = builder.Build();
         app.UseDashboard();

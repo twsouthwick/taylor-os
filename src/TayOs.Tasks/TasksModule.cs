@@ -1,0 +1,27 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Data;
+using TayOs.Plugins;
+using TayOs.Services;
+
+namespace TayOs.Tasks;
+
+public static class TasksModule
+{
+    extension(ITayOsBuilder builder)
+    {
+        public ITayOsBuilder AddTasks()
+        {
+            builder.AddDbModelPlugin<TaskModel>()
+                .AddJob<DashboardJobPayload, TaskRefresh>(TaskJobKinds.Refresh, replaySafe: true,
+                    coalescing: JobCoalescing.SameKindAndConnection, connection: JobConnection.Required,
+                    createPayload: _ => new("Tasks", "Refresh tasks", null), recordCopilotSessions: false);
+            builder.Builder.Services.TryAddScoped<TaskStore>();
+            builder.Builder.Services.TryAddScoped<ITaskSnapshots, TaskSnapshots>();
+            builder.Builder.Services.TryAddScoped<ITaskMutations, TaskMutations>();
+            builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, TaskRefreshAdmission>());
+            builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IAccountReconnectObserver, TaskReconnectObserver>());
+            return builder;
+        }
+    }
+}

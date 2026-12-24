@@ -3,4 +3,16 @@ label {
     align-items: center;
     gap: .35rem;
     font-size: .875rem;
+    flex-wrap: wrap;
+}
+
+input {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    input {
+        min-block-size: 44px;
+    }
 }
