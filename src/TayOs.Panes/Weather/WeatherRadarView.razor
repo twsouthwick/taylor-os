@@ -4,19 +4,16 @@
 @{ var report = Model.Report; }
 
 <PaneCard Title="Radar" HeadingId="weather-radar-title">
-    <div class="weather-radar__header">
-        <p class="weather-radar__source">
-            @if (Latest is { } latest)
-            {
-                <span>Latest frame captured <time datetime="@Iso(latest.CapturedAt)">@Format(latest.CapturedAt, "ddd d MMM HH:mm")@(Model.TimeZone is null ? "" : " place time")</time></span>
-            }
-            @if (Model.IsStale)
-            {
-                <StatusChip Tone="StatusTone.Warning">Delayed</StatusChip>
-            }
-        </p>
-        <button type="button" class="button-secondary" disabled="@Model.Loading" @onclick="Model.Refresh">Refresh radar</button>
-    </div>
+    <p class="weather-radar__source">
+        @if (Latest is { } latest)
+        {
+            <span>Latest frame captured <time datetime="@Iso(latest.CapturedAt)">@Format(latest.CapturedAt, "ddd d MMM HH:mm")@(Model.TimeZone is null ? "" : " place time")</time></span>
+        }
+        @if (Model.IsStale)
+        {
+            <StatusChip Tone="StatusTone.Warning">Delayed</StatusChip>
+        }
+    </p>
 
     @if (Frames.Count == 0)
     {

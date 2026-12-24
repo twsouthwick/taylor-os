@@ -104,7 +104,9 @@ as `IForecastFeature.Credit`. Place search stays `IWeatherPlaceSearch`. Read pla
 `user.WeatherPlaces` (`ListAsync`, `GetAsync(id)`); they load lazily, are keyed by ID on
 `user.Features`, and rebuild after the store publishes a place change. Test a link with
 `WeatherTestServices.PlaceAsync` and `WeatherPlaceTests.cs` in `tests/TayOs.Weather.Tests`.
-Cover readings outside provider coverage and a positive-order override.
+Cover readings outside provider coverage and a positive-order override. The Weather module's
+`LatestWeatherLink` (order 100, `src/TayOs.Weather/WeatherReadings.cs`) wraps the place's features to
+record the latest reads for the refresh job and pane; a decorator added after it sees unrecorded features.
 
 ## Add a link
 

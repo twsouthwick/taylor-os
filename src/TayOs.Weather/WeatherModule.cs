@@ -21,7 +21,7 @@ public static class WeatherModule
                 Enabled = builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] is { } configured
                     && bool.Parse(configured)
             });
-            return builder.AddWeatherModel().AddWeatherPlaces().AddDailyWeather()
+            return builder.AddWeatherModel().AddWeatherPlaces().AddDailyWeather().AddWeatherReadings()
                 .AddFeatureProvider<IUserFeatureContext, WeatherPlaceUserLink>();
         }
     }
