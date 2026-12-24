@@ -15,7 +15,7 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task AccessChooserShowsAndPreservesSelectedAdditionalAreas()
     {
-        const ConnectedAccountAccess extra = (ConnectedAccountAccess)16;
+        const ConnectedAccountAccess extra = (ConnectedAccountAccess)(1 << 28);
         await using var context = CreateContext();
         var provider = AccountsTabTests.Outlook with
         {
@@ -27,7 +27,7 @@ public sealed class AccountsComponentTests
             .Add(form => form.Initial, extra | ConnectedAccountAccess.MailWrite));
         Assert.Contains("Read contacts", chooser.Markup);
         await chooser.Find("input[name=mailAccess][value='0']").ChangeAsync("0");
-        Assert.True(chooser.Find("input[value='16']").HasAttribute("checked"));
+        Assert.True(chooser.Find($"input[value='{(int)extra}']").HasAttribute("checked"));
         Assert.False(chooser.Find("button").HasAttribute("disabled"));
     }
 

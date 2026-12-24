@@ -15,6 +15,8 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class ConnectedAccountOAuthTests
 {
+    private const ConnectedAccountAccess SyntheticAccess = (ConnectedAccountAccess)(1 << 28);
+    private const ConnectedAccountAccess UnregisteredAccess = (ConnectedAccountAccess)(1 << 29);
     private static readonly Guid Saved = Guid.NewGuid();
 
     [Fact]
@@ -211,8 +213,7 @@ public sealed class ConnectedAccountOAuthTests
     [Fact]
     public void RegisteredAccessAreasAndProviderNormalizersApplyRegardlessOfRegistrationOrder()
     {
-        const ConnectedAccountAccess extra = (ConnectedAccountAccess)16;
-        const ConnectedAccountAccess unregistered = (ConnectedAccountAccess)32;
+        const ConnectedAccountAccess extra = SyntheticAccess;
         var builder = Host.CreateApplicationBuilder();
         builder.TayOs.AddAccountScopes("custom", extra, ["read"], typeof(IInboxChangesFeature))
             .AddAccountScopes("other", extra, ["read"], typeof(IInboxChangesFeature))
@@ -228,14 +229,14 @@ public sealed class ConnectedAccountOAuthTests
         Assert.Equal(extra, scopes.Granted(response.RootElement, "custom", extra));
         Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "other", extra));
         Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "custom", ConnectedAccountAccess.MailRead));
-        Assert.Throws<ArgumentException>(() => options.Value.Add("custom", unregistered, ["read"], [typeof(IInboxChangesFeature)]));
+        Assert.Throws<ArgumentException>(() => options.Value.Add("custom", UnregisteredAccess, ["read"], [typeof(IInboxChangesFeature)]));
         Assert.Throws<ArgumentException>(() => options.Value.RegisterAccessArea(extra | ConnectedAccountAccess.MailRead, "Invalid"));
     }
 
     [Fact]
     public async Task OAuthAcceptsRegisteredAreaButRejectsUnknownAndCombinedFormValues()
     {
-        const ConnectedAccountAccess extra = (ConnectedAccountAccess)16;
+        const ConnectedAccountAccess extra = SyntheticAccess;
         const string path = "/auth/accounts/google/connect";
         var store = new OwnerStores();
         await using var test = await ConnectedAccountTestHost.StartAsync(store, new FakeTimeProvider(), configure: builder => builder
@@ -243,10 +244,10 @@ public sealed class ConnectedAccountOAuthTests
             .AddAccountScopes("google", extra, ["test.contacts"], typeof(IInboxChangesFeature)));
         var ownerId = Guid.NewGuid();
         using var owner = await test.SignInAsync(ownerId);
-        using var unknown = await owner.PostAsync(path, access: (ConnectedAccountAccess)32);
+        using var unknown = await owner.PostAsync(path, access: UnregisteredAccess);
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
         using var combined = await owner.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent(
-            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("access", "17")]));
+            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("access", $"{(int)(extra | ConnectedAccountAccess.MailRead)}")]));
         Assert.Equal(HttpStatusCode.BadRequest, combined.StatusCode);
 
         var mailbox = test.Provider.Seed(ownerId, "provider-subject", "contact@example.test");

@@ -1,0 +1,124 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using TayOs.Accounts;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Plugins;
+using TayOs.Services;
+
+namespace TayOs.Tasks;
+
+internal sealed class TaskRefresh(TaskStore store, IConnectedAccountRevisions revisions,
+    IJobStateStore jobs, TimeProvider clock, IOwnerChangePublisher changes) : IJobHandler<DashboardJobPayload>
+{
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
+    {
+        var connection = context.Connection ?? throw ConnectionChanged();
+        var alias = connection.Alias;
+        await using var readDb = await store.OpenAsync(ct);
+        if (readDb.CurrentOwnerId != context.User.Id || await store.AccountAsync(readDb, alias, ct) is not { } state)
+            throw ConnectionChanged();
+
+        var source = new TaskSourceKey(context.User.Id, alias, state.Revision);
+        var generation = (await TaskStore.SourceAsync(readDb, alias, ct))?.Generation;
+        var (account, binding) = await revisions.BindAsync(alias, source.Revision, ct);
+        if (binding is AccountGrantBindingStatus.GrantMissing or AccountGrantBindingStatus.RevisionChanged)
+            throw ConnectionChanged();
+        if (binding == AccountGrantBindingStatus.ProviderUnavailable)
+        {
+            await RecordAsync(TaskSourceStatus.Unavailable, null);
+            throw new JobFailedException("tasks_unavailable", "The Tasks provider is unavailable.");
+        }
+        if (account?.Alias != alias || account.Features.Get<ITaskReadFeature>() is not { } feature)
+            throw ConnectionChanged();
+
+        List<TaskListRow> lists;
+        try
+        {
+            lists = await ReadAllAsync(source, feature, ct);
+        }
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
+        {
+            await RecordAsync(TaskSourceStatus.Reconnect, null);
+            throw new JobReconnectException("Reconnect this account before refreshing Tasks.", "tasks_reconnect");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Provider exceptions can contain private response data. Do not attach them to job failures.
+            context.Log.LogWarning("Tasks refresh failed ({FailureType}).", ex.GetType().Name);
+            await RecordAsync(TaskSourceStatus.Unavailable, null);
+            throw new JobFailedException("tasks_unavailable", "Tasks could not be refreshed. The last good snapshot was kept.");
+        }
+
+        await RecordAsync(TaskSourceStatus.Fresh, lists);
+        return new(new([], [], 1, 0), "Tasks refreshed.");
+
+        async Task RecordAsync(TaskSourceStatus status, List<TaskListRow>? replacement)
+        {
+            await using var db = await store.OpenAsync(ct, locked: true);
+            if (!await jobs.HoldsLeaseAsync(db, context.Job.Lease, lockForCommit: true, ct))
+                throw new OperationCanceledException("The Tasks refresh lost its job lease.", ct);
+            var row = await TaskStore.SourceAsync(db, alias, ct);
+            if ((await store.AccountAsync(db, alias, ct))?.Revision != source.Revision || row?.Generation != generation)
+                throw ConnectionChanged();
+            row = await TaskStore.ResetGrantAsync(db, row, source, ct);
+            if (replacement is not null)
+            {
+                await TaskStore.DeleteListsAsync(db, alias, ct);
+                db.Set<TaskListRow>().AddRange(replacement);
+                row.LastGoodAt = clock.GetUtcNow();
+            }
+            // Only a complete read can restore visibility after a rejected grant or clear an unconfirmed write.
+            row.Status = status == TaskSourceStatus.Unavailable ? row.Status switch
+            {
+                TaskSourceStatus.Reconnect or TaskSourceStatus.OutcomeUnconfirmed => row.Status,
+                _ when row.LastGoodAt is not null => TaskSourceStatus.Stale,
+                _ => status
+            } : status;
+            row.Generation = Guid.NewGuid();
+            await db.SaveChangesAsync(ct);
+            await db.Database.CommitTransactionAsync(ct);
+            changes.Publish(source.OwnerId, TaskChangeTopics.Sources(alias));
+        }
+    }
+
+    private static async Task<List<TaskListRow>> ReadAllAsync(TaskSourceKey source, ITaskReadFeature feature, CancellationToken ct)
+    {
+        var lists = new List<TaskListRow>();
+        var keys = new HashSet<TaskListKey>();
+        foreach (var list in await feature.ListListsAsync(ct))
+        {
+            if (list.Key.AccountAlias != source.AccountAlias || string.IsNullOrEmpty(list.Key.ListId) || !keys.Add(list.Key))
+                throw new InvalidOperationException("The provider returned an invalid Tasks list identity.");
+            var row = new TaskListRow
+            {
+                OwnerId = source.OwnerId, AccountAlias = source.AccountAlias, ListId = list.Key.ListId, Name = list.Name
+            };
+            var items = new HashSet<TaskKey>();
+            foreach (var item in await feature.ListTasksAsync(list.Key, ct))
+            {
+                if (item.Key.List != list.Key || string.IsNullOrEmpty(item.Key.TaskId) || !items.Add(item.Key))
+                    throw new InvalidOperationException("The provider returned an invalid task identity.");
+                row.Items.Add(TaskItemRow.FromItem(source.OwnerId, item));
+            }
+            lists.Add(row);
+        }
+        return lists;
+    }
+
+    private static JobFailedException ConnectionChanged() =>
+        new("tasks_source_changed", "The Tasks source changed. Queue a new refresh.");
+}
+
+internal sealed class TaskRefreshAdmission(TaskStore store, IConnectedAccountRevisions revisions) : IJobAdmissionPolicy
+{
+    public JobKind Kind => TaskJobKinds.Refresh;
+
+    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    {
+        if (request.ConnectionAlias is not { } alias || await store.AccountAsync(db, alias, ct) is not { } state ||
+            (await revisions.BindAsync(alias, state.Revision, ct)).Account?.Features.Get<ITaskReadFeature>() is null)
+            throw new InvalidOperationException("Select an owned account with Tasks read access.");
+        return new(alias);
+    }
+}
