@@ -59,6 +59,26 @@
     box-shadow: inset 0 0 0 2px var(--accent);
 }
 
+.weather-hourly--compact {
+    margin-bottom: 0;
+}
+
+.weather-hourly--compact .weather-hourly__hour {
+    width: 5.25rem;
+    padding-inline: 0.3rem;
+}
+
+.weather-hourly--compact .weather-hourly__temperature:not(.weather-hourly__temperature--unavailable) {
+    font-size: 1rem;
+}
+
+/* "Unavailable" must stay on one line in the narrower hours. */
+.weather-hourly--compact .weather-hourly__temperature,
+.weather-hourly--compact .weather-hourly__precipitation {
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
 .weather-hourly__marks {
     display: flex;
     flex-wrap: wrap;

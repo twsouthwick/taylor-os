@@ -941,6 +941,8 @@ hardcoding URLs or connection strings in the app.
   readings. Missing conditions stay null; unrecognized codes become `Unknown`. Open-Meteo
   supplies daylight (`IsDay`) for current and hourly readings only. Weather and Today can use
   `WeatherConditionLabel` in `TayOs.Panes` for the same accessible label and local icon.
+  Both show hours with `WeatherHourlyStrip`; Today's card passes `Compact` for the next
+  `WeatherTodayCard.HourCount` hours with only the sky, temperature and precipitation chance.
   NOAA/NWS radar and base-map PNGs are kept in a bounded, process-local cache after validation.
   The dashboard uses opaque same-origin image URLs; the owner-authorized endpoint only reads that
   cache and requires browser revalidation. A cache miss returns 404 without contacting NOAA.

@@ -7,7 +7,7 @@
 else
 {
     <p class="weather-hourly__hint" aria-hidden="true">Scroll sideways for later hours →</p>
-    <div class="weather-hourly" tabindex="0" role="region" aria-labelledby="@HeadingId">
+    <div class="weather-hourly@(Compact ? " weather-hourly--compact" : "")" tabindex="0" role="region" aria-labelledby="@HeadingId">
         <ol class="weather-hourly__strip">
             @{
                 DateOnly? previous = null;
@@ -34,8 +34,11 @@ else
                         <span class="weather-hourly__bar" aria-hidden="true"><span style="@BarStyle(hour.PrecipitationChance)"></span></span>
                         <span><span class="visually-hidden">Precipitation chance </span>@WeatherFormat.Percent(hour.PrecipitationChance)</span>
                     </span>
-                    <span class="weather-hourly__wind"><span class="weather-hourly__label">Wind</span> @WeatherFormat.Wind(hour.WindSpeed, Unit)</span>
-                    <span class="weather-hourly__wind"><span class="weather-hourly__label">Gusts</span> @WeatherFormat.Wind(hour.WindGusts, Unit)</span>
+                    @if (!Compact)
+                    {
+                        <span class="weather-hourly__wind"><span class="weather-hourly__label">Wind</span> @WeatherFormat.Wind(hour.WindSpeed, Unit)</span>
+                        <span class="weather-hourly__wind"><span class="weather-hourly__label">Gusts</span> @WeatherFormat.Wind(hour.WindGusts, Unit)</span>
+                    }
                 </li>
             }
         </ol>
@@ -56,6 +59,9 @@ else
 
     /// <summary>The id of the heading that names the strip.</summary>
     [Parameter, EditorRequired] public string HeadingId { get; set; } = "";
+
+    /// <summary>Shows only the sky, temperature and precipitation chance in narrower hours, for summaries such as Today.</summary>
+    [Parameter] public bool Compact { get; set; }
 
     private IEnumerable<HourlyForecast> Ordered => Hours.OrderBy(hour => hour.Time);
 

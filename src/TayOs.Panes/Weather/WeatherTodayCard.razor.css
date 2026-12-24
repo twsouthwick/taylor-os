@@ -1,5 +1,6 @@
 .weather-today {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.45rem;
     min-width: 0;
     padding: 0.9rem 1rem;
@@ -14,15 +15,39 @@
 
 .weather-today__now {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     flex-wrap: wrap;
     gap: 0.4rem;
+}
+
+.weather-today__sky {
+    font-weight: 600;
+}
+
+.weather-today__sky ::deep .weather-condition > svg {
+    width: 1.75rem;
+    height: 1.75rem;
 }
 
 .weather-today__temperature {
     font-size: 1.6rem;
     font-weight: 700;
     color: var(--accent);
+}
+
+.weather-today__hours-title {
+    margin: 0.3rem 0 0;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 .weather-today__facts {
