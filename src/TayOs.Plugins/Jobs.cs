@@ -151,11 +151,14 @@ public sealed class JobConnectionAccount
     public string Alias { get; }
 
     /// <summary>The bound account, or null when the connection is missing or its provider is unavailable.</summary>
-    public Task<IConnectedAccount?> GetAsync(CancellationToken ct) => _user.Accounts.GetAsync(Alias, ct);
+    public Task<IConnectedAccount?> GetAsync(CancellationToken ct) => _user.ReadAccountAsync(Alias, ct);
 
     /// <summary>The bound account, and whether a readable grant's provider is no longer configured.</summary>
-    public Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(CancellationToken ct) =>
-        _user.Accounts.ResolveAsync(Alias, ct);
+    public async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(CancellationToken ct)
+    {
+        var account = await GetAsync(ct);
+        return (account, account is null && _user.IsAccountProviderUnavailable(Alias));
+    }
 }
 
 /// <summary>One claimed attempt of a job: the job, the user it runs as, and its connection.</summary>

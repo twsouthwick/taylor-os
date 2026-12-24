@@ -423,7 +423,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
                 new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",
                     clock.GetUtcNow().AddHours(1), SyncProvider.ClientId), ct,
                 ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead));
-            Alias = Assert.Single(await accounts.ListAsync(ct)).Alias;
+            Alias = Assert.Single(await scope.ServiceProvider.GetRequiredService<ITayOsUser>().ReadAccountsAsync(ct)).Alias;
             var changes = scope.ServiceProvider.GetRequiredService<IOwnerChanges>();
             InboxChanged = changes.Watch(MailChangeTopics.Inbox(Alias));
             CalendarChanged = changes.Watch(CalendarChangeTopics.Calendar(Alias));

@@ -75,7 +75,7 @@ internal sealed class MailPaperContributor(ISavedTodayInbox saved, ITayOsUser us
             IMessageLinkFeature? link = null;
             try
             {
-                link = (await user.Accounts.GetAsync(alias, ct))?.MessageLink;
+                link = (await user.ReadAccountAsync(alias, ct))?.MessageLink;
             }
             catch (Exception ex) when (PaperReadFailures.IsUnavailable(transient, ex))
             {
@@ -122,7 +122,7 @@ internal sealed class MailPaperContributor(ISavedTodayInbox saved, ITayOsUser us
         try
         {
             await AuthorizeAsync(ct);
-            var account = await user.Accounts.GetAsync(facts.MailboxAlias, ct);
+            var account = await user.ReadAccountAsync(facts.MailboxAlias, ct);
             if (account?.MessageBodies is not { } bodies)
                 return Unavailable("The full message isn't available from this mailbox.");
 

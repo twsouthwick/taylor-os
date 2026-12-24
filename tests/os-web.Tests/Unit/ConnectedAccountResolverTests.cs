@@ -260,6 +260,23 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
+    public async Task RevisionFencedBindingRejectsDifferentGrantsBeforeBuildingFeatures()
+    {
+        var grant = Grant("alias-1", ConnectedAccountProviders.Graph, Mail);
+        _accounts[Owner].GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(grant);
+        var resolver = CreateResolver();
+
+        Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
+            await resolver.Revisions.BindAsync(grant.ConnectionId, Guid.NewGuid(), default));
+        var (bound, status) = await resolver.Revisions.BindAsync(grant.ConnectionId, grant.Revision, default);
+
+        Assert.Equal(AccountGrantBindingStatus.Bound, status);
+        Assert.NotNull(bound?.Inbox);
+        Assert.Equal(Mail, bound!.Access);
+        await _accounts[Owner].Received(2).GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task MovesUseTheAccountsTokenAndRecheckAuthorizationBeforeSending()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
@@ -404,7 +421,7 @@ public sealed class ConnectedAccountResolverTests
             new DelegatedTokens("synthetic-access", "synthetic-refresh", _time.GetUtcNow().AddHours(1), "synthetic-client.apps.googleusercontent.com"), [],
             capabilities, "synthetic@example.test") { ProviderRow = TestAccountProviders.Row(provider, "synthetic-subject") };
 
-    private ConnectedAccountResolver CreateResolver(bool registerCalendar = true, bool registerCleanup = true,
+    private TestResolver CreateResolver(bool registerCalendar = true, bool registerCleanup = true,
         IDelegatedTokenRefresher? refresher = null, HttpClient? googleCalendar = null, bool registerCalendarChanges = true,
         HttpMessageHandler? mail = null, Guid? owner = null, Action<ITayOsBuilder>? configure = null)
     {
@@ -455,12 +472,23 @@ public sealed class ConnectedAccountResolverTests
             services.RemoveAllKeyed<IProviderAccountStore>(key);
             services.AddKeyedSingleton(key, _accounts[user]);
         }
+        var changes = new CurrentUserChanges(_changes, TestUsers.User(user));
+        services.AddSingleton(sp => new ConnectedAccountResolver(sp.GetRequiredService<AccountConnections>(), settings,
+            sp.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, sp,
+            sp.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), _time, changes, NullLogger<ConnectedAccountResolver>.Instance));
         var provider = services.BuildServiceProvider();
-        var connections = new AccountConnections(provider, provider.GetServices<AccountProviderDefinition>());
-        return new ConnectedAccountResolver(connections, settings,
-            provider.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, provider,
-            provider.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), _time,
-            new CurrentUserChanges(_changes, TestUsers.User(user)), NullLogger<ConnectedAccountResolver>.Instance);
+        return new(new ConnectedAccountRevisions(provider.GetRequiredService<AccountConnections>(), provider, changes));
+    }
+
+    private sealed record TestResolver(ConnectedAccountRevisions Revisions)
+    {
+        public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct) => (await ResolveAsync(alias, ct)).Account;
+
+        public async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(string alias, CancellationToken ct)
+        {
+            var (account, status, _) = await Revisions.ResolveAsync(alias, null, ct);
+            return (account, status == AccountGrantBindingStatus.ProviderUnavailable);
+        }
     }
 
     internal interface IUnsupportedFeature;

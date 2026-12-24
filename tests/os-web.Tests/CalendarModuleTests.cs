@@ -412,7 +412,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             Assert.Equal("connected", await store.SaveAsync(Provider.Kind.Id, null, new(account, account),
                 new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default,
                 access: ConnectedAccountAccess.CalendarRead));
-            return Assert.Single(await store.ListAsync(default), a => a.DisplayName == account).Alias;
+            return Assert.Single(await store.LoadAllAsync(default), a => a.DisplayName == account).ConnectionId;
         }
 
         internal async Task RunAsync(Guid expected, ILogger? log = null, CancellationToken ct = default)

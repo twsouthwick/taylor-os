@@ -310,7 +310,6 @@ public sealed class TodayPaperCurationTests
     private static ServiceProvider BuildSourceServices(HostApplicationBuilder host, IJobStateStore? jobs = null)
     {
         var features = new FeatureCollection();
-        features.Set(Substitute.For<IUserAccounts>());
         var user = Substitute.For<ITayOsUser>();
         user.Features.Returns(features);
         host.Services.TryAddSingleton(user);
@@ -378,10 +377,8 @@ public sealed class TodayPaperCurationTests
             accountFeatures.Set(Bodies);
             var account = Substitute.For<IConnectedAccount>();
             account.Features.Returns(accountFeatures);
-            var accounts = Substitute.For<IUserAccounts>();
-            accounts.GetAsync("office", Arg.Any<CancellationToken>()).Returns(account);
             var userFeatures = new FeatureCollection();
-            userFeatures.Set(accounts);
+            userFeatures.AddKeyed("office", account);
             _user = Substitute.For<ITayOsUser>();
             _user.Id.Returns(_owner);
             _user.Features.Returns(userFeatures);

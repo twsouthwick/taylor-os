@@ -32,14 +32,15 @@ public sealed class JobContextTests
     [Fact]
     public void UserFeaturesComeFromTheJobsOwner()
     {
-        var accounts = Substitute.For<IUserAccounts>();
+        var account = Substitute.For<IConnectedAccount>();
+        account.Alias.Returns("work");
         var feeds = Substitute.For<IUserFeeds>();
-        var user = TestUsers.Features(_job.OwnerId, accounts, feeds);
+        var user = TestUsers.Features(_job.OwnerId, [account], feeds);
 
         var context = TestUsers.Execution(_job, _queue, user: user);
 
         Assert.Same(user, context.User);
-        Assert.Same(accounts, context.User.Accounts);
+        Assert.Same(account, Assert.Single(context.User.Accounts));
         Assert.Same(feeds, context.User.Feeds);
     }
 
@@ -54,25 +55,20 @@ public sealed class JobContextTests
     public async Task ConnectionResolvesTheJobsAccountInTheOwnersScope()
     {
         var account = Substitute.For<IConnectedAccount>();
-        var accounts = Substitute.For<IUserAccounts>();
-        accounts.GetAsync("work", Arg.Any<CancellationToken>()).Returns(account);
-        accounts.ResolveAsync("work", Arg.Any<CancellationToken>()).Returns((account, false));
+        account.Alias.Returns("work");
         var context = TestUsers.Execution(_job with { ConnectionAlias = "work" }, _queue,
-            user: TestUsers.Features(_job.OwnerId, accounts));
+            user: TestUsers.Features(_job.OwnerId, [account]));
 
         Assert.Equal("work", context.Connection?.Alias);
         Assert.Same(account, await context.Connection!.GetAsync(default));
         Assert.Equal((account, false), await context.Connection.ResolveAsync(default));
-        await accounts.DidNotReceive().GetAsync(Arg.Is<string>(alias => alias != "work"), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task MissingOrUnavailableConnectionResolvesToNoAccount()
     {
-        var accounts = Substitute.For<IUserAccounts>();
-        accounts.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((IConnectedAccount?)null);
-        accounts.ResolveAsync("retired", Arg.Any<CancellationToken>()).Returns(((IConnectedAccount?)null, true));
-        var user = TestUsers.Features(_job.OwnerId, accounts);
+        var user = TestUsers.Features(_job.OwnerId);
+        user.Features.AddKeyed("retired", new AccountProviderUnavailable("retired", "retired", "Retired", default));
 
         var missing = TestUsers.Execution(_job with { ConnectionAlias = "gone" }, _queue, user: user);
         var retired = TestUsers.Execution(_job with { ConnectionAlias = "retired" }, _queue, user: user);

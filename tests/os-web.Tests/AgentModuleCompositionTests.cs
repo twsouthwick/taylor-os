@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Agents;
@@ -69,13 +70,18 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
             [new("calendar", "Synthetic account", new(now, now.AddDays(1), [calendar, new("other", "Other calendar", [])]), [], now)]);
         agenda.ReadIncludedCalendarAsync("calendar", "selected", Arg.Any<CancellationToken>())
             .Returns(new CalendarReadSelection(calendar, Guid.NewGuid()));
-        var account = Substitute.For<IConnectedAccount>();
         var messageLinks = Substitute.For<IMessageLinkFeature>();
         messageLinks.WebLink("mail-1").Returns(sources[0].Link);
-        account.Features.Returns(new FeatureCollection { [typeof(IMessageLinkFeature)] = messageLinks });
-        var accounts = Substitute.For<IUserAccounts>();
-        accounts.GetAsync("inbox", Arg.Any<CancellationToken>()).Returns(account);
-        accounts.ListAsync(Arg.Any<CancellationToken>()).Returns([new("unreadable", "Google", "Unshared", ConnectedAccountAccess.None)]);
+        var kind = new AccountProviderKind("synthetic", "Synthetic");
+        IConnectedAccount[] accounts =
+        [
+            new ConnectedAccount("inbox", kind, "Synthetic Inbox", new FeatureCollection
+            {
+                [typeof(IMessageLinkFeature)] = messageLinks,
+                [typeof(AccountAccess)] = new AccountAccess(ConnectedAccountAccess.MailRead)
+            }, NullChangeToken.Singleton),
+            new ConnectedAccount("unreadable", kind, "Unshared", new FeatureCollection(), NullChangeToken.Singleton)
+        ];
         var grants = Substitute.For<IConnectedAccountRevisions>();
         grants.ReadAsync<IInboxChangesFeature>("inbox", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
         grants.ReadAsync<ICalendarReadFeature>("calendar", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());

@@ -12,7 +12,7 @@ using static TayOs.Calendar.CalendarChangeSafety;
 namespace TayOs.Calendar;
 
 internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, CalendarChangeSafety safety, TimeProvider clock,
-    ILogger<CalendarChangeJobHandler> logger)
+    ILogger<CalendarChangeJobHandler> logger, IConnectedAccountRevisions revisions)
     : IJobHandler<JobPayload<CalendarChangeRequest>>, IJobHandler<JobPayload<Guid>>
 {
     private static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(15);
@@ -64,13 +64,13 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
         var destination = await safety.RequireConnectionAsync(request.Destination.Connection, ct);
         var source = request.Source is null ? null : request.Source.Connection == destination.Alias ? destination
             : await safety.RequireConnectionAsync(request.Source.Connection, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(context.User, destination, source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(destination, source, ct);
         var changes = await destinationCalendar.PreviewAsync(request, sourceCalendar, ct);
         var plan = new CalendarChangePlan(context.User.Id, context.Job.Id, clock.GetUtcNow() + PreviewLifetime,
             request, destination, source, changes);
         await plans.SaveAsync(plan, context.Job.Lease, ct);
         var (_, end) = request.GetWindow();
-        var names = (await context.User.Accounts.ListAsync(ct)).ToDictionary(account => account.Alias, account => account.DisplayName);
+        var names = (await context.User.ReadAccountsAsync(ct)).ToDictionary(account => account.Alias, account => account.DisplayName);
         var destinationLabel = $"{names.GetValueOrDefault(destination.Alias, _label)} / {changes.DestinationName}";
         var scope = source is not null
             ? $"{names.GetValueOrDefault(source.Alias, _label)} / {changes.SourceName} → {destinationLabel}" : destinationLabel;
@@ -94,7 +94,7 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
             throw Stale();
         }
         await RequireCurrentAsync(plan.Destination, plan.Source, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(context.User, plan.Destination, plan.Source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(plan.Destination, plan.Source, ct);
         var current = await destinationCalendar.PreviewAsync(plan.Request, sourceCalendar, ct);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(plan.Changes), JsonSerializer.SerializeToElement(current)))
         {
@@ -193,19 +193,19 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
         _ => new JobFailedException(failure.ErrorCode, failure.Message)
     };
 
-    private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(ITayOsUser user,
+    private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(
         CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
     {
-        var destinationCalendar = await BindAsync(user, destination, ct, destination: true);
+        var destinationCalendar = await BindAsync(destination, ct, destination: true);
         return (destinationCalendar,
-            source is null ? null : source == destination ? destinationCalendar : await BindAsync(user, source, ct));
+            source is null ? null : source == destination ? destinationCalendar : await BindAsync(source, ct));
     }
 
-    private async Task<ICalendarWriteFeature> BindAsync(ITayOsUser user, CalendarConnection scope, CancellationToken ct,
+    private async Task<ICalendarWriteFeature> BindAsync(CalendarConnection scope, CancellationToken ct,
         bool destination = false)
     {
         // The account has calendar changes only where its provider supports them and the grant includes calendar access.
-        var account = await user.Accounts.GetAsync(scope.Alias, ct);
+        var (account, _) = await revisions.BindAsync(scope.Alias, scope.Revision, ct);
         if (scope != await safety.RequireConnectionAsync(scope.Alias, ct))
         {
             throw Stale();

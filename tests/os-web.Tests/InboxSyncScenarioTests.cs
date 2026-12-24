@@ -156,6 +156,27 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task ReconnectingBeforeGrantBindingRetriesWithoutInvalidatingTheNewGeneration()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
+        var generation = await GenerationAsync(test, alias);
+        var queued = await QueueSyncAsync(test, alias);
+
+        // Run after the revision projection but before the resolver reads the delegated grant.
+        test.Faults.ArmBefore(sql => sql.Contains("FROM google.accounts", StringComparison.Ordinal)
+            && sql.Contains("\"ProtectedTokens\"", StringComparison.Ordinal) && sql.Contains("LIMIT 2", StringComparison.Ordinal),
+            () => ReconnectAsync(test, alias, "alice", "reconnected-access", DateTimeOffset.UtcNow.AddHours(1)));
+
+        var failure = await Assert.ThrowsAsync<TransientJobException>(() => test.RunAsync(queued));
+
+        Assert.Equal("connection_changed", failure.ErrorCode);
+        Assert.Equal(generation + 1, await GenerationAsync(test, alias));
+        Assert.Empty(test.Provider.InboxReads);
+    }
+
+    [PostgresFact]
     public async Task AMissingGrantRequiresReconnectAndACalendarOnlyAccountDoesNotReadMail()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
@@ -174,7 +195,8 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
-        var calendar = (await accounts.ListAsync(default)).Single(a => a.DisplayName == "Calendar only").Alias;
+        var calendar = (await test.Alice.GetRequiredService<ITayOsUser>().ReadAccountsAsync(default))
+            .Single(a => a.DisplayName == "Calendar only").Alias;
         var generation = await GenerationAsync(test, calendar, ConnectedAccountProviders.Graph);
 
         var missingAccess = await Assert.ThrowsAsync<JobFailedException>(() => test.SyncAsync(test.OwnerId, calendar));
