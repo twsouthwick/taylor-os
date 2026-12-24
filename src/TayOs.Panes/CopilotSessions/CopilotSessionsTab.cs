@@ -22,6 +22,8 @@ public sealed class CopilotSessionsTab : ControlPane
     private bool _unavailable;
 
     protected override string Badge => $"{_sessions.Count(s => s.IsActive)} active";
+    protected override string RailSummary => _filter.Label();
+    protected override string DetailBackLabel => "Back to sessions";
 
     protected override void OnInitialized()
     {
@@ -37,7 +39,7 @@ public sealed class CopilotSessionsTab : ControlPane
             _destination = destination;
             if (destination is { PaneId: CopilotSessionsPaneView.PaneId, ItemId: { } itemId } && Guid.TryParse(itemId, out var requested))
             {
-                _selectedId = requested;
+                SelectSession(requested);
             }
         }
 
@@ -78,7 +80,7 @@ public sealed class CopilotSessionsTab : ControlPane
                     : $"No {_filter.Label().ToLowerInvariant()} sessions.")
                 : PaneControl.For<CopilotSessionList, CopilotSessionListData>("sessions", PaneRegion.Main,
                     new(visible, Clock.GetUtcNow(), _selectedId,
-                        Handle<CopilotSessionSummary>(session => Run(() => _selectedId = session.Id))));
+                        Handle<CopilotSessionSummary>(session => Run(() => SelectSession(session.Id)))));
         }
 
         // Keyed by session, so selecting another session starts its output and live updates afresh.
@@ -136,5 +138,11 @@ public sealed class CopilotSessionsTab : ControlPane
     {
         action();
         return Task.CompletedTask;
+    }
+
+    private void SelectSession(Guid id)
+    {
+        _selectedId = id;
+        ShowDetail();
     }
 }
