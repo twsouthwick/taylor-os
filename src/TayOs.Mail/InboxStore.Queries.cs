@@ -12,13 +12,20 @@ internal sealed class EffectiveInboxAttention
 internal sealed record InboxThreadConnection(string Alias, string Provider, bool IsConnected, bool NeedsReconnect,
     string? DisplayName, DateTimeOffset? LastSyncedAtUtc);
 
-/// <summary>One synced Inbox message's thread facts. No preview text; that is read with <see cref="IInboxThreadIndex.ReadPreviewsAsync"/>.</summary>
+/// <summary>
+/// One synced message's thread facts, from the Inbox, a watched folder or Sent. No preview or body text; those are read with
+/// <see cref="IInboxThreadIndex.ReadPreviewsAsync"/> and <see cref="IInboxThreadIndex.ReadBodiesAsync"/>.
+/// </summary>
 internal sealed record InboxThreadMessage(
     string MailboxAlias, string? ConversationId, string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc,
-    bool NeedsYou);
+    bool NeedsYou, bool IsSent = false);
 
 /// <summary>The decrypted, synced preview of one message.</summary>
 internal sealed record InboxThreadPreview(string MailboxAlias, string MessageId, string Preview);
+
+/// <summary>One message's saved body, or why it isn't available. <see cref="Text"/> is set only when it is saved.</summary>
+internal sealed record InboxThreadBody(string MailboxAlias, string MessageId, ThreadMessageBodyState State, string? Text = null,
+    bool Truncated = false);
 
 /// <summary>Owner-scoped, read-only thread facts for <see cref="InboxMessageThreadSource"/>.</summary>
 internal interface IInboxThreadIndex
@@ -34,6 +41,12 @@ internal interface IInboxThreadIndex
 
     /// <summary>Reads the owner's synced previews for the given messages in one query. Missing messages are omitted.</summary>
     Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the saved bodies of the given messages, with a state for each one. Bodies are returned only for mailboxes that can
+    /// still read mail. Use it for a single thread; thread lists don't load bodies.
+    /// </summary>
+    Task<IReadOnlyList<InboxThreadBody>> ReadBodiesAsync(IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct);
 }
 
 /// <summary>
@@ -195,20 +208,37 @@ internal sealed partial class InboxStore
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         var all = db.InboxMessages;
+        var allSent = db.SentMailMessages;
         var messages = ReadableThreadMessages(db)
             .Where(m => connectionAlias == null || m.MailboxAlias == connectionAlias);
+        // A sent message also in the Inbox or a watched folder is listed once, from there.
+        var sent = ReadableSentMessages(db)
+            .Where(m => (connectionAlias == null || m.MailboxAlias == connectionAlias)
+                && !all.Any(o => o.MailboxAlias == m.MailboxAlias && o.ProviderMessageId == m.ProviderMessageId));
         if (activeSince is { } since)
         {
             // Keeps every synced message of a thread that had activity in the window, so the thread is complete.
             messages = messages.Where(m => (m.ConversationId == null && m.ReceivedAtUtc >= since)
-                || (m.ConversationId != null && all.Any(o => o.MailboxAlias == m.MailboxAlias
-                    && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since)));
+                || (m.ConversationId != null && (all.Any(o => o.MailboxAlias == m.MailboxAlias
+                    && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since)
+                    || allSent.Any(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since))));
+            sent = sent.Where(m => (m.ConversationId == null && m.ReceivedAtUtc >= since)
+                || (m.ConversationId != null && (all.Any(o => o.MailboxAlias == m.MailboxAlias
+                    && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since)
+                    || allSent.Any(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since))));
         }
-        return await InboxQueries.WithEffectiveAttention(db, platform, messages)
+        var received = await InboxQueries.WithEffectiveAttention(db, platform, messages)
             .Select(row => new InboxThreadMessage(row.Message.MailboxAlias, row.Message.ConversationId, row.Message.ProviderMessageId,
                 row.Message.Sender, row.Message.Subject, row.Message.ReceivedAtUtc, row.Message.HandledAtUtc == null
-                    && row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe))
+                    && row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe, false))
             .ToListAsync(ct);
+        // Sent mail is never triaged, so it never marks a thread as needing the owner.
+        var replies = await sent
+            .Select(m => new InboxThreadMessage(m.MailboxAlias, m.ConversationId, m.ProviderMessageId, m.Sender, m.Subject,
+                m.ReceivedAtUtc, false, true))
+            .ToListAsync(ct);
+        var seen = received.Select(m => (m.MailboxAlias, m.MessageId)).ToHashSet();
+        return [.. received, .. replies.Where(m => seen.Add((m.MailboxAlias, m.MessageId)))];
     }
 
     public async Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct)
@@ -226,11 +256,71 @@ internal sealed partial class InboxStore
             .Where(m => ids.Contains(m.ProviderMessageId))
             .Select(m => new { m.MailboxAlias, m.ProviderMessageId, m.Preview })
             .ToListAsync(ct);
-        // The query matches on message id only; the same id on another of the owner's mailboxes is dropped here.
-        return stored.Where(m => wanted.Contains((m.MailboxAlias, m.ProviderMessageId)))
+        var sent = await ReadableSentMessages(db)
+            .Where(m => ids.Contains(m.ProviderMessageId))
+            .Select(m => new { m.MailboxAlias, m.ProviderMessageId, m.Preview })
+            .ToListAsync(ct);
+        // The queries match on message id only; the same id on another of the owner's mailboxes is dropped here.
+        var previews = stored.Where(m => wanted.Contains((m.MailboxAlias, m.ProviderMessageId)))
             .Select(m => new InboxThreadPreview(m.MailboxAlias, m.ProviderMessageId,
                 ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview)))
             .ToList();
+        var seen = previews.Select(p => (p.MailboxAlias, p.MessageId)).ToHashSet();
+        previews.AddRange(sent.Where(m => wanted.Contains((m.MailboxAlias, m.ProviderMessageId)) && seen.Add((m.MailboxAlias, m.ProviderMessageId)))
+            .Select(m => new InboxThreadPreview(m.MailboxAlias, m.ProviderMessageId,
+                m.Preview is not null && ProtectedCache.TryUnprotect(
+                    cache.ForMailbox(ownerId, m.MailboxAlias, SentMailStore.PreviewField, m.ProviderMessageId), m.Preview, out var text)
+                    ? text! : "")));
+        return previews;
+    }
+
+    public async Task<IReadOnlyList<InboxThreadBody>> ReadBodiesAsync(IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages,
+        CancellationToken ct)
+    {
+        if (messages.Count == 0)
+        {
+            return [];
+        }
+
+        var wanted = messages.ToHashSet();
+        var aliases = wanted.Select(m => m.MailboxAlias).Distinct(StringComparer.Ordinal).ToList();
+        var ids = wanted.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).ToList();
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
+        // Saved bodies are shown only while the account can still read mail; a disconnected source keeps its previews.
+        var readable = (await platform.Mailboxes(db).Where(a => aliases.Contains(a.Alias)).Select(a => a.Alias).ToListAsync(ct))
+            .ToHashSet(StringComparer.Ordinal);
+        var stored = (await db.MessageBodies.AsNoTracking()
+                .Where(b => aliases.Contains(b.MailboxAlias) && ids.Contains(b.ProviderMessageId))
+                .Select(b => new { b.MailboxAlias, b.ProviderMessageId, b.Status, b.Body, b.Truncated })
+                .ToListAsync(ct))
+            .Where(b => wanted.Contains((b.MailboxAlias, b.ProviderMessageId)))
+            .ToDictionary(b => (b.MailboxAlias, b.ProviderMessageId));
+        return [.. wanted.Select(m =>
+        {
+            if (!readable.Contains(m.MailboxAlias))
+            {
+                return new InboxThreadBody(m.MailboxAlias, m.MessageId, ThreadMessageBodyState.Unavailable);
+            }
+            if (!stored.TryGetValue(m, out var body))
+            {
+                return new InboxThreadBody(m.MailboxAlias, m.MessageId, ThreadMessageBodyState.Pending);
+            }
+            if (body.Status != MessageBodyStatus.Saved)
+            {
+                return new InboxThreadBody(m.MailboxAlias, m.MessageId, ThreadMessageBodyState.Failed);
+            }
+            return body.Body is not null && ProtectedCache.TryUnprotect(
+                    cache.ForMailbox(ownerId, m.MailboxAlias, MessageBodyStore.BodyField, m.MessageId), body.Body, out var text)
+                ? new InboxThreadBody(m.MailboxAlias, m.MessageId, ThreadMessageBodyState.Saved, text, body.Truncated)
+                : new InboxThreadBody(m.MailboxAlias, m.MessageId, ThreadMessageBodyState.Unavailable);
+        })];
+    }
+
+    private IQueryable<SentMailMessageRecord> ReadableSentMessages(TayOsDbContextBase db)
+    {
+        var unreadable = platform.AccountsWithoutMailRead(db);
+        return db.SentMailMessages.AsNoTracking().Where(message => !unreadable.Any(account => account.Alias == message.MailboxAlias));
     }
 
     private IQueryable<InboxMessageRecord> ReadableThreadMessages(TayOsDbContextBase db)

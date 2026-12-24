@@ -29,6 +29,14 @@ public static class MessagesText
     public static string Facts(PaneMessageThread thread) =>
         $"{Count(thread.ParticipantCount, "participant")} · {Count(thread.MessageCount, "message")}";
 
+    /// <summary>Why a message shows its preview instead of its full text.</summary>
+    public static string PreviewLabel(PaneMessageBodyState state) => state switch
+    {
+        PaneMessageBodyState.Pending => "Full text not saved yet. Showing a preview.",
+        PaneMessageBodyState.Failed => "The full text couldn't be read. Showing a preview.",
+        _ => "The full text isn't available. Showing a preview."
+    };
+
     public static string AskedOf(PaneActionAssignee assignee) => assignee switch
     {
         PaneActionAssignee.Me => "Asked of you",

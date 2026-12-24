@@ -17,7 +17,7 @@ partial class MailMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223013527_InitialCreate";
+    public override string LastMigrationId => "20261224101844_StoreMessageBodiesAndSent";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -706,6 +706,44 @@ partial class MailMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.HasAnnotation("TayOs:ModelPlugin", "mail");
             });
 
+        modelBuilder.Entity("TayOs.Mail.MessageBodyRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ProviderMessageId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("integer");
+
+                b.Property<string>("Body")
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset>("ReadAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<bool>("Truncated")
+                    .HasColumnType("boolean");
+
+                b.HasKey("OwnerId", "MailboxAlias", "ProviderMessageId");
+
+                b.ToTable("message_bodies", "mail");
+
+                b.HasAnnotation("TayOs:ModelPlugin", "mail");
+            });
+
         modelBuilder.Entity("TayOs.Mail.MessageDigestRecord", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -905,6 +943,107 @@ partial class MailMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.HasAnnotation("TayOs:ModelPlugin", "mail");
             });
 
+        modelBuilder.Entity("TayOs.Mail.SentMailMessageRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ProviderMessageId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<string>("ConversationId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<DateTimeOffset>("FirstSeenAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Preview")
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset>("ReceivedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Sender")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<string>("Subject")
+                    .IsRequired()
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)");
+
+                b.Property<DateTimeOffset>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("OwnerId", "MailboxAlias", "ProviderMessageId");
+
+                b.HasIndex("OwnerId", "ReceivedAtUtc");
+
+                b.HasIndex("OwnerId", "MailboxAlias", "ConversationId");
+
+                b.ToTable("sent_messages", "mail");
+
+                b.HasAnnotation("TayOs:ModelPlugin", "mail");
+            });
+
+        modelBuilder.Entity("TayOs.Mail.SentMailStateRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Cursor")
+                    .HasColumnType("text");
+
+                b.Property<int>("CursorResets")
+                    .HasColumnType("integer");
+
+                b.Property<string>("FolderId")
+                    .IsRequired()
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<DateTimeOffset?>("LastAttemptAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset?>("LastSuccessAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<uint>("xmin")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
+                b.HasKey("OwnerId", "MailboxAlias");
+
+                b.ToTable("sent_sync_states", "mail");
+
+                b.HasAnnotation("TayOs:ModelPlugin", "mail");
+            });
+
         modelBuilder.Entity("TayOs.Mail.WatchedMailFolderRecord", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -1091,6 +1230,15 @@ partial class MailMigrationsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("TayOs.Mail.MessageBodyRecord", b =>
+            {
+                b.HasOne("TayOs.Data.AccountConnection", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("TayOs.Mail.MessageDigestRecord", b =>
             {
                 b.HasOne("owners", null)
@@ -1126,6 +1274,24 @@ partial class MailMigrationsDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("FK_prepared_mailbox_operations_account_connections");
+            });
+
+        modelBuilder.Entity("TayOs.Mail.SentMailMessageRecord", b =>
+            {
+                b.HasOne("TayOs.Mail.SentMailStateRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Mail.SentMailStateRecord", b =>
+            {
+                b.HasOne("TayOs.Data.AccountConnection", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Mail.WatchedMailFolderRecord", b =>

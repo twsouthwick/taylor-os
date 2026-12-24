@@ -49,6 +49,8 @@ internal static class WatchedMailIndex
     {
         if (ids.Count == 0) return;
         await db.MailFolderMessages.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId)).ExecuteDeleteAsync(ct);
+        // Deleted, spam or trashed mail leaves Sent too.
+        await db.SentMailMessages.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId)).ExecuteDeleteAsync(ct);
         var rows = await db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId))
             .ToArrayAsync(ct);
         db.InboxMessages.RemoveRange(rows);

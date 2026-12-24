@@ -87,7 +87,11 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
             .Select(m => m.ProviderMessageId).ToArrayAsync(ct);
         // The messages cascade with the folder row.
         var removed = await db.WatchedMailFolders.Where(f => f.MailboxAlias == alias && f.FolderId == folderId).ExecuteDeleteAsync(ct);
-        if (removed > 0) await WatchedMailIndex.RefreshAsync(db, cache, alias, time.GetUtcNow(), ids, new HashSet<string>(), ct);
+        if (removed > 0)
+        {
+            await WatchedMailIndex.RefreshAsync(db, cache, alias, time.GetUtcNow(), ids, new HashSet<string>(), ct);
+            await MessageBodyStore.PurgeOrphansAsync(db, alias, ct);
+        }
         await locked.CommitAsync(ct);
         if (removed > 0)
         {
@@ -203,6 +207,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
         var movedFromInbox = batch.Upserts.Where(m => !m.FolderIds.Contains("INBOX", StringComparer.Ordinal))
             .Select(m => m.Message.Id).ToHashSet(StringComparer.Ordinal);
         await WatchedMailIndex.RefreshAsync(db, cache, alias, now, affected, movedFromInbox, ct, deferUnmatched: true);
+        await MessageBodyStore.PurgeOrphansAsync(db, alias, ct);
         await transaction.CommitAsync(ct);
         ownerChanges.Publish(ownerId, MailChangeTopics.Folders(alias));
         if (affected.Count > 0 || batch.RemovedFromAllFolders.Count > 0)
@@ -222,6 +227,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
         if (fenced != InboxWriteResult.Saved) return fenced;
         var ids = await pending.Select(m => m.ProviderMessageId).ToArrayAsync(ct);
         await WatchedMailIndex.RemoveExcludedAsync(db, cache, alias, ids, ct);
+        await MessageBodyStore.PurgeOrphansAsync(db, alias, ct);
         await transaction.CommitAsync(ct);
         return InboxWriteResult.Saved;
     }

@@ -27,6 +27,8 @@ internal sealed class GmailMailFoldersFeature(IAccountFeatureContext context) : 
     private Task<IReadOnlyList<MailFolder>> ListLabelsAsync(CancellationToken ct) =>
         context.Tokens.ReadWithRetryAsync(token => GmailLabelReader.ListAsync(context.Http, token, ct), ct);
 
+    public string? SentFolderId => "SENT";
+
     public async Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(folderId);
