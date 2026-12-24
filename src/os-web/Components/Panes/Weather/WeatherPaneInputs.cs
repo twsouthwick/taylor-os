@@ -210,7 +210,7 @@ internal static class WeatherPaneInputs
     {
         var options = services.LastOrDefault(service => !service.IsKeyedService && service.ServiceType == typeof(Module.WeatherOptions));
         if (options?.ImplementationInstance is not Module.WeatherOptions { Enabled: true })
-            return services;
+            return services.AddPaneView<WeatherSetupUnavailableView>();
         services.TryAddScoped<IWeatherPaneInputs, WeatherPaneSource>();
         return services.AddPaneView<WeatherPaneView>();
     }
