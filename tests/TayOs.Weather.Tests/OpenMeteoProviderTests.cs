@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Weather.OpenMeteo;
@@ -52,6 +53,11 @@ public sealed class OpenMeteoProviderTests
             "temperature_unit", "wind_speed_unit", "precipitation_unit", "timeformat"], query.Keys);
         Assert.Equal("45.52", query["latitude"]);
         Assert.Equal("-122.68", query["longitude"]);
+        Assert.Equal("temperature_2m,apparent_temperature,wind_speed_10m,relative_humidity_2m,precipitation,weather_code,is_day",
+            query["current"]);
+        Assert.Equal("temperature_2m,precipitation_probability,wind_speed_10m,wind_gusts_10m,weather_code,is_day", query["hourly"]);
+        Assert.Equal("temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,"
+            + "wind_gusts_10m_max,sunrise,sunset,weather_code", query["daily"]);
         Assert.Equal("48", query["forecast_hours"]);
         Assert.Equal("7", query["forecast_days"]);
         Assert.Equal("auto", query["timezone"]);
@@ -59,6 +65,35 @@ public sealed class OpenMeteoProviderTests
         Assert.Equal(new CurrentWeather(DateTimeOffset.FromUnixTimeSeconds(1797955200), 8.3, null, 10, null, 0), weather.Current);
         Assert.Equal(Retrieved, weather.RetrievedAt);
         Assert.Null(weather.Forecast);
+    }
+
+    [Theory]
+    [InlineData(0, 1, WeatherCondition.Clear, true)]
+    [InlineData(1, 0, WeatherCondition.MostlyClear, false)]
+    [InlineData(2, null, WeatherCondition.PartlyCloudy, null)]
+    [InlineData(3, 2, WeatherCondition.Cloudy, null)]
+    [InlineData(48, null, WeatherCondition.Fog, null)]
+    [InlineData(55, null, WeatherCondition.Drizzle, null)]
+    [InlineData(57, null, WeatherCondition.FreezingDrizzle, null)]
+    [InlineData(63, null, WeatherCondition.Rain, null)]
+    [InlineData(67, null, WeatherCondition.FreezingRain, null)]
+    [InlineData(77, null, WeatherCondition.Snow, null)]
+    [InlineData(82, null, WeatherCondition.Showers, null)]
+    [InlineData(85, null, WeatherCondition.Snow, null)]
+    [InlineData(97, null, WeatherCondition.Thunderstorm, null)]
+    [InlineData(99, null, WeatherCondition.Thunderstorm, null)]
+    [InlineData(-1, 0, WeatherCondition.Unknown, false)]
+    public async Task ForecastKeepsAConditionOnlyCurrentReading(int code, int? daylight, WeatherCondition condition, bool? isDay)
+    {
+        var clients = new FakeClients(JsonSerializer.Serialize(new
+        {
+            current = new { time = 1797955200, weather_code = code, is_day = daylight },
+        }));
+
+        var weather = await Provider(clients).ReadWeatherAsync(45.52, -122.68, default);
+
+        Assert.NotNull(weather.Current);
+        Assert.Equal((condition, isDay, (double?)null), (weather.Current.Condition, weather.Current.IsDay, weather.Current.Temperature));
     }
 
     [Fact]
@@ -70,11 +105,12 @@ public sealed class OpenMeteoProviderTests
             {"timezone":"America/New_York","utc_offset_seconds":-14400,
              "hourly":{"time":[1793516400,1793509200,1793512800],
                 "temperature_2m":[4.5,6.1,5],"precipitation_probability":[20,10,null],
-                "wind_speed_10m":[12,14,13],"wind_gusts_10m":[30,null,28]},
+                "wind_speed_10m":[12,14,13],"wind_gusts_10m":[30,null,28],
+                "weather_code":[null,0,100],"is_day":[1,0,null]},
              "daily":{"time":[1793592000,1793505600],
                 "temperature_2m_max":[12,11],"temperature_2m_min":[2,null],"precipitation_probability_max":[35,40],
                 "wind_speed_10m_max":[20,22],"wind_gusts_10m_max":[45,50],
-                "sunrise":[1793620800,null],"sunset":[1793657400,1793571000]}}
+                "sunrise":[1793620800,null],"sunset":[1793657400,1793571000],"weather_code":[73,null]}}
             """);
 
         var forecast = (await Provider(clients).ReadWeatherAsync(40.71, -74.01, default)).Forecast!;
@@ -83,12 +119,40 @@ public sealed class OpenMeteoProviderTests
         Assert.Equal([1793509200, 1793512800, 1793516400], forecast.Hours.Select(hour => hour.Time.ToUnixTimeSeconds()));
         Assert.Equal([TimeSpan.FromHours(-4), TimeSpan.FromHours(-5), TimeSpan.FromHours(-5)],
             forecast.Hours.Select(hour => TimeZoneInfo.ConvertTime(hour.Time, forecast.TimeZone).Offset));
-        Assert.Equal(new HourlyForecast(DateTimeOffset.FromUnixTimeSeconds(1793509200), 6.1, 10, 14, null), forecast.Hours[0]);
+        Assert.Equal(new HourlyForecast(DateTimeOffset.FromUnixTimeSeconds(1793509200), 6.1, 10, 14, null)
+        {
+            Condition = WeatherCondition.Clear,
+            IsDay = false,
+        }, forecast.Hours[0]);
         Assert.Null(forecast.Hours[1].PrecipitationChance);
+        Assert.Equal(WeatherCondition.Unknown, forecast.Hours[1].Condition);
+        Assert.Null(forecast.Hours[1].IsDay);
+        Assert.Null(forecast.Hours[2].Condition);
+        Assert.True(forecast.Hours[2].IsDay);
         Assert.Equal([new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 2)], forecast.Days.Select(day => day.Date));
         Assert.Null(forecast.Days[0].Low);
         Assert.Null(forecast.Days[0].Sunrise);
+        Assert.Null(forecast.Days[0].Condition);
+        Assert.Equal(WeatherCondition.Snow, forecast.Days[1].Condition);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1793620800), forecast.Days[1].Sunrise);
+    }
+
+    [Fact]
+    public void EarlierReadingsWithoutConditionFieldsStillDeserialize()
+    {
+        var current = JsonSerializer.Deserialize<CurrentWeather>("""
+            {"modelTime":"2026-12-22T16:00:00Z","temperature":8,"feelsLike":7,"windSpeed":10,"humidity":90,"precipitation":0}
+            """, JsonSerializerOptions.Web);
+        var hour = JsonSerializer.Deserialize<HourlyForecast>("""
+            {"time":"2026-12-22T17:00:00Z","temperature":9,"precipitationChance":20,"windSpeed":10,"windGusts":15}
+            """, JsonSerializerOptions.Web);
+        var day = JsonSerializer.Deserialize<DailyForecast>("""
+            {"date":"2026-12-22","high":9,"low":2,"precipitationChance":40,"windSpeed":12,"windGusts":30,"sunrise":null,"sunset":null}
+            """, JsonSerializerOptions.Web);
+
+        Assert.Equal(new CurrentWeather(Retrieved, 8, 7, 10, 90, 0), current);
+        Assert.Equal(new HourlyForecast(Retrieved.AddHours(1), 9, 20, 10, 15), hour);
+        Assert.Equal(new DailyForecast(new(2026, 12, 22), 9, 2, 40, 12, 30, null, null), day);
     }
 
     [Fact]

@@ -935,6 +935,10 @@ hardcoding URLs or connection strings in the app.
   alerts as separate external resources.
   Leave it off for everyday development and use fake HTTP responses and pane inputs in tests.
   See [hosted Weather](deploy/OPERATIONS.md#hosted-weather) for terms and quotas.
+  Open-Meteo maps its weather codes to Core's `WeatherCondition` for current, hourly, and daily
+  readings. Missing conditions stay null; unrecognized codes become `Unknown`. Open-Meteo
+  supplies daylight (`IsDay`) for current and hourly readings only. Weather and Today can use
+  `WeatherConditionLabel` in `TayOs.Panes` for the same accessible label and local icon.
   NOAA/NWS radar and base-map PNGs are kept in a bounded, process-local cache after validation.
   The dashboard uses opaque same-origin image URLs; the owner-authorized endpoint only reads that
   cache and requires browser revalidation. A cache miss returns 404 without contacting NOAA.

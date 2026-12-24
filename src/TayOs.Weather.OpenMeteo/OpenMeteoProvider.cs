@@ -42,10 +42,10 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
             {
                 ["latitude"] = latitude.ToString(CultureInfo.InvariantCulture),
                 ["longitude"] = longitude.ToString(CultureInfo.InvariantCulture),
-                ["current"] = "temperature_2m,apparent_temperature,wind_speed_10m,relative_humidity_2m,precipitation",
-                ["hourly"] = "temperature_2m,precipitation_probability,wind_speed_10m,wind_gusts_10m",
+                ["current"] = "temperature_2m,apparent_temperature,wind_speed_10m,relative_humidity_2m,precipitation,weather_code,is_day",
+                ["hourly"] = "temperature_2m,precipitation_probability,wind_speed_10m,wind_gusts_10m,weather_code,is_day",
                 ["daily"] = "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,"
-                    + "wind_gusts_10m_max,sunrise,sunset",
+                    + "wind_gusts_10m_max,sunrise,sunset,weather_code",
                 ["forecast_hours"] = "48",
                 ["forecast_days"] = "7",
                 ["timezone"] = "auto",
@@ -61,11 +61,16 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
 
     private static CurrentWeather? ParseCurrent(ForecastCurrent? current)
     {
-        if (current is null or { Temperature: null, FeelsLike: null, WindSpeed: null, Humidity: null, Precipitation: null })
+        if (current is null or
+            { Temperature: null, FeelsLike: null, WindSpeed: null, Humidity: null, Precipitation: null, WeatherCode: null })
             return null;
 
         return new(Instant(current.Time ?? throw new InvalidDataException("Missing model timestamp.")),
-            current.Temperature, current.FeelsLike, current.WindSpeed, current.Humidity, current.Precipitation);
+            current.Temperature, current.FeelsLike, current.WindSpeed, current.Humidity, current.Precipitation)
+        {
+            Condition = ParseCondition(current.WeatherCode),
+            IsDay = ParseIsDay(current.IsDay),
+        };
     }
 
     private static WeatherForecast? ParseForecast(ForecastReply reply)
@@ -77,7 +82,11 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
         var hours = reply.Hourly is { Time: { Length: > 0 } hourTimes } hourly
             ? hourTimes.Select((time, index) => new HourlyForecast(Instant(time),
                     At(hourly.Temperature, index, hourTimes), At(hourly.PrecipitationChance, index, hourTimes),
-                    At(hourly.WindSpeed, index, hourTimes), At(hourly.WindGusts, index, hourTimes)))
+                    At(hourly.WindSpeed, index, hourTimes), At(hourly.WindGusts, index, hourTimes))
+                {
+                    Condition = ParseCondition(At(hourly.WeatherCode, index, hourTimes)),
+                    IsDay = ParseIsDay(At(hourly.IsDay, index, hourTimes)),
+                })
                 .DistinctBy(hour => hour.Time).OrderBy(hour => hour.Time).ToArray()
             : [];
         var days = reply.Daily is { Time: { Length: > 0 } dayTimes } daily
@@ -86,11 +95,40 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
                     At(daily.High, index, dayTimes), At(daily.Low, index, dayTimes),
                     At(daily.PrecipitationChance, index, dayTimes), At(daily.WindSpeed, index, dayTimes),
                     At(daily.WindGusts, index, dayTimes), OptionalInstant(At(daily.Sunrise, index, dayTimes)),
-                    OptionalInstant(At(daily.Sunset, index, dayTimes))))
+                    OptionalInstant(At(daily.Sunset, index, dayTimes)))
+                {
+                    Condition = ParseCondition(At(daily.WeatherCode, index, dayTimes)),
+                })
                 .DistinctBy(day => day.Date).OrderBy(day => day.Date).ToArray()
             : [];
         return new(zone, hours, days);
     }
+
+    // Open-Meteo's WMO weather interpretation codes, including its daily most-severe condition.
+    private static WeatherCondition? ParseCondition(int? code) => code switch
+    {
+        null => null,
+        0 => WeatherCondition.Clear,
+        1 => WeatherCondition.MostlyClear,
+        2 => WeatherCondition.PartlyCloudy,
+        3 => WeatherCondition.Cloudy,
+        45 or 48 => WeatherCondition.Fog,
+        51 or 53 or 55 => WeatherCondition.Drizzle,
+        56 or 57 => WeatherCondition.FreezingDrizzle,
+        61 or 63 or 65 => WeatherCondition.Rain,
+        66 or 67 => WeatherCondition.FreezingRain,
+        71 or 73 or 75 or 77 or 85 or 86 => WeatherCondition.Snow,
+        80 or 81 or 82 => WeatherCondition.Showers,
+        95 or 96 or 97 or 99 => WeatherCondition.Thunderstorm,
+        _ => WeatherCondition.Unknown,
+    };
+
+    private static bool? ParseIsDay(int? value) => value switch
+    {
+        0 => false,
+        1 => true,
+        _ => null,
+    };
 
     // Open-Meteo starts each day at midnight in the response's fixed UTC offset, even across a DST change.
     private static DateOnly DailyDate(long time, int? offsetSeconds, TimeZoneInfo zone) =>
@@ -166,13 +204,17 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
         [property: JsonPropertyName("temperature_2m")] double? Temperature,
         [property: JsonPropertyName("apparent_temperature")] double? FeelsLike,
         [property: JsonPropertyName("wind_speed_10m")] double? WindSpeed,
-        [property: JsonPropertyName("relative_humidity_2m")] double? Humidity, double? Precipitation);
+        [property: JsonPropertyName("relative_humidity_2m")] double? Humidity, double? Precipitation,
+        [property: JsonPropertyName("weather_code")] int? WeatherCode,
+        [property: JsonPropertyName("is_day")] int? IsDay);
 
     private sealed record ForecastHourly(long[]? Time,
         [property: JsonPropertyName("temperature_2m")] double?[]? Temperature,
         [property: JsonPropertyName("precipitation_probability")] double?[]? PrecipitationChance,
         [property: JsonPropertyName("wind_speed_10m")] double?[]? WindSpeed,
-        [property: JsonPropertyName("wind_gusts_10m")] double?[]? WindGusts);
+        [property: JsonPropertyName("wind_gusts_10m")] double?[]? WindGusts,
+        [property: JsonPropertyName("weather_code")] int?[]? WeatherCode,
+        [property: JsonPropertyName("is_day")] int?[]? IsDay);
 
     private sealed record ForecastDaily(long[]? Time,
         [property: JsonPropertyName("temperature_2m_max")] double?[]? High,
@@ -180,7 +222,8 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
         [property: JsonPropertyName("precipitation_probability_max")] double?[]? PrecipitationChance,
         [property: JsonPropertyName("wind_speed_10m_max")] double?[]? WindSpeed,
         [property: JsonPropertyName("wind_gusts_10m_max")] double?[]? WindGusts,
-        long?[]? Sunrise, long?[]? Sunset);
+        long?[]? Sunrise, long?[]? Sunset,
+        [property: JsonPropertyName("weather_code")] int?[]? WeatherCode);
 }
 
 internal sealed class WeatherRequestBudget(TimeProvider clock)

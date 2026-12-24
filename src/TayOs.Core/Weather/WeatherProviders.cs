@@ -87,17 +87,53 @@ public interface IRadarImageReader
 /// <summary>Current conditions and the forecast from one provider response, retrieved at <paramref name="RetrievedAt"/>.</summary>
 public sealed record WeatherReport(DateTimeOffset RetrievedAt, CurrentWeather? Current, WeatherForecast? Forecast);
 
+/// <summary>Provider-neutral sky conditions. Unknown means a provider reported a condition that it could not map.</summary>
+public enum WeatherCondition
+{
+    Unknown,
+    Clear,
+    MostlyClear,
+    PartlyCloudy,
+    Cloudy,
+    Fog,
+    Drizzle,
+    FreezingDrizzle,
+    Rain,
+    FreezingRain,
+    Snow,
+    Showers,
+    Thunderstorm,
+}
+
 public sealed record CurrentWeather(DateTimeOffset ModelTime, double? Temperature, double? FeelsLike,
-    double? WindSpeed, double? Humidity, double? Precipitation);
+    double? WindSpeed, double? Humidity, double? Precipitation)
+{
+    /// <summary>Null when the provider did not report a condition.</summary>
+    public WeatherCondition? Condition { get; init; }
+
+    /// <summary>Whether the model time is in daylight, or null when the provider did not say.</summary>
+    public bool? IsDay { get; init; }
+}
 
 /// <summary>Hourly and daily forecasts in metric units. Times are instants; show them in <paramref name="TimeZone"/>.</summary>
 public sealed record WeatherForecast(TimeZoneInfo TimeZone, IReadOnlyList<HourlyForecast> Hours, IReadOnlyList<DailyForecast> Days);
 
 public sealed record HourlyForecast(DateTimeOffset Time, double? Temperature, double? PrecipitationChance,
-    double? WindSpeed, double? WindGusts);
+    double? WindSpeed, double? WindGusts)
+{
+    /// <inheritdoc cref="CurrentWeather.Condition"/>
+    public WeatherCondition? Condition { get; init; }
+
+    /// <summary>Whether the forecast time is in daylight, or null when the provider did not say.</summary>
+    public bool? IsDay { get; init; }
+}
 
 public sealed record DailyForecast(DateOnly Date, double? High, double? Low, double? PrecipitationChance,
-    double? WindSpeed, double? WindGusts, DateTimeOffset? Sunrise, DateTimeOffset? Sunset);
+    double? WindSpeed, double? WindGusts, DateTimeOffset? Sunrise, DateTimeOffset? Sunset)
+{
+    /// <inheritdoc cref="CurrentWeather.Condition"/>
+    public WeatherCondition? Condition { get; init; }
+}
 
 public sealed class WeatherUnavailableException() : Exception("Open-Meteo is temporarily unavailable.");
 
