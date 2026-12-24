@@ -1,37 +1,32 @@
-.weather-alerts__header {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-}
-
-.weather-alerts__source {
-    margin: 0.4rem 0 0.75rem;
+.weather-alerts__title {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
 }
 
 .weather-alerts__list {
     display: grid;
     gap: 0.75rem;
-    margin: 0 0 0.75rem;
+    margin: 0;
     padding: 0;
     list-style: none;
 }
 
 .weather-alerts__alert {
-    padding: 0.6rem 0.75rem;
-    border: 1px solid var(--line);
-    border-inline-start-width: 4px;
-    border-radius: 0.5rem;
+    --alert-tone: var(--accent);
+    padding: 0.75rem 0.9rem;
+    border: 1px solid color-mix(in srgb, var(--alert-tone) 45%, var(--line));
+    border-inline-start: 0.4rem solid var(--alert-tone);
+    border-radius: var(--radius-small, 0.5rem);
+    background: color-mix(in srgb, var(--alert-tone) 8%, var(--surface));
 }
 
 .weather-alerts__alert[data-severity="Extreme"],
 .weather-alerts__alert[data-severity="Severe"] {
-    border-inline-start-color: #c62828;
+    --alert-tone: var(--danger);
 }
 
 .weather-alerts__alert[data-severity="Moderate"] {
-    border-inline-start-color: #e08a00;
+    --alert-tone: var(--warning);
 }
 
 .weather-alerts__event {
@@ -40,18 +35,33 @@
     flex-wrap: wrap;
     gap: 0.5rem;
     margin: 0;
-    font-size: 1rem;
+    font-size: 1.05rem;
+}
+
+.weather-alerts__when {
+    margin: 0.3rem 0 0;
+    font-weight: 600;
 }
 
 .weather-alerts__headline {
-    margin: 0.35rem 0;
+    margin: 0.35rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.weather-alerts__details {
+    margin-block-start: 0.5rem;
+}
+
+.weather-alerts__details summary {
+    cursor: pointer;
+    font-weight: 600;
 }
 
 .weather-alerts__facts {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: 0.15rem 0.75rem;
-    margin: 0.35rem 0;
+    margin: 0.5rem 0 0;
     font-size: 0.9rem;
 }
 
@@ -61,8 +71,32 @@
 
 .weather-alerts__facts dd {
     margin: 0;
+    overflow-wrap: anywhere;
 }
 
 .weather-alerts__text {
     white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.weather-alerts__source {
+    margin: 0.5rem 0 0;
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .weather-alerts__details summary,
+    .weather-alerts__source a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+    }
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }

@@ -2,10 +2,7 @@
 @inherits PaneControlComponent<WeatherConditionsControl>
 
 <PaneCard Title="Current conditions" HeadingId="weather-conditions-title">
-    <div class="weather-conditions__header">
-        <strong>@Model.Place</strong>
-        <button type="button" class="button-secondary" disabled="@Model.Loading" @onclick="Model.Refresh">Refresh weather</button>
-    </div>
+    <p class="weather-conditions__place"><strong>@Model.Place</strong></p>
     @if (Model.Current is { } current)
     {
         <p class="weather-conditions__source">

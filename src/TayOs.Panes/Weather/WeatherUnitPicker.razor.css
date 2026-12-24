@@ -12,3 +12,15 @@
     align-items: center;
     gap: 0.35rem;
 }
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .weather-units label {
+        min-block-size: 44px;
+        padding-inline-end: 0.5rem;
+    }
+
+    .weather-units input {
+        inline-size: 1.25rem;
+        block-size: 1.25rem;
+    }
+}

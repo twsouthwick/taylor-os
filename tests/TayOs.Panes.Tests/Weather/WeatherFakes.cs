@@ -8,6 +8,8 @@ internal static class WeatherFakes
     public static readonly DateTimeOffset Now = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
     public static readonly WeatherLocation Oregon = new(1, "Portland", "Oregon", "United States", 45.52, -122.68);
     public static readonly WeatherLocation Maine = new(2, "Portland", "Maine", "United States", 43.66, -70.26);
+    public static readonly WeatherLocation Leeds = new(3, "Leeds", "England", "United Kingdom", 53.8, -1.55);
+    public static readonly WeatherLocation Anchorage = new(4, "Anchorage", "Alaska", "United States", 61.22, -149.9);
     public static readonly CurrentWeather Estimate = new(Now.AddMinutes(-45), 10, null, 8, 91, 0);
     public static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
 
@@ -53,6 +55,7 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public AlertReport Alerts { get; set; } = WeatherFakes.Alerts();
     public Func<WeatherLocation, CancellationToken, Task<AlertReport>>? AlertsOverride { get; set; }
     public List<long> AlertReads { get; } = [];
+    public Dictionary<long, PlaceReadings> Latest { get; } = [];
     public TemperatureUnit Unit { get; set; }
     public List<TemperatureUnit> UnitWrites { get; } = [];
     public string? Query { get; private set; }
@@ -106,6 +109,9 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
         AlertReads.Add(location.Id);
         return AlertsOverride?.Invoke(location, ct) ?? Task.FromResult(Alerts);
     }
+
+    public Task<PlaceReadings> ReadLatestAsync(WeatherLocation location, CancellationToken ct) =>
+        Task.FromResult(Latest.GetValueOrDefault(location.Id, PlaceReadings.None));
 
     public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(Unit);
 

@@ -1,0 +1,197 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using TayOs.Models;
+using TayOs.Plugins;
+using TayOs.Services;
+using TayOs.Services.Weather;
+using Xunit;
+
+namespace TayOs.Weather.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class WeatherReadingTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
+    private static readonly WeatherLocation Oregon = new(1, "Portland", "Oregon", "United States", 45.52, -122.68);
+    private static readonly WeatherLocation Leeds = new(2, "Leeds", "England", "United Kingdom", 53.8, -1.55);
+
+    [Fact]
+    public async Task ReadsOnASavedPlaceBecomeItsLatestReadingsAndAFailureKeepsTheLastReport()
+    {
+        var providers = new FakeProviders();
+        var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        var place = Assert.Single(await (await OpenAsync(root)).WeatherPlaces.ListAsync(default));
+        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>();
+        Assert.Equal(LatestWeather.None, latest.Read());
+
+        var report = await place.Features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default);
+        var alerts = await place.Features.GetRequiredFeature<IAlertFeature>().ReadAlertsAsync(default);
+        Assert.Same(report, latest.Read().Weather);
+        Assert.Same(alerts, latest.Read().Alerts);
+        Assert.Null(latest.Read().Radar);
+
+        providers.Fail = true;
+        await Assert.ThrowsAsync<WeatherUnavailableException>(() => place.Features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default));
+        Assert.Equal((report, true), (latest.Read().Weather, latest.Read().WeatherFailed));
+        Assert.False(latest.Read().AlertsFailed);
+
+        // Another owner's place with the same ID has its own readings.
+        var other = Assert.Single(await (await OpenAsync(root)).WeatherPlaces.ListAsync(default));
+        Assert.Equal(LatestWeather.None, other.Features.GetRequiredFeature<ILatestWeatherFeature>().Read());
+    }
+
+    [Fact]
+    public async Task ARefreshReadsEveryPlaceAndTellsTheOwnerAsEachFinishes()
+    {
+        var providers = new FakeProviders();
+        var changes = new Publisher();
+        var root = Build(providers, new FakePlaces([new(Oregon, null, true), new(Leeds, null, false)]), changes);
+        var scope = await OpenScopeAsync(root);
+        var user = scope.GetRequiredService<ITayOsUser>();
+        var context = new TestJobContext(user);
+
+        var outcome = await RunAsync(scope, context);
+
+        Assert.Equal("Refreshed weather for 2 places.", outcome.Message);
+        Assert.Equal((4, 0), (outcome.Result.SuccessfulSteps, outcome.Result.FailedSteps));
+        Assert.Equal([(user.Id, WeatherChangeTopics.Readings), (user.Id, WeatherChangeTopics.Readings)], changes.Published);
+        Assert.Equal(["Refreshed 1 of 2 places."], context.Messages);
+        var places = await user.WeatherPlaces.ListAsync(default);
+        Assert.All(places, place => Assert.NotNull(place.Features.GetRequiredFeature<ILatestWeatherFeature>().Read().Weather));
+        // Leeds is outside NWS coverage, so the refresh reads only its forecast.
+        Assert.Equal([Oregon.Id, Oregon.Id, Oregon.Id, Leeds.Id], providers.Reads.Order());
+    }
+
+    [Fact]
+    public async Task ARefreshReportsPartialFailuresAndRetriesWhenEveryReadFails()
+    {
+        var providers = new FakeProviders { FailAlerts = true };
+        var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        var scope = await OpenScopeAsync(root);
+
+        var outcome = await RunAsync(scope, new TestJobContext(scope.GetRequiredService<ITayOsUser>()));
+        Assert.Equal("Refreshed weather for 1 place; 1 reading couldn't be updated.", outcome.Message);
+
+        providers.Fail = true;
+        await Assert.ThrowsAsync<TransientJobException>(() => RunAsync(scope, new TestJobContext(scope.GetRequiredService<ITayOsUser>())));
+    }
+
+    [Fact]
+    public async Task ARefreshWithNoSavedPlacesSucceedsWithoutReading()
+    {
+        var providers = new FakeProviders();
+        var scope = await OpenScopeAsync(Build(providers, new FakePlaces([])));
+
+        var outcome = await RunAsync(scope, new TestJobContext(scope.GetRequiredService<ITayOsUser>()));
+
+        Assert.Equal("No saved places to refresh.", outcome.Message);
+        Assert.Empty(providers.Reads);
+    }
+
+    private static Task<JobOutcome> RunAsync(IServiceProvider scope, JobContext context)
+    {
+        var registration = scope.GetServices<JobRegistration>().Single(job => job.Kind == WeatherJobKinds.RefreshWeather);
+        Assert.Equal(JobConnection.None, registration.Connection);
+        var payload = registration.CreatePayload(new("id", WeatherRefreshRequest.Source, WeatherRefreshRequest.Title,
+            Kind: WeatherJobKinds.RefreshWeather))!;
+        return registration.RunAsync(scope, payload, context, default);
+    }
+
+    private static ServiceProvider Build(FakeProviders providers, FakePlaces places, Publisher? changes = null)
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        WeatherTestUser.Register(builder.Services, places, new WeatherTestUser());
+        builder.TayOs.AddWeather().AddFeatureProvider<IWeatherPlaceFeatureContext, FakeProviders.Link>();
+        builder.Services.AddLogging().AddSingleton(providers).AddSingleton<TimeProvider>(new FixedClock())
+            .AddSingleton<IOwnerChangePublisher>(changes ?? new Publisher());
+        return builder.Services.BuildServiceProvider();
+    }
+
+    private static Task<IServiceProvider> OpenScopeAsync(IServiceProvider root) => WeatherTestUser.OpenAsync(root);
+
+    private static async Task<ITayOsUser> OpenAsync(IServiceProvider root) =>
+        (await WeatherTestUser.OpenAsync(root)).GetRequiredService<ITayOsUser>();
+
+    private sealed class FixedClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Publisher : IOwnerChangePublisher
+    {
+        public List<(Guid, ChangeTopic)> Published { get; } = [];
+        public void Publish(Guid ownerId, ChangeTopic topic) => Published.Add((ownerId, topic));
+    }
+
+    private sealed class TestJobContext(ITayOsUser user)
+        : JobContext(new(Guid.NewGuid(), Guid.NewGuid(), WeatherJobKinds.RefreshWeather, 1, null, new(user.Id, Guid.NewGuid(), null)),
+            user, JobConnection.None, 0, 0, null)
+    {
+        public List<string> Messages { get; } = [];
+        public override JobResult? PartialResult => null;
+
+        protected override Task<bool> SaveCheckpointAsync(int checkpoint, int progress, string message, JobResult partialResult,
+            CancellationToken cancellationToken)
+        {
+            Messages.Add(message);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>Forecasts everywhere and alerts only in the United States, without network calls.</summary>
+    private sealed class FakeProviders
+    {
+        public bool Fail { get; set; }
+        public bool FailAlerts { get; set; }
+        public List<long> Reads { get; } = [];
+
+        internal sealed class Link(FakeProviders providers) : IFeatureProvider<IWeatherPlaceFeatureContext>
+        {
+            public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+            {
+                var id = context.Host.Id;
+                context.Host.Features.Set<IForecastFeature>(new Forecast(providers, id));
+                if (context.Host.Longitude < -60)
+                {
+                    context.Host.Features.Set<IAlertFeature>(new Alerts(providers, id));
+                    context.Host.Features.Set<IRadarFeature>(new Radar(providers, id));
+                }
+                return ValueTask.CompletedTask;
+            }
+        }
+
+        private sealed class Forecast(FakeProviders providers, long id) : IForecastFeature
+        {
+            public WeatherCredit Credit { get; } = new("Test", "https://example.com/", "CC0", "https://example.com/licence");
+
+            public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct)
+            {
+                providers.Reads.Add(id);
+                return providers.Fail ? Task.FromException<WeatherReport>(new WeatherUnavailableException())
+                    : Task.FromResult(new WeatherReport(Now, null, null));
+            }
+        }
+
+        private sealed class Alerts(FakeProviders providers, long id) : IAlertFeature
+        {
+            public Task<AlertReport> ReadAlertsAsync(CancellationToken ct)
+            {
+                providers.Reads.Add(id);
+                return providers.Fail || providers.FailAlerts ? Task.FromException<AlertReport>(new AlertsUnavailableException())
+                    : Task.FromResult(new AlertReport(Now, AlertCoverage.Covered, []));
+            }
+        }
+
+        private sealed class Radar(FakeProviders providers, long id) : IRadarFeature
+        {
+            public Task<RadarReport> ReadRadarAsync(CancellationToken ct)
+            {
+                providers.Reads.Add(id);
+                return providers.Fail ? Task.FromException<RadarReport>(new RadarUnavailableException())
+                    : Task.FromResult(RadarReport.NotCovered(Now));
+            }
+        }
+    }
+}

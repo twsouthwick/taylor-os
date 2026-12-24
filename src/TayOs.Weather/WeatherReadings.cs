@@ -1,0 +1,201 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using TayOs.Models;
+using TayOs.Plugins;
+using TayOs.Services;
+using TayOs.Services.Weather;
+
+namespace TayOs.Weather;
+
+/// <summary>
+/// Each owner's latest readings per saved place, kept in memory for this app instance. Entries for places nobody has read
+/// for a day are dropped once the store grows.
+/// </summary>
+internal sealed class WeatherReadingStore(TimeProvider clock)
+{
+    private const int PruneAbove = 2000;
+    private static readonly TimeSpan Retain = TimeSpan.FromDays(1);
+    private readonly ConcurrentDictionary<(Guid Owner, long Place), Entry> _entries = new();
+
+    public LatestWeather Read(Guid owner, long place) =>
+        _entries.TryGetValue((owner, place), out var entry) ? entry.Latest : LatestWeather.None;
+
+    public void Update(Guid owner, long place, Func<LatestWeather, LatestWeather> change)
+    {
+        var now = clock.GetUtcNow();
+        _entries.AddOrUpdate((owner, place), (_, state) => new(state.change(LatestWeather.None), state.now),
+            (_, entry, state) => new(state.change(entry.Latest), state.now), (change, now));
+        if (_entries.Count > PruneAbove)
+        {
+            foreach (var (key, entry) in _entries)
+                if (now - entry.Updated > Retain)
+                    _entries.TryRemove(key, out _);
+        }
+    }
+
+    private sealed record Entry(LatestWeather Latest, DateTimeOffset Updated);
+}
+
+/// <summary>
+/// Records each forecast, alert and radar read on a saved place, after the provider links have bound them, and adds
+/// <see cref="ILatestWeatherFeature"/> so readers can show the latest readings without another provider call. A place
+/// built outside an owner's scope records nothing.
+/// </summary>
+internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeatureProvider<IWeatherPlaceFeatureContext>
+{
+    internal const int Order = 100;
+
+    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+    {
+        if (context.Services.GetService<ITayOsUser>() is not { } user)
+            return ValueTask.CompletedTask;
+
+        var features = context.Host.Features;
+        var reading = new Reading(store, user.Id, context.Host.Id);
+        if (features.Get<IForecastFeature>() is { } forecast)
+            features.Set<IForecastFeature>(new Forecast(forecast, reading));
+        if (features.Get<IAlertFeature>() is { } alerts)
+            features.Set<IAlertFeature>(new Alerts(alerts, reading));
+        if (features.Get<IRadarFeature>() is { } radar)
+            features.Set<IRadarFeature>(new Radar(radar, reading));
+        features.Set<ILatestWeatherFeature>(reading);
+        return ValueTask.CompletedTask;
+    }
+
+    private sealed class Reading(WeatherReadingStore store, Guid owner, long place) : ILatestWeatherFeature
+    {
+        public LatestWeather Read() => store.Read(owner, place);
+
+        public async Task<T> RecordAsync<T, TFailure>(Func<Task<T>> read, Func<LatestWeather, T, LatestWeather> succeeded,
+            Func<LatestWeather, LatestWeather> failed) where TFailure : Exception
+        {
+            T report;
+            try
+            {
+                report = await read();
+            }
+            catch (TFailure)
+            {
+                store.Update(owner, place, failed);
+                throw;
+            }
+            store.Update(owner, place, latest => succeeded(latest, report));
+            return report;
+        }
+    }
+
+    private sealed class Forecast(IForecastFeature inner, Reading reading) : IForecastFeature
+    {
+        public WeatherCredit Credit => inner.Credit;
+
+        public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct) =>
+            reading.RecordAsync<WeatherReport, WeatherUnavailableException>(() => inner.ReadWeatherAsync(ct),
+                (latest, report) => latest with { Weather = report, WeatherFailed = false },
+                latest => latest with { WeatherFailed = true });
+    }
+
+    private sealed class Alerts(IAlertFeature inner, Reading reading) : IAlertFeature
+    {
+        public Task<AlertReport> ReadAlertsAsync(CancellationToken ct) =>
+            reading.RecordAsync<AlertReport, AlertsUnavailableException>(() => inner.ReadAlertsAsync(ct),
+                (latest, report) => latest with { Alerts = report, AlertsFailed = false },
+                latest => latest with { AlertsFailed = true });
+    }
+
+    private sealed class Radar(IRadarFeature inner, Reading reading) : IRadarFeature
+    {
+        public Task<RadarReport> ReadRadarAsync(CancellationToken ct) =>
+            reading.RecordAsync<RadarReport, RadarUnavailableException>(() => inner.ReadRadarAsync(ct),
+                (latest, report) => latest with { Radar = report, RadarFailed = false },
+                latest => latest with { RadarFailed = true });
+    }
+}
+
+/// <summary>The saved payload of a <see cref="WeatherJobKinds.RefreshWeather"/> job. The handler reads the places when it runs.</summary>
+internal sealed record WeatherRefreshPayload;
+
+/// <summary>
+/// Reads the forecast, alerts and radar for each of the owner's saved places in turn, so their latest readings update,
+/// and tells the owner's panes after each place.
+/// </summary>
+internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : IJobHandler<WeatherRefreshPayload>
+{
+    public async Task<JobOutcome> RunAsync(WeatherRefreshPayload payload, JobContext context, CancellationToken ct)
+    {
+        var places = await context.User.WeatherPlaces.ListAsync(ct);
+        if (places.Count == 0)
+            return new(new([], [], 0, 0), "No saved places to refresh.");
+
+        var result = new JobResult([], [], 0, 0);
+        for (var index = 0; index < places.Count; index++)
+        {
+            var place = places[index];
+            var features = place.Features;
+            var reads = await Task.WhenAll(
+                ReadAsync<WeatherUnavailableException>(features.Get<IForecastFeature>()?.ReadWeatherAsync(ct)),
+                ReadAsync<AlertsUnavailableException>(features.Get<IAlertFeature>()?.ReadAlertsAsync(ct)),
+                ReadAsync<RadarUnavailableException>(features.Get<IRadarFeature>()?.ReadRadarAsync(ct)));
+            var failed = reads.Count(read => read == false);
+            result = result with
+            {
+                SuccessfulSteps = result.SuccessfulSteps + reads.Count(read => read == true),
+                FailedSteps = result.FailedSteps + failed,
+            };
+            if (failed > 0)
+                context.Log.LogWarning("{Failed} weather reading(s) failed for place {Index} of {Count}.", failed, index + 1, places.Count);
+            changes.Publish(context.User.Id, WeatherChangeTopics.Readings);
+            if (index < places.Count - 1)
+                await context.ReportAsync(context.Checkpoint + 1, Math.Max(context.Progress, (index + 1) * 99 / places.Count),
+                    $"Refreshed {index + 1} of {places.Count} places.", result, ct);
+        }
+
+        if (result.SuccessfulSteps == 0 && result.FailedSteps > 0)
+            throw new TransientJobException("Weather providers are temporarily unavailable. Try again shortly.");
+
+        var count = places.Count == 1 ? "1 place" : $"{places.Count} places";
+        return new(result, result.FailedSteps == 0
+            ? $"Refreshed weather for {count}."
+            : $"Refreshed weather for {count}; {result.FailedSteps} {(result.FailedSteps == 1 ? "reading" : "readings")} couldn't be updated.");
+    }
+
+    /// <summary>True when the read succeeded, false when its provider was unavailable, and null when the place has no such feature.</summary>
+    private static async Task<bool?> ReadAsync<TFailure>(Task? read) where TFailure : Exception
+    {
+        if (read is null)
+            return null;
+        try
+        {
+            await read;
+            return true;
+        }
+        catch (TFailure)
+        {
+            return false;
+        }
+    }
+}
+
+internal static class WeatherReadingRegistration
+{
+    // One refresh at a time per owner, in Weather's own lane.
+    private const string WeatherLane = ":weather";
+
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddWeatherReadings()
+        {
+            var services = builder.Builder.Services;
+            services.TryAddSingleton(TimeProvider.System);
+            services.TryAddSingleton<WeatherReadingStore>();
+            return builder.AddFeatureProvider<IWeatherPlaceFeatureContext, LatestWeatherLink>(LatestWeatherLink.Order)
+                .AddJob<WeatherRefreshPayload, WeatherRefreshJobHandler>(WeatherJobKinds.RefreshWeather, replaySafe: true,
+                    lane: WeatherLane, coalescing: JobCoalescing.SameKind, connection: JobConnection.None,
+                    createPayload: _ => new WeatherRefreshPayload(),
+                    labels: new(WeatherRefreshRequest.Source, WeatherRefreshRequest.Title),
+                    recordCopilotSessions: false,
+                    connectionNotUsedMessage: "Weather refresh does not use a connected account.");
+        }
+    }
+}

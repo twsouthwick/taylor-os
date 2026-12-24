@@ -1103,6 +1103,16 @@ The host adapts the module's contracts to Weather pane inputs in `WeatherPaneSou
 feature's credit travels on the pane's report so the conditions, forecast and Today card credit
 whichever provider served it. See [weather place links](#weather-place-links) for binding and reads.
 
+The Weather pane shows one tab per saved place, starting with the default and remembering the last
+place viewed in the browser. Active alerts come first, then current conditions, the forecast and
+radar, in one column at every width. Its single **Refresh** action queues one owner-scoped
+`RefreshWeather` job (`WeatherReadings.cs`, lane `:weather`, coalescing same-kind requests) that reads
+every saved place's forecast, alerts and radar. The module's `LatestWeatherLink` (order 100) wraps each
+place's features to record the latest successful read or failure per owner and place in memory, and
+binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` after each place, and
+the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
+Readings don't survive a restart; the pane then reads live as before.
+
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.
 Curated editions stay in job results. The paper learns which calendar accounts lack read access through
 Core's `IConnectedAccountAccessGaps`, which the host supplies because it owns provider configuration.
@@ -1231,7 +1241,8 @@ places' `ChangeToken` fires and the next read rebuilds them all.
 `IAlertFeature` only inside NOAA/NWS coverage. Coverage is the provider's own check on the coordinates
 and makes no network call; a covered point the service rejects still reads as not covered. Readers
 treat a missing radar or alert feature as not covered and a missing forecast as unavailable. A module
-can override a provider with a positive-order link. Place search isn't tied to a place, so it
+can override a provider with a positive-order link; the Weather module's `LatestWeatherLink` at order
+100 records reads this way. Place search isn't tied to a place, so it
 stays a module service, `IWeatherPlaceSearch`.
 
 ### Worked examples
