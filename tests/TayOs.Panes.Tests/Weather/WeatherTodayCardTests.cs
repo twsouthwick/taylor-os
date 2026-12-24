@@ -111,6 +111,74 @@ public sealed class WeatherTodayCardTests
         Assert.Single(inputs.Reads);
     }
 
+    [Fact]
+    public async Task ShowsTheDefaultPlacesActiveAlertsAndPrefersItsLatestReadings()
+    {
+        var inputs = new WeatherInputsFake(new(WeatherFakes.Maine, null, false), new(WeatherFakes.Oregon, null, true))
+        {
+            Alerts = WeatherFakes.Alerts(WeatherFakes.Alert("expired", AlertSeverity.Severe, WeatherFakes.Now.AddMinutes(-1)),
+                WeatherFakes.Alert("minor", AlertSeverity.Minor, WeatherFakes.Now.AddHours(2))),
+        };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(inputs, changes);
+        var card = Render(context);
+
+        var alert = Assert.Single(card.FindAll(".weather-today__alert"));
+        Assert.Equal("Minor", alert.GetAttribute("data-severity"));
+        Assert.Equal("Minor Test Warning until Tue 10:00", alert.TextContent.Trim());
+
+        // A refresh's readings replace the summary without another provider request.
+        inputs.Latest[WeatherFakes.Oregon.Id] = PlaceReadings.None with
+        {
+            Weather = WeatherFakes.Report(WeatherFakes.Estimate with { Temperature = 2 }),
+            Alerts = WeatherFakes.Alerts(WeatherFakes.Alert("extreme", AlertSeverity.Extreme, WeatherFakes.Now.AddHours(1))),
+        };
+        changes.Publish(OwnerId, WeatherPaneView.ReadingsChanged);
+        card.WaitForAssertion(() => Assert.Equal("Extreme", card.Find(".weather-today__alert").GetAttribute("data-severity")));
+        Assert.Contains("2 °C", card.Find(".weather-today__now").TextContent);
+        Assert.Equal([WeatherFakes.Oregon.Id], inputs.Reads);
+        Assert.Equal([WeatherFakes.Oregon.Id], inputs.AlertReads);
+    }
+
+    [Fact]
+    public async Task AnUnavailableForecastStillShowsActiveAlertsAndFailedRefreshReadsArentRetried()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true))
+        {
+            ReadOverride = _ => Task.FromException<WeatherReport>(new WeatherUnavailableException()),
+            Alerts = WeatherFakes.Alerts(WeatherFakes.Alert("severe", AlertSeverity.Severe, WeatherFakes.Now.AddHours(2))),
+        };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(inputs, changes);
+        var card = Render(context);
+
+        Assert.Contains("temporarily unavailable", card.Find("[data-state=weather-today-unavailable]").TextContent);
+        Assert.Equal("Severe", card.Find(".weather-today__alert").GetAttribute("data-severity"));
+
+        // The refresh job's failed reads count as attempts; Today doesn't call the provider again for each notification.
+        inputs.Latest[WeatherFakes.Oregon.Id] = PlaceReadings.None with { WeatherFailed = true, AlertsFailed = true };
+        changes.Publish(OwnerId, WeatherPaneView.ReadingsChanged);
+        changes.Publish(OwnerId, WeatherPaneView.ReadingsChanged);
+        card.WaitForAssertion(() => Assert.NotNull(card.Find("[data-state=weather-today-unavailable]")));
+        Assert.Single(inputs.Reads);
+        Assert.Single(inputs.AlertReads);
+        Assert.Equal("Severe", card.Find(".weather-today__alert").GetAttribute("data-severity"));
+    }
+
+    [Fact]
+    public async Task UnavailableAlertsDontHideTheForecast()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true))
+        {
+            AlertsOverride = (_, _) => Task.FromException<AlertReport>(new AlertsUnavailableException()),
+        };
+        await using var context = CreateContext(inputs);
+        var card = Render(context);
+
+        Assert.Contains("10 °C", card.Find(".weather-today__now").TextContent);
+        Assert.Empty(card.FindAll(".weather-today__alerts"));
+    }
+
     private static IRenderedComponent<WeatherTodayCard> Render(BunitContext context) => context.Render<WeatherTodayCard>(parameters => parameters
         .Add(card => card.Context, new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 

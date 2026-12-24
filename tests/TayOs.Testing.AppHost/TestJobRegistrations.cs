@@ -32,6 +32,13 @@ internal static class TestJobRegistrations
             Labels = new(NewsRefreshRequest.Source, NewsRefreshRequest.Title),
             ConnectionNotUsedMessage = "News refresh does not use a mailbox connection."
         },
+        Rule(TayOs.Weather.WeatherJobKinds.RefreshWeather) with
+        {
+            Lane = ":weather", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None,
+            Labels = new(TayOs.Weather.WeatherRefreshRequest.Source, TayOs.Weather.WeatherRefreshRequest.Title),
+            RecordCopilotSessions = false,
+            ConnectionNotUsedMessage = "Weather refresh does not use a connected account."
+        },
         Rule(MailJobKinds.ApplyCleanupPlan) with
         {
             IdempotencyKey = request => request.PreviewJobId is { } preview ? $"confirm:{preview:N}" : null
