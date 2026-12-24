@@ -22,11 +22,13 @@ public sealed class CalendarTab : ControlPane
     private CalendarEntry? _selected;
     private CalendarAccount[]? _accounts;
     private IReadOnlyList<PaneAccessGap> _missingAccess = [];
-    private bool _week = true;
+    private CalendarView _view = CalendarView.Week;
     private bool _browserReady;
     private bool _busy;
     private bool _loadFailed;
     private string? _refreshError;
+    private string? _selectionError;
+    private bool _selectionBusy;
     private int _loadVersion;
 
     private List<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
@@ -46,7 +48,7 @@ public sealed class CalendarTab : ControlPane
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", Lifetime, BrowserModule);
             var device = await module.InvokeAsync<CalendarDevice>("getDevice", Lifetime);
             _zone = CalendarAgenda.FindZone(device.TimeZone) ?? TimeZoneInfo.Utc;
-            _week = !device.Narrow;
+            _view = device.Narrow ? CalendarView.Day : CalendarView.Week;
         }
         catch (JSDisconnectedException)
         {
@@ -107,7 +109,8 @@ public sealed class CalendarTab : ControlPane
         var drawer = new CalendarDrawerData(groups, SyncedLabel(accounts),
             active > 0 ? $"Refreshing {SourceRefresh.Count(active, "calendar account", "calendar accounts")}…" : null,
             _busy || sources.Count == 0 || active > 0, Handle(RefreshAsync), Bind(new PaneDestination("accounts"),
-                destination => Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask), _missingAccess);
+                destination => Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask), _missingAccess,
+            CalendarDisplay.SelectionGroups(accounts), Handle<CalendarSelection>(SetIncludedAsync), _selectionBusy, _selectionError);
         if (groups.Length == 0)
         {
             var kind = accounts.Length == 0 ? CalendarEmptyKind.NoAccounts
@@ -125,14 +128,15 @@ public sealed class CalendarTab : ControlPane
         var now = Now;
         var today = DateOnly.FromDateTime(now.DateTime);
         var date = _date ?? today;
-        var start = _week ? date.AddDays(-((int)date.DayOfWeek + 6) % 7) : date;
-        var count = _week ? 7 : 1;
+        var week = _view != CalendarView.Day;
+        var start = week ? date.AddDays(-((int)date.DayOfWeek + 6) % 7) : date;
+        var count = week ? 7 : 1;
         var days = CalendarDisplay.Days(groups, start, count, _zone);
         yield return PaneControl.For<CalendarSchedule, CalendarScheduleData>("calendar-schedule", PaneRegion.Main,
-            new(drawer, days, now, _zone, _week, CalendarDisplay.HasCoverage(groups, start, count, _zone),
-                _selected, Bind(-count, MoveAsync), Bind(count, MoveAsync), Handle(() => ShowAsync(null, _week)),
-                Bind(date, date => ShowAsync(date, false)), Bind(_date, date => ShowAsync(date, true)),
-                Handle<DateOnly>(date => ShowAsync(date, false)), Handle<CalendarEntry>(SelectAsync)));
+            new(drawer, days, now, _zone, _view, CalendarDisplay.HasCoverage(groups, start, count, _zone),
+                _selected, Bind(-count, MoveAsync), Bind(count, MoveAsync), Handle(() => ShowAsync(null, _view)),
+                Handle<CalendarView>(view => ShowAsync(view == CalendarView.Day ? date : _date, view)),
+                Handle<DateOnly>(date => ShowAsync(date, CalendarView.Day)), Handle<CalendarEntry>(SelectAsync)));
     }
 
     private async Task LoadAsync()
@@ -163,12 +167,12 @@ public sealed class CalendarTab : ControlPane
         }
     }
 
-    private Task MoveAsync(int days) => ShowAsync((_date ?? DateOnly.FromDateTime(Now.DateTime)).AddDays(days), _week);
+    private Task MoveAsync(int days) => ShowAsync((_date ?? DateOnly.FromDateTime(Now.DateTime)).AddDays(days), _view);
 
-    private Task ShowAsync(DateOnly? date, bool week)
+    private Task ShowAsync(DateOnly? date, CalendarView view)
     {
         _date = date;
-        _week = week;
+        _view = view;
         return Task.CompletedTask;
     }
 
@@ -176,6 +180,37 @@ public sealed class CalendarTab : ControlPane
     {
         _selected = entry;
         return Task.CompletedTask;
+    }
+
+    private async Task SetIncludedAsync(CalendarSelection selection)
+    {
+        if (_selectionBusy || Lifetime.IsCancellationRequested)
+            return;
+
+        _selectionBusy = true;
+        _selectionError = null;
+        try
+        {
+            if (!await Calendars.SetIncludedAsync(selection.Key.Account, selection.Key.Id, selection.Included, Lifetime))
+            {
+                _selectionError = "That calendar couldn't be changed. Refresh the list and try again.";
+                return;
+            }
+
+            await LoadAsync();
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Cannot change a calendar selection ({FailureType}).", ex.GetType().Name);
+            _selectionError = "That calendar couldn't be changed. Refresh the list and try again.";
+        }
+        finally
+        {
+            _selectionBusy = false;
+        }
     }
 
     private string? SyncedLabel(CalendarAccount[] accounts) => accounts switch

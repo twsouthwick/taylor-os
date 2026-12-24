@@ -52,5 +52,5 @@ public sealed class CalendarDrawerRefreshTests
     }
 
     private static CalendarDrawerData Model(string? synced, string? refreshing, bool disabled, EventCallback refresh) =>
-        new([], synced, refreshing, disabled, refresh, default, []);
+        new([], synced, refreshing, disabled, refresh, default, [], [], default, true, null);
 }
