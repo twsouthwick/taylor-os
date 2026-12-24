@@ -460,6 +460,39 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task ReturningFromSetupRestoresNarrowStoryDetailOnlyIfItWasOpen()
+    {
+        await using var context = CreateContext(new FakeSubscriptions([Daily],
+            [new(Daily.Id, "a", "Saved story", Daily.Title, null, null, null, null)]));
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        var reader = new PaneDestination("news");
+        void Set(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, PaneDestination destination) =>
+            parameters.Add(cascade => cascade.Value, new PaneNavigation(destination, default))
+                .AddChildContent<NewsTab>(child => child.Add(tab => tab.Title, "News").Add(tab => tab.Context, PaneContext()));
+        var root = context.Render<CascadingValue<PaneNavigation>>(parameters => Set(parameters, reader));
+        var tab = root.FindComponent<NewsTab>();
+        void Go(PaneDestination destination) => root.Render(parameters => Set(parameters, destination));
+
+        await SelectStory(tab, "Saved story");
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+
+        Go(NewsPaneView.Setup);
+        Assert.Empty(tab.FindAll("[aria-label=Details]"));
+        Assert.Equal("./news", tab.Find("a[href='./news']").GetAttribute("href"));
+        Go(reader);
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("Saved story", tab.Find("[aria-label=Details] .pane-detail h3").TextContent);
+
+        await tab.Find(".pane-layout__back").ClickAsync(new());
+        Go(NewsPaneView.Setup);
+        Go(reader);
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("true", tab.Find(".story-row").GetAttribute("aria-current"));
+    }
+
+    [Fact]
     public async Task OpmlPreviewSavesNothingUntilConfirmed()
     {
         var store = new FakeSubscriptions([], []);

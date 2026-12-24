@@ -593,7 +593,8 @@ public sealed class WeatherTab : ControlPane
 
         if (_places is null) return;
         if (next?.Location.Id != _selectedId) Show(next);
-        if (next is not null) ReadMissing(next);
+        // Leaving setup loads cached readings before issuing any live requests.
+        if (!wasSetup && next is not null) ReadMissing(next);
     }
 
     /// <summary>

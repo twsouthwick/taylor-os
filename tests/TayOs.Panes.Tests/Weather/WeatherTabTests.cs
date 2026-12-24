@@ -100,6 +100,23 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
+    public async Task OpeningSavedWeatherFromSetupUsesCachedReadingsBeforeStartingLiveReads()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, "Home", true));
+        inputs.Latest[Oregon.Id] = new(WeatherFakes.Report(), false, WeatherFakes.Alerts(), false, WeatherFakes.Radar(), false);
+        await using var context = CreateContext(inputs);
+        var routed = new RoutedWeather(context, WeatherPaneView.Setup);
+        Assert.Empty(inputs.Reads);
+
+        routed.Go(WeatherPaneView.Place(Oregon.Id));
+
+        Assert.Contains("Home", routed.Tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
+        Assert.Empty(inputs.Reads);
+        Assert.Empty(inputs.AlertReads);
+        Assert.Empty(inputs.RadarReads);
+    }
+
+    [Fact]
     public async Task PlacesAreTabsWithTheDefaultFirstAndSwitchingShowsEachPlacesOwnWeather()
     {
         var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false), new(Leeds, null, false), new(Anchorage, null, false))

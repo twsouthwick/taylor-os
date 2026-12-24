@@ -27,7 +27,7 @@ public sealed class NewsTab : ControlPane
     private NewsView _view = NewsView.AllStories;
     private (Guid Feed, string Key)? _story;
     private Guid? _feed;
-    private bool _inSetup;
+    private bool _inSetup, _detailRequested;
 
     private static readonly PaneDestination Reader = new(NewsPaneView.PaneId);
     private bool HasSavedSources => _state.Feeds is { Count: > 0 } || _state.OpmlLists.Count > 0;
@@ -47,6 +47,7 @@ public sealed class NewsTab : ControlPane
     };
 
     protected override string DetailBackLabel => _view.Kind == NewsViewKind.Subscriptions ? "Back to subscriptions" : "Back to stories";
+    protected override EventCallback DetailBack => Handle(() => Run(() => _detailRequested = false));
 
     private IReadOnlyList<NewsDigestEntry> Stories =>
         (_state.Digest ?? []).Where(entry => _view.Feed is not { } feed || entry.SubscriptionId == feed).ToArray();
@@ -71,6 +72,8 @@ public sealed class NewsTab : ControlPane
         {
             _inSetup = inSetup;
             _state.ClearSetupResult();
+            if (!_inSetup && _detailRequested && HasSelectedDetail())
+                ShowDetail();
         }
         await _state.SyncJobsAsync(Context.WorkItems);
         await UpdateDigestAsync();
@@ -158,7 +161,7 @@ public sealed class NewsTab : ControlPane
                 Handle<NewsDigestEntry>(entry => Run(() =>
                 {
                     _story = (entry.SubscriptionId, entry.Key);
-                    ShowDetail();
+                    OpenDetail();
                 }))))
             : _state.Digest is null
                 ? new PaneStateControl("loading-stories", PaneRegion.Main, PaneStateKind.Loading, "Loading stories…")
@@ -206,7 +209,7 @@ public sealed class NewsTab : ControlPane
             new(feeds, _feed, Handle<NewsSubscriptionView>(feed => Run(() =>
                 {
                     _feed = feed.Id;
-                    ShowDetail();
+                    OpenDetail();
                 })),
                 new("Refresh feeds", Handle(_state.RefreshAsync))
                 {
@@ -259,6 +262,8 @@ public sealed class NewsTab : ControlPane
 
     private Task SelectViewAsync(NewsView view)
     {
+        if (_view != view)
+            _detailRequested = false;
         _view = view;
         if (view.Kind == NewsViewKind.GroupedDigest)
         {
@@ -275,10 +280,24 @@ public sealed class NewsTab : ControlPane
 
     private async Task OpenStoriesAsync()
     {
+        _detailRequested = false;
         await SelectViewAsync(NewsView.AllStories);
         if (Navigation is { } navigation)
             await navigation.Navigate.InvokeAsync(Reader);
     }
+
+    private void OpenDetail()
+    {
+        _detailRequested = true;
+        ShowDetail();
+    }
+
+    private bool HasSelectedDetail() => _view.Kind switch
+    {
+        NewsViewKind.Stories => Stories.Any(entry => (entry.SubscriptionId, entry.Key) == _story),
+        NewsViewKind.Subscriptions => _state.Feeds?.Any(feed => feed.Id == _feed) == true,
+        _ => false,
+    };
 
     private Task UpdateDigestAsync() =>
         _digest is { } digest && _state.Owner is { } owner ? digest.UpdateAsync(owner, _state.LatestDigest) : Task.CompletedTask;
