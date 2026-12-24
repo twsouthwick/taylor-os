@@ -13,6 +13,7 @@ public static class TasksModule
         public ITayOsBuilder AddTasks()
         {
             builder.AddDbModelPlugin<TaskModel>()
+                .AddTodayPaperContributor<TasksPaperContributor>()
                 .AddJob<DashboardJobPayload, TaskRefresh>(TaskJobKinds.Refresh, replaySafe: true,
                     coalescing: JobCoalescing.SameKindAndConnection, connection: JobConnection.Required,
                     createPayload: _ => new("Tasks", "Refresh tasks", null), recordCopilotSessions: false);

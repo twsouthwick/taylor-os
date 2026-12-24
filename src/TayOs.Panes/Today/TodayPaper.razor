@@ -149,6 +149,10 @@
             <section class="paper-section">
                 <h2>@section.Descriptor.Label</h2>
                 @Notices(section.Content.Notices)
+                @if (section.Content.Items.Count == 0 && section.Content.Notices.Count == 0 && section.Descriptor.Display is { } display)
+                {
+                    <p>@display.Empty</p>
+                }
                 @foreach (var article in section.Content.Items.OfType<PaperArticle>()
                     .Where(article => _desk || !ReferenceEquals(article, Edition.Lead)))
                 {
@@ -156,6 +160,10 @@
                         <h3>@article.Title</h3>
                         @ArticleBody(article)
                     </div>
+                }
+                @if (section.Content.MoreCount > 0)
+                {
+                    <p>@section.Content.MoreCount more</p>
                 }
             </section>
         }

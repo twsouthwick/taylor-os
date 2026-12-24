@@ -66,7 +66,12 @@ public enum PaperFullTextState { Loaded, Unavailable }
 /// </summary>
 public sealed record PaperFullText(PaperFullTextState State, string Text);
 
-public sealed record PaperSection<T>(IReadOnlyList<T> Items, IReadOnlyList<PaperSourceNotice> Notices);
+public sealed record PaperSection<T>(IReadOnlyList<T> Items, IReadOnlyList<PaperSourceNotice> Notices)
+{
+    /// <summary>Matching items beyond the contributor's edition limit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int MoreCount { get; init; }
+}
 
 public enum PaperSourceState { Disabled, Missing, Stale, Failed }
 

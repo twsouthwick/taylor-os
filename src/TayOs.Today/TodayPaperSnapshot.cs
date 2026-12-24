@@ -6,7 +6,7 @@ namespace TayOs.Today;
 internal sealed record PaperStoryRef(string SectionId, int Index);
 
 internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string ZoneId, string? ZoneNotice,
-    IReadOnlyList<PaperEditionSection> Sections, PaperStoryRef? Lead, PaperCuration Curation,
+    IReadOnlyList<PaperEditionSection> Sections, PaperStoryRef? Lead, PaperCuration? Curation,
     PaperSection<DailyWeather>? Weather = null)
 {
     internal const string SectionName = "todayPaper";

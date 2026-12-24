@@ -52,8 +52,8 @@
                 <div class="print-slot" data-fit-slot>
                     @ReportsSection(Edition.Reports.Items, movable: true)
                     @CorrespondenceSection(SupportingCorrespondence, Edition.Lead is PaperCorrespondence ? "In brief" : CorrespondenceDisplay.Heading, movable: true)
+                    @Articles
                 </div>
-                @Articles
             </div>
         </div>
     }
@@ -115,9 +115,14 @@
     private RenderFragment Articles => @<text>
         @foreach (var section in Edition.Sections.Where(section => section.Descriptor.Presentation == PaperSectionPresentation.Articles))
         {
-            <section class="print-section" data-fit-section data-fit-one="story" data-fit-many="stories">
+            <section class="print-section" data-fit-section data-fit-one="story" data-fit-many="stories"
+                     data-fit-move="@(Desk && section.Descriptor.KeepAll ? "true" : null)">
                 <h2>@section.Descriptor.Label</h2>
                 @Notices(section.Content.Notices)
+                @if (section.Content.Items.Count == 0 && section.Content.Notices.Count == 0 && section.Descriptor.Display is { } display)
+                {
+                    <p>@display.Empty</p>
+                }
                 <ul class="print-rows">
                     @foreach (var article in section.Content.Items.OfType<PaperArticle>()
                         .Where(article => Desk || !ReferenceEquals(article, Edition.Lead)))
@@ -128,6 +133,10 @@
                         </li>
                     }
                 </ul>
+                @if (section.Content.MoreCount > 0)
+                {
+                    <p class="print-source-note">@section.Content.MoreCount more</p>
+                }
                 <p class="print-omitted" hidden></p>
             </section>
         }

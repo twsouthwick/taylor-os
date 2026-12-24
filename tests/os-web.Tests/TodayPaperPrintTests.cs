@@ -170,10 +170,48 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         Assert.DoesNotContain(Squash("Required meeting 0"), text);
     }
 
-    private async Task<(IPage Page, PaperPrintFit Fit)> ComposeAsync(TodayPaperEdition edition)
+    [BrowserTheory]
+    [InlineData(375, PaperLayout.FrontPage)]
+    [InlineData(768, PaperLayout.DeskEdition)]
+    [InlineData(1280, PaperLayout.FrontPage)]
+    [InlineData(1920, PaperLayout.DeskEdition)]
+    public async Task ShowsBoundedTaskSectionOnScreenAndOnOneLegalSheet(int width, PaperLayout layout)
+    {
+        var tasks = new PaperEditionSection(new("tasks", "Tasks", 40, KeepAll: true), new(
+            [new PaperArticle("Return the library books", "Overdue (Dec 19) · Personal · Errands"),
+             new PaperArticle("Approve the proofs", "Due today · Studio · Print queue"),
+             new PaperArticle(new string('A', 80), $"Due today · {new string('B', 40)} · {new string('C', 40)}"),
+             new PaperArticle("Pick up supplies", "Due today · Personal · Errands")],
+            [new(PaperSourceState.Failed, "Saved tasks are unavailable for some accounts.")]) { MoreCount = 3 });
+        var edition = Sample("typical", layout) with { Sections = [tasks] };
+        var (page, fit) = await ComposeAsync(edition, width);
+        try
+        {
+            Assert.Equal(PaperPrintFit.Fits, fit.State);
+            Assert.Equal(0, await page.EvaluateAsync<int>(ClippedRequiredElements));
+            Assert.True(await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= innerWidth"));
+            Assert.True(await page.GetByRole(AriaRole.Heading, new() { Name = "Tasks", Exact = true }).IsVisibleAsync());
+            Assert.True(await page.GetByText("3 more", new() { Exact = true }).First.IsVisibleAsync());
+            await page.ScreenshotAsync(new() { FullPage = true, Path = Path.Combine(Artifacts(), $"tasks-{width}-screen.png") });
+            var pdf = await PrintAsync(page, $"tasks-{width}");
+            using var document = PdfDocument.Open(pdf);
+            var text = Squash(string.Concat(Assert.Single(document.GetPages()).GetWords().Select(word => word.Text)));
+            Assert.Contains(Squash("Return the library books"), text);
+            Assert.Contains(Squash("Studio · Print queue"), text);
+            Assert.Contains(Squash("3 more"), text);
+            Assert.Contains(Squash("Saved tasks are unavailable for some accounts."), text);
+            await page.ScreenshotAsync(new() { FullPage = true, Path = Path.Combine(Artifacts(), $"tasks-{width}-print-view.png") });
+        }
+        finally
+        {
+            await page.CloseAsync();
+        }
+    }
+
+    private async Task<(IPage Page, PaperPrintFit Fit)> ComposeAsync(TodayPaperEdition edition, int width = 1280)
     {
         var html = await RenderAsync(edition);
-        var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = 1280, Height = 1000 } });
+        var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
         await page.RouteAsync("https://paper.test/**", route => Serve(route, html));
         await page.GotoAsync("https://paper.test/today/paper");
         var json = await page.EvaluateAsync<JsonElement>(
@@ -226,6 +264,8 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         var file = path switch
         {
             "/app.css" or "/themes.css" => Path.Combine(Repository, "src", "os-web", "wwwroot", path[1..]),
+            "/host-scoped.css" => ScopedStyles("os-web", "TayOs"),
+            "/panes-scoped.css" => ScopedStyles("TayOs.Panes", "TayOs.Panes"),
             _ when path.StartsWith("/_content/TayOs.Panes/", StringComparison.Ordinal)
                 => Path.Combine(Repository, "src", "TayOs.Panes", "wwwroot", path["/_content/TayOs.Panes/".Length..]),
             _ => null
@@ -240,6 +280,9 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
             BodyBytes = File.ReadAllBytes(file)
         });
     }
+
+    private static string ScopedStyles(string project, string assembly) => Path.Combine(Repository, "artifacts", "obj",
+        project, new DirectoryInfo(AppContext.BaseDirectory).Name, "scopedcss", "projectbundle", $"{assembly}.bundle.scp.css");
 
     // Renders the real reader component inside the real app layout, so printing must hide the app chrome too.
     private static async Task<string> RenderAsync(TodayPaperEdition edition)
@@ -273,8 +316,9 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         });
         return $$"""
             <!DOCTYPE html>
-            <html lang="en"><head><meta charset="utf-8"><base href="/">
+            <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="/">
             <link rel="stylesheet" href="themes.css"><link rel="stylesheet" href="app.css">
+            <link rel="stylesheet" href="panes-scoped.css"><link rel="stylesheet" href="host-scoped.css">
             </head><body>{{body}}</body></html>
             """;
     }
