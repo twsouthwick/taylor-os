@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using TayOs.Accounts;
 using TayOs.Components.Panes.Layout;
 using TayOs.Mail;
 using TayOs.Models;
@@ -28,7 +29,6 @@ public sealed class AccountsTab : ControlPane
     private int _calendarFailures;
     private bool _loading = true;
     private bool _unavailable;
-    private bool _addingAccount;
     private int _loadVersion;
 
     protected override string? Badge => _accounts.Length > 0 ? $"{_accounts.Length} connected" : null;
@@ -47,21 +47,35 @@ public sealed class AccountsTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         var providers = Connections.EnabledProviders;
-        if (providers.Count > 0)
+        var setup = Navigation?.Current == AccountSetupLinks.Destination ? Context.AccountSetup : null;
+        var outcome = Context.AccountsOutcome;
+        var succeeded = setup?.Unavailable != true && AccountsOutcomes.Succeeded(outcome);
+        if (providers.Count > 0 && (setup is null || succeeded))
         {
             yield return new PaneButtonControl("add-account-button", PaneRegion.CommandActions,
-                new("Add account", Bind(!_addingAccount, SetAddingAccountAsync))
-                { Kind = PaneActionKind.Primary, Icon = "+ ", Controls = _addingAccount ? AddAccountId : null, Expanded = _addingAccount });
+                new("Add account", default)
+                { Kind = PaneActionKind.Primary, Icon = "+ ", Href = AccountSetupLinks.Open(), SameTab = true });
         }
-        if (Context.AccountsOutcome is { } outcome && AccountsOutcomes.Message(outcome) is not null)
+        if (setup?.Unavailable != true && outcome is not null && AccountsOutcomes.Message(outcome) is not null)
         {
-            yield return PaneControl.For<AccountsOutcome, string>("account-outcome", PaneRegion.Intro, outcome);
+            var openLabel = succeeded && setup?.Intent is { } intent
+                && _accounts.Any(account => account.Provider is not null && account.Access.HasFlag(intent.ReadAccess))
+                ? intent.OpenLabel : null;
+            yield return PaneControl.For<AccountsOutcome, AccountsOutcome.Data>("account-outcome", PaneRegion.Intro,
+                new(outcome, setup, openLabel));
         }
 
-        if (_addingAccount && providers.Count > 0)
+        var candidates = setup?.Intent is { } requested && !succeeded && !_unavailable
+            ? _accounts.Where(account => account.ChangeAccessAction is not null && account.Provider is { } provider
+                && Supports(provider, requested) && !account.Access.HasFlag(requested.ReadAccess)).ToArray()
+            : [];
+        var target = candidates.FirstOrDefault(account => account.Alias == Context.ChangeAccessAlias);
+        if (setup is not null && !succeeded)
         {
+            var choices = setup.Unavailable ? [] : setup.Intent is { } intent
+                ? providers.Where(provider => Supports(provider, intent)).ToArray() : providers;
             yield return PaneControl.For<ConnectAccountActions, ConnectAccountActions.Data>("connect-providers", PaneRegion.Main,
-                new(AddAccountId, providers, Bind(false, SetAddingAccountAsync)));
+                new(AddAccountId, choices, setup, candidates));
         }
 
         yield return (_loading, _unavailable, _accounts.Length) switch
@@ -71,7 +85,7 @@ public sealed class AccountsTab : ControlPane
             (_, _, 0) => new PaneStateControl("no-accounts", PaneRegion.Main, PaneStateKind.Empty,
                 providers.Count == 0 ? "No accounts connected. No providers are configured for new connections." : "No accounts connected."),
             _ => PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
-                new([.. _accounts.Select(WithAttention)], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync))
+                new([.. _accounts.Select(account => WithAttention(account, target, setup))], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync))
                 { FolderContext = _hasFolderSelection ? Context : null })
         };
         if (_calendarsUnavailable)
@@ -83,15 +97,17 @@ public sealed class AccountsTab : ControlPane
         yield return PaneControl.For<AccountsAbout>("about-connections", PaneRegion.Main);
     }
 
-    private Task SetAddingAccountAsync(bool open)
-    {
-        _addingAccount = open;
-        return Task.CompletedTask;
-    }
+    private static bool Supports(AccountProvider provider, AccountSetupIntent intent) =>
+        provider.Areas.Any(area => area.Access == intent.ReadAccess);
 
-    private PaneAccount WithAttention(PaneAccount account)
+    private PaneAccount WithAttention(PaneAccount account, PaneAccount? target, AccountSetupContext? setup)
     {
-        if (account.Alias == Context.ChangeAccessAlias && Context.AddAccess is { } access
+        if (target?.Alias == account.Alias && setup?.Intent is { } intent)
+        {
+            account = account with { AddAccess = intent.ReadAccess, Setup = setup };
+        }
+        else if (setup is null && Context.AccountsOutcome == "change" && account.Alias == Context.ChangeAccessAlias
+            && Context.AddAccess is { } access
             && account.Provider?.Areas.Any(area => area.Access == access) == true)
         {
             account = account with { AddAccess = access };

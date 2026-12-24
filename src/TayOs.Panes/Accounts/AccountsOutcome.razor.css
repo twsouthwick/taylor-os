@@ -6,3 +6,8 @@
     border-radius: var(--radius-small);
     background: var(--surface-muted);
 }
+.accounts-outcome__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+}

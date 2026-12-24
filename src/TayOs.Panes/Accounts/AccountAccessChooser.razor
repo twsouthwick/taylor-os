@@ -1,5 +1,17 @@
 <form class="account-access" method="post" action="@Action">
     <AntiforgeryToken />
+    @if (Setup is { } setup)
+    {
+        <input type="hidden" name="setup" value="1" />
+        @if (setup.IntentKey is not null)
+        {
+            <input type="hidden" name="intent" value="@setup.IntentKey" />
+        }
+        @if (setup.ReturnTo is not null)
+        {
+            <input type="hidden" name="returnTo" value="@setup.ReturnTo" />
+        }
+    }
     @if (AddingAccount)
     {
         <p class="account-access__step">Step 2 · What can Taylor OS do with it?</p>
@@ -48,6 +60,7 @@
     [Parameter, EditorRequired] public string Action { get; set; } = "";
     [Parameter, EditorRequired] public ConnectedAccountAccess Initial { get; set; }
     [Parameter] public bool AddingAccount { get; set; }
+    [Parameter] public AccountSetupContext? Setup { get; set; }
 
     private ConnectedAccountAccess _supported;
     private ConnectedAccountAccess _selected;
@@ -56,7 +69,7 @@
     {
         _supported = Provider.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
         _selected = Initial.IncludingReads() & _supported;
-        if (AddingAccount)
+        if (AddingAccount && Setup?.Intent is null)
             _selected &= ~(ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite);
     }
 

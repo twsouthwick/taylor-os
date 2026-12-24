@@ -137,6 +137,7 @@ public sealed class PaneViewRegistrationTests
         if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
         if (tasks) expectedToday.Add(("tasks-today", PaneRegion.Side));
         if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
+        expectedToday.Add(("account-onboarding", PaneRegion.CommandActions));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
     }
 

@@ -8,9 +8,10 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
 
@@ -25,6 +26,9 @@ internal static class ConnectedAccountOAuth
     internal const string RevisionKey = "revision";
     internal const string OutcomeKey = "outcome";
     internal const string AccessKey = "access";
+    private const string SetupKey = "setup";
+    private const string IntentKey = "intent";
+    private const string ReturnToKey = "returnTo";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
     private static readonly (string Name, ConnectedAccountAccess Read, ConnectedAccountAccess Write)[] AccessFields =
@@ -108,13 +112,13 @@ internal static class ConnectedAccountOAuth
             {
                 // This is a delegation, not a sign-in. Never replace or attach tokens to the app session.
                 context.HandleResponse();
-                ReturnToAccounts(context.HttpContext, context.Properties?.Items[OutcomeKey] ?? "failed");
+                ReturnToAccounts(context.HttpContext, context.Properties?.GetString(OutcomeKey) ?? "failed", context.Properties);
                 return Task.CompletedTask;
             };
             options.Events.OnRemoteFailure = context =>
             {
                 context.HandleResponse();
-                ReturnToAccounts(context.HttpContext, "failed");
+                ReturnToAccounts(context.HttpContext, context.Properties?.GetString(OutcomeKey) ?? "failed", context.Properties);
                 return Task.CompletedTask;
             };
         });
@@ -178,6 +182,26 @@ internal static class ConnectedAccountOAuth
             return Results.BadRequest();
         }
         var form = await context.Request.ReadFormAsync(context.RequestAborted);
+        AccountSetupContext? setup = null;
+        if (form.TryGetValue(SetupKey, out var setupField))
+        {
+            if (setupField.Count != 1 || setupField[0] != "1" || form[IntentKey].Count > 1 || form[ReturnToKey].Count > 1)
+            {
+                return Results.BadRequest();
+            }
+            var routes = context.RequestServices.GetRequiredService<PaneRoutes>();
+            setup = AccountSetupContext.Read(routes, form[IntentKey].FirstOrDefault(), form[ReturnToKey].FirstOrDefault());
+            if (setup.Unavailable || form.ContainsKey(ReturnToKey) && setup.ReturnTo is null
+                || setup.Intent is { } intent && !scopes.SupportsArea(provider, intent.ReadAccess))
+            {
+                return Results.BadRequest();
+            }
+        }
+        else if (form.ContainsKey(IntentKey) || form.ContainsKey(ReturnToKey))
+        {
+            return Results.BadRequest();
+        }
+
         var selected = ConnectedAccountAccess.None;
         foreach (var value in form[AccessKey])
         {
@@ -205,10 +229,6 @@ internal static class ConnectedAccountOAuth
             selected |= (ConnectedAccountAccess)area;
         }
         selected = selected.IncludingReads();
-        if (selected == ConnectedAccountAccess.None)
-        {
-            return Results.LocalRedirect(AccountsUrl(context, "select-access"));
-        }
         if ((selected & ~scopes.Supported(provider)) != 0)
         {
             return Results.BadRequest();
@@ -218,6 +238,14 @@ internal static class ConnectedAccountOAuth
         {
             RedirectUri = AccountsUrl(context, "failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration, selected)
         };
+        if (setup is not null)
+        {
+            properties.SetString(SetupKey, "1");
+            if (setup.IntentKey is { } intentKey)
+                properties.SetString(IntentKey, intentKey);
+            if (setup.ReturnTo is { } returnTo)
+                properties.SetString(ReturnToKey, returnTo);
+        }
         properties.Items.Add(AccessKey, ((int)selected).ToString(CultureInfo.InvariantCulture));
         properties.Items.Add(OwnerKey, ownerId.ToString("N"));
         properties.Items.Add(SessionKey, sessionId);
@@ -231,16 +259,28 @@ internal static class ConnectedAccountOAuth
             properties.Items.Add(ConnectionKey, target.Id);
             properties.Items.Add(RevisionKey, target.Revision.ToString("N"));
         }
+        if (selected == ConnectedAccountAccess.None)
+        {
+            return Results.LocalRedirect(AccountsUrl(context, "select-access", properties));
+        }
 
         SetResponseHeaders(context);
         return Results.Challenge(properties, [registration.Scheme]);
     }
 
-    private static string AccountsUrl(HttpContext context, string outcome) =>
-        $"{context.Request.PathBase}/{AccountsPaneView.PaneId}?accounts={outcome}";
+    private static string AccountsUrl(HttpContext context, string outcome, AuthenticationProperties? properties = null) =>
+        properties?.GetString(SetupKey) == "1"
+        ? QueryHelpers.AddQueryString($"{context.Request.PathBase}/{AccountSetupLinks.AddPath}", new Dictionary<string, string?>
+        {
+            ["accounts"] = outcome,
+            [IntentKey] = properties.GetString(IntentKey),
+            [ReturnToKey] = properties.GetString(ReturnToKey),
+            ["account"] = properties.GetString(ConnectionKey),
+        })
+        : $"{context.Request.PathBase}/{AccountSetupLinks.AccountsPath}?accounts={outcome}";
 
-    private static void ReturnToAccounts(HttpContext context, string outcome) =>
-        context.Response.Redirect(AccountsUrl(context, outcome));
+    private static void ReturnToAccounts(HttpContext context, string outcome, AuthenticationProperties? properties) =>
+        context.Response.Redirect(AccountsUrl(context, outcome, properties));
 
     internal static void SetResponseHeaders(HttpContext context)
     {
@@ -263,11 +303,14 @@ internal sealed class ConnectedAccountOAuthHandler(
     protected override async Task<HandleRequestResult> HandleRemoteAuthenticateAsync()
     {
         ConnectedAccountOAuth.SetResponseHeaders(Context);
+        var code = Request.Query["code"];
+        var error = Request.Query["error"];
         if (!HttpMethods.IsGet(Request.Method) || !Registration.MatchesOrigin(Request)
             || Request.Path.Value != Registration.CallbackPath || Request.Query["state"].Count != 1
-            || Request.Query["code"].Count != 1 || Request.Query.ContainsKey("error"))
+            || !(code is { Count: 1 } && !string.IsNullOrEmpty(code[0]) && error.Count == 0
+                || error is { Count: 1 } && !string.IsNullOrEmpty(error[0]) && code.Count == 0))
         {
-            return Reject("invalid callback or consent declined");
+            return Reject("invalid callback");
         }
 
         var properties = Options.StateDataFormat.Unprotect(Request.Query["state"].ToString());
@@ -289,24 +332,33 @@ internal sealed class ConnectedAccountOAuthHandler(
         }
         _user = user;
 
+        if (error.Count == 1)
+        {
+            if (!ValidateCorrelationId(properties))
+                return Reject("invalid callback correlation");
+            if (error[0] == "access_denied")
+                properties.SetString(ConnectedAccountOAuth.OutcomeKey, "denied");
+            return Reject("provider did not authorize the connection", properties);
+        }
+
         try
         {
             // The framework validates its correlation cookie before it calls ExchangeCodeAsync.
             var result = await base.HandleRemoteAuthenticateAsync();
-            return result.Succeeded ? result : Reject("correlation, token exchange or account verification failed");
+            return result.Succeeded ? result : Reject("correlation, token exchange or account verification failed", properties);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or FormatException or AuthenticationFailureException
             || ex is OperationCanceledException && !Context.RequestAborted.IsCancellationRequested)
         {
-            return Reject("provider request failed");
+            return Reject("provider request failed", properties);
         }
         catch (AccountProviderException ex)
         {
-            return Reject($"provider reported {ex.Failure}");
+            return Reject($"provider reported {ex.Failure}", properties);
         }
         catch (Exception ex) when (transientFailures.IsTransient(ex) || PersistenceAccessException.IsWriteConflict(ex))
         {
-            return Reject("account store temporarily unavailable");
+            return Reject("account store temporarily unavailable", properties);
         }
     }
 
@@ -444,9 +496,9 @@ internal sealed class ConnectedAccountOAuthHandler(
             && (selected & ~scopes.Supported(Registration.ProviderId)) == 0;
     }
 
-    private HandleRequestResult Reject(string reason)
+    private HandleRequestResult Reject(string reason, AuthenticationProperties? properties = null)
     {
         Logger.LogWarning("Connected-account OAuth for {Provider} did not complete: {Reason}.", Registration.ProviderId, reason);
-        return HandleRequestResult.Fail("Could not verify the connected-account request.");
+        return HandleRequestResult.Fail("Could not verify the connected-account request.", properties);
     }
 }

@@ -139,9 +139,12 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
-        var context = new PaneViewContext([], "removed-google", default, default);
-        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts").Add(t => t.Context, context));
-        await tab.Find(".pane-command-bar button[aria-expanded]").ClickAsync(new());
+        var context = new PaneViewContext([], "removed-google", default, default)
+        {
+            AccountSetup = AccountSetupContext.Read(new PaneRoutes([new AccountsPaneView()]), null, null)
+        };
+        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts").Add(t => t.Context, context)
+            .AddCascadingValue(new PaneNavigation(AccountSetupLinks.Destination, default)));
         tab.WaitForAssertion(() =>
         {
             Assert.NotNull(tab.Find($"form[action='{connect}']"));
@@ -152,7 +155,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
             Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name=calendarAccess][value='2'][checked]"));
             Assert.Empty(tab.FindAll($"form[action='{remove}']"));
             Assert.Equal(2, tab.FindAll("input[name='__RequestVerificationToken']").Count);
-            Assert.Contains("revoke consent", tab.Find("[role=status]").TextContent, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("revoke consent", tab.Find(".accounts-outcome").TextContent, StringComparison.OrdinalIgnoreCase);
         });
         await tab.Find("button[aria-label^='Remove account ']").ClickAsync(new());
         Assert.NotNull(tab.WaitForElement($"form[action='{remove}'] input[name='__RequestVerificationToken']"));

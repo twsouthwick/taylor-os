@@ -77,6 +77,111 @@ public sealed class ConnectedAccountOAuthTests
     }
 
     [Theory]
+    [InlineData("connected", true)]
+    [InlineData("denied", true)]
+    [InlineData("denied", false)]
+    [InlineData("failed", true)]
+    public async Task ContextualCallbackKeepsTheSetupDestinationWithoutExpandingTheGrant(string outcome, bool correlation)
+    {
+        var stores = new OwnerStores();
+        var ownerId = Guid.NewGuid();
+        await using var test = await ConnectedAccountTestHost.StartAsync(stores, new FakeTimeProvider(), "graph");
+        using var owner = await test.SignInAsync(ownerId);
+        using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect",
+            new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken),
+                new("setup", "1"), new("intent", "calendar"), new("returnTo", "calendar"),
+                new("mailAccess", "0"), new("calendarAccess", "2")]));
+        var challenge = test.ReadChallenge(response, test.Registration.Provider.SignInScopes.Concat(["Calendars.Read"]));
+        stores[ownerId].SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), default,
+            ConnectedAccountAccess.CalendarRead).ReturnsForAnyArgs(new ConnectedAccountSave("connected", Saved));
+        stores[ownerId].ClearReceivedCalls();
+
+        var callback = outcome switch
+        {
+            "connected" => test.Authorize(challenge, test.Provider.Seed(ownerId, "synthetic", "Synthetic account"),
+                "success", scope: "Calendars.Read Mail.ReadWrite"),
+            "denied" => QueryHelpers.AddQueryString(challenge.Path, new Dictionary<string, string?>
+                { ["state"] = challenge.State, ["error"] = "access_denied" }),
+            _ => challenge.CallbackUrl("no-fake-code"),
+        };
+        var location = await owner.CallbackAsync(callback, includeCorrelation: correlation);
+        Assert.Equal(correlation ? $"/accounts/add?accounts={outcome}&intent=calendar&returnTo=calendar" : "/accounts?accounts=failed",
+            location);
+        if (outcome == "connected")
+        {
+            await stores[ownerId].Received(1).SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
+                Arg.Any<CancellationToken>(), ConnectedAccountAccess.CalendarRead);
+        }
+        else
+        {
+            Assert.Empty(stores.ReceivedCalls());
+            if (outcome == "denied")
+                Assert.Equal(0, test.Provider.ExchangeAttempts);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, "/accounts/add?accounts=connected")]
+    [InlineData("", "/accounts/add?accounts=connected&returnTo=")]
+    public async Task GenericSetupKeepsItsAccountsOrTodayReturnWithoutAnIntent(string? returnTo, string expected)
+    {
+        var stores = new OwnerStores();
+        var ownerId = Guid.NewGuid();
+        await using var test = await ConnectedAccountTestHost.StartAsync(stores, new FakeTimeProvider(), "graph");
+        using var owner = await test.SignInAsync(ownerId);
+        List<KeyValuePair<string, string>> fields =
+            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("setup", "1"), new("mailAccess", "1")];
+        if (returnTo is not null)
+            fields.Add(new("returnTo", returnTo));
+        using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect", new FormUrlEncodedContent(fields));
+        var challenge = test.ReadChallenge(response, test.Registration.Provider.SignInScopes.Concat(["Mail.Read"]));
+        stores[ownerId].SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), default,
+            ConnectedAccountAccess.MailRead).ReturnsForAnyArgs(new ConnectedAccountSave("connected", Saved));
+
+        var profile = test.Provider.Seed(ownerId, "synthetic", "Synthetic account");
+        Assert.Equal(expected, await owner.CallbackAsync(test.Authorize(challenge, profile, "connected")));
+    }
+
+    [Fact]
+    public async Task ContextualReconnectDenialReturnsToTheSameOwnerAccountForRetry()
+    {
+        var stores = new OwnerStores();
+        var ownerId = Guid.NewGuid();
+        var alias = Guid.NewGuid().ToString("N");
+        await using var test = await ConnectedAccountTestHost.StartAsync(stores, new FakeTimeProvider(), "graph");
+        using var owner = await test.SignInAsync(ownerId);
+        stores[ownerId].GetReconnectTargetAsync(alias, Arg.Any<CancellationToken>()).Returns(new ReconnectTarget(alias, Saved));
+        using var response = await owner.SendAsync(HttpMethod.Post, $"/auth/accounts/graph/reconnect/{alias}",
+            new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken),
+                new("setup", "1"), new("intent", "calendar"), new("returnTo", "calendar"),
+                new("mailAccess", "1"), new("calendarAccess", "2")]));
+        var challenge = test.ReadChallenge(response, test.Registration.Provider.SignInScopes.Concat(["Mail.Read", "Calendars.Read"]));
+        var callback = QueryHelpers.AddQueryString(challenge.Path, new Dictionary<string, string?>
+            { ["state"] = challenge.State, ["error"] = "access_denied" });
+
+        Assert.Equal($"/accounts/add?accounts=denied&intent=calendar&returnTo=calendar&account={alias}", await owner.CallbackAsync(callback));
+        Assert.Equal(0, test.Provider.ExchangeAttempts);
+    }
+
+    [Theory]
+    [InlineData("not-registered", "calendar")]
+    [InlineData("calendar", "//outside.test")]
+    [InlineData("calendar", "mail/analysis?returnTo=https://outside.test")]
+    public async Task TamperedContextDoesNotStartProviderAuthorization(string intent, string returnTo)
+    {
+        var stores = new OwnerStores();
+        await using var test = await ConnectedAccountTestHost.StartAsync(stores, new FakeTimeProvider(), "graph");
+        using var owner = await test.SignInAsync(Guid.NewGuid());
+        using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect",
+            new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken),
+                new("setup", "1"), new("intent", intent), new("returnTo", returnTo), new("calendarAccess", "2")]));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+        Assert.Empty(stores.ReceivedCalls());
+    }
+
+    [Theory]
     [InlineData("wrong origin")]
     [InlineData("missing correlation")]
     [InlineData("tampered state")]

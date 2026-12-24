@@ -20,7 +20,7 @@ else
 {
     <div class="dashboard-shell @(_compact ? "compact" : null) @(_navigationReady ? "navigation-ready" : null)">
         <header class="dashboard-header">
-            <h1 tabindex="-1" @ref="_heading" aria-label="@($"Dashboard: {CurrentTab?.Title}")">Dashboard</h1>
+            <h1 id="dashboard-heading" tabindex="-1" @ref="_heading" aria-label="@($"Dashboard: {CurrentTab?.Title}")">Dashboard</h1>
             @if (Tabs.FirstOrDefault(tab => tab.ShowsWorkQueue) is { } queue)
             {
                 <a class="header-status" href="@GetPaneHref(queue)">

@@ -16,6 +16,12 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Net.Http.Headers;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.Mail;
+using TayOs.Components.Panes.Tasks;
+using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Services;
 using Xunit;
@@ -99,6 +105,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
             policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
         builder.Services.AddAntiforgery();
+        builder.Services.AddSingleton(new PaneRoutes([new AccountsPaneView(), new CalendarPaneView(), new MailPaneView(), new TasksPaneView(), new TodayPaneView()]));
         builder.Services.AddOptions<OAuthOptions>(registration.Scheme).Configure<FakeMailProvider>((options, provider) =>
         {
             options.TimeProvider = time;

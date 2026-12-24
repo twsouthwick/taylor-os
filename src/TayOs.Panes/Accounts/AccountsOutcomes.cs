@@ -5,28 +5,33 @@ namespace TayOs.Components.Panes.Accounts;
 /// <summary>Messages for the outcome of an account connection flow, which returns to Accounts with an outcome code.</summary>
 public static class AccountsOutcomes
 {
+    private const string ConnectedPartial = "connected-partial-";
+    private const string ReconnectedPartial = "reconnected-partial-";
+    private const string SyncPending = "Data appears after the first sync.";
+
+    internal static bool Succeeded(string? outcome) => outcome is "connected" or "reconnected" || PartialMessage(outcome) is not null;
+
     public static string? Message(string? outcome) => outcome switch
     {
-        "connected" => "Account connected. Taylor OS starts syncing it in the background.",
-        "reconnected" => "Account access updated. Prepare a new preview before confirming any changes.",
+        "connected" => $"Account connected. {SyncPending}",
+        "reconnected" => "Account access updated. New data may take until the next sync. Prepare a new preview before confirming any changes.",
         "cleanup-enabled" => "Account access updated.",
         "option-moved" => "This option moved. Use Change access.",
         "select-access" => "Select at least one kind of access before continuing.",
         "no-access" => "None of the selected access was granted. No connection was saved.",
         "already-connected" => "This account is already connected. Use Change access to renew its access.",
-        "account-mismatch" => "Access was not changed. Choose the original Outlook or Gmail account.",
+        "account-mismatch" => "Access was not changed. Sign in with the account you originally connected.",
         "connection-changed" => "The saved connection changed. Start again from Accounts.",
         "removed-graph" or "removed-google" => "Account removed from Taylor OS. No provider data was changed.",
-        "failed" => "Taylor OS could not complete the connection. Try again from Accounts and confirm the access you want to grant.",
+        "denied" => "You cancelled sign-in or didn't grant access. No account access was changed. You can try again.",
+        "failed" => "Taylor OS couldn't complete the connection. Check your accounts or try again with the access you want to grant.",
         _ => PartialMessage(outcome)
     };
 
     private static string? PartialMessage(string? outcome)
     {
-        const string connected = "connected-partial-";
-        const string reconnected = "reconnected-partial-";
-        var prefix = outcome?.StartsWith(connected, StringComparison.Ordinal) == true ? connected
-            : outcome?.StartsWith(reconnected, StringComparison.Ordinal) == true ? reconnected : null;
+        var prefix = outcome?.StartsWith(ConnectedPartial, StringComparison.Ordinal) == true ? ConnectedPartial
+            : outcome?.StartsWith(ReconnectedPartial, StringComparison.Ordinal) == true ? ReconnectedPartial : null;
         if (prefix is null || !int.TryParse(outcome!.AsSpan(prefix.Length), out var bits)
             || bits < 1)
         {
@@ -35,10 +40,10 @@ public static class AccountsOutcomes
         var access = (ConnectedAccountAccess)bits;
         if ((access & ~ConnectedAccountAccess.All) != 0)
         {
-            return prefix == connected ? "Account connected with partial access."
+            return prefix == ConnectedPartial ? $"Account connected with partial access. {SyncPending}"
                 : "Account access updated. The provider granted only part of your selection. Prepare a new preview before confirming any changes.";
         }
-        return prefix == connected ? $"Account connected with partial access. {AccountAccessText.Summary(access)}."
+        return prefix == ConnectedPartial ? $"Account connected with partial access. {AccountAccessText.Summary(access)}. {SyncPending}"
             : $"Account access updated. The provider granted only part of your selection. {AccountAccessText.Summary(access)}. Prepare a new preview before confirming any changes.";
     }
 }

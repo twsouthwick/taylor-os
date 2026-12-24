@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Text;
+using TayOs.Accounts;
 
 namespace TayOs.Components.Panes.Messages;
 
@@ -21,6 +22,8 @@ public sealed class MessagesPaneView : ControlPaneView<MessagesTab>, IPaneView
     public override string Title => "Messages";
     public override string Icon => "❝";
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
+    public AccountSetupIntent AccountSetup => new(ConnectedAccountAccess.MailRead,
+        "Read-only mail access lets Taylor OS show recent conversations from your synced Inbox.", "Open Messages");
 
     /// <summary>The Messages pane with one conversation selected.</summary>
     public static PaneDestination Thread(string key) => new(PaneId, ItemId: key);

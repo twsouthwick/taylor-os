@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.AgentRuns;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
@@ -60,6 +61,23 @@ public sealed class PaneRoutesTests
         Assert.Equal("./mail/analysis", _routes.Href(PaneDestination.MailNeedsYou()));
         Assert.Equal(PaneDestination.MailNeedsYou(), _routes.Match("mail/analysis"));
         Assert.Null(_routes.Match("mail/inbox"));
+    }
+
+    [Theory]
+    [InlineData("", "./#dashboard-heading")]
+    [InlineData("mail/analysis", "./mail/analysis#dashboard-heading")]
+    [InlineData("accounts/add", "./accounts#dashboard-heading")]
+    [InlineData("//outside.test", "./accounts#dashboard-heading")]
+    [InlineData("mail/%2f%2foutside.test", "./accounts#dashboard-heading")]
+    [InlineData("mail?returnTo=//outside.test", "./accounts#dashboard-heading")]
+    public void AccountSetupIsDistinctFromAccountsAndOnlyReturnsToKnownPanePaths(string returnTo, string back)
+    {
+        var routes = new PaneRoutes([new TodayPaneView(), new AccountsPaneView(), new MailPaneView()]);
+        var add = AccountSetupLinks.Destination;
+        Assert.Equal(add, routes.Match("accounts/add?intent=mail"));
+        Assert.Equal("./accounts/add", routes.Href(add));
+        Assert.Equal("./accounts", routes.Href(new("accounts")));
+        Assert.Equal(back, AccountSetupContext.Read(routes, "mail", returnTo).BackLink);
     }
 
     [Theory]

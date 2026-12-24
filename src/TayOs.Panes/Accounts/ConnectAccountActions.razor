@@ -1,49 +1,100 @@
 @inherits PaneControlComponent<ConnectAccountActions.Data>
+@using Microsoft.JSInterop
 
 <section id="@Model.SectionId" class="connect-account" aria-labelledby="@($"{Model.SectionId}-heading")">
     <div class="connect-account__header">
-        <h3 id="@($"{Model.SectionId}-heading")">Add an account</h3>
-        <button type="button" class="connect-account__cancel" @onclick="Model.Cancel">Cancel</button>
+        <h3 id="@($"{Model.SectionId}-heading")" tabindex="-1" @ref="_heading">Add an account</h3>
+        <a class="connect-account__cancel" href="@Model.Setup.BackLink" target="_top">Cancel</a>
     </div>
-    <fieldset class="connect-account__providers">
-        <legend>Step 1 · Choose a provider</legend>
-        <div class="connect-account__tiles">
-            @foreach (var provider in Model.Providers)
-            {
-                var selected = _provider?.ConnectAction == provider.ConnectAction;
-                <label @key="provider.ConnectAction" class="connect-account__tile">
-                    <input type="radio" name="connect-provider" value="@provider.ConnectAction" checked="@selected"
-                           @onchange="() => _provider = provider" />
-                    <span class="connect-account__badge" aria-hidden="true">@provider.Label.FirstOrDefault()</span>
-                    <span>
-                        <strong>@provider.Label</strong>
-                        @if (provider.AccountTypeHint is { } hint)
-                        {
-                            <small>@hint</small>
-                        }
-                    </span>
-                    <span class="connect-account__indicator" aria-hidden="true">@(selected ? "●" : "○")</span>
-                </label>
-            }
-        </div>
-    </fieldset>
-    @if (_provider is { } chosen)
+    @if (Model.Setup.Intent is { } intent)
     {
-        <AccountAccessChooser @key="chosen.ConnectAction" Provider="chosen" Action="@chosen.ConnectAction"
-                              Initial="@(chosen.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access))"
-                              AddingAccount />
+        <p class="connect-account__prompt">@intent.Reason</p>
+    }
+    @if (Model.Providers.Count == 0)
+    {
+        <p role="status">@(Model.Setup.Unavailable ? "This account setup option isn't available."
+            : Model.Setup.Intent is not null ? "No configured providers can supply this access."
+            : "No account providers are configured for new connections.")</p>
+        @if (Model.Setup.IntentKey is not null)
+        {
+            <a href="@AccountSetupLinks.Open(returnTo: Model.Setup.ReturnTo)">Start without a feature</a>
+        }
     }
     else
     {
-        <p class="connect-account__prompt">Choose a provider to set its access.</p>
+        @if (Model.ExistingAccounts.Count > 0)
+        {
+            <div class="connect-account__existing">
+                <h4>Or use an existing account</h4>
+                <ul>
+                    @foreach (var account in Model.ExistingAccounts)
+                    {
+                        <li @key="account.Alias"><a href="@AccountSetupLinks.Open(Model.Setup.IntentKey, Model.Setup.ReturnTo, account.Alias)">Change access for @account.DisplayName</a></li>
+                    }
+                </ul>
+            </div>
+        }
+        <fieldset class="connect-account__providers">
+            <legend>Step 1 · Choose a provider</legend>
+            <div class="connect-account__tiles">
+                @foreach (var provider in Model.Providers)
+                {
+                    var selected = _provider?.ConnectAction == provider.ConnectAction;
+                    <label @key="provider.ConnectAction" class="connect-account__tile">
+                        <input type="radio" name="connect-provider" value="@provider.ConnectAction" checked="@selected"
+                               @onchange="() => _provider = provider" />
+                        <span class="connect-account__badge" aria-hidden="true">@provider.Label.FirstOrDefault()</span>
+                        <span>
+                            <strong>@provider.Label</strong>
+                            @if (provider.AccountTypeHint is { } hint)
+                            {
+                                <small>@hint</small>
+                            }
+                        </span>
+                        <span class="connect-account__indicator" aria-hidden="true">@(selected ? "●" : "○")</span>
+                    </label>
+                }
+            </div>
+        </fieldset>
+        @if (_provider is { } chosen)
+        {
+            <AccountAccessChooser @key="(chosen.ConnectAction, Model.Setup.IntentKey)" Provider="chosen" Action="@chosen.ConnectAction"
+                                  Initial="@(Model.Setup.Intent?.ReadAccess ?? chosen.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access))"
+                                  Setup="Model.Setup" AddingAccount />
+        }
+        else
+        {
+            <p class="connect-account__prompt">Choose a provider to set its access.</p>
+        }
     }
 </section>
 
 @code {
-    public sealed record Data(string SectionId, IReadOnlyList<AccountProvider> Providers, EventCallback Cancel);
+    public sealed record Data(string SectionId, IReadOnlyList<AccountProvider> Providers, AccountSetupContext Setup,
+        IReadOnlyList<PaneAccount> ExistingAccounts);
 
     private AccountProvider? _provider;
+    private ElementReference _heading;
+    private string? _previousIntent;
 
-    protected override void OnInitialized() =>
-        _provider = Model.Providers.Count == 1 ? Model.Providers[0] : null;
+    protected override void OnParametersSet()
+    {
+        if (_provider is null || _previousIntent != Model.Setup.IntentKey || !Model.Providers.Contains(_provider))
+            _provider = Model.Providers.Count == 1 ? Model.Providers[0] : null;
+        _previousIntent = Model.Setup.IntentKey;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        try
+        {
+            await _heading.FocusAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit closed before focus reached the browser.
+        }
+    }
 }

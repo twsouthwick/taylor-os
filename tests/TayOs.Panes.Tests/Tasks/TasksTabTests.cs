@@ -76,7 +76,7 @@ public sealed class TasksTabTests
         Assert.Contains("Tasks are unavailable.", tab.Find("[aria-label='Failed account'] [role=status]").TextContent);
         Assert.Contains("Reconnect this account", tab.Find("[aria-label='Reconnect account'] [role=status]").TextContent);
         Assert.Equal("./accounts", tab.Find("[aria-label='Reconnect account'] a").GetAttribute("href"));
-        Assert.Equal("./accounts", tab.Find("[data-state=task-access-missing] a").GetAttribute("href"));
+        Assert.Equal("./accounts/add?intent=tasks&returnTo=tasks", tab.Find("[data-state=task-access-missing] a").GetAttribute("href"));
 
         tab.Find("[aria-label='Stale account'] li button").Click();
         Assert.Contains("Refresh failed", tab.Find("[data-state=task-list-status]").TextContent);

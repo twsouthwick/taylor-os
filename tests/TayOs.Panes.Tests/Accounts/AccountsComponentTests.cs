@@ -240,8 +240,8 @@ public sealed class AccountsComponentTests
     {
         await using var context = CreateContext();
 
-        Assert.Empty(context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, "unknown")).Markup.Trim());
-        Assert.Contains("Account connected.", context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, "connected")).Find("[role=status]").TextContent);
+        Assert.Empty(context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, new("unknown"))).Markup.Trim());
+        Assert.Contains("Account connected.", context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, new("connected"))).Find("[role=status]").TextContent);
     }
 
     [Fact]
@@ -251,12 +251,11 @@ public sealed class AccountsComponentTests
             [new("personal", "Personal mail", "Gmail", null, "/fake/remove/personal", ConnectedAccountAccess.MailRead),
              new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.MailRead)]));
 
-        var tab = AccountsTabTests.Render(context, "connected");
+        var routes = new PaneRoutes([new AccountsPaneView()]);
+        var tab = AccountsTabTests.Render(context, setup: AccountSetupContext.Read(routes, null, null));
 
         Assert.Equal("2 connected", tab.Find(".pane-command-bar__badge").TextContent);
         Assert.Empty(tab.FindAll(".pane-command-bar form"));
-        await tab.Find(".pane-command-bar button").ClickAsync(new());
-        Assert.Contains("Account connected.", tab.Find("[aria-label='Pane information'] [role=status]").TextContent);
         var main = tab.Find("[aria-label='Main content']");
         Assert.Collection(main.Children,
             connect => Assert.NotNull(connect.QuerySelector("form[action='/fake/connect/gmail']")),
