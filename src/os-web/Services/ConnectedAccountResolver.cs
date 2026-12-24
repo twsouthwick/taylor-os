@@ -62,7 +62,10 @@ internal sealed class ConnectedAccountResolver(
         var account = new ConnectedAccount(grant.ConnectionId, provider.Kind,
             string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new FeatureCollection(), changed);
         var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
-        await chain.AddFeaturesAsync(new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient), ct);
+        var context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
+        await chain.AddFeaturesAsync(context, ct);
+        // The scope filter is the chain's terminal link: it runs after every registered link, whatever its order.
+        await new AccountGrantScopeFilter(scopes).AddFeaturesAsync(context, ct);
         return account;
     }
 }
@@ -81,13 +84,18 @@ internal sealed class AccountFeatureContext(IConnectedAccount account, AccountGr
 
     public bool Allows(Type feature) => scopes.Allows(grant.Provider, grant.Access, feature);
 
-    public TRow? ProviderRow<TRow>() where TRow : class => grant.ProviderRow as TRow;
+    /// <summary>The stored grant, for the host and its tests only; links never see it.</summary>
+    internal AccountGrant Grant => grant;
+
+    // Only the exact row type matches, so a base type or object can't read another provider's row.
+    public TRow? ProviderRow<TRow>() where TRow : class =>
+        grant.ProviderRow is { } row && row.GetType() == typeof(TRow) ? (TRow)row : null;
 
     public override string ToString() => $"{nameof(AccountFeatureContext)} {{ {account.Provider} }}";
 }
 
 /// <summary>
-/// Runs last and removes every feature that a registered scope request covers but the account's grant doesn't allow, so a
+/// The account chain's terminal link, which binding runs after every registered link. It removes every feature that a registered scope request covers but the account's grant doesn't allow, so a
 /// link can't bind a feature the owner didn't grant. Markers, and features no scope request covers, stay.
 /// </summary>
 internal sealed class AccountGrantScopeFilter(ConnectedAccountScopes scopes) : IFeatureProvider<IAccountFeatureContext>
@@ -131,8 +139,7 @@ internal static class ConnectedAccountResolverExtensions
         public ITayOsBuilder AddConnectedAccountResolver()
         {
             var services = tayOs.Builder.Services;
-            tayOs.AddFeatureProvider<IAccountFeatureContext, AccountGrantRequirements>()
-                .AddFeatureProvider<IAccountFeatureContext, AccountGrantScopeFilter>(int.MaxValue);
+            tayOs.AddFeatureProvider<IAccountFeatureContext, AccountGrantRequirements>();
             services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
             services.TryAddScoped<AccountConnections>();
             services.TryAddScoped<ConnectedAccountResolver>();

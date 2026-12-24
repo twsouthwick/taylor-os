@@ -85,10 +85,9 @@ internal static class TestAccountProviders
 
     private sealed class FakeAccountLink : IFeatureProvider<IAccountFeatureContext>
     {
-        // A fake's kind can differ from the provider it's keyed for, so look it up by the stored connection's provider.
+        // A fake's kind can differ from the provider it's keyed for, so look it up by the grant's provider.
         public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct) =>
-            context.Services.GetKeyedService<IAccountProvider>(
-                context.ProviderRow<ProviderAccountRow>()?.Connection?.Provider ?? context.Host.Provider.Id)
+            context.Services.GetKeyedService<IAccountProvider>(((AccountFeatureContext)context).Grant.Provider)
                 is IFeatureProvider<IAccountFeatureContext> fake
                 ? fake.AddFeaturesAsync(context, ct)
                 : ValueTask.CompletedTask;

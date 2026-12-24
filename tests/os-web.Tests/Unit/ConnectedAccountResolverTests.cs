@@ -106,7 +106,7 @@ public sealed class ConnectedAccountResolverTests
     public async Task TheScopeFilterRunsLastAndKeepsMarkersAndUncoveredFeatures()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail);
-        var resolver = CreateResolver(configure: tayOs => tayOs.AddFeatureProvider<IAccountFeatureContext, AddUngrantedFeatures>(order: 1000));
+        var resolver = CreateResolver(configure: tayOs => tayOs.AddFeatureProvider<IAccountFeatureContext, AddUngrantedFeatures>(order: int.MaxValue));
 
         var account = (await resolver.GetAsync("alias-1", default))!;
 
@@ -116,6 +116,20 @@ public sealed class ConnectedAccountResolverTests
         Assert.NotNull(account.Features.Get<UncoveredFeature>());
         Assert.True(account.IsNotAllowed<IMailMoveFeature>());
         Assert.NotNull(account.Inbox);
+    }
+
+    [Fact]
+    public void ProviderRowMatchesOnlyTheRowsExactType()
+    {
+        var row = new OtherProviderRow { ProviderAccountId = "synthetic-subject" };
+        var context = new AccountFeatureContext(Substitute.For<IConnectedAccount>(),
+            Grant("alias-1", ConnectedAccountProviders.Graph, Mail) with { ProviderRow = row }, Substitute.For<IAccessTokenSource>(),
+            new HttpClient(), new ConnectedAccountScopes(Options.Create(new ConnectedAccountScopeOptions())),
+            new ServiceCollection().BuildServiceProvider(), isCurrentClient: true);
+
+        Assert.Same(row, context.ProviderRow<OtherProviderRow>());
+        Assert.Null(context.ProviderRow<ProviderAccountRow>());
+        Assert.Null(context.ProviderRow<object>());
     }
 
     [Fact]
@@ -487,7 +501,7 @@ public sealed class ConnectedAccountResolverTests
             inner.ReadCalendarsAsync(from, until, ct);
     }
 
-    // Registered after the provider links, it sets features the grant doesn't allow and denies one it does.
+    // Registered last at the highest order, it sets features the grant doesn't allow and denies one it does.
     private sealed class AddUngrantedFeatures : IFeatureProvider<IAccountFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)

@@ -1219,7 +1219,8 @@ provider account ID. The links are:
   `AccountFeatureDenials` for `IsNotAllowed<T>()`. See [module primitives](#module-primitives).
 - **Grant requirements**, a host link, sets `AccountFeatureGrantRequirements` to the features the
   provider registered scopes for that the grant doesn't allow.
-- **Grant scope filter**, a host link that runs last. It removes every feature that a registered scope
+- **Grant scope filter**, the host's terminal link. Binding runs it after every registered link,
+  whatever its order. It removes every feature that a registered scope
   request covers and the grant doesn't allow, so no link can add an ungranted feature. Markers, and
   features no scope request covers, stay.
 

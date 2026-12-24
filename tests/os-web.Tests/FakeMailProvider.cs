@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using TayOs.Data;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using TayOs.Plugins;
@@ -22,9 +21,7 @@ internal sealed record ProviderAccountKey(Guid OwnerId, string ProviderAccountId
 {
     /// <summary>The bound account's key, for the user whose scope bound it.</summary>
     public static ProviderAccountKey For(IAccountFeatureContext context) =>
-        new(context.Services.GetRequiredService<ICurrentUser>().User.Id,
-            context.ProviderRow<ProviderAccountRow>()?.ProviderAccountId
-            ?? throw new InvalidOperationException("The account has no provider row."));
+        new(context.Services.GetRequiredService<ICurrentUser>().User.Id, ((AccountFeatureContext)context).Grant.ProviderAccountId);
 }
 
 // From and Body are untrusted synthetic text, read only by owner-scoped jobs such as Copilot mail work (#79).

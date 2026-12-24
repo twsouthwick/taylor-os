@@ -42,8 +42,8 @@ provider's links their row; the context exposes no grant.
 3. Set each feature with `context.Bind<TFeature>(create)`, which sets it only when `Allows` permits it.
    Features capture `context.Tokens`, `context.Http`, `context.IsCurrentClient` and services from
    `context.Services`; read provider fields such as the provider account ID from the row.
-4. Every feature the provider binds needs a scope request: the host's grant scope filter runs last and
-   removes any covered feature the grant doesn't allow.
+4. Every feature the provider binds needs a scope request: the host's grant scope filter runs after
+   every registered link and removes any covered feature the grant doesn't allow.
 5. Test by running the chain over a fake `IAccountFeatureContext` whose `ProviderRow<TRow>()` returns a
    row of the provider's type, as `GoogleTestServices` and `MicrosoftTestServices` do.
 
@@ -51,7 +51,8 @@ provider's links their row; the context exposes no grant.
 
 Register a module link at a positive order with `AddFeatureProvider<IAccountFeatureContext, TLink>(order)`.
 Read the provider's feature with `context.Host.Features.Get<T>()` and wrap or replace it, or call
-`context.Deny<TFeature>()` to remove it and record the denial for `account.IsNotAllowed<T>()`. Don't
+`context.Deny<TFeature>()` to remove it and record the denial for `account.IsNotAllowed<T>()`.
+`ProviderRow<TRow>()` matches only the row's exact type, so a module link can't read provider rows. Don't
 check provider IDs; check the feature or the module's own state. The grant scope filter still removes a
 covered feature the grant doesn't allow, and markers and uncovered features stay. Test with
 `AddFeatureProvider` on the resolver's test builder, as `ConnectedAccountResolverTests` does.
