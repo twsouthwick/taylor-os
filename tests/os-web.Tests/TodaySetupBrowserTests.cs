@@ -1,0 +1,243 @@
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Playwright;
+using NSubstitute;
+using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Weather;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.News;
+using Xunit;
+using static Microsoft.Playwright.Assertions;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Integration")]
+[Trait("Browser", "Chromium")]
+public sealed class TodaySetupBrowserTests
+{
+    private static readonly AccountProvider Provider = new("Fixture Mail", "/unused/connect",
+        [new(ConnectedAccountAccess.MailRead, ["mail.read"])], ["openid"]);
+    private static readonly PaneAccount Account = new("fixture", "Fixture account", Provider.Label, "/unused/change", "/unused/remove",
+        ConnectedAccountAccess.MailRead, Provider);
+    private static readonly PaneInboxMailbox Mailbox = new("fixture", "Fixture mailbox", "Fixture Mail", DateTimeOffset.UtcNow, null, false, false);
+    private static readonly SavedWeatherPlace Place = new(new(1, "Portland", "Oregon", "United States", 45.52, -122.68), null, true);
+    private static readonly NewsSubscriptionView Feed = new(Guid.NewGuid(), "https://news.example.test/feed", "Fixture feed", null, null,
+        false, null, null, 1);
+
+    [BrowserTheory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task TodayShowsOnlyUsefulSectionsForEachFixture(int width)
+    {
+        var fixture = new Fixture();
+        await using var app = await StartAsync(fixture);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var origin = new Uri(app.Urls.Single());
+
+        // Zero sources: one primary step, then the independent options, in keyboard order.
+        await OpenTodayAsync(page, origin);
+        var setup = page.Locator("section[aria-labelledby=today-setup-heading]");
+        await Expect(setup.GetByRole(AriaRole.Heading, new() { Name = "Get started" })).ToBeVisibleAsync();
+        Assert.Equal(["Connect an account", "Add a weather place", "Follow a feed"], await setup.Locator("a").AllTextContentsAsync());
+        Assert.Equal("primary", await setup.Locator("a").First.GetAttributeAsync("data-action"));
+        await setup.Locator("a").First.FocusAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(setup.GetByRole(AriaRole.Link, new() { Name = "Add a weather place" })).ToBeFocusedAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(setup.GetByRole(AriaRole.Link, new() { Name = "Follow a feed" })).ToBeFocusedAsync();
+        await Expect(page.Locator("a[href='today/paper'], .today-sources-toggle, .today-add-sources, #today-now-next-heading, "
+            + "#today-needs-you-heading, #today-agenda-heading, #weather-today-title")).ToHaveCountAsync(0);
+        await AssertNoGapsAsync(page, width);
+
+        await setup.GetByRole(AriaRole.Link, new() { Name = "Add a weather place" }).PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/weather/setup").AbsoluteUri);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Add a weather place", Level = 3 })).ToBeVisibleAsync();
+
+        // Account integration disabled: the first available alternative leads.
+        fixture.Accounts.Providers = [];
+        await OpenTodayAsync(page, origin);
+        Assert.Equal(["Add a weather place", "Follow a feed"], await setup.Locator("a").AllTextContentsAsync());
+        Assert.Equal("primary", await setup.Locator("a").First.GetAttributeAsync("data-action"));
+        await AssertNoGapsAsync(page, width);
+        fixture.Accounts.Providers = [Provider];
+
+        // Weather only works without a mailbox, and setup discovery moves to a compact entry.
+        fixture.Places = [Place];
+        await OpenTodayAsync(page, origin);
+        await Expect(page.Locator("#weather-today-title")).ToBeVisibleAsync();
+        await AssertConfiguredAsync(page, width, expectAgenda: false);
+        await Expect(page.Locator("#today-needs-you-heading")).ToHaveCountAsync(0);
+
+        // Mail only: no calendar placeholders or jumps.
+        fixture.Places = [];
+        fixture.Accounts.Accounts = [Account];
+        fixture.Inbox = new([Mailbox], new(PaneInboxGroup.NeedsYou, 0, []));
+        await OpenTodayAsync(page, origin);
+        await Expect(page.Locator("#today-needs-you-heading")).ToBeVisibleAsync();
+        await AssertConfiguredAsync(page, width, expectAgenda: false);
+        await Expect(page.Locator("#weather-today-title")).ToHaveCountAsync(0);
+
+        // Every kind of source.
+        fixture.Places = [Place];
+        fixture.Feeds = [Feed];
+        fixture.Calendars = [new("fixture", "Fixture account", new CalendarSnapshot(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(8),
+            [new ProviderCalendar("work", "Work", [new("Review", null, "Review", DateTimeOffset.UtcNow.AddHours(1), DateTimeOffset.UtcNow.AddHours(2),
+                null, null, "busy", "accepted", false)])]), [], DateTimeOffset.UtcNow)];
+        await OpenTodayAsync(page, origin);
+        await AssertConfiguredAsync(page, width, expectAgenda: true);
+        await Expect(page.Locator("#today-needs-you-heading, #weather-today-title")).ToHaveCountAsync(2);
+        await Expect(page.Locator(".now-next__links a")).ToHaveCountAsync(3);
+
+        // The reading routes are unchanged.
+        foreach (var (path, title) in new[] { ("/weather", "Weather"), ("/news", "News"), ("/accounts", "Accounts") })
+        {
+            await page.GotoAsync(new Uri(origin, path).AbsoluteUri);
+            await Expect(page.GetByRole(AriaRole.Heading, new() { Name = title }).First).ToBeVisibleAsync();
+        }
+    }
+
+    private static async Task OpenTodayAsync(IPage page, Uri origin)
+    {
+        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await Expect(page.Locator(".today-overview").First).ToBeVisibleAsync();
+        await Expect(page.Locator(".today-skeleton, [aria-busy=true]")).ToHaveCountAsync(0);
+    }
+
+    private static async Task AssertConfiguredAsync(IPage page, int width, bool expectAgenda)
+    {
+        await Expect(page.Locator("#today-setup-heading")).ToHaveCountAsync(0);
+        var entry = page.Locator(".today-add-sources");
+        await entry.Locator("summary").FocusAsync();
+        await page.Keyboard.PressAsync("Enter");
+        await Expect(entry.GetByRole(AriaRole.Link, new() { Name = "Connect an account" })).ToBeVisibleAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(entry.GetByRole(AriaRole.Link, new() { Name = "Connect an account" })).ToBeFocusedAsync();
+        await Expect(page.Locator("a[href='today/paper']")).ToHaveCountAsync(1);
+        await Expect(page.Locator("#today-now-next-heading, #today-agenda-heading, #today-week-heading")).ToHaveCountAsync(expectAgenda ? 3 : 0);
+        await AssertNoGapsAsync(page, width);
+    }
+
+    private static async Task AssertNoGapsAsync(IPage page, int width)
+    {
+        Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
+        Assert.Equal(0, await page.EvaluateAsync<int>("""
+            [...document.querySelectorAll('.dashboard-shell a[href^="#"]')]
+                .filter(link => link.getAttribute('href').length > 1 && !document.getElementById(link.getAttribute('href').slice(1))).length
+            """));
+        // A visible region always holds something visible, so a hidden section leaves no empty block behind.
+        Assert.Equal(0, await page.EvaluateAsync<int>("""
+            [...document.querySelectorAll('.pane-controls > div, .pane-controls__intro')]
+                .filter(region => region.getBoundingClientRect().height > 0
+                    && ![...region.children].some(child => child.getBoundingClientRect().height > 0)).length
+            """));
+    }
+
+    private static async Task<WebApplication> StartAsync(Fixture fixture)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = typeof(App).Assembly.GetName().Name,
+            EnvironmentName = "Development",
+        });
+        builder.WebHost.UseUrls("http://127.0.0.1:0").UseStaticWebAssets();
+        builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+        builder.Services.AddCascadingAuthenticationState();
+        builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
+        builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
+        builder.Services.AddAntiforgery();
+        builder.Services.AddCascadingValue<ICurrentUser>(_ => new FixtureUser());
+        builder.Services.AddPaneNotifications()
+            .AddPaneView<TodayPaneView>().AddPaneView<WeatherPaneView>().AddPaneView<NewsPaneView>().AddPaneView<AccountsPaneView>();
+
+        var calendars = Substitute.For<ICalendarPaneSource>();
+        calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
+        var inbox = Substitute.For<ITodayPaneInbox>();
+        inbox.GetTodayAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Inbox);
+        var weather = Substitute.For<IWeatherPaneInputs>();
+        weather.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<SavedWeatherPlace>)fixture.Places);
+        weather.ReadLatestAsync(Arg.Any<WeatherLocation>(), Arg.Any<CancellationToken>()).Returns(PlaceReadings.None);
+        weather.ReadWeatherAsync(Arg.Any<WeatherLocation>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<WeatherReport>(new WeatherUnavailableException()));
+        weather.ReadAlertsAsync(Arg.Any<WeatherLocation>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<AlertReport>(new AlertsUnavailableException()));
+        var news = Substitute.For<INewsSubscriptionStore>();
+        news.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<NewsSubscriptionView>)fixture.Feeds);
+        news.ListOpmlAsync(Arg.Any<CancellationToken>()).Returns([]);
+        news.ReadDigestAsync(Arg.Any<CancellationToken>()).Returns([]);
+        var changes = Substitute.For<IOwnerChanges>();
+        changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
+
+        builder.Services.AddSingleton(changes).AddSingleton(calendars).AddSingleton(inbox).AddSingleton(weather).AddSingleton(news)
+            .AddSingleton<IAccountsPaneSource>(fixture.Accounts)
+            .AddSingleton(new TodayPaneFeatures(Mail: true, Calendar: true))
+            .AddSingleton(Substitute.For<INewsCredentialSettings>()).AddSingleton(Substitute.For<INewsPublisherSettings>())
+            .AddSingleton(Substitute.For<INewsDigestRuns>())
+            .AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IAgentOrchestratorService>())
+            .AddSingleton(Substitute.For<IJobLogReader>()).AddSingleton(Substitute.For<IPaneFailures>())
+            .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+
+        var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.UseAntiforgery();
+        app.MapStaticAssets();
+        app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+        try
+        {
+            await app.StartAsync();
+            return app;
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
+    }
+
+    private sealed class Fixture
+    {
+        public FixtureAccounts Accounts { get; } = new() { Providers = [Provider] };
+        public CalendarAccount[] Calendars { get; set; } = [];
+        public PaneInboxToday Inbox { get; set; } = new([], new(PaneInboxGroup.NeedsYou, 0, []));
+        public SavedWeatherPlace[] Places { get; set; } = [];
+        public NewsSubscriptionView[] Feeds { get; set; } = [];
+    }
+
+    private sealed class FixtureAccounts : IAccountsPaneSource
+    {
+        public AccountProvider[] Providers { get; set; } = [];
+        public PaneAccount[] Accounts { get; set; } = [];
+        public IReadOnlyList<AccountProvider> EnabledProviders => Providers;
+        public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
+    }
+
+    private sealed class FixtureUser : ICurrentUser
+    {
+        public TayOsUser User { get; } = TayOsUser.FromAuthenticatedPrincipal(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(TayOsUser.OwnerClaimType, FixtureAuthentication.Owner)], "fixture")))!;
+    }
+
+    private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public static readonly string Owner = Guid.NewGuid().ToString("D");
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.Success(
+            new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, Owner)], Scheme.Name)), Scheme.Name)));
+    }
+}

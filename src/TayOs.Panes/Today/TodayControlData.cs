@@ -8,7 +8,7 @@ public sealed record TodayHighlights(CalendarAgenda? Agenda, DateTimeOffset Now,
     bool ShowNeedsYou, int? NeedsYouCount);
 
 public sealed record TodayAgendaData(CalendarAgenda? Agenda, DateTimeOffset Now, TodayTime Time, bool Loading, string? Placeholder,
-    string? Warning, EventCallback OpenCalendar, IReadOnlyList<PaneAccessGap> MissingAccess);
+    string? Warning, EventCallback OpenCalendar, IReadOnlyList<PaneAccessGap> MissingAccess, bool ShowWeek = true);
 
 public sealed record TodayNeedsYouData(PaneInboxToday? Inbox, bool Busy, DateTimeOffset Now, string? Error,
     string? DismissalError, string? UndoLabel, EventCallback Undo, EventCallback<(PaneInboxMessage, PaneInboxDismissal)> Dismiss,
@@ -22,3 +22,5 @@ public sealed record TodaySourcesData(TodayPaneFeatures Features, CalendarAccoun
 public sealed record TodayRecommendationsData(IReadOnlyList<TodayRecommendationRow> Rows, PaneCardActions? Actions);
 
 public sealed record TodayRecommendationRow(object Key, string Title, string? Text, string Source, TayOs.Cards.Card? Card);
+
+public sealed record TodaySetupData(bool Welcome, IReadOnlyList<TodaySetupChoice> Choices);

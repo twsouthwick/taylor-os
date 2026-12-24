@@ -7,6 +7,11 @@
 @inject ILogger<WeatherTodayCard> Logger
 @inject PaneRoutes PaneRoutes
 
+@* Without a saved place, Today offers Weather setup instead of this card. *@
+@if (!_loading && _failure is null && !_hasPlaces)
+{
+    return;
+}
 <section class="weather-today" aria-labelledby="weather-today-title">
     <h3 id="weather-today-title"><a href="@PaneRoutes.Href(new(WeatherPaneView.PaneId))">Weather</a></h3>
     @if (_loading)
@@ -20,7 +25,7 @@
     else if (_place is not { } place)
     {
         <p data-state="weather-today-no-default">
-            @(_hasPlaces ? "No default place is set. Choose one in Weather." : "Save a place in Weather and set it as your default.")
+            No default place is set. Choose one in Weather.
         </p>
     }
     else

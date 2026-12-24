@@ -1,22 +1,22 @@
 @* The shared shell owns the region elements; scope these layout rules to the Today highlights. *@
 <style>
-    .pane-layout__main:has(> .pane-controls .today-highlights) {
+    .pane-layout__main:has(> .pane-controls .today-overview) {
         container: today-overview / inline-size;
         gap: 1.25rem;
     }
 
-    .pane-controls:has(.today-highlights) {
+    .pane-controls:has(.today-overview) {
         --today-gap: clamp(1.125rem, 2.5cqi, 1.5rem);
         display: flex;
         flex-direction: column;
         gap: var(--today-gap);
     }
 
-    .pane-controls:has(.today-highlights) > div:empty { display: none; }
-    .pane-controls:has(.today-highlights) > div { gap: var(--today-gap); }
-    .pane-controls:has(.today-highlights) > div:not(:empty) ~ div:not(:empty) { margin-block-start: 0; }
+    .pane-controls:has(.today-overview) > div:empty { display: none; }
+    .pane-controls:has(.today-overview) > div { gap: var(--today-gap); }
+    .pane-controls:has(.today-overview) > div:not(:empty) ~ div:not(:empty) { margin-block-start: 0; }
 
-    .pane-controls:has(.today-highlights) .pane-card {
+    .pane-controls:has(.today-overview) .pane-card {
         gap: 0.875rem;
         padding: clamp(1rem, 2.25cqi, 1.5rem);
     }
@@ -29,10 +29,10 @@
     .pane-controls .today-highlights h3 { font-size: 1.25rem; }
 
     .pane-controls .today-sources-toggle { align-self: start; }
-    .pane-controls:has(.today-highlights) h3[id] { scroll-margin-block-start: 5rem; }
+    .pane-controls:has(.today-overview) h3[id] { scroll-margin-block-start: 5rem; }
 
     @@container today-overview (min-width: 53rem) {
-        .pane-controls:has(.today-highlights) {
+        .pane-controls:has(.today-overview) {
             display: grid;
             grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
             grid-template-areas: "top top" "primary main" "side main";
@@ -41,22 +41,28 @@
             row-gap: 0;
         }
 
-        .pane-controls:has(.today-highlights):not(:has(> :is(.pane-controls__primary, .pane-controls__side):not(:empty))) {
+        .pane-controls:has(.today-overview):not(:has(> :is(.pane-controls__primary, .pane-controls__side):not(:empty))) {
             grid-template-columns: minmax(0, 1fr);
             grid-template-areas: "top" "main";
             grid-template-rows: auto auto;
         }
 
-        .pane-controls:has(.today-highlights) > .pane-controls__top {
+        .pane-controls:has(.today-overview):not(:has(> .pane-controls__main:not(:empty))) {
+            grid-template-columns: minmax(0, 1fr);
+            grid-template-areas: "top" "primary" "side";
+            grid-template-rows: auto auto auto;
+        }
+
+        .pane-controls:has(.today-overview) > .pane-controls__top {
             grid-area: top;
             margin-block-end: var(--today-gap);
         }
 
-        .pane-controls:has(.today-highlights) > .pane-controls__primary { grid-area: primary; }
-        .pane-controls:has(.today-highlights) > .pane-controls__main { grid-area: main; }
-        .pane-controls:has(.today-highlights) > .pane-controls__side { grid-area: side; }
+        .pane-controls:has(.today-overview) > .pane-controls__primary { grid-area: primary; }
+        .pane-controls:has(.today-overview) > .pane-controls__main { grid-area: main; }
+        .pane-controls:has(.today-overview) > .pane-controls__side { grid-area: side; }
 
-        .pane-controls:has(.today-highlights) > .pane-controls__primary:not(:empty) ~ .pane-controls__side:not(:empty) {
+        .pane-controls:has(.today-overview) > .pane-controls__primary:not(:empty) ~ .pane-controls__side:not(:empty) {
             margin-block-start: var(--today-gap);
         }
     }

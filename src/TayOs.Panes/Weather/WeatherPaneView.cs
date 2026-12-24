@@ -1,4 +1,6 @@
 using System.Globalization;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Models;
 
 namespace TayOs.Components.Panes.Weather;
@@ -47,6 +49,9 @@ public sealed class WeatherPaneView : ControlPaneView<WeatherTab>, IPaneView
     public override string Icon => "☀";
 
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<WeatherTodayCard>("weather-today", PaneRegion.Side)];
+
+    public static void RegisterServices(IServiceCollection services) =>
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITodaySetupSource, WeatherTodaySetup>());
 }
 
 public sealed class WeatherSetupUnavailableView() : UnavailableSetupView(new WeatherPaneView(),

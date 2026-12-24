@@ -32,15 +32,11 @@
                 <MissingAccountAccess Alias="@mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailRead" />
             </p>
         }
-        @if (Inbox.Mailboxes.Count == 0)
-        {
-            <p class="pane-card__empty">Connect a mailbox in Accounts to get started.</p>
-        }
-        else if (Inbox.NeedsYou.Messages.Count == 0 && Inbox.Mailboxes.Any(mailbox => mailbox.CanReadMail))
+        @if (Inbox.NeedsYou.Messages.Count == 0 && Inbox.Mailboxes.Any(mailbox => mailbox.CanReadMail))
         {
             <p class="pane-card__empty">Nothing needs your attention.</p>
         }
-        else
+        else if (Inbox.Mailboxes.Count > 0)
         {
             var messages = Inbox.NeedsYou.Messages.Take(PaneInboxToday.DisplayLimit).ToArray();
             <PaneCardList ListId="today-needs-you-messages" Items="messages" Context="visible">

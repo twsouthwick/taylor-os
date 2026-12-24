@@ -2,4 +2,7 @@
 
 <TodayAgenda Agenda="Model.Agenda" Now="Model.Now" Placeholder="@Model.Placeholder" Warning="@Model.Warning"
              Time="Model.Time" Loading="Model.Loading" MissingAccess="Model.MissingAccess" />
-<TodayWeek Agenda="Model.Agenda" Time="Model.Time" Loading="Model.Loading" OnCalendar="Model.OpenCalendar" />
+@if (Model.ShowWeek)
+{
+    <TodayWeek Agenda="Model.Agenda" Time="Model.Time" Loading="Model.Loading" OnCalendar="Model.OpenCalendar" />
+}
