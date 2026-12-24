@@ -7,6 +7,7 @@ using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Services;
 using Xunit;
+using WeatherCondition = TayOs.Weather.WeatherCondition;
 
 namespace TayOs.Panes.Tests.Weather;
 
@@ -39,6 +40,72 @@ public sealed class WeatherTodayCardTests
         Assert.Equal("./weather", link.GetAttribute("href"));
     }
 
+    [Fact]
+    public async Task LeadsWithTheSkyAndTemperatureAndShowsTheNextHoursFromTheCurrentOne()
+    {
+        var skies = Enum.GetValues<WeatherCondition>();
+        var hours = Enumerable.Range(-2, 14).Select(offset => new HourlyForecast(WeatherFakes.Now.AddHours(offset), 10 + offset, 5 * (offset + 2), 8, 20)
+        {
+            Condition = skies[(offset + 2) % skies.Length], IsDay = true,
+        }).Reverse().ToArray();
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true))
+        {
+            Report = WeatherFakes.Report(WeatherFakes.Estimate with { Condition = WeatherCondition.Snow, IsDay = true },
+                WeatherFakes.Forecast with { Hours = hours }),
+        };
+        var clock = new FakeTimeProvider(WeatherFakes.Now.AddMinutes(30));
+        await using var context = CreateContext(inputs, clock: clock);
+        var card = Render(context);
+
+        var now = card.Find(".weather-today__now");
+        Assert.Equal("Snow", now.QuerySelector(".weather-condition > span")!.TextContent);
+        Assert.NotNull(now.QuerySelector(".weather-condition > svg[aria-hidden=true]"));
+        Assert.Equal("Temperature 10 °C", now.QuerySelector(".weather-today__temperature")!.TextContent);
+        Assert.Equal(["12 °C", "4 °C", "60 %"], card.FindAll(".weather-today__facts dd").Select(dd => dd.TextContent));
+
+        var region = card.Find(".weather-hourly--compact[role=region]");
+        Assert.Equal("weather-today-hours-title", region.GetAttribute("aria-labelledby"));
+        Assert.Equal("Next hours", card.Find("#weather-today-hours-title").TextContent);
+        Assert.Empty(card.FindAll(".weather-hourly__wind"));
+        var cells = HourCells(card);
+        Assert.Equal(WeatherTodayCard.HourCount, cells.Length);
+        Assert.Equal(["08:00", "Mostly clear", "Temperature 10 °C", "Precipitation chance 10 %"], cells[0]);
+        Assert.Equal(["15:00", "Freezing rain", "Temperature 17 °C", "Precipitation chance 45 %"], cells[^1]);
+        Assert.Equal("time", card.Find(".weather-hourly__hour").GetAttribute("aria-current"));
+        Assert.Equal("Now", Assert.Single(card.FindAll(".weather-hourly__now")).TextContent);
+
+        // The strip moves on with the clock while Today stays open, without another provider request.
+        clock.Advance(TimeSpan.FromHours(1));
+        card.WaitForAssertion(() => Assert.Equal("09:00", HourCells(card)[0][0]));
+        Assert.Single(inputs.Reads);
+    }
+
+    [Fact]
+    public async Task MissingConditionsAndValuesSayTheyAreUnavailable()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true));
+        await using var context = CreateContext(inputs);
+        var card = Render(context);
+
+        Assert.Equal("Condition unavailable", card.Find(".weather-today__now .weather-condition > span").TextContent);
+        Assert.Equal([["08:00", "Condition unavailable", "Temperature 10 °C", "Precipitation chance 40 %"],
+            ["09:00", "Condition unavailable", "Temperature Unavailable", "Precipitation chance 45 %"]], HourCells(card));
+    }
+
+    [Fact]
+    public async Task AForecastWithoutUpcomingHoursSaysTheHourlyForecastIsUnavailable()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true))
+        {
+            Report = WeatherFakes.Report(forecast: WeatherFakes.Forecast with { Hours = [new(WeatherFakes.Now.AddHours(-2), 3, 5, 1, 2)] }),
+        };
+        await using var context = CreateContext(inputs);
+        var card = Render(context);
+
+        Assert.Equal("The hourly forecast is unavailable.", card.Find("[data-state=weather-hourly-unavailable]").TextContent);
+        Assert.Contains("10 °C", card.Find(".weather-today__now").TextContent);
+    }
+
     [Theory]
     [InlineData(true, "No default place is set")]
     [InlineData(false, "Save a place in Weather")]
@@ -51,6 +118,7 @@ public sealed class WeatherTodayCardTests
         Assert.Contains(message, card.Find("[data-state=weather-today-no-default]").TextContent);
         Assert.Empty(inputs.Reads);
         Assert.Empty(card.FindAll(".weather-today__place"));
+        Assert.Empty(card.FindAll(".weather-hourly"));
     }
 
     [Fact]
@@ -77,7 +145,11 @@ public sealed class WeatherTodayCardTests
             ReadOverride = _ => Task.FromException<WeatherReport>(new WeatherUnavailableException()),
         };
         await using (var context = CreateContext(inputs))
-            Assert.Contains("temporarily unavailable", Render(context).Find("[data-state=weather-today-unavailable]").TextContent);
+        {
+            var unavailable = Render(context);
+            Assert.Contains("temporarily unavailable", unavailable.Find("[data-state=weather-today-unavailable]").TextContent);
+            Assert.Empty(unavailable.FindAll(".weather-hourly"));
+        }
 
         inputs.ReadOverride = null;
         await using var later = CreateContext(inputs, clock: new FakeTimeProvider(WeatherFakes.Now.AddDays(2)));
@@ -125,6 +197,7 @@ public sealed class WeatherTodayCardTests
         var alert = Assert.Single(card.FindAll(".weather-today__alert"));
         Assert.Equal("Minor", alert.GetAttribute("data-severity"));
         Assert.Equal("Minor Test Warning until Tue 10:00", alert.TextContent.Trim());
+        Assert.Equal(2, card.FindAll(".weather-hourly__hour").Count);
 
         // A refresh's readings replace the summary without another provider request.
         inputs.Latest[WeatherFakes.Oregon.Id] = PlaceReadings.None with
@@ -153,6 +226,7 @@ public sealed class WeatherTodayCardTests
 
         Assert.Contains("temporarily unavailable", card.Find("[data-state=weather-today-unavailable]").TextContent);
         Assert.Equal("Severe", card.Find(".weather-today__alert").GetAttribute("data-severity"));
+        Assert.Empty(card.FindAll(".weather-hourly"));
 
         // The refresh job's failed reads count as attempts; Today doesn't call the provider again for each notification.
         inputs.Latest[WeatherFakes.Oregon.Id] = PlaceReadings.None with { WeatherFailed = true, AlertsFailed = true };
@@ -177,6 +251,15 @@ public sealed class WeatherTodayCardTests
         Assert.Contains("10 °C", card.Find(".weather-today__now").TextContent);
         Assert.Empty(card.FindAll(".weather-today__alerts"));
     }
+
+    /// <summary>Each hour of the card's strip as its time, condition, temperature and precipitation chance.</summary>
+    private static string[][] HourCells(IRenderedComponent<WeatherTodayCard> card) => card.FindAll(".weather-hourly__hour").Select(cell => new[]
+    {
+        cell.QuerySelector(".weather-hourly__time")!.TextContent,
+        cell.QuerySelector(".weather-condition > span")!.TextContent,
+        cell.QuerySelector(".weather-hourly__temperature")!.TextContent,
+        cell.QuerySelector(".weather-hourly__precipitation > span:last-child")!.TextContent,
+    }).ToArray();
 
     private static IRenderedComponent<WeatherTodayCard> Render(BunitContext context) => context.Render<WeatherTodayCard>(parameters => parameters
         .Add(card => card.Context, new PaneViewContext([], null, default, default, OwnerId: OwnerId)));

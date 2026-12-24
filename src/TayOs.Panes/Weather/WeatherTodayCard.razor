@@ -50,7 +50,8 @@
             if (_report?.Current is { } current)
             {
                 <p class="weather-today__now">
-                    <span class="weather-today__temperature">@WeatherFormat.Temperature(current.Temperature, _unit, whole: true)</span>
+                    <span class="weather-today__sky"><WeatherConditionLabel Condition="current.Condition" IsDay="current.IsDay" /></span>
+                    <span class="weather-today__temperature"><span class="visually-hidden">Temperature </span>@WeatherFormat.Temperature(current.Temperature, _unit, whole: true)</span>
                     @if (Clock.GetUtcNow() - current.ModelTime >= WeatherTab.StaleAfter)
                     {
                         <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
@@ -72,6 +73,12 @@
             else
             {
                 <p data-state="weather-today-no-forecast">Today's forecast is unavailable.</p>
+            }
+            if (_report?.Forecast is { } forecast)
+            {
+                <h4 id="weather-today-hours-title" class="weather-today__hours-title">Next hours</h4>
+                <WeatherHourlyStrip Hours="NextHours(forecast)" Zone="forecast.TimeZone" Unit="_unit" Now="Clock.GetUtcNow()"
+                                    HeadingId="weather-today-hours-title" Compact />
             }
         }
         @if (_report is { } report)
@@ -110,6 +117,15 @@
     private DailyForecast? Today => _report?.Forecast is { } forecast
         ? forecast.Days.FirstOrDefault(day => day.Date == DateOnly.FromDateTime(WeatherFormat.Local(Clock.GetUtcNow(), forecast.TimeZone).DateTime))
         : null;
+
+    /// <summary>The hours Today shows, starting with the one in progress.</summary>
+    public const int HourCount = 8;
+
+    private IReadOnlyList<HourlyForecast> NextHours(WeatherForecast forecast)
+    {
+        var now = Clock.GetUtcNow();
+        return forecast.Hours.Where(hour => hour.Time.AddHours(1) > now).OrderBy(hour => hour.Time).Take(HourCount).ToArray();
+    }
 
     protected override Task OnInitializedAsync()
     {
