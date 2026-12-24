@@ -79,7 +79,6 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Testing.Plugin` | Test-only plugin built against Core and `TayOs.Plugins`, as a module would be: a job, agent tools and an owned table. Host and integration tests use it to exercise the plugin APIs. |
 | `tests/TayOs.Testing.Postgres` | PostgreSQL migrations and design-time factory for the test plugin, kept separate from its EF-only model. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
-| `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`, plus the operator guide `OPERATIONS.md`. |
 | `.github/extensions/delivery-board` | Copilot Delivery board canvas, orchestration tools and colocated tests. Separate from the dashboard. |
 | `.github/workflows` | CI for .NET, the Delivery board extension and the container image. |
@@ -1503,10 +1502,12 @@ part of the OAuth flow and don't use the SDK.
 
 ## Container image
 
-Build the web image locally:
+Build the web image locally with the .NET SDK and a running Docker daemon:
 
 ```bash
-docker build -t taylor-os:local .
+dotnet publish src/os-web/os-web.csproj -c Release -t:PublishContainer \
+  --os linux --no-self-contained -p:UseAppHost=false \
+  -p:LocalRegistry=Docker -p:ContainerImageTag=local
 ```
 
 To try it in the full stack, set `TAYLOR_OS_IMAGE=taylor-os:local` in `deploy/.env` and follow the
@@ -1534,13 +1535,14 @@ services:
 Then recreate Taylor OS with `docker compose up -d taylor-os`. The override file is ignored by git.
 
 The image is framework-dependent on `mcr.microsoft.com/dotnet/aspnet:11.0`, runs as the non-root
-`app` user and listens on HTTP port 8080. Keep `Dockerfile` restore inputs (`global.json`,
-`nuget.config`, `Directory.Build.*`) in sync with the build.
+`app` user and listens on HTTP port 8080. The SDK restores with the Razor source files present,
+so it can detect and restore the Blazor client assets before publishing.
 
 ### Publishing
 
-The [Container workflow](.github/workflows/container.yml) builds the image on pull requests that
-touch `src/`, root image inputs, or the workflow itself, without pushing. On pushes to `main` it publishes
+The [Container workflow](.github/workflows/container.yml) builds the image and verifies that it
+contains the Blazor client script and its static asset endpoint. Pull requests don't push images.
+On pushes to `main` it publishes
 `ghcr.io/twsouthwick/taylor-os:latest` and a `sha-<commit>` tag. Pushing a `v1.2.3` tag also
 publishes `1.2.3` and `1.2`.
 
