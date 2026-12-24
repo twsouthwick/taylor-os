@@ -1,6 +1,8 @@
 @using System.Globalization
 @inherits PaneControlComponent<WeatherRadarControl>
 
+@{ var report = Model.Report; }
+
 <PaneCard Title="Radar" HeadingId="weather-radar-title">
     <div class="weather-radar__header">
         <p class="weather-radar__source">
@@ -26,7 +28,7 @@
             @if (Model.Report.BaseMap is { } baseMap && !_failedImages.Contains(baseMap))
             {
                 <img @key="baseMap" class="weather-radar__layer" src="@baseMap" alt="" width="@RadarReport.Width" height="@RadarReport.Height"
-                     @onerror="() => ImageFailed(baseMap)" />
+                     @onerror="() => ImageFailed(report, baseMap)" />
             }
             @for (var index = 0; index < Frames.Count; index++)
             {
@@ -35,7 +37,7 @@
                 {
                     <img @key="(frame.CapturedAt, image)" class="weather-radar__layer weather-radar__frame" src="@image" alt=""
                          width="@RadarReport.Width" height="@RadarReport.Height" hidden="@(index != Current)"
-                         @onerror="() => ImageFailed(image)" />
+                         @onerror="() => ImageFailed(report, image)" />
                 }
             }
             <span class="weather-radar__marker" aria-hidden="true"></span>
@@ -92,19 +94,22 @@
 
 @code {
     private readonly HashSet<string> _failedImages = new(StringComparer.Ordinal);
+    private RadarReport? _imageReport;
 
     private IReadOnlyList<RadarFrame> Frames => Model.Report.Frames;
 
     protected override void OnParametersSet()
     {
-        _failedImages.RemoveWhere(url => !IsInReport(url));
+        if (!ReferenceEquals(_imageReport, Model.Report))
+        {
+            _imageReport = Model.Report;
+            _failedImages.Clear();
+        }
     }
 
-    private bool IsInReport(string url) => url == Model.Report.BaseMap || Frames.Any(frame => frame.Image == url);
-
-    private void ImageFailed(string url)
+    private void ImageFailed(RadarReport report, string url)
     {
-        if (IsInReport(url))
+        if (ReferenceEquals(report, _imageReport))
             _failedImages.Add(url);
     }
 

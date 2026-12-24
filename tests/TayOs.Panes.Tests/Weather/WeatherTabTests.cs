@@ -224,7 +224,7 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
-    public async Task RadarImageErrorsShowUnavailableStatesUntilRefreshedWithNewUrls()
+    public async Task RadarImageErrorsShowUnavailableStatesAndRefreshRetriesTheSameUrls()
     {
         var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true));
         await using var context = CreateContext(inputs);
@@ -239,13 +239,12 @@ public sealed class WeatherTabTests
         await tab.Find("button[aria-label='Show radar at 07:45, no precipitation']").ClickAsync(new());
         Assert.NotNull(tab.Find("[data-state=weather-radar-no-precipitation]"));
 
-        inputs.Radar = inputs.Radar with
-        {
-            Frames = inputs.Radar.Frames.Select(frame => frame with { Image = frame.Image + "-refreshed" }).ToArray(),
-            BaseMap = inputs.Radar.BaseMap + "-refreshed",
-        };
+        Assert.Null(tab.Find("[aria-label='Show radar at 07:50, unavailable']").GetAttribute("aria-current"));
+        Assert.NotEmpty(tab.FindAll("[data-state=weather-radar-no-base-map]"));
         await Button(tab, "Refresh radar");
-        tab.WaitForAssertion(() => Assert.NotEmpty(tab.FindAll(".weather-radar__frame:not([hidden])")));
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame2",
+            tab.Find(".weather-radar__frame:not([hidden])").GetAttribute("src")));
+        Assert.Equal("/weather/radar/images/base", tab.Find("img.weather-radar__layer:not(.weather-radar__frame)").GetAttribute("src"));
         Assert.Empty(tab.FindAll("[data-state=weather-radar-frame-unavailable], [data-state=weather-radar-no-base-map]"));
     }
 
