@@ -166,8 +166,9 @@ Taylor OS does not configure the commercial API in this release. See the [terms]
 
 Allow outbound HTTPS to `geocoding-api.open-meteo.com` and `api.open-meteo.com`. The free tier
 limits use to below 600 calls/minute, 5,000/hour and 10,000/day, with a 300,000/month allowance.
-The host caps the two APIs together at 250 requests per rolling hour per process and does not
-retry or poll the provider. Limits apply at the provider by application and egress IP: account
+The host caps the two APIs together at 250 requests per rolling hour per process. The provider
+client doesn't retry requests or poll; the durable worker can retry a refresh job if all attempted
+reads fail. Limits apply at the provider by application and egress IP: account
 for other callers, process restarts and replicas before enabling the pane. Usage across
 replicas or other apps on the same egress IP is not coordinated.
 
@@ -177,23 +178,24 @@ Saved places, defaults and the °C/°F unit preference are stored in PostgreSQL 
 `weather` schema; turning the pane off doesn't delete them. The pane credits Open-Meteo and GeoNames;
 timestamped current conditions are model estimates, marked stale when at least one hour old.
 
-Each weather view uses one forecast request for current conditions, the next 48 hours and a
-7-day outlook, with times in the place's own time zone. The forecast shows when it was retrieved
-and is marked stale after one hour. When the pane is on, Today shows a compact summary for the
-owner's default place. It makes one forecast request when Today opens and asks the owner to
-choose a default rather than picking one.
+One forecast response provides current conditions, the next 48 hours and a 7-day outlook, with
+times in the place's own time zone. The forecast shows when it was retrieved and is marked stale
+after one hour. Weather and Today's default-place summary reuse the latest in-process readings,
+fetching missing data for the selected or default place when needed. **Refresh** in Weather
+queues a job that reads forecast, alerts and radar for all of the owner's saved places. Today
+asks the owner to choose a default rather than picking one.
 
 Radar uses a separate NOAA/NWS provider, so allow outbound HTTPS to `mapservices.weather.noaa.gov`
 as well (override it with `Weather__RadarUrl`). For a selected place, the host queries the
 [MRMS base reflectivity image service](https://www.weather.gov/gis/cloudgiswebservices) with the
 place's coordinates rounded to two decimal places, then downloads up to 10 recent frames and an NWS
-reference map for a 400 km view. Images are validated and embedded in the page, so the browser
-never contacts NOAA. Frames are cached in memory per process; each view costs one catalog request
-plus any frames not already cached. Places outside NOAA/NWS coverage (the United States and its
+reference map for a 400 km view. The app validates and caches the images in process; the browser
+loads them from same-origin URLs that require sign-in and never contacts NOAA. A live read queries
+the catalog and fetches uncached images. Places outside NOAA/NWS coverage (the United States and its
 territories) show that radar isn't available. Radar failures don't affect current conditions or
 the forecast.
 
-Official alerts use a third independent provider, the [NWS API](https://www.weather.gov/documentation/services-web-api),
+Official alerts use the separate [NWS API](https://www.weather.gov/documentation/services-web-api),
 so allow outbound HTTPS to `api.weather.gov` (override it with `Weather__AlertsUrl`). For a selected
 place, the host requests active alerts for the place's coordinates rounded to two decimal places. Requests
 carry a User-Agent that identifies the deployment, as NWS requires; set `Weather__AlertsUserAgent` to add

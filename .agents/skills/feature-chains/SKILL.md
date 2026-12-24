@@ -106,7 +106,9 @@ as `IForecastFeature.Credit`. Place search stays `IWeatherPlaceSearch`. Read pla
 `WeatherTestServices.PlaceAsync` and `WeatherPlaceTests.cs` in `tests/TayOs.Weather.Tests`.
 Cover readings outside provider coverage and a positive-order override. The Weather module's
 `LatestWeatherLink` (order 100, `src/TayOs.Weather/WeatherReadings.cs`) wraps the place's features to
-record the latest reads for the refresh job and pane; a decorator added after it sees unrecorded features.
+record the latest reads. Register a replacement before order 100 if its results should be recorded.
+A decorator after order 100 receives the recording wrappers; the store records the inner result,
+not any changes the outer decorator makes to it.
 
 ## Add a link
 
