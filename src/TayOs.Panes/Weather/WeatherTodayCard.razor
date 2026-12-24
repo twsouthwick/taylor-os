@@ -25,32 +25,54 @@
     else
     {
         <p class="weather-today__place"><strong>@PlaceName(place)</strong></p>
-        @if (_report?.Current is { } current)
+        @if (ActiveAlerts is { Count: > 0 } alerts)
         {
-            <p class="weather-today__now">
-                <span class="weather-today__temperature">@WeatherFormat.Temperature(current.Temperature, _unit, whole: true)</span>
-                <span>model estimate</span>
-                @if (Clock.GetUtcNow() - current.ModelTime >= WeatherTab.StaleAfter)
+            <ul class="weather-today__alerts" aria-label="Active weather alerts">
+                @foreach (var alert in alerts)
                 {
-                    <StatusChip Tone="StatusTone.Warning">Stale estimate</StatusChip>
+                    <li @key="alert.Id" class="weather-today__alert" data-severity="@alert.Severity">
+                        <strong>@alert.Event</strong>
+                        @if ((alert.Ends ?? alert.Expires) is { } end)
+                        {
+                            <span> until @Until(end)</span>
+                        }
+                    </li>
                 }
-            </p>
+            </ul>
+        }
+        @if (_report is null && _weatherUnavailable)
+        {
+            <p data-state="weather-today-unavailable">Weather is temporarily unavailable.</p>
         }
         else
         {
-            <p data-state="weather-today-no-current">Current conditions are unavailable.</p>
-        }
-        @if (Today is { } day)
-        {
-            <dl class="weather-today__facts">
-                <div><dt>High</dt><dd>@WeatherFormat.Temperature(day.High, _unit, whole: true)</dd></div>
-                <div><dt>Low</dt><dd>@WeatherFormat.Temperature(day.Low, _unit, whole: true)</dd></div>
-                <div><dt>Precipitation</dt><dd>@WeatherFormat.Percent(day.PrecipitationChance)</dd></div>
-            </dl>
-        }
-        else
-        {
-            <p data-state="weather-today-no-forecast">Today's forecast is unavailable.</p>
+            if (_report?.Current is { } current)
+            {
+                <p class="weather-today__now">
+                    <span class="weather-today__temperature">@WeatherFormat.Temperature(current.Temperature, _unit, whole: true)</span>
+                    <span>model estimate</span>
+                    @if (Clock.GetUtcNow() - current.ModelTime >= WeatherTab.StaleAfter)
+                    {
+                        <StatusChip Tone="StatusTone.Warning">Stale estimate</StatusChip>
+                    }
+                </p>
+            }
+            else
+            {
+                <p data-state="weather-today-no-current">Current conditions are unavailable.</p>
+            }
+            if (Today is { } day)
+            {
+                <dl class="weather-today__facts">
+                    <div><dt>High</dt><dd>@WeatherFormat.Temperature(day.High, _unit, whole: true)</dd></div>
+                    <div><dt>Low</dt><dd>@WeatherFormat.Temperature(day.Low, _unit, whole: true)</dd></div>
+                    <div><dt>Precipitation</dt><dd>@WeatherFormat.Percent(day.PrecipitationChance)</dd></div>
+                </dl>
+            }
+            else
+            {
+                <p data-state="weather-today-no-forecast">Today's forecast is unavailable.</p>
+            }
         }
         @if (_report is { } report)
         {
@@ -77,11 +99,15 @@
 @code {
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _load;
-    private bool _loading = true, _hasPlaces;
+    private bool _loading = true, _hasPlaces, _weatherUnavailable;
     private string? _failure;
     private SavedWeatherPlace? _place;
     private WeatherReport? _report;
+    private AlertReport? _alerts;
     private TemperatureUnit _unit;
+
+    private IReadOnlyList<WeatherAlert> ActiveAlerts => _alerts?.Alerts.Where(alert => alert.IsActive(Clock.GetUtcNow()))
+        .OrderByDescending(alert => alert.Severity).ToArray() ?? [];
 
     private DailyForecast? Today => _report?.Forecast is { } forecast
         ? forecast.Days.FirstOrDefault(day => day.Date == DateOnly.FromDateTime(WeatherFormat.Local(Clock.GetUtcNow(), forecast.TimeZone).DateTime))
@@ -89,7 +115,7 @@
 
     protected override Task OnInitializedAsync()
     {
-        Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged], LoadAsync);
+        Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged, WeatherPaneView.ReadingsChanged], LoadAsync);
         return LoadAsync();
     }
 
@@ -127,18 +153,45 @@
             var places = await Inputs.ListAsync(ct);
             var unit = await Inputs.ReadUnitAsync(ct);
             var place = places.FirstOrDefault(saved => saved.IsDefault);
-            // Label, unit and other saved-place changes reuse the report; only a new default place fetches again.
-            var report = place is null ? null
-                : _report is not null && _place?.Location == place.Location ? _report
-                : await Inputs.ReadWeatherAsync(place.Location, ct);
+            var latest = place is null ? PlaceReadings.None : await Inputs.ReadLatestAsync(place.Location, ct);
+            // Only a new default place reads live, once. Later changes reuse what it has and take refresh readings, and a
+            // read the refresh job already failed isn't retried here.
+            var tried = place is not null && _place?.Location == place.Location;
+            WeatherReport? report = null;
+            AlertReport? alerts = null;
+            var weatherUnavailable = false;
+            if (place is not null)
+            {
+                if (latest.Weather is { } fresh)
+                    report = fresh;
+                else if (tried)
+                    (report, weatherUnavailable) = (_report, _weatherUnavailable || latest.WeatherFailed && _report is null);
+                else if (latest.WeatherFailed)
+                    weatherUnavailable = true;
+                else
+                {
+                    try
+                    {
+                        report = await Inputs.ReadWeatherAsync(place.Location, ct);
+                    }
+                    catch (WeatherUnavailableException) when (!ct.IsCancellationRequested)
+                    {
+                        weatherUnavailable = true;
+                    }
+                }
+
+                if (latest.Alerts is { } freshAlerts)
+                    alerts = freshAlerts;
+                else if (tried)
+                    alerts = _alerts;
+                else if (!latest.AlertsFailed)
+                    alerts = await ReadAlertsAsync(place.Location, ct);
+            }
             ct.ThrowIfCancellationRequested();
-            (_hasPlaces, _place, _unit, _report, _failure) = (places.Count > 0, place, unit, report, null);
+            (_hasPlaces, _place, _unit, _report, _alerts, _weatherUnavailable, _failure)
+                = (places.Count > 0, place, unit, report, alerts, weatherUnavailable, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (WeatherUnavailableException)
-        {
-            if (!ct.IsCancellationRequested) _failure = "Weather is temporarily unavailable.";
-        }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
             Logger.LogWarning("Cannot load the Today weather summary ({FailureType}).", ex.GetType().Name);
@@ -156,6 +209,23 @@
     }
 
     private static string PlaceName(SavedWeatherPlace place) => place.Label ?? place.Location.City;
+
+    /// <summary>The place's alerts, or none when they can't be read; Today still shows the forecast.</summary>
+    private async Task<AlertReport?> ReadAlertsAsync(WeatherLocation location, CancellationToken ct)
+    {
+        try
+        {
+            return await Inputs.ReadAlertsAsync(location, ct);
+        }
+        catch (AlertsUnavailableException)
+        {
+            return null;
+        }
+    }
+
+    private string Until(DateTimeOffset time) => _report?.Forecast is { } forecast
+        ? WeatherFormat.Time(time, forecast.TimeZone, "ddd HH:mm")
+        : time.ToUniversalTime().ToString("ddd HH:mm 'UTC'", CultureInfo.InvariantCulture);
 
     private static string Retrieved(WeatherReport report) => report.Forecast is { } forecast
         ? WeatherFormat.Time(report.RetrievedAt, forecast.TimeZone) + " place time"

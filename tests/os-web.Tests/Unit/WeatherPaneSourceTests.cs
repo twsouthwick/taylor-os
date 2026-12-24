@@ -88,6 +88,29 @@ public sealed class WeatherPaneSourceTests
     }
 
     [Fact]
+    public async Task LatestReadingsReachThePaneWithoutAProviderCallAndMissingFeaturesAreNotCovered()
+    {
+        var (inputs, _, _, place, _) = Inputs();
+        var forecast = Substitute.For<Module.IForecastFeature>();
+        forecast.Credit.Returns(new TayOs.Services.Weather.WeatherCredit("Example", "https://example.com/", "CC0", "https://example.com/cc0"));
+        var latest = Substitute.For<Module.ILatestWeatherFeature>();
+        place.Features.Set(forecast);
+        place.Features.Set(latest);
+        latest.Read().Returns(new Module.LatestWeather { Weather = new(Now, new(Now, 8, null, 10, 90, 0), null), AlertsFailed = true });
+
+        var readings = await inputs.ReadLatestAsync(Oregon, default);
+
+        Assert.Equal((Now, 8), (readings.Weather!.RetrievedAt, readings.Weather.Current!.Temperature));
+        Assert.Equal("Example", readings.Weather.Credit!.Source);
+        Assert.Equal(AlertCoverage.NotCovered, readings.Alerts!.Coverage);
+        Assert.Equal(RadarCoverage.NotCovered, readings.Radar!.Coverage);
+        await forecast.DidNotReceiveWithAnyArgs().ReadWeatherAsync(default);
+        // An unchanged reading maps to the same pane report.
+        Assert.Same(readings.Weather, (await inputs.ReadLatestAsync(Oregon, default)).Weather);
+        Assert.Equal(PlaceReadings.None, await inputs.ReadLatestAsync(Oregon with { Id = 2 }, default));
+    }
+
+    [Fact]
     public async Task SavedPlacesThatCantLoadAreUnavailableAndCancellationPropagates()
     {
         var (inputs, _, _, _, _) = Inputs(new InvalidOperationException("database down"));
