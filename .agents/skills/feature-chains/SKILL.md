@@ -18,11 +18,10 @@ Add a link, not a host, when the capability belongs to an existing host:
 | --- | --- | --- |
 | `IUserFeatureContext` | `ITayOsUser` | Migrated; the chain runs when the user scope opens |
 | `IAccountFeatureContext` | `IConnectedAccount` | Migrated: the account chain builds keyed entries on the user |
-| `IFeedFeatureContext` | `IFeedSource` | `FeedBinding`, `IFeedProvider.CanRead` / `BindFeatures`, `FeedSourceBinder`, and `IUserFeeds` resolution |
+| `IFeedFeatureContext` | `IFeedSource` | Migrated; News binds each source and adds followed ones to the user |
 | `IWeatherPlaceFeatureContext` | `IWeatherPlace` | Migrated; places build on the first `user.WeatherPlaces` read |
 
-`IUserFeatureContext`, `IAccountFeatureContext` and `IWeatherPlaceFeatureContext` have landed. Do not
-assume `IFeedFeatureContext` exists until its migration story lands. Calendar capabilities stay on accounts;
+All four contexts have landed. Calendar capabilities stay on accounts;
 weather place search stays a module service. Account rows already belong to providers: map an
 internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderPlugin`, using
 `ProviderAccountRow.Configure` for the common columns and connection foreign key. Register it with
@@ -70,6 +69,23 @@ Read the provider's feature with `context.Host.Features.Get<T>()` and wrap or re
 check provider IDs; check the feature or the module's own state. The grant scope filter still removes a
 covered feature the grant doesn't allow, and markers and uncovered features stay. Test with
 `AddFeatureProvider` on the resolver's test builder, as `ConnectedAccountResolverTests` does.
+
+## Feed links
+
+- A feed provider registers `AddFeatureProvider<IFeedFeatureContext, TLink>()` at order 0, binds only
+  the `Host.Kind` values it reads, and stands aside when `CredentialRequired` and `Credential` is null.
+  Features capture the setup they need (owner, ID, kind, revision, credential, `FetchAsync`), never the
+  context. When `IsPreview` is true, read and write no stored provider state.
+- Decorators use a positive order. News marks paused and sign-in-required sources after the chain
+  and removes their read features, so no link at any order makes those sources readable.
+- Read followed sources with `user.Feeds` and `user.Feed(id)`; News's user link adds them with
+  `AddKeyed` (through `features.AddFeed(source)`). Don't add a resolver service. After work that
+  follows or unfollows sources in a long-lived scope, read with `user.ReadFeedsAsync(ct)` or
+  `user.ReadFeedAsync(id, ct)`, which rebind only the feed entries through `IUserFeedRefresh` once the
+  feed-source token fires. Accounts and weather places refresh their own entries the same way; never
+  rebuild the whole user.
+- Test a feed link with a fake `IFeedFeatureContext` run through `IFeatureChain<IFeedFeatureContext>`,
+  or with `FeedSourceBinder` from a test scope; keep `FetchAsync`'s SSRF and credential checks.
 
 ## Weather place links
 

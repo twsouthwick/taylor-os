@@ -18,8 +18,6 @@ public interface IUserAccountRefresh
 /// <summary>A readable account grant whose provider is unavailable for binding.</summary>
 public sealed record AccountProviderUnavailable(string Alias, string ProviderId, string DisplayName, ConnectedAccountAccess Access);
 
-public interface IUserFeeds : IFeedSourceResolver;
-
 /// <summary>
 /// The setup a user is built with. Links registered with <c>AddFeatureProvider&lt;IUserFeatureContext, T&gt;</c> run
 /// when the user's scope opens and change <c>Host.Features</c>.
@@ -52,7 +50,5 @@ public static class TayOsUserExtensions
                 await refresh.RefreshAsync(ct);
             return user.Account(alias);
         }
-
-        public IUserFeeds Feeds => user.Features.GetRequiredFeature<IUserFeeds>();
     }
 }

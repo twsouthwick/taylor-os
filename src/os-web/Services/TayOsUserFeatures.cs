@@ -16,20 +16,7 @@ internal static class TayOsUserFeatures
         public ITayOsBuilder AddUserFeatures()
         {
             builder.Builder.Services.AddTayOsUserHost();
-            return builder.AddFeatureProvider<IUserFeatureContext, PlatformFeatures>();
-        }
-    }
-
-    /// <summary>Adds the user's feed sources until they become keyed entries on the user.</summary>
-    private sealed class PlatformFeatures : IFeatureProvider<IUserFeatureContext>
-    {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
-        {
-            if (context.Services.GetService<IUserFeeds>() is { } feeds)
-            {
-                context.Host.Features.Set(feeds);
-            }
-            return ValueTask.CompletedTask;
+            return builder;
         }
     }
 }

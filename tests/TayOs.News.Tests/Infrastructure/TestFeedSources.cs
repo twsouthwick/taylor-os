@@ -1,7 +1,10 @@
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 using NSubstitute;
 using TayOs.Data;
+using TayOs.News;
 using TayOs.News.Rss;
 using TayOs.Plugins;
 using TayOs.Services.News;
@@ -10,21 +13,40 @@ namespace TayOs.Tests.Infrastructure;
 
 internal static class TestFeedSources
 {
-    internal static ServiceProvider Services()
+    /// <summary>News's feed links, with the RSS provider unless <paramref name="rss"/> is false.</summary>
+    internal static ServiceProvider Services(bool rss = true)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.TayOs.AddRss();
+        if (rss)
+        {
+            builder.TayOs.AddRss();
+        }
+        builder.TayOs.AddNewsFeedSources();
         return builder.Services.AddSingleton(Substitute.For<IUserDbContextFactory>()).BuildServiceProvider();
     }
 
+    /// <summary>Registers RSS, News's feed links and the user host, so user scopes add the owner's sources to the user.</summary>
     internal static void Register(IServiceCollection services)
     {
         var builder = Substitute.For<IHostApplicationBuilder>();
         builder.Services.Returns(services);
         builder.Properties.Returns(new Dictionary<object, object>());
-        builder.TayOs.AddRss().AddNewsModel();
+        builder.TayOs.AddRss().AddNewsModel().AddNewsFeedSources();
+        services.AddTayOsUserHost();
     }
 
     internal static FeedSourceBinder Binder(Guid owner, PublicHttpFetcher fetcher, IServiceProvider services) =>
         new(TestUsers.User(owner), fetcher, services);
+
+    /// <summary>Keys a source bound without stored provider state under a followed source's <paramref name="id"/>.</summary>
+    internal static IFeedSource As(Guid id, IFeedSource source) => new KeyedSource(id, source);
+
+    private sealed record KeyedSource(Guid Id, IFeedSource Source) : IFeedSource
+    {
+        public FeedSourceKind Kind => Source.Kind;
+        public Uri Url => Source.Url;
+        public string Title => Source.Title;
+        public IFeatureCollection Features => Source.Features;
+        public IChangeToken ChangeToken => Source.ChangeToken;
+    }
 }

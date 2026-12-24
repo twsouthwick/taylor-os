@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -37,7 +38,7 @@ public sealed class NewsRefreshJobHandlerTests
         const string password = "fixture&grant";
         var test = new Harness();
         var revision = Guid.NewGuid();
-        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        test.SetFeed(test.FeedId, Feed with
         {
             CredentialRevision = revision,
             FeedAccess = new(test.FeedId, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false)
@@ -86,7 +87,7 @@ public sealed class NewsRefreshJobHandlerTests
             CredentialRevision = revision,
             FeedAccess = new(test.FeedId, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false)
         };
-        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(state);
+        test.SetFeed(test.FeedId, state);
         test.Credentials.ReadForFetchAsync(test.FeedId, revision, NewsCredentialUse.Feed, origin,
             Arg.Any<CancellationToken>()).Returns(new NewsCredentialInput(NewsCredentialScheme.Bearer, null, token));
         test.Credentials.IsCurrentAsync(test.FeedId, revision, NewsCredentialUse.Feed, origin,
@@ -114,9 +115,33 @@ public sealed class NewsRefreshJobHandlerTests
         await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, NewsCredentialStore.SignInReason, false,
             Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, true, origin, null));
-        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(state with { FeedSignInRequired = true });
+        test.SetFeed(test.FeedId, state with { FeedSignInRequired = true });
         await test.RunAsync(fetcher, test.FeedId);
         Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task AFeedReconnectedAfterItsEntryWasBoundIsSavedAgainstTheBoundRevision()
+    {
+        const string origin = "https://news.example.test";
+        var stale = Guid.NewGuid();
+        var current = Guid.NewGuid();
+        var connected = Feed with { FeedAccess = new(Guid.Empty, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false) };
+        // The entry was bound before the reconnect, when the old credential could no longer be read.
+        var test = new Harness { BoundAs = connected with { CredentialRevision = stale } };
+        test.SetFeed(test.FeedId, connected with { CredentialRevision = current });
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Nothing is fetched."));
+
+        await test.RunAsync(fetcher, test.FeedId);
+
+        // The store rejects the stale revision, so the newly connected credential isn't expired.
+        await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.Job.ExecutionId, test.FeedId,
+            null, null, null, NewsCredentialStore.SignInReason, false,
+            Arg.Any<CancellationToken>(), new NewsRefreshAccess(stale, true, origin, null));
+        await test.Store.DidNotReceive().SaveAsync(Arg.Any<JobLease>(), Arg.Any<Guid>(), Arg.Any<Guid>(),
+            Arg.Any<IFeedStateUpdate?>(), Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+            Arg.Any<IReadOnlyDictionary<string, SourceArticle>?>(), Arg.Any<string?>(), Arg.Any<bool>(),
+            Arg.Any<CancellationToken>(), Arg.Is<NewsRefreshAccess?>(access => access != null && access.Revision == current));
     }
 
     [Fact]
@@ -125,7 +150,7 @@ public sealed class NewsRefreshJobHandlerTests
         const string origin = "https://news.example.test";
         var test = new Harness { WithoutFeedProvider = true };
         var revision = Guid.NewGuid();
-        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        test.SetFeed(test.FeedId, Feed with
         {
             CredentialRevision = revision,
             FeedAccess = new(test.FeedId, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false)
@@ -191,7 +216,7 @@ public sealed class NewsRefreshJobHandlerTests
     {
         var test = new Harness();
         var missing = Guid.NewGuid();
-        test.Store.ReadAsync(missing, Arg.Any<CancellationToken>()).Returns((NewsRefreshState?)null);
+        test.SetFeed(missing, (NewsRefreshState?)null);
         var requests = new List<Uri>();
         using var fetcher = NewsFeedTests.FakeFetcher(url =>
         {
@@ -321,7 +346,7 @@ public sealed class NewsRefreshJobHandlerTests
             }))
         };
         var revision = Guid.NewGuid();
-        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        test.SetFeed(test.FeedId, Feed with
         {
             CredentialRevision = revision,
             ArticleAccess = new(test.FeedId, NewsCredentialUse.Article, origin, NewsCredentialStatus.Connected, false)
@@ -359,11 +384,11 @@ public sealed class NewsRefreshJobHandlerTests
     {
         var test = new Harness();
         var completed = Guid.NewGuid();
-        test.Store.ReadAsync(completed, Arg.Any<CancellationToken>()).Returns(Feed with
+        test.SetFeed(completed, Feed with
         {
             LastRefreshExecutionId = test.Job.ExecutionId, LastRefreshChangedEntries = 1
         });
-        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        test.SetFeed(test.FeedId, Feed with
         {
             LastRefreshExecutionId = test.Job.ExecutionId, LastRefreshJobId = test.Job.Id,
             RefreshError = "Temporary failure.", RefreshErrorIsTransient = true
@@ -454,19 +479,29 @@ public sealed class NewsRefreshJobHandlerTests
         {
             OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = NewsJobKinds.RefreshNews
         };
-        public JobContext Execution { get; }
+        public JobContext Execution { get; private set; }
+        private readonly Dictionary<Guid, NewsRefreshState?> _feeds = [];
         public bool IsPausedDuringResolution { get; set; }
         public NewsPublisherCatalog? Publishers { get; init; }
         public bool WithoutFeedProvider { get; init; }
+        /// <summary>The state the user's entry was bound from, when it differs from the stored state the handler reads.</summary>
+        public NewsRefreshState? BoundAs { get; init; }
 
         public Harness()
         {
             Execution = TestUsers.Execution(Job, Queue);
-            Store.ReadAsync(FeedId, Arg.Any<CancellationToken>()).Returns(Feed);
+            SetFeed(FeedId, Feed);
             Store.ReadCandidatesAsync(FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
                     Arg.Any<Func<string?, bool>>(), Arg.Any<CancellationToken>())
                 .Returns(Array.Empty<ArticleCandidate>());
             Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
+        }
+
+        /// <summary>Sets the stored state the handler reads, and the source a user scope binds from it.</summary>
+        public void SetFeed(Guid id, NewsRefreshState? state)
+        {
+            _feeds[id] = state;
+            Store.ReadAsync(id, Arg.Any<CancellationToken>()).Returns(state);
         }
 
         public Task<NewsRefreshOutcome?> Save() => Store.SaveAsync(Execution.Job.Lease, Job.ExecutionId, FeedId,
@@ -476,22 +511,25 @@ public sealed class NewsRefreshJobHandlerTests
 
         public async Task<JobOutcome> RunAsync(PublicHttpFetcher fetcher, params Guid[] feeds)
         {
-            using var services = WithoutFeedProvider ? new ServiceCollection().BuildServiceProvider() : TestFeedSources.Services();
+            using var services = TestFeedSources.Services(rss: !WithoutFeedProvider);
             var binder = TestFeedSources.Binder(Job.OwnerId, fetcher, services);
-            var sources = Substitute.For<IFeedSourceResolver>();
-            sources.GetAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(async call =>
+            var sources = new List<IFeedSource>();
+            foreach (var id in feeds)
             {
-                var id = call.Arg<Guid>();
-                var ct = call.Arg<CancellationToken>();
-                var feed = await Store.ReadAsync(id, ct);
-                if (feed is null) return null;
+                if ((id == FeedId && BoundAs is not null ? BoundAs : _feeds.GetValueOrDefault(id)) is not { } feed)
+                {
+                    continue;
+                }
                 var credential = feed.FeedAccess is { } access
-                    ? await FeedSourceResolver.ReadCredentialAsync(Credentials, id, feed.CredentialRevision, access.Origin, ct)
-                    : null;
-                return binder.Bind(FeedSourceKind.Feed, new Uri(FeedUrl),
-                    credentialRequired: feed.FeedAccess is not null, credential: credential, paused: IsPausedDuringResolution);
-            });
-            return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation,
+                    && await Credentials.ReadForFetchAsync(id, feed.CredentialRevision, NewsCredentialUse.Feed, access.Origin, default) is { } input
+                    ? new NewsRequestCredential(access.Origin, input, token => Credentials.IsCurrentAsync(id,
+                        feed.CredentialRevision, NewsCredentialUse.Feed, access.Origin, token)) : null;
+                sources.Add(TestFeedSources.As(id, await binder.BindAsync(FeedSourceKind.Feed, new Uri(FeedUrl), Guid.Empty,
+                    "Feed", NullChangeToken.Singleton, default, feed.CredentialRevision, feed.FeedAccess is not null, credential,
+                    IsPausedDuringResolution)));
+            }
+            Execution = TestUsers.Execution(Job, Queue, user: TestUsers.Features(Job.OwnerId, feeds: sources));
+            return await new NewsRefreshJobHandler(Store, Reader, Logger, Credentials, Cancellation,
                     new TransientDatabaseFailureDetector(), publishers: Publishers)
                 .RunAsync(new(feeds, []), Execution, default);
         }

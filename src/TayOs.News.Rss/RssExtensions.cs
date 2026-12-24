@@ -13,10 +13,7 @@ public static class RssExtensions
         public ITayOsBuilder AddRss()
         {
             builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IDbFeedStateCleanup, RssFeedStateCleanup>());
-            return builder.AddFeedProvider(FeedSourceKind.Feed, services => new RssFeedProvider(FeedSourceKind.Feed,
-                services.GetRequiredService<IUserDbContextFactory>()))
-            .AddFeedProvider(FeedSourceKind.Opml, services => new RssFeedProvider(FeedSourceKind.Opml,
-                services.GetRequiredService<IUserDbContextFactory>()))
+            return builder.AddFeatureProvider<IFeedFeatureContext, RssFeedProvider>()
                 .AddDbModelPlugin<RssFeedStateModel>();
         }
     }

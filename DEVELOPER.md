@@ -1104,12 +1104,43 @@ Core's `IConnectedAccountAccessGaps`, which the host supplies because it owns pr
 
 ### Feed sources and RSS state
 
-Resolve a followed feed or OPML list with `user.Feeds.GetAsync(id, ct)` or the scoped `IFeedSourceResolver`. A source has a change
-token and exposes `IFeedEntriesFeature` or `IFeedListFeature` when it can be read. The platform
-binds transport and the owner's current credential; `TayOs.News.Rss` parses the document and supplies
-an opaque pending state update. Both news stores apply it on their user context in the transaction
-that saves the read. The RSS provider ignores cached state from earlier credential revisions, and
-its `IDbFeedStateCleanup` removes the state when the source is unfollowed.
+A followed feed or OPML list is an `IFeedSource` feature host and a keyed entry on the user: read
+them with `user.Feeds`, or one with `user.Feed(id)`, which returns null if the owner doesn't follow it.
+A source has a change token and exposes `IFeedEntriesFeature` or `IFeedListFeature` when it can be read.
+
+News builds each source through the `IFeedFeatureContext` chain. The context gives links the
+`OwnerId`, `CredentialRevision`, `CredentialRequired`, the owner's current `Credential` and
+`FetchAsync`, which applies the SSRF policy, sends the credential and rejects a login page served in
+place of a credentialed feed. `IsPreview` is true for an unsaved source (an empty `Id`). The links are:
+
+- **Provider links** at order 0. `TayOs.News.Rss` registers one with
+  `AddFeatureProvider<IFeedFeatureContext, RssFeedProvider>()` that binds `IFeedEntriesFeature` to
+  feeds and `IFeedListFeature` to OPML lists, unless a required credential is missing. A provider
+  binds only the kinds it reads and captures only the setup its features use.
+- **Decorators** at a positive order, which read an earlier feature and wrap, replace or remove it.
+
+After the chain, News marks a paused source with `PausedFeedSource` and a source whose required
+credential couldn't be read with `FeedSignInRequired`, and removes their read features. This runs
+outside the chain, so no link at any order can make those sources readable.
+
+News's `IFeatureProvider<IUserFeatureContext>` link adds the owner's subscriptions and lists with
+`AddKeyed`, in one query for the sources and one for the feed credentials of the sources that need
+them. It resolves the credential store only then, so hosts without feed credentials never read one.
+The sources share a `ChangeTopic.FeedSources` token. In a long-lived scope such as a circuit or a
+job, read them with `await user.ReadFeedsAsync(ct)` or `await user.ReadFeedAsync(id, ct)`: once the
+token has fired, the user's `IUserFeedRefresh` rebinds only the feed entries first, leaving accounts,
+places and other features alone. The refresh job reads each feed this way, so feeds its OPML lists
+just followed are refreshed in the same run. If the feed's stored credential revision differs from
+the one its entry was bound with, as after a reconnect on another instance, the job rebinds the
+entries before reading, and saves only against the revision the entry was bound with. URL validation and
+uploaded OPML (`FeedSourceBinder.ValidateFeedAsync` and `ReadUploadedOpmlAsync`) bind previews
+through the same chain without adding them to the user; previews read and write no stored provider
+state.
+
+`TayOs.News.Rss` parses the document and supplies an opaque pending state update. Both news stores
+apply it on their user context in the transaction that saves the read. The RSS provider ignores
+cached state from earlier credential revisions, and its `IDbFeedStateCleanup` removes the state when
+the source is unfollowed.
 
 The frozen RSS baseline is separate from the platform baseline. It owns `rss.rss_feed_state`
 and the history table `rss.__ef_migrations_rss`; `builder.TayOs.AddRss()` registers the provider
@@ -1145,7 +1176,7 @@ introduced by the primitives alone:
 | --- | --- | --- |
 | `IUserFeatureContext` | `ITayOsUser` | None |
 | `IAccountFeatureContext` | `IConnectedAccount` | `Access`, `Revision`, `Tokens`, `Http`, `IsCurrentClient`, `Allows(Type)`, `ProviderRow<TRow>()` |
-| `IFeedFeatureContext` | `IFeedSource` | `CredentialRevision`, `CredentialRequired`, `Credential`, `FetchAsync` |
+| `IFeedFeatureContext` | `IFeedSource` | `OwnerId`, `IsPreview`, `CredentialRevision`, `CredentialRequired`, `Credential`, `FetchAsync` |
 | `IWeatherPlaceFeatureContext` | `IWeatherPlace` | None |
 
 Register an internal link from its owning module or provider's `Add<Area>()` or
@@ -1305,7 +1336,7 @@ provider ID.
 
 Add a provider link as described in
 [Feature hosts and feature chains](#feature-hosts-and-feature-chains). Connected accounts use the
-`IAccountFeatureContext` chain; feeds keep their existing binding contracts until they migrate.
+`IAccountFeatureContext` chain and feed sources the `IFeedFeatureContext` chain.
 
 Create the provider as a class library referencing `TayOs.Core` and `TayOs.Plugins`
 (plus any necessary provider SDK packages). Name it `TayOs.<Area>.<Source>` when it serves one module,
@@ -1315,7 +1346,8 @@ ASP.NET Core framework, and do not add friend assemblies. Keep implementation ty
 only the `ITayOsBuilder` extension class and any public options should be exposed.
 
 Implement `IAccountProvider` and an internal `IFeatureProvider<IAccountFeatureContext>` link for a
-connected account, or `IFeedProvider` for a feed source. Bind Core feature contracts for the
+connected account, or an internal `IFeatureProvider<IFeedFeatureContext>` link for a feed source (see
+[feed sources and RSS state](#feed-sources-and-rss-state)). Bind Core feature contracts for the
 capabilities the source and its grant allow. An account provider
 returns `AccountProviderRegistration` data; `os-web` alone runs OAuth. For plugin-owned persistence,
 implement and register an `IDbModelBuilderPlugin` as described in [database model plugins](#database-model-plugins).
@@ -1382,14 +1414,16 @@ Provider extensions compose at three levels:
    register additional labeled single-bit areas with `AddAccountAccessArea`; keep their persisted values stable
    and distinct. Providers with a special returned-scope format register an `AddAccountScopeNormalizer`
    callback. The host only counts grants inside the current selection.
-   Feed providers use `AddFeedProvider` and can register their own database model plugins.
+   Feed providers register their link with `AddFeatureProvider<IFeedFeatureContext, TLink>()` and can
+   register their own database model plugins.
 2. **User:** The platform builds an `ITayOsUser` from the current owner when each user scope, request
    or circuit binds its owner (see [Current user and persistence](#current-user-and-persistence)). Add
    or change user features with an `IFeatureProvider<IUserFeatureContext>` link registered through
    `AddFeatureProvider<IUserFeatureContext, T>()`; the user's `Features` is writable, so a later link can
    replace or remove what an earlier one set. The platform link exposes the user's accounts
-   (`user.Accounts`, including `ListAsync` and lookup by alias) and feed sources (`user.Feeds`). The
-   user's one-shot change token observes both account and feed changes.
+   (`user.Accounts`, including `ListAsync` and lookup by alias). News's link adds the owner's feed
+   sources as keyed entries (`user.Feeds` and `user.Feed(id)`). The user's one-shot change token
+   observes both account and feed changes.
 3. **Account:** Implement the provider's account link. Return at once unless
    `context.ProviderRow<TRow>()` is the provider's own row, then set each feature with
    `context.Bind<TFeature>(create)`, which sets it only when the grant allows it. Features capture the

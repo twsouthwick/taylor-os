@@ -10,19 +10,42 @@ public sealed record FeedSourceKind(string Id, string Label)
     public static FeedSourceKind Opml { get; } = new("opml", "OPML list");
 }
 
-/// <summary>One owner's followed feed or list, with the features its provider and saved access allow.</summary>
+/// <summary>
+/// One owner's followed feed or list, with the features its <see cref="IFeedFeatureContext"/> links bound. Followed
+/// sources are keyed entries on the user (<c>user.Feeds</c> and <c>user.Feed(id)</c>).
+/// </summary>
 public interface IFeedSource : IFeatureHost
 {
+    /// <summary>The followed source's ID, or <see cref="Guid.Empty"/> for an unsaved preview.</summary>
     Guid Id { get; }
     FeedSourceKind Kind { get; }
     Uri Url { get; }
     string Title { get; }
 }
 
-public interface IFeedSourceResolver
+/// <summary>
+/// The setup a feed source is bound with. Links registered with <c>AddFeatureProvider&lt;IFeedFeatureContext, T&gt;</c>
+/// change only <c>Host.Features</c>; the source never exposes its credential or transport.
+/// </summary>
+public interface IFeedFeatureContext : IFeatureContext<IFeedSource>
 {
-    /// <summary>Resolves the current user's source, or returns null if they do not follow it.</summary>
-    Task<IFeedSource?> GetAsync(Guid id, CancellationToken ct);
+    Guid OwnerId { get; }
+
+    /// <summary>
+    /// An unsaved preview, such as a URL being validated or an uploaded OPML file. Links must not read or write stored
+    /// provider state for a preview.
+    /// </summary>
+    bool IsPreview => Host.Id == Guid.Empty;
+
+    Guid CredentialRevision { get; }
+
+    /// <summary>The source needs a credential. A required credential that couldn't be read is null.</summary>
+    bool CredentialRequired { get; }
+
+    IFeedCredential? Credential { get; }
+
+    /// <summary>Fetches the source under the platform's SSRF policy, with the current credential when there is one.</summary>
+    Task<FeedResponse> FetchAsync(FeedValidators? validators, CancellationToken ct);
 }
 
 public interface IFeedEntriesFeature
@@ -51,23 +74,6 @@ public sealed record OpmlEntry(string? Url, string? Group);
 /// <summary>An opaque provider update whose persistence is supplied by the platform's database plugin contracts.</summary>
 public interface IFeedStateUpdate { }
 
-public interface IFeedProvider
-{
-    FeedSourceKind Kind { get; }
-    bool CanRead(FeedBinding binding);
-    void BindFeatures(FeedBinding binding, IFeatureCollection features);
-}
-
-/// <summary>
-/// The platform binds transport to this owner, URL and current credential. A null source ID is an unsaved preview;
-/// previews must not read or write stored provider state.
-/// </summary>
-public sealed record FeedBinding(Guid OwnerId, Guid? SourceId, FeedSourceKind Kind, Uri Url, Guid CredentialRevision,
-    bool CredentialRequired, IFeedCredential? Credential, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> FetchAsync)
-{
-    public override string ToString() => $"{nameof(FeedBinding)} {{ {Kind.Label} }}";
-}
-
 /// <summary>Checks decoded feed data for credential reflection without exposing the credential to the parser.</summary>
 public interface IFeedCredential
 {
@@ -80,3 +86,55 @@ public sealed record FeedValidators(string Url, string? ETag, DateTimeOffset? La
 public sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
     FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false,
     bool Authenticated = false, bool FromInternalFeed = false);
+
+/// <summary>
+/// Rebinds the user's feed source entries once their change token has fired, leaving every other user feature alone.
+/// News sets it on the user next to the entries.
+/// </summary>
+public interface IUserFeedRefresh
+{
+    Task RefreshAsync(CancellationToken ct);
+}
+
+public static class UserFeedExtensions
+{
+    private static string Key(Guid id) => id.ToString("N");
+
+    extension(ITayOsUser user)
+    {
+        /// <summary>The followed feeds and OPML lists bound when the scope opened, keyed by <see cref="IFeedSource.Id"/>.</summary>
+        public IReadOnlyList<IFeedSource> Feeds => user.Features.GetAll<IFeedSource>();
+
+        /// <summary>Returns a followed feed or OPML list bound when the scope opened, or null if the user doesn't follow it.</summary>
+        public IFeedSource? Feed(Guid id) => user.Features.GetKeyed<IFeedSource>(Key(id));
+
+        /// <summary>Rebinds invalidated feed entries before enumerating them in a long-lived scope.</summary>
+        public async Task<IReadOnlyList<IFeedSource>> ReadFeedsAsync(CancellationToken ct)
+        {
+            if (user.Features.Get<IUserFeedRefresh>() is { } refresh)
+            {
+                await refresh.RefreshAsync(ct);
+            }
+            return user.Feeds;
+        }
+
+        /// <summary>Rebinds invalidated feed entries before looking up a source in a long-lived scope.</summary>
+        public async Task<IFeedSource?> ReadFeedAsync(Guid id, CancellationToken ct)
+        {
+            if (user.Features.Get<IUserFeedRefresh>() is { } refresh)
+            {
+                await refresh.RefreshAsync(ct);
+            }
+            return user.Feed(id);
+        }
+    }
+
+    extension(IFeatureCollection features)
+    {
+        /// <summary>Adds a followed source as a keyed entry, where <c>user.Feeds</c> and <c>user.Feed(id)</c> find it.</summary>
+        public void AddFeed(IFeedSource source) => features.AddKeyed(Key(source.Id), source);
+
+        /// <summary>Removes a followed source's keyed entry.</summary>
+        public bool RemoveFeed(Guid id) => features.RemoveKeyed<IFeedSource>(Key(id));
+    }
+}

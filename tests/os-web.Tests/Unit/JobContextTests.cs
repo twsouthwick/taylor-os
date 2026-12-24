@@ -1,5 +1,6 @@
 using NSubstitute;
 using TayOs.Data;
+using TayOs.Feeds;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -34,14 +35,17 @@ public sealed class JobContextTests
     {
         var account = Substitute.For<IConnectedAccount>();
         account.Alias.Returns("work");
-        var feeds = Substitute.For<IUserFeeds>();
-        var user = TestUsers.Features(_job.OwnerId, [account], feeds);
+        var feed = Substitute.For<IFeedSource>();
+        feed.Id.Returns(Guid.NewGuid());
+        var user = TestUsers.Features(_job.OwnerId, [account], [feed]);
 
         var context = TestUsers.Execution(_job, _queue, user: user);
 
         Assert.Same(user, context.User);
         Assert.Same(account, Assert.Single(context.User.Accounts));
-        Assert.Same(feeds, context.User.Feeds);
+        Assert.Same(feed, Assert.Single(context.User.Feeds));
+        Assert.Same(feed, context.User.Feed(feed.Id));
+        Assert.Null(context.User.Feed(Guid.NewGuid()));
     }
 
     [Fact]

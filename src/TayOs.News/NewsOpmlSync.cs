@@ -6,7 +6,7 @@ namespace TayOs.News;
 /// Reads a followed OPML list and brings its feeds in line with it: new valid entries are followed under the list,
 /// and feeds it added that it no longer names are unfollowed. A failed or partial read changes no feeds.
 /// </summary>
-internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, IFeedSourceResolver sources, FeedSourceBinder binder)
+internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, FeedSourceBinder binder)
 {
     private const int MaxParallelValidations = 6;
 
@@ -23,7 +23,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, IFeedSourceResolver
         NewsOpmlSyncResult result;
         try
         {
-            var source = await sources.GetAsync(id, ct);
+            var source = await context.User.ReadFeedAsync(id, ct);
             if (source is null)
             {
                 return ([], null, false);
