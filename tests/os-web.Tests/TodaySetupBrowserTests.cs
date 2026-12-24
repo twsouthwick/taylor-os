@@ -164,6 +164,9 @@ public sealed class TodaySetupBrowserTests
         builder.Services.AddCascadingValue<ICurrentUser>(_ => new FixtureUser());
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<WeatherPaneView>().AddPaneView<NewsPaneView>().AddPaneView<AccountsPaneView>();
+        builder.Services.AddScoped<ITodaySetupSource, WeatherTodaySetup>()
+            .AddScoped<ITodaySetupSource, NewsTodaySetup>()
+            .AddScoped<ITodaySetupSource, AccountsTodaySetup>();
 
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);

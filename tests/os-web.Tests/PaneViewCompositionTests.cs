@@ -22,7 +22,7 @@ public sealed class PaneViewCompositionTests
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        context.Services.AddPaneView<ControlFixtureView>();
+        context.Services.AddScoped<ActionProbe>().AddPaneView<ControlFixtureView>();
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var original = new PaneViewContext([DemoJob("Original")], null, default, default, OwnerId: Guid.NewGuid());
         var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, manager.Compose(original)));
@@ -47,7 +47,7 @@ public sealed class PaneViewCompositionTests
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        context.Services.AddLogging().AddPaneView<ControlFixtureView>();
+        context.Services.AddLogging().AddScoped<ActionProbe>().AddPaneView<ControlFixtureView>();
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var paneContext = new PaneViewContext([DemoJob("Ready")], "show failures", default, default);
         var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, manager.Compose(paneContext)));
@@ -64,7 +64,7 @@ public sealed class PaneViewCompositionTests
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        context.Services.AddPaneView<ControlFixtureView>();
+        context.Services.AddScoped<ActionProbe>().AddPaneView<ControlFixtureView>();
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var action = context.Services.GetRequiredService<ActionProbe>();
         var previousOwnersJob = DemoJob("Former owner");
@@ -97,8 +97,6 @@ public sealed class PaneViewCompositionTests
         public override string Title => "Control fixture";
         public override string Icon => "";
         public PaneGroup Group => PaneGroup.Manage;
-
-        public static void RegisterServices(IServiceCollection services) => services.AddScoped<ActionProbe>();
     }
 
     private sealed class ActionProbe

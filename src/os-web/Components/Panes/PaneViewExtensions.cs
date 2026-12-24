@@ -24,11 +24,10 @@ internal static class PaneViewExtensions
             .AddMailPaneInputs()
             .AddNewsPaneInputs()
             .AddMessagesPaneInputs()
-            .AddPaneView<AgentRunsPaneView>()
+            .AddAgentRunsPaneInputs()
             .AddCopilotSessionsPaneInputs()
             .AddPaneView<CopilotSessionsPaneView>()
             .AddPaneView<Workstreams.TasksPaneView>()
-            .AddAccountsPaneInputs()
-            .AddPaneView<AccountsPaneView>();
+            .AddAccountsPaneInputs();
     }
 }

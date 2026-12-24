@@ -420,7 +420,10 @@ public sealed class TasksTabTests
 
         Assert.Equal(("workstreams", "Queue", "✓"), (tab.Id, tab.Title, tab.Icon));
         Assert.Equal(PaneGroup.Manage, tab.Group);
-        Assert.Equal(typeof(TasksTab), tab.ControlPage.ControllerType);
+        var page = tab.ControlPage;
+        var rendered = ui.Render(page.Content(page.Context));
+        Assert.Equal("Queue", rendered.Find("h2").TextContent.Trim());
+        Assert.Equal("Job r1", Assert.Single(rendered.FindAll(".job-row__title")).TextContent);
     }
 
     private static IRenderedComponent<TasksTab> Render(BunitContext ui, WorkItemProgress[] items) =>

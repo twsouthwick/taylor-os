@@ -2,7 +2,7 @@ using TayOs.Models;
 
 namespace TayOs.Components.Panes.Weather;
 
-internal sealed class WeatherTodaySetup(IWeatherPaneInputs inputs, PaneRoutes routes) : ITodaySetupSource
+public sealed class WeatherTodaySetup(IWeatherPaneInputs inputs, PaneRoutes routes) : ITodaySetupSource
 {
     public TodaySetupChoice? Choice => routes.Href(WeatherPaneView.Setup) is { } href ? new(WeatherPaneView.SetupTitle, href) : null;
 

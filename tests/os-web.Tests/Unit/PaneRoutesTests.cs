@@ -195,6 +195,6 @@ public sealed class PaneRoutesTests
         public string Icon => "";
         public string RouteSegment => segment;
         public IReadOnlyList<PaneDetailRoute> DetailRoutes => details;
-        public Type ControlPaneType => typeof(ComponentBase);
+        public RenderFragment<PaneViewContext> Content => _ => _ => { };
     }
 }

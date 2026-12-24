@@ -28,7 +28,6 @@ using TayOs.Tasks;
 using TayOs.Weather;
 using Xunit;
 using QueuePaneView = TayOs.Components.Panes.Workstreams.TasksPaneView;
-using QueueTab = TayOs.Components.Panes.Workstreams.TasksTab;
 
 namespace TayOs.Tests;
 
@@ -123,28 +122,18 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(tasks, services.Any(descriptor => descriptor.ServiceType == typeof(ITasksPaneInputs)));
         Assert.Equal(news, context.Services.GetRequiredService<TodayPaneFeatures>().News);
 
-        List<Type> expectedControllers = [typeof(TodayTab)];
-        if (weather) expectedControllers.Add(typeof(WeatherTab));
-        if (calendar) expectedControllers.Add(typeof(CalendarTab));
-        if (tasks) expectedControllers.Add(typeof(TasksTab));
-        if (mail) expectedControllers.Add(typeof(MailTab));
-        if (news) expectedControllers.Add(typeof(NewsTab));
-        if (mail) expectedControllers.Add(typeof(MessagesTab));
-        if (agents) expectedControllers.Add(typeof(AgentRunsTab));
-        expectedControllers.AddRange([typeof(CopilotSessionsTab), typeof(QueueTab), typeof(AccountsTab)]);
-        Assert.Equal(expectedControllers, tabs.Where(tab => tab.Group != PaneGroup.RouteOnly).Select(tab => tab.ControlPage.ControllerType));
         List<(string, PaneRegion)> expectedToday = [];
         if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
         if (tasks) expectedToday.Add(("tasks-today", PaneRegion.Side));
         if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
 
-        List<string> expectedSetup = [];
-        if (weather) expectedSetup.Add("WeatherTodaySetup");
-        if (news) expectedSetup.Add("NewsTodaySetup");
-        expectedSetup.Add("AccountsTodaySetup");
+        List<Type> expectedSetup = [];
+        if (weather) expectedSetup.Add(typeof(WeatherTodaySetup));
+        if (news) expectedSetup.Add(typeof(NewsTodaySetup));
+        expectedSetup.Add(typeof(AccountsTodaySetup));
         Assert.Equal(expectedSetup, services.Where(descriptor => descriptor.ServiceType == typeof(ITodaySetupSource))
-            .Select(descriptor => descriptor.ImplementationType!.Name));
+            .Select(descriptor => descriptor.ImplementationType));
     }
 
     [Theory]

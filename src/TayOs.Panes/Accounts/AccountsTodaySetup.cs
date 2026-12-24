@@ -2,7 +2,7 @@ using TayOs.Models;
 
 namespace TayOs.Components.Panes.Accounts;
 
-internal sealed class AccountsTodaySetup(IAccountsPaneSource connections) : ITodaySetupSource
+public sealed class AccountsTodaySetup(IAccountsPaneSource connections) : ITodaySetupSource
 {
     public TodaySetupChoice? Choice => connections.EnabledProviders.Count > 0
         ? new("Connect an account", AccountSetupLinks.Open(returnTo: ""), Primary: true)
