@@ -167,7 +167,8 @@ public sealed class ConnectedAccountOAuthTests
     [Theory]
     [InlineData("graph", "Mail.Read", "Mail.ReadWrite", "Calendars.Read", "Calendars.ReadWrite", "Tasks.Read", "Tasks.ReadWrite")]
     [InlineData("google", "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify",
-        "https://www.googleapis.com/auth/calendar.readonly", null, null, null)]
+        "https://www.googleapis.com/auth/calendar.readonly", null,
+        "https://www.googleapis.com/auth/tasks.readonly", "https://www.googleapis.com/auth/tasks")]
     public async Task RequestedScopesMatchTheProviderAndSelection(string provider, string mailRead, string mailWrite,
         string calendarRead, string? calendarWrite, string? tasksRead, string? tasksWrite)
     {
@@ -180,6 +181,12 @@ public sealed class ConnectedAccountOAuthTests
         await test.BeginAsync(owner, path, expectedScopes: all);
         await test.BeginAsync(owner, path, ConnectedAccountAccess.CalendarRead, [.. signIn, calendarRead]);
         await test.BeginAsync(owner, path, ConnectedAccountAccess.MailWrite, [.. signIn, mailRead, mailWrite]);
+        if (tasksRead is not null && tasksWrite is not null)
+        {
+            await test.BeginAsync(owner, path, ConnectedAccountAccess.TasksRead, [.. signIn, tasksRead]);
+            await test.BeginAsync(owner, path, ConnectedAccountAccess.TasksWrite | ConnectedAccountAccess.TasksRead,
+                [.. signIn, tasksRead, tasksWrite]);
+        }
 
         using var none = await owner.PostAsync(path);
         Assert.Equal("/accounts?accounts=select-access", none.Headers.Location?.OriginalString);

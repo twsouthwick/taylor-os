@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.AgentRuns;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
@@ -58,6 +59,24 @@ public sealed class PaneRoutesTests
         Assert.Equal("./mail", _routes.Href(PaneDestination.MailBriefing("gmail-1")));
         Assert.Equal(new PaneDestination("mail"), _routes.Match("mail"));
     }
+
+    [InlineData($"agent-runs/runs/{Id}", Id)]
+    [InlineData($"AGENT-RUNS/RUNS/{Id}?view=history", Id)]
+    [InlineData("agent-runs", null)]
+    public void MatchesAndGeneratesAgentRunLinks(string path, string? id)
+    {
+        var routes = new PaneRoutes([new TodayPaneView(), new AgentRunsPaneView()]);
+        var destination = new PaneDestination("agent-runs", ItemId: id);
+        Assert.Equal(destination, routes.Match(path));
+        Assert.Equal(id is null ? "./agent-runs" : $"./agent-runs/runs/{id}", routes.Href(destination));
+    }
+
+    [Theory]
+    [InlineData("agent-runs/runs")]
+    [InlineData("agent-runs/runs/not-a-guid")]
+    [InlineData($"agent-runs/runs/{Id}/output")]
+    public void RejectsUnsupportedAgentRunShapes(string path) =>
+        Assert.Null(new PaneRoutes([new AgentRunsPaneView()]).Match(path));
 
     [Theory]
     [InlineData("workstreams")]

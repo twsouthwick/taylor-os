@@ -11,10 +11,19 @@
     @if (SignInSettings.Enabled)
     {
         <p>Access your agenda, inbox, and jobs in Taylor OS.</p>
-        <a class="button-primary" href="auth/sign-in" data-enhance-nav="false">Continue to sign in</a>
+        <a class="button-primary" href="@ChallengeHref" data-enhance-nav="false">Continue to sign in</a>
     }
     else
     {
         <p>Sign-in is unavailable because Taylor OS has no valid OIDC configuration.</p>
     }
 </main>
+
+@code {
+    [SupplyParameterFromQuery(Name = OidcSignIn.ReturnUrlParameter)]
+    public string? ReturnUrl { get; set; }
+
+    private string ChallengeHref => OidcSignIn.SafeReturnUrl(ReturnUrl) is var returnUrl && returnUrl != "/"
+        ? $"auth/sign-in?{OidcSignIn.ReturnUrlParameter}={Uri.EscapeDataString(returnUrl)}"
+        : "auth/sign-in";
+}

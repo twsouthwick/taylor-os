@@ -356,6 +356,101 @@ public sealed class AgentRunsTabTests
         Assert.Contains("Add read mail access in Accounts.", schedule.Find(".schedule-source").TextContent);
     }
 
+    [Fact]
+    public async Task RunLinksReadOutsideTheVisiblePageAndFollowHistoryWithoutRunActions()
+    {
+        var owner = Guid.NewGuid();
+        var listed = Run(WorkItemStatus.Completed);
+        var older = Run(WorkItemStatus.Running) with { Definition = "older-run" };
+        var source = Substitute.For<IAgentRunHistory>();
+        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([listed], 50));
+        source.ReadAsync(listed.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(listed, null, null));
+        var firstRead = CancellationToken.None;
+        var late = new TaskCompletionSource<AgentRunDetail?>();
+        source.ReadAsync(older.Id, Arg.Any<CancellationToken>()).Returns(
+            call => { firstRead = call.Arg<CancellationToken>(); return late.Task; },
+            _ => Task.FromResult<AgentRunDetail?>(new AgentRunDetail(older, null, null)));
+        var navigated = new List<PaneDestination>();
+        await using var ui = CreateContext(source, owner, out _, narrow: true);
+        var tab = RenderAt(ui, owner, AgentRunsPaneView.Run(older.Id), navigated);
+
+        Assert.NotNull(tab.Find("[data-state='run-loading']"));
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+
+        tab.Render(p => At(p, ui, owner, new PaneDestination(AgentRunsPaneView.PaneId), navigated));
+        Assert.True(firstRead.IsCancellationRequested);
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.NotNull(tab.Find("[data-state='no-selection']"));
+        late.SetResult(new AgentRunDetail(older with { Definition = "stale" }, null, null));
+        Assert.DoesNotContain("stale", tab.Markup);
+
+        tab.Render(p => At(p, ui, owner, AgentRunsPaneView.Run(older.Id), navigated));
+        Assert.Equal("older-run", tab.Find(".pane-detail h3").TextContent);
+        Assert.DoesNotContain(older.Id.ToString(), tab.Find(".run-list").InnerHtml);
+
+        tab.Find("[data-run-id]").Click();
+        Assert.Equal(AgentRunsPaneView.Run(listed.Id), Assert.Single(navigated));
+        Assert.Equal("older-run", tab.Find(".pane-detail h3").TextContent);
+        tab.Find(".pane-layout__back").Click();
+        Assert.Equal(new PaneDestination(AgentRunsPaneView.PaneId), navigated[^1]);
+
+        await source.DidNotReceive().CancelAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await source.Received(1).ListAsync(null, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ChoosingTheLinkedRunAfterSwitchingViewsReopensItsDetail()
+    {
+        var owner = Guid.NewGuid();
+        var run = Run(WorkItemStatus.Completed);
+        var source = Substitute.For<IAgentRunHistory>();
+        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([run], null));
+        source.ReadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(run, null, null));
+        var navigated = new List<PaneDestination>();
+        await using var ui = CreateContext(source, owner, out _, narrow: true);
+        var tab = RenderAt(ui, owner, AgentRunsPaneView.Run(run.Id), navigated);
+        var controller = tab.FindComponent<AgentRunsTab>();
+
+        Show(controller, "Built-in agents");
+        Show(controller, "Run history");
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+
+        tab.Find("[data-run-id]").Click();
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Empty(navigated);
+        await source.Received(1).ReadAsync(run.Id, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnknownAndInaccessibleRunsShowTheSameUnavailableStateWithAWayBack(bool narrow)
+    {
+        var owner = Guid.NewGuid();
+        var source = Substitute.For<IAgentRunHistory>();
+        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        source.ReadAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((AgentRunDetail?)null);
+        var navigated = new List<PaneDestination>();
+        await using var ui = CreateContext(source, owner, out _, narrow: narrow);
+        var tab = RenderAt(ui, owner, AgentRunsPaneView.Run(Guid.NewGuid()), navigated);
+
+        var unavailable = tab.Find(".pane-layout__detail [data-state='run-unavailable']");
+        Assert.Contains("This run is no longer available.", unavailable.TextContent);
+        Button(unavailable, "Back to run history").Click();
+        Assert.Equal(new PaneDestination(AgentRunsPaneView.PaneId), Assert.Single(navigated));
+    }
+
+    private static IRenderedComponent<CascadingValue<PaneNavigation>> RenderAt(BunitContext ui, Guid owner,
+        PaneDestination destination, List<PaneDestination> navigated) =>
+        ui.Render<CascadingValue<PaneNavigation>>(p => At(p, ui, owner, destination, navigated));
+
+    private static void At(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, BunitContext ui,
+        Guid owner, PaneDestination destination, List<PaneDestination> navigated) =>
+        parameters.Add(c => c.Value, new PaneNavigation(destination, EventCallback.Factory.Create<PaneDestination>(ui, navigated.Add)))
+            .AddChildContent<AgentRunsTab>(child => child
+                .Add(tab => tab.Title, "Agent runs")
+                .Add(tab => tab.Context, new([], null, default, default, OwnerId: owner)));
+
     private static AgentRunSummary Run(WorkItemStatus status) => new(Guid.NewGuid(), "briefing", "v2", "Scheduled",
         status, Now.AddMinutes(-5), Now.AddMinutes(-4), Now, Now, false, status.ToString());
 

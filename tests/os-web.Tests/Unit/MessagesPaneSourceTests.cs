@@ -33,6 +33,12 @@ public sealed class MessagesPaneSourceTests
 
         Assert.Equal(mine.Key, Assert.Single(await alice.GetRequiredService<IMessagesPaneSource>().ReadThreadsAsync(keys, default)).Key);
         Assert.Equal(theirs.Key, Assert.Single(await bob.GetRequiredService<IMessagesPaneSource>().ReadThreadsAsync(keys, default)).Key);
+
+        // A thread link is read by key alone, so another owner's key is not found.
+        var detail = await alice.GetRequiredService<IMessagesPaneSource>().ReadThreadAsync(mine.Key, default);
+        Assert.Equal(("Alice release", "Release room", "Alice's notes."),
+            (detail!.Thread.Subject, detail.Connection.DisplayName, Assert.Single(detail.Messages).Preview));
+        Assert.Null(await alice.GetRequiredService<IMessagesPaneSource>().ReadThreadAsync(theirs.Key, default));
     }
 
     private static MessageThread Thread(string key, MessageConnection connection, string subject, string text, bool needsYou = false) =>

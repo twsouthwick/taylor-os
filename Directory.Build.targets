@@ -45,7 +45,7 @@
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient;AngleSharp</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.News'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;AngleSharp</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Today'">Microsoft.Extensions.AI</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Google'">Microsoft.Extensions.Http;Google.Apis.Calendar.v3;Google.Apis.Gmail.v1</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Google'">Microsoft.Extensions.Http;Google.Apis.Calendar.v3;Google.Apis.Gmail.v1;Google.Apis.Tasks.v1</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Microsoft'">AngleSharp;Microsoft.Extensions.Http;Microsoft.Graph</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.Noaa'">Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.OpenMeteo'">Microsoft.Extensions.Http</TayOsAllowedPackages>

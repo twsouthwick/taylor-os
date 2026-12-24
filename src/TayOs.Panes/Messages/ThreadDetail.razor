@@ -1,6 +1,7 @@
 @inherits PaneControlComponent<ThreadDetailData>
 
-<PaneDetail Title="@(Model.Thread is null ? null : MessagesText.Subject(Model.Thread.Subject))" EmptyText="Select a conversation to see its details."
+<PaneDetail Title="@(Model.Thread is null ? null : MessagesText.Subject(Model.Thread.Subject))" EmptyText="@EmptyText"
+            EmptyState="@(Model.Loading ? "loading" : Model.HasSelection ? "notice" : "no-selection")"
             Meta="@(Model.Thread is { } thread ? Meta(thread) : null)">
     @if (Model.Thread is not null)
     {
@@ -76,6 +77,11 @@
 </PaneDetail>
 
 @code {
+    private string EmptyText => Model.Loading ? "Loading conversation…"
+        : Model.Failed ? "This conversation couldn't be loaded. Try again in a moment."
+        : Model.HasSelection ? "This conversation is unavailable. Choose another from your conversations."
+        : "Select a conversation to see its details.";
+
     private RenderFragment Meta(PaneMessageThread thread) => @<text>
         <span class="thread-source">@MessagesText.Source(thread, Model.Connection)</span>
         @if (thread.NeedsYou)
