@@ -18,7 +18,7 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
 {
     public PaperSectionDescriptor Section => new("agenda", "Calendar", 10, PaperSectionPresentation.Schedule, KeepAll: true,
         Display: new("Today at a glance", "On the calendar", "Calendar", "No events today on your selected calendars.",
-            Link: "./?pane=calendar", LinkLabel: "Open Calendar"));
+            PaneId: "calendar", LinkLabel: "Open Calendar"));
 
     public string EditorialInstructions =>
         "Recommend deskEdition when the day's calendar dominates. Today's calendar is always shown in the schedule.";

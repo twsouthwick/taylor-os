@@ -1,4 +1,5 @@
 ﻿@page "/"
+@page "/{*PanePath:nonfile}"
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Authorization
@@ -12,29 +13,34 @@
 @inject IJobLogReader JobLogs
 @inject ILogger<Home> Logger
 @inject PaneViewManager PaneViews
+@inject PaneRoutes PaneRoutes
+@inject NavigationManager Navigation
 @inject PaneNotifications Notifications
 @inject ITransientFailureDetector TransientFailures
 
-@if (_jobs.Owner is null)
+@if (_destination is not null)
 {
-    <p>Sign in with an owner identity to run jobs and see saved results.</p>
+    @if (_jobs.Owner is null)
+    {
+        <p>Sign in with an owner identity to run jobs and see saved results.</p>
+    }
+    @if (_jobs.Error is { } error)
+    {
+        <p role="status">@error</p>
+    }
+    <DashboardShell Tabs="@Tabs" WorkItems="@_jobs.WorkItems"
+                    ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_jobs.Owner is not null)" />
 }
-@if (_jobs.Error is { } error)
-{
-    <p role="status">@error</p>
-}
-<DashboardShell Tabs="@Tabs" DefaultTabId="@(Pane ?? (AccountsOutcome is null ? "today" : "accounts"))" WorkItems="@_jobs.WorkItems"
-                ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_jobs.Owner is not null)" />
 
 @code {
+    [Parameter]
+    public string? PanePath { get; set; }
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     [SupplyParameterFromQuery(Name = "accounts")]
     private string? AccountsOutcome { get; set; }
-
-    [SupplyParameterFromQuery(Name = "pane")]
-    private string? Pane { get; set; }
 
     [SupplyParameterFromQuery(Name = "account")]
     private string? ChangeAccessAlias { get; set; }
@@ -43,6 +49,7 @@
     private string? AddAccess { get; set; }
 
     private DashboardJobWatcher _jobs = default!;
+    private PaneDestination? _destination;
     private Task<AuthenticationState>? _authentication;
     private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _readJobLog;
 
@@ -60,6 +67,7 @@
                 _readJobLog,
                 owner?.Id)
             {
+                ReadJob = owner is null ? null : (id, ct) => ReadJobAsync(owner, id, ct),
                 ChangeAccessAlias = AccountsOutcome == "change" ? ChangeAccessAlias : null,
                 AddAccess = int.TryParse(AddAccess, out var access) && (ConnectedAccountAccess)access is
                     ConnectedAccountAccess.MailRead or ConnectedAccountAccess.MailWrite
@@ -73,6 +81,13 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        _destination = PaneRoutes.Match(Navigation.ToBaseRelativePath(Navigation.Uri));
+        if (_destination is null)
+        {
+            Navigation.NotFound();
+            return;
+        }
+
         var authentication = AuthenticationStateTask;
         if (ReferenceEquals(_authentication, authentication))
         {
@@ -120,6 +135,26 @@
         await Orchestrator.CancelAsync(item.Id, ct)
             ? JobActionSuccess("Cancellation requested.", item.Id)
             : new("This job is no longer cancellable.", NotificationSeverity.Error));
+
+    private async Task<WorkItemProgress?> ReadJobAsync(DashboardJobWatcher.OwnerScope owner, string id, CancellationToken ct)
+    {
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        try
+        {
+            read.Token.ThrowIfCancellationRequested();
+            var job = await Orchestrator.GetByIdAsync(id, read.Token);
+            return read.IsCancellationRequested ? null : job;
+        }
+        catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception exception) when (TransientFailures.IsTransient(exception))
+        {
+            Logger.LogWarning("Could not load the job ({ExceptionType}).", exception.GetType().Name);
+            return null;
+        }
+    }
 
     private async Task<IReadOnlyList<JobLogEntry>?> ReadJobLogAsync(DashboardJobWatcher.OwnerScope owner, string id, CancellationToken ct)
     {

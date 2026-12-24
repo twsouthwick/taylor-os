@@ -3,6 +3,8 @@ using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Today;
 using TayOs.Services;
 using Xunit;
 
@@ -16,7 +18,7 @@ public sealed class RoutesTests
     [InlineData(null, "sign-in")]
     public async Task SignedOutVisitorIsRedirectedToSignIn(string? authority, string destination)
     {
-        await using var ui = new BunitContext();
+        await using var ui = CreateContext();
         ui.AddAuthorization();
         ui.Services.AddSingleton(new OidcSignIn(authority, authority, "test-client", "synthetic"));
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
@@ -29,7 +31,7 @@ public sealed class RoutesTests
     [Fact]
     public async Task SignedInVisitorWithoutAccessIsNotRedirected()
     {
-        await using var ui = new BunitContext();
+        await using var ui = CreateContext();
         ui.AddAuthorization().SetAuthorized("visitor", AuthorizationState.Unauthorized);
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
 
@@ -37,5 +39,12 @@ public sealed class RoutesTests
 
         Assert.Equal("Access denied", routes.Find("h1").TextContent);
         Assert.Equal(navigation.BaseUri, navigation.Uri);
+    }
+
+    private static BunitContext CreateContext()
+    {
+        var ui = new BunitContext();
+        ui.Services.AddSingleton(new PaneRoutes([new TodayPaneView()]));
+        return ui;
     }
 }

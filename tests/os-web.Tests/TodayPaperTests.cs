@@ -8,6 +8,7 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Pages;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Today;
 using TayOs.Data;
@@ -30,6 +31,13 @@ public sealed class TodayPaperTests
     private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
     private const string TodayModule = "./_content/TayOs.Panes/today.js";
 
+    private static BunitContext CreatePaperContext()
+    {
+        var ui = new BunitContext();
+        ui.Services.AddSingleton(new PaneRoutes([new TodayPaneView(), new MailPaneView(), new NewsPaneView()]));
+        return ui;
+    }
+
     [Fact]
     public async Task BothLayoutsKeepTheSameEditionAndMarkTheActiveButton()
     {
@@ -48,7 +56,7 @@ public sealed class TodayPaperTests
         curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null));
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes)
@@ -67,7 +75,7 @@ public sealed class TodayPaperTests
             editorial => Assert.NotNull(editorial.QuerySelector(".paper-lead")),
             rail => Assert.NotNull(rail.QuerySelector("#paper-agenda")));
         Assert.Single(page.FindAll(".paper h2"), heading => heading.TextContent == "Review the proofs");
-        Assert.True(page.Find(".paper-toolbar a").GetAttribute("href")?.EndsWith("?pane=today", StringComparison.Ordinal));
+        Assert.Equal("./today", page.Find(".paper-toolbar a").GetAttribute("href"));
 
         await page.FindAll(".paper-layouts button")[1].ClickAsync(new());
         Assert.Empty(page.FindAll(".paper-lead"));
@@ -94,11 +102,11 @@ public sealed class TodayPaperTests
             new([], []),
             new([], [new(PaperSourceState.Disabled, "Mail is disabled.")]),
             new([], [new(PaperSourceState.Failed, "Saved News data could not be loaded.")]), null);
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, edition));
 
-        Assert.Empty(paper.FindAll(".paper-lead, a[href='./?pane=mail']"));
+        Assert.Empty(paper.FindAll(".paper-lead, a[href='./mail']"));
         Assert.Contains("No events today on your selected calendars.", paper.Markup);
         Assert.Contains("Mail is disabled.", paper.Markup);
         Assert.Contains("Saved News data could not be loaded.", paper.Markup);
@@ -119,7 +127,7 @@ public sealed class TodayPaperTests
         var section = Assert.Single(edition.Sections);
         Assert.Equal("test-library", section.Descriptor.Id);
         Assert.Same(Assert.Single(section.Content.Items), edition.Lead);
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, edition));
         Assert.Equal("Library hours", paper.Find(".paper-lead h2").TextContent);
@@ -140,7 +148,7 @@ public sealed class TodayPaperTests
         var forecast = empty with { Weather = new([new("Home", new(2026, 12, 21), 54.4, 40.6, 40, true, Now)], []) };
         var quiet = empty with { Weather = new([], [new(PaperSourceState.Missing, "No default weather place is saved.")]) };
         var failed = empty with { Weather = new([], [new(PaperSourceState.Failed, "The weather forecast could not be loaded.")]) };
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
 
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, forecast));
@@ -176,7 +184,7 @@ public sealed class TodayPaperTests
             new TodayPaperCurationState(snapshot, new(WorkItemStatus.Failed, "Copilot is unavailable.", Now)));
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes)
@@ -221,7 +229,7 @@ public sealed class TodayPaperTests
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         var clock = new FakeTimeProvider(Now);
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes).AddSingleton<TimeProvider>(clock);
@@ -254,7 +262,7 @@ public sealed class TodayPaperTests
             .Returns(new TodayPaperScheduleSettings(true, new(6, 30), Pacific.Id, next, null));
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(schedule).AddSingleton(changes)
@@ -309,7 +317,7 @@ public sealed class TodayPaperTests
             new Microsoft.Extensions.Primitives.CancellationChangeToken(scheduleChanged.Token),
             Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         var clock = new FakeTimeProvider(Now);
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(schedule).AddSingleton(changes)
@@ -343,13 +351,13 @@ public sealed class TodayPaperTests
             FullText = new(PaperFullTextState.Unavailable, "The message changed or left Needs you after the edition was prepared.")
         };
         var unavailable = baseline with { Correspondence = new([story], []), Lead = story };
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, unavailable));
 
         Assert.Contains("Full message unavailable", paper.Find(".paper-lead").TextContent);
         Assert.Contains("Saved briefing summary · Not the full message", paper.Find(".paper-lead").TextContent);
-        Assert.NotNull(paper.Find(".paper-lead a[href='./?pane=mail']"));
+        Assert.NotNull(paper.Find(".paper-lead a[href='./mail']"));
         Assert.Empty(paper.FindAll(".paper-full-text, .paper-standfirst"));
     }
 
@@ -362,7 +370,7 @@ public sealed class TodayPaperTests
             Correspondence = new([proofs with { FullText = new(PaperFullTextState.Loaded, "Line one") }, baseline.Correspondence.Items[1]], []),
         };
         edition = edition with { Lead = edition.Correspondence.Items[0] };
-        await using var ui = new BunitContext();
+        await using var ui = CreatePaperContext();
         var module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/today-paper.js");
         var fit = module.Setup<PaperPrintFit?>("fit", _ => true);
         fit.SetResult(new(PaperPrintFit.Fits, ["news-0"], ["mail-0"], null) { Details = ["agenda-detail-0"] });

@@ -13,6 +13,7 @@ public static class PaneServiceCollectionExtensions
             return services;
         }
         services.TryAddScoped<PaneViewManager>();
+        services.TryAddScoped<PaneRoutes>();
         TPane.RegisterServices(services);
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IPaneView, TPane>());
         return services;
