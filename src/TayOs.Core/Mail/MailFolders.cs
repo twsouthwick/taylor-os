@@ -51,6 +51,12 @@ public interface IMailFoldersFeature
     /// folder that no longer exists fails with <see cref="Accounts.AccountProviderFailure.NotFound"/>.
     /// </summary>
     Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct);
+
+    /// <summary>
+    /// The ID that <see cref="ReadChangesAsync"/> accepts for the account's Sent folder, or null when the provider has none.
+    /// Sent mail is saved for conversation threads only, apart from the Inbox and watched folders that triage and cleanup use.
+    /// </summary>
+    string? SentFolderId => null;
 }
 
 /// <summary>A provider folder and whether the owner watches it. The Inbox is always synced.</summary>

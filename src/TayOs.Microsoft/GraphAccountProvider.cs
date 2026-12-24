@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Plugins;
+using TayOs.Tasks;
 
 namespace TayOs.Providers.Microsoft;
 
@@ -28,6 +29,8 @@ internal sealed class GraphAccountProvider : IAccountProvider
     internal const string MailCleanupScope = "Mail.ReadWrite";
     internal const string CalendarReadScope = "Calendars.Read";
     internal const string CalendarWriteScope = "Calendars.ReadWrite";
+    internal const string TasksReadScope = "Tasks.Read";
+    internal const string TasksWriteScope = "Tasks.ReadWrite";
     private static readonly string[] Scopes = ["openid", "profile", "email", "offline_access"];
     private const string EntraHost = "https://login.microsoftonline.com";
 
@@ -80,7 +83,7 @@ internal sealed class GraphAccountProvider : IAccountProvider
     };
 }
 
-/// <summary>Binds Outlook mail and calendar features to Microsoft accounts, and stands aside for every other account.</summary>
+/// <summary>Binds Outlook and To Do features to Microsoft accounts, and stands aside for every other account.</summary>
 internal sealed class GraphAccountFeatures : IFeatureProvider<IAccountFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
@@ -111,7 +114,14 @@ internal sealed class GraphAccountFeatures : IFeatureProvider<IAccountFeatureCon
         context.Bind<IMailMoveFeature>(() =>
             context.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph) is { } writer
                 ? new MailMoveFeature(context, writer) : null);
+        context.Bind<ITaskReadFeature>(() =>
+            new GraphTaskReader(TasksClient(), context.Host.Alias, context.Tokens, context.IsCurrentClient));
+        context.Bind<ITaskWriteFeature>(() =>
+            new GraphTaskWriter(TasksClient(), context.Host.Alias, context.Tokens, context.IsCurrentClient));
         return ValueTask.CompletedTask;
+
+        HttpClient TasksClient() => context.Services.GetRequiredService<IHttpClientFactory>()
+            .CreateClient(MicrosoftExtensions.TasksClientName);
     }
 }
 

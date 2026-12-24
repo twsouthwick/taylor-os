@@ -69,7 +69,7 @@ internal sealed class GraphSdkSession
     public static bool IsGraphEndpoint(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps
         && uri.IdnHost == Host && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
-    public static bool IsCalendarPagingEndpoint(Uri uri)
+    public static bool IsGraphPagingEndpoint(Uri uri)
     {
         if (!IsGraphEndpoint(uri) || uri.Fragment.Length != 0)
         {
@@ -88,13 +88,15 @@ internal sealed class GraphSdkSession
             && !authorityAndPath.Split('/').Any(segment => Uri.UnescapeDataString(segment) is "." or "..");
     }
 
+    public static string CalendarPagingPath(string path) => CollectionPagingPath(path, "calendars", "calendarView");
+
     // Split before decoding so an escaped slash stays inside the ID. Normalize only for comparison; send Graph's URL unchanged.
-    public static string CalendarPagingPath(string path)
+    public static string CollectionPagingPath(string path, string keyedCollection, string childCollection)
     {
         var segments = path.Split('/').Select(Uri.UnescapeDataString).ToList();
-        const string keyPrefix = "calendars('";
+        var keyPrefix = keyedCollection + "('";
         const string keySuffix = "')";
-        if (segments.Count >= 3 && segments[^1] == "calendarView")
+        if (segments.Count >= 3 && segments[^1] == childCollection)
         {
             var segment = segments[^2];
             if (segment.Length > keyPrefix.Length + keySuffix.Length
@@ -105,7 +107,7 @@ internal sealed class GraphSdkSession
                 if (!key.Replace("''", "", StringComparison.Ordinal).Contains('\''))
                 {
                     var index = segments.Count - 2;
-                    segments[index] = "calendars";
+                    segments[index] = keyedCollection;
                     segments.Insert(index + 1, key.Replace("''", "'", StringComparison.Ordinal));
                 }
             }

@@ -211,6 +211,10 @@ internal sealed class FakeMailProvider
         {
             features.Set(raw);
         }
+        if (context.Access.HasFlag(ConnectedAccountAccess.MailRead) && MessageBodies?.Invoke(context) is { } bodies)
+        {
+            features.Set(bodies);
+        }
         if (context.Access.HasFlag(ConnectedAccountAccess.MailRead) && Folders?.Invoke(context) is { } folders)
         {
             features.Set(folders);
@@ -231,6 +235,9 @@ internal sealed class FakeMailProvider
 
     /// <summary>Binds each account's raw message reads, for unsubscribe checks.</summary>
     public Func<IAccountFeatureContext, IRawMessageFeature?>? RawMessages { get; set; }
+
+    /// <summary>Binds each account's message body reads, for the saved message text.</summary>
+    public Func<IAccountFeatureContext, IMessageBodyFeature?>? MessageBodies { get; set; }
 
     /// <summary>Binds each account's folder tree and folder reads, for folder sync.</summary>
     public Func<IAccountFeatureContext, IMailFoldersFeature?>? Folders { get; set; }
