@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" Version="11.0.1" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
   </ItemGroup>
 
@@ -17,12 +18,12 @@
   <Target Name="CheckPluginsReferences" BeforeTargets="PrepareForBuild">
     <ItemGroup>
       <_DisallowedPluginsFramework Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />
-      <_DisallowedPluginsPackage Include="@(PackageReference)" Exclude="Microsoft.EntityFrameworkCore.Relational" />
+      <_DisallowedPluginsPackage Include="@(PackageReference)" Exclude="Microsoft.EntityFrameworkCore.Relational;Microsoft.AspNetCore.DataProtection.Abstractions" />
     </ItemGroup>
     <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)'"
            Text="TayOs.Plugins may only reference the TayOs.Core project: %(ProjectReference.Identity)" />
     <Error Condition="'@(_DisallowedPluginsPackage)' != '' Or '@(Reference)' != '' Or '@(_DisallowedPluginsFramework)' != ''"
-           Text="TayOs.Plugins may reference only the .NET base framework, TayOs.Core and EF Core, not other packages or assemblies." />
+           Text="TayOs.Plugins may reference only the .NET base framework, TayOs.Core, EF Core and Data Protection abstractions." />
   </Target>
 
 </Project>

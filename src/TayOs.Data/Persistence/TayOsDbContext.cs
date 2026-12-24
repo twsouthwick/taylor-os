@@ -25,7 +25,6 @@ internal sealed class TayOsDbContext(
 
     public DbSet<AccountConnection> AccountConnections => Set<AccountConnection>();
 
-    internal DbSet<ConnectedAccount> ConnectedAccounts => Set<ConnectedAccount>();
 
     internal DbSet<ConnectionCacheGeneration> ConnectionCacheGenerations => Set<ConnectionCacheGeneration>();
 
@@ -60,7 +59,6 @@ internal sealed class TayOsDbContext(
         modelBuilder.ApplyConfiguration(new AppUserConfiguration());
 
         modelBuilder.ApplyConfiguration(new AccountConnectionConfiguration());
-        modelBuilder.ApplyConfiguration(new ConnectedAccountConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());
 
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));

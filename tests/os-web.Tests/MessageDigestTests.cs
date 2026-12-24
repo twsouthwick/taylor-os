@@ -84,7 +84,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         var action = Assert.Single(original.ActionItems);
         Assert.Equal(thread.Key, action.ThreadKey);
 
-        var store = host.Test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var store = host.Test.Alice.GetRequiredService<AccountConnections>();
         var reconnect = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default));
         Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountProviders.Google, reconnect, new("scoped", "Scoped"),
             new("synthetic-access", "synthetic-refresh", Now.AddHours(1), InboxDatabaseTest.GoogleClientId), default,

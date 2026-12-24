@@ -50,16 +50,20 @@ public static class TayOsBuilderExtensions
 
     extension(ITayOsBuilder tayOs)
     {
-        public ITayOsBuilder AddAccountProvider<TProvider>(AccountProviderKind kind,
+        public ITayOsBuilder AddAccountProvider<TProvider, TRow>(AccountProviderKind kind,
             Func<Func<string, string?>, AccountProviderConfiguration> readConfiguration,
             AccountProviderMetadata? metadata = null)
             where TProvider : class, IAccountProvider
+            where TRow : ProviderAccountRow, new()
         {
             var services = tayOs.Builder.Services;
             if (!tayOs.AccountProviders.Any(provider => provider.Kind.Id == kind.Id))
             {
                 services.AddSingleton(new AccountProviderDefinition(kind, readConfiguration));
                 services.TryAddKeyedSingleton<IAccountProvider, TProvider>(kind.Id);
+                services.TryAddKeyedScoped<IProviderAccountStore>(kind.Id, (sp, _) =>
+                    ActivatorUtilities.CreateInstance<ProviderAccountStore<TRow>>(sp, kind.Id));
+                services.AddSingleton(ProviderAccountStateQuery.For<TRow>(kind.Id));
                 if (metadata is not null)
                 {
                     services.TryAddKeyedSingleton(kind.Id, metadata);

@@ -89,7 +89,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             ("today", "20261223013534_InitialCreate"),
             ("weather", "20261223013536_InitialCreate"),
         ];
-        Assert.Equal(baselines.Skip(1).Select(baseline => baseline.Name).Order(), contributions.Keys.Order());
+        Assert.Equal(baselines.Skip(1).Select(baseline => baseline.Name).Concat(["google", "microsoft"]).Order(),
+            contributions.Keys.Order());
 
         if (seedBaseline)
         {
@@ -114,6 +115,12 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         {
             await using var context = await CreateContextAsync(name);
             Assert.Contains(id, await context.Database.GetAppliedMigrationsAsync());
+            Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+        }
+        foreach (var name in new[] { "google", "microsoft" })
+        {
+            await using var context = await CreateContextAsync(name);
+            Assert.NotEmpty(await context.Database.GetAppliedMigrationsAsync());
             Assert.Empty(await context.Database.GetPendingMigrationsAsync());
         }
 
@@ -232,7 +239,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         if (provider)
         {
             var kind = SyncProvider.ProviderKind;
-            tayOs.AddAccountProvider<SyncProvider>(kind, _ => AccountProviderConfiguration.Valid(new(
+            SyntheticAccountModel.Register(tayOs);
+            tayOs.AddAccountProvider<SyncProvider, SyntheticAccountRow>(kind, _ => AccountProviderConfiguration.Valid(new(
                     kind, SyncProvider.ClientId, "synthetic", "https://provider.example.test/authorize",
                     "https://provider.example.test/token", "https://provider.example.test/userinfo", ["openid"], new Dictionary<string, string>())))
                 .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailRead, ["mail.read"], typeof(IInboxChangesFeature))
@@ -278,7 +286,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         // verifies the startup migrator brings the platform up first, without any other migration runner.
         await using var system = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var migrations = system.ServiceProvider.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
-        Assert.Equal(new[] { (Enabled: true, Name: "agents"), (Enabled: true, Name: "ai"), (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar"), (Enabled: true, Name: "today") }
+        Assert.Equal(new[] { (Enabled: true, Name: "agents"), (Enabled: true, Name: "ai"), (Enabled: true, Name: "jobs"), (Enabled: news, Name: "news"), (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar"), (Enabled: true, Name: "today"), (Enabled: provider, Name: SyntheticAccountModel.PluginName) }
             .Where(module => module.Enabled).Select(module => module.Name).Order(), migrations.Keys.Order());
         foreach (var migration in migrations.Values)
         {
@@ -409,12 +417,12 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             if (!provider)
                 return;
             await using var scope = services.CreateUserScope(Owner);
-            var accounts = scope.ServiceProvider.GetRequiredService<IConnectedAccountStore>();
+            var accounts = scope.ServiceProvider.GetRequiredService<AccountConnections>();
             Assert.Equal("connected", await accounts.SaveAsync(SyncProvider.ProviderKind.Id, null,
                 new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",
                     clock.GetUtcNow().AddHours(1), SyncProvider.ClientId), ct,
                 ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead));
-            Alias = Assert.Single(await accounts.ListAsync(ct)).Id;
+            Alias = Assert.Single(await accounts.ListAsync(ct)).Alias;
             var changes = scope.ServiceProvider.GetRequiredService<IOwnerChanges>();
             InboxChanged = changes.Watch(MailChangeTopics.Inbox(Alias));
             CalendarChanged = changes.Watch(CalendarChangeTopics.Calendar(Alias));

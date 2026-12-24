@@ -53,12 +53,13 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         new(id, $"Sender {id} <{id}@example.test>", subject, Received.AddMinutes(id[0]), isRead, $"Preview of {subject}");
 
     /// <param name="configure">Registers test doubles, such as the Copilot agent factory, before the module.</param>
-    public static async Task<InboxDatabaseTest> CreateAsync(PostgresFixture postgres, Action<IServiceCollection>? configure = null)
+    public static async Task<InboxDatabaseTest> CreateAsync(PostgresFixture postgres, Action<IServiceCollection>? configure = null,
+        bool includeSyntheticProvider = false)
     {
         var test = new InboxDatabaseTest(await postgres.CreateEmptyAsync());
         try
         {
-            await test.InitializeAsync(configure);
+            await test.InitializeAsync(configure, includeSyntheticProvider);
             return test;
         }
         catch
@@ -68,7 +69,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         }
     }
 
-    private async Task InitializeAsync(Action<IServiceCollection>? configure)
+    private async Task InitializeAsync(Action<IServiceCollection>? configure, bool includeSyntheticProvider)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         var services = builder.Services;
@@ -79,6 +80,14 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.TryAddScoped<IChatClient, CopilotChatClient>();
         builder.TayOs.AddMail().AddJobs().AddUserFeatures()
             .AddSystemDbContextFactory().AddJobStateStore().AddConnectedAccountState();
+        builder.RegisterTestAccountProviders();
+        if (includeSyntheticProvider)
+        {
+            SyntheticAccountModel.Register(builder.TayOs);
+            var kind = new AccountProviderKind("fake", "Fake");
+            builder.TayOs.AddAccountProvider<FakeAccountProvider, SyntheticAccountRow>(kind,
+                _ => AccountProviderConfiguration.NotConfigured(kind));
+        }
         await using (var model = services.BuildServiceProvider())
         {
             Factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>(), [Faults, .. model.GetServices<IInterceptor>()]);
@@ -95,13 +104,14 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddPostgresModuleServices();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddJobSystemStore();
-        services.AddScoped<ConnectedAccountStore>();
-        services.AddScoped<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
         services.AddConnectedAccountResolver();
         services.AddSingleton<ConnectedAccountScopes>();
         services.TryAddSingleton(TestAccountProviders.Settings(name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
-        foreach (var provider in new[] { ConnectedAccountProviders.Google, ConnectedAccountProviders.Graph, "fake" })
+        foreach (var definition in builder.TayOs.AccountProviders.ToArray())
         {
+            var provider = definition.Kind.Id;
+            services.RemoveAllKeyed<IAccountProvider>(provider);
+            services.RemoveAllKeyed<AccountProviderMetadata>(provider);
             services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider));
             services.AddKeyedSingleton(provider, FakeAccountProvider.MetadataFor(provider));
         }
@@ -128,7 +138,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         bool cleanup = false)
     {
         var owner = For(ownerId);
-        var store = owner.GetRequiredService<ConnectedAccountStore>();
+        var store = owner.GetRequiredService<AccountConnections>();
         var access = ConnectedAccountAccess.MailRead;
         if (provider == ConnectedAccountProviders.Graph)
         {
@@ -143,8 +153,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
             access: access));
         var account = (await store.ListAsync(default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
         var mailbox = Provider.Seed(ownerId, subject, $"{subject}@example.test");
-        _mailboxes[(ownerId, account.Id)] = mailbox;
-        return (account.Id, mailbox);
+        _mailboxes[(ownerId, account.Alias)] = mailbox;
+        return (account.Alias, mailbox);
     }
 
     public ProviderAccountKey Mailbox(Guid ownerId, string alias) => _mailboxes[(ownerId, alias)];

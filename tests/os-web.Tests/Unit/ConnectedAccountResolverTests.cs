@@ -197,7 +197,7 @@ public sealed class ConnectedAccountResolverTests
         Assert.NotSame(first, second);
         Assert.NotSame(first.Features.GetRequiredFeature<IMailMoveFeature>(), second.Features.GetRequiredFeature<IMailMoveFeature>());
         await _accounts[Owner].Received(2).GetGrantAsync("alias-1", Arg.Any<CancellationToken>());
-        await _accounts[other].Received(1).GetGrantAsync("alias-1", Arg.Any<CancellationToken>());
+        await _accounts[other].Received(2).GetGrantAsync("alias-1", Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -407,8 +407,14 @@ public sealed class ConnectedAccountResolverTests
         {
             services.AddSingleton(policy);
         }
+        foreach (var key in new[] { ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google })
+        {
+            services.RemoveAllKeyed<IProviderAccountStore>(key);
+            services.AddKeyedSingleton(key, _accounts[user]);
+        }
         var provider = services.BuildServiceProvider();
-        return new ConnectedAccountResolver(_accounts[user], settings,
+        var connections = new AccountConnections(provider, provider.GetServices<AccountProviderDefinition>());
+        return new ConnectedAccountResolver(connections, settings,
             provider.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, provider, _time,
             new CurrentUserChanges(_changes, TestUsers.User(user)), NullLogger<ConnectedAccountResolver>.Instance);
     }

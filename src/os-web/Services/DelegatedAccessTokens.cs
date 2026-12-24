@@ -3,7 +3,7 @@ namespace TayOs.Services;
 /// <summary>
 /// The delegated access token for one job attempt. It is refreshed before it expires and at most once after a rejection.
 /// </summary>
-internal sealed class DelegatedAccessTokens(IConnectedAccountStore accounts, ConnectedAccountSettings settings,
+internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, ConnectedAccountSettings settings,
     IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, AccountGrant grant, HttpClient client)
     : IAccessTokenSource
 {

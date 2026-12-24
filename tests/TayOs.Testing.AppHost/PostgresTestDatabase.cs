@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,8 +8,10 @@ using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TayOs.Ai;
 using TayOs.Data;
+using TayOs.Google;
 using TayOs.Jobs;
 using TayOs.Plugins;
+using TayOs.Providers.Microsoft;
 using TayOs.Services;
 
 namespace TayOs.Tests.Infrastructure;
@@ -59,7 +62,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         return new PostgresTestDatabase(databaseName, adminBuilder.ConnectionString, testBuilder.ConnectionString);
     }
 
-    internal static async Task<PostgresTestDatabase> CreateAppMigratedAsync(string connectionString)
+    internal static async Task<PostgresTestDatabase> CreateAppMigratedAsync(string connectionString, bool includeAccounts)
     {
         var database = await CreateEmptyAsync(connectionString);
         try
@@ -67,6 +70,10 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
             var builder = Host.CreateApplicationBuilder();
             builder.Services.AddLogging().AddSingleton(database.CreateContextFactory());
             builder.TayOs.AddJobs().AddDbModelPlugin<CopilotSessionModel>();
+            if (includeAccounts)
+            {
+                builder.TayOs.AddGoogle().AddMicrosoft();
+            }
             builder.Services.RemoveAll<IHostedService>();
             builder.Services.AddPostgresDatabaseMigrator();
             await using var services = builder.Services.BuildServiceProvider();
@@ -90,6 +97,30 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
 
     public IDbContextFactory<TayOsDbContext> CreateContextFactory(params IInterceptor[] interceptors) =>
         CreateContextFactory([], interceptors);
+
+    internal IDbContextFactory<TayOsDbContext> CreateAccountContextFactory()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.TayOs.AddGoogle().AddMicrosoft();
+        using var services = builder.Services.BuildServiceProvider();
+        return CreateContextFactory(services.GetServices<IDbModelBuilderPlugin>());
+    }
+
+    internal static IProviderAccountStore CreateAccountStore(string provider, IUserDbContextFactory contexts, ICurrentUser user,
+        IDataProtectionProvider protection, TimeProvider clock, IOwnerChangePublisher changes, IJobLifecycleStore jobs,
+        params IAccountRemovalObserver[] observers)
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.TayOs.AddGoogle().AddMicrosoft();
+        builder.Services.AddLogging().AddSingleton(contexts).AddSingleton(user).AddSingleton(protection)
+            .AddSingleton(clock).AddSingleton(changes).AddSingleton(jobs);
+        foreach (var observer in observers)
+        {
+            builder.Services.AddSingleton(observer);
+        }
+        using var services = builder.Services.BuildServiceProvider();
+        return services.GetRequiredKeyedService<IProviderAccountStore>(provider);
+    }
 
     public IDbContextFactory<TayOsDbContext> CreateContextFactory(IEnumerable<IDbModelBuilderPlugin> plugins, params IInterceptor[] interceptors)
     {

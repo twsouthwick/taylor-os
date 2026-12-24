@@ -67,12 +67,12 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         var operations = test.Alice.GetRequiredService<IMailboxOperationStore>();
         var prepared = Read(await operations.PrepareReviewAsync(alias, "Inbox", 1), "operationId");
 
-        var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var accounts = test.Alice.GetRequiredService<AccountConnections>();
         var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default);
         var profile = new ProviderAccount("alice", "alice@example.test");
         var tokens = new DelegatedTokens("synthetic-access-alice", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1),
             InboxDatabaseTest.GoogleClientId);
-        Assert.Equal("connection-changed", await test.Bob.GetRequiredService<ConnectedAccountStore>()
+        Assert.Equal("connection-changed", await test.Bob.GetRequiredService<AccountConnections>()
             .SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default, ConnectedAccountAccess.MailRead));
         Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default,
             ConnectedAccountAccess.MailRead));

@@ -23,7 +23,13 @@ Add a link, not a host, when the capability belongs to an existing host:
 
 Only the generic primitives have landed. Do not assume the four named contexts
 exist until their migration stories land. Calendar capabilities stay on accounts;
-weather place search stays a module service.
+weather place search stays a module service. Account rows already belong to providers: map an
+internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderPlugin`, using
+`ProviderAccountRow.Configure` for the common columns and connection foreign key. Register it with
+`AddAccountProvider<TProvider, TRow>()`; `ProviderAccountStore<TRow>` handles protections and fences.
+Add columns only for durable provider-specific state. `LoadAllAsync` reads one provider's grants in
+one query; binding a loaded grant does not reread it. When the account context migration lands,
+`ProviderRow<TRow>()` gives only the matching provider's links their row; it replaces `Grant`.
 
 ## Add a link
 

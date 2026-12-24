@@ -141,8 +141,8 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task RemovingAConnectionDeletesItsSessionsAndTheOwnersCrossConnectionSessions()
     {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        await using var database = await postgres.CreateAppMigratedAsync(includeAccounts: true);
+        var factory = database.CreateAccountContextFactory();
         var contexts = new OwnerContexts(factory);
         var clock = new FakeTimeProvider(Now);
         var users = new AppUserStore(factory, clock);
@@ -151,12 +151,12 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var jobStates = new JobStateStore(contexts.For(alice), new ProtectedJobData(protection));
-        ConnectedAccountStore accounts(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes,
-            jobLifecycle: jobStates, removalObservers: [new CopilotSessionLifecycle(jobStates)]);
+        var accounts = PostgresTestDatabase.CreateAccountStore("graph", contexts.For(alice), new TestCurrentUser(alice),
+            protection, clock, changes, jobStates, new CopilotSessionLifecycle(jobStates));
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
-        await accounts(alice).SaveAsync("graph", null, new ProviderAccount("first", "first@example.test"), tokens, default);
-        await accounts(alice).SaveAsync("graph", null, new ProviderAccount("second", "second@example.test"), tokens, default);
-        var connections = (await accounts(alice).ListAsync(default)).Select(a => a.Id).ToList();
+        await accounts.SaveGrantAsync(null, new ProviderAccount("first", "first@example.test"), tokens, default);
+        await accounts.SaveGrantAsync(null, new ProviderAccount("second", "second@example.test"), tokens, default);
+        var connections = (await accounts.ListAsync(default)).Select(a => a.Alias).ToList();
         var removed = await AddSessionAsync(contexts, alice,
             await AddJobAsync(contexts, alice, WorkItemStatus.Completed, 1, connections[0]), 1, CopilotSessionStatus.Completed, Now);
         var kept = await AddSessionAsync(contexts, alice,
@@ -166,7 +166,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var bobDigest = await AddSessionAsync(contexts, bob,
             await AddJobAsync(contexts, bob, WorkItemStatus.Completed, 1), 1, CopilotSessionStatus.Completed, Now);
 
-        Assert.Equal("graph", await accounts(alice).RemoveAsync(connections[0], default));
+        Assert.True(await accounts.RemoveAsync(connections[0], default));
 
         await using var all = await factory.CreateDbContextAsync();
         var remaining = await all.CopilotSessions.IgnoreQueryFilters().Select(s => s.Id).ToListAsync();

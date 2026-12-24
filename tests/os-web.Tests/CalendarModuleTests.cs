@@ -173,7 +173,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
 
         if (stop != "expired")
         {
-            var accounts = alice.GetRequiredService<IConnectedAccountStore>();
+            var accounts = alice.GetRequiredKeyedService<IProviderAccountStore>(host.Provider.Kind.Id);
             await accounts.BumpCacheGenerationAsync(source, default);
         }
         await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm));
@@ -368,6 +368,9 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             builder.TayOs.AddCalendar().AddJobs().AddUserFeatures()
                 .AddSystemDbContextFactory().AddJobStateStore().AddConnectedAccountState();
             var services = builder.Services;
+            SyntheticAccountModel.Register(builder.TayOs);
+            builder.TayOs.AddAccountProvider<FakeCalendarProvider, SyntheticAccountRow>(Provider.Kind,
+                _ => AccountProviderConfiguration.NotConfigured(Provider.Kind));
             await using (var model = services.BuildServiceProvider())
             {
                 Factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
@@ -385,7 +388,6 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             services.AddJobSystemStore();
-            services.AddScoped<IConnectedAccountStore, ConnectedAccountStore>();
             services.AddConnectedAccountResolver();
             services.AddSingleton<ConnectedAccountScopes>();
             services.AddSingleton(new ConnectedAccountSettings([], _ => null));
@@ -404,11 +406,11 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
 
         internal async Task<string> ConnectAsync(IServiceProvider services, string account)
         {
-            var store = services.GetRequiredService<IConnectedAccountStore>();
+            var store = services.GetRequiredService<AccountConnections>();
             Assert.Equal("connected", await store.SaveAsync(Provider.Kind.Id, null, new(account, account),
                 new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default,
                 access: ConnectedAccountAccess.CalendarRead));
-            return Assert.Single(await store.ListAsync(default), a => a.DisplayName == account).Id;
+            return Assert.Single(await store.ListAsync(default), a => a.DisplayName == account).Alias;
         }
 
         internal async Task RunAsync(Guid expected, ILogger? log = null, CancellationToken ct = default)

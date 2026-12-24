@@ -5,35 +5,24 @@ using TayOs.Plugins;
 
 namespace TayOs.Services;
 
-internal sealed class EfConnectedAccountState : IConnectedAccountState
+internal sealed class EfConnectedAccountState(IEnumerable<ProviderAccountStateQuery> providers) : IConnectedAccountState
 {
     public IQueryable<ConnectedAccountState> Query(TayOsDbContextBase db)
     {
-        // Modules compose this into their own queries. IgnoreQueryFilters and AsNoTracking apply to a whole query, so only a
-        // system context ignores the owner filter, and the projection relies on not being an entity rather than AsNoTracking.
-        var accounts = db.Set<ConnectedAccount>();
-        return (db.CurrentOwnerId is null ? accounts.IgnoreQueryFilters() : accounts).Select(account => new ConnectedAccountState
+        var accounts = providers.Select(provider => provider.Query(db)).Aggregate(
+            (IQueryable<ConnectedAccountState>?)null, (all, provider) => all?.Concat(provider) ?? provider)
+            ?? db.Set<AccountConnection>().Where(_ => false).Select(account => new ConnectedAccountState
         {
             OwnerId = account.OwnerId,
-            Alias = account.ConnectionId,
-            DisplayName = account.Mailbox.DisplayName!,
-            Provider = account.Provider,
-            Revision = account.Revision,
-            CacheGeneration = db.Set<ConnectionCacheGeneration>()
-                .Where(row => row.OwnerId == account.OwnerId && row.ConnectionId == account.ConnectionId)
-                .Select(row => (long?)row.Generation).SingleOrDefault() ?? 0,
-            Access = account.Access
+            Alias = account.Alias,
+            DisplayName = account.DisplayName!
         });
+        // IgnoreQueryFilters affects the entire composed query, so apply it only for system contexts.
+        return db.CurrentOwnerId is null ? accounts.IgnoreQueryFilters() : accounts;
     }
 
-    public Task InvalidateCacheAsync(TayOsDbContextBase db, string alias, CancellationToken ct)
-    {
-        if (db.CurrentOwnerId is not { } owner || db.Database.CurrentTransaction is null)
-        {
-            throw new InvalidOperationException("An owner-scoped transaction is required.");
-        }
-        return ConnectedAccountStore.BumpCacheGenerationAsync(db, owner, alias, ct);
-    }
+    public Task InvalidateCacheAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
+        ConnectedAccountCacheGeneration.BumpAsync(db, alias, ct);
 }
 
 internal static class ConnectedAccountStateRegistration

@@ -80,7 +80,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task AThirdProviderSuppliesThreadSourceAndCleanupDestinations()
     {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres, includeSyntheticProvider: true);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "fake", "alice-third-provider", cleanup: true);
         var received = test.Alice.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(-1);
         await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("archive", "File me") with { ReceivedAt = received },
@@ -217,7 +217,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
 
         Assert.Equal(CleanupPlanStatus.Expired, (await Plans(test).GetLatestAsync(alias, default))!.Status);
         Assert.Null(await test.Orchestrator.GetByIdAsync(apply.Id));
-        Assert.Equal(ConnectedAccountAccess.MailRead, (await test.Alice.GetRequiredService<ConnectedAccountStore>()
+        Assert.Equal(ConnectedAccountAccess.MailRead, (await test.Alice.GetRequiredService<AccountConnections>()
             .GetGrantAsync(alias, default))!.Access);
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
         Assert.Empty(test.Provider.AttemptedWrites);
@@ -492,7 +492,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         Assert.Equal(CleanupInstructionSaveResult.LimitReached, (await store.SaveAsync(alias, "One more", "One more.", default)).Result);
 
         // Disconnecting the mailbox removes its own instructions; those for every mailbox stay.
-        Assert.Equal(ConnectedAccountProviders.Google, await test.Alice.GetRequiredService<ConnectedAccountStore>().RemoveAsync(alias, default));
+        Assert.Equal(ConnectedAccountProviders.Google, await test.Alice.GetRequiredService<AccountConnections>().RemoveAsync(alias, default));
         Assert.Equal(["Keep my bank's mail."], (await store.ListAsync(alias, default)).Select(i => i.Text));
     }
 
@@ -505,8 +505,8 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var (first, _) = await test.ConnectAsync(test.OwnerId, provider, "first", cleanup: true);
         var (second, _) = await test.ConnectAsync(test.OwnerId, provider, "second", cleanup: true);
         var (bobs, _) = await test.ConnectAsync(test.OtherOwnerId, provider, "first", cleanup: true);
-        var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
-        var bobAccounts = test.Bob.GetRequiredService<ConnectedAccountStore>();
+        var accounts = test.Alice.GetRequiredService<AccountConnections>();
+        var bobAccounts = test.Bob.GetRequiredService<AccountConnections>();
         Assert.Null(await bobAccounts.GetGrantAsync(first, default));
         Assert.Null(await bobAccounts.GetReconnectTargetAsync(provider, first, default));
         Assert.Null(await bobAccounts.RemoveAsync(first, default));
@@ -537,7 +537,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
             Tokens("restored"), default, ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite));
         var toRemove = await PrepareAsync(test, test.OwnerId, first);
         Assert.Equal(provider, await accounts.RemoveAsync(first, default));
-        Assert.DoesNotContain(await accounts.ListAsync(default), a => a.Id == first);
+        Assert.DoesNotContain(await accounts.ListAsync(default), a => a.Alias == first);
         await AssertPreviewAsync(test, test.OwnerId, toRemove, exists: false);
         await AssertPreviewAsync(test, test.OwnerId, secondPreview, exists: true);
         await AssertPreviewAsync(test, test.OtherOwnerId, bobsPreview, exists: true);
@@ -557,8 +557,10 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         // Simulate reconnect cleanup missing a prepared operation, so only the revision check can reject it.
         await using (var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId))
         {
-            await db.ConnectedAccounts.Where(a => a.ConnectionId == alias)
-                .ExecuteUpdateAsync(set => set.SetProperty(a => a.Revision, Guid.NewGuid()));
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE google.accounts SET "Revision" = {Guid.NewGuid()}
+                WHERE "OwnerId" = {test.OwnerId} AND "Alias" = {alias}
+                """);
         }
         var current = Read(await operations.PrepareReviewAsync(alias, "Inbox", 1), "operationId");
 
@@ -633,7 +635,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
 
     internal static async Task<string> ReconnectAsync(InboxDatabaseTest test, string provider, string alias, string subject)
     {
-        var accounts = test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var accounts = test.Alice.GetRequiredService<AccountConnections>();
         var target = await accounts.GetReconnectTargetAsync(provider, alias, default);
         return await accounts.SaveAsync(provider, target, new ProviderAccount(subject, $"{subject}@example.test"),
             new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1),

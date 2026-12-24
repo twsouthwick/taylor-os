@@ -25,7 +25,8 @@ public static class MicrosoftExtensions
                 .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
                 .RemoveAllLoggers();
             // Mail.ReadWrite permits moves but never sending.
-            return tayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind,
+            return tayOs.AddDbModelPlugin<MicrosoftAccountModel>()
+                .AddAccountProvider<GraphAccountProvider, MicrosoftAccountRow>(GraphAccountProvider.ProviderKind,
                     GraphAccountProvider.ReadConfiguration, GraphAccountProvider.Metadata)
                 .AddAccountScopeNormalizer(ConnectedAccountProviders.Graph, scope =>
                     scope.StartsWith(ScopePrefix, StringComparison.Ordinal) ? scope[ScopePrefix.Length..] : scope)
