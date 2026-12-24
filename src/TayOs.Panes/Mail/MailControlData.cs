@@ -7,7 +7,13 @@ namespace TayOs.Components.Panes.Mail;
 
 public sealed record MailFiltersData(IReadOnlyList<PaneInboxMailbox> Mailboxes, MailInboxFilter Filter, EventCallback OnChanged);
 
-public sealed record MailRailData(PaneInboxOverview Overview, bool ShowFolders, MailView View, PaneInboxGroup Folder,
+public sealed record MailSectionTabsData(bool Analysis, EventCallback<bool> OnSelect);
+
+/// <summary>
+/// The Mail rail. On the Inbox tab (<paramref name="Analysis"/> false) it lists the Inbox and synced folders; on the
+/// Analysis tab it lists the triage folders, Briefing and Cleanup.
+/// </summary>
+public sealed record MailRailData(bool Analysis, PaneInboxOverview Overview, bool ShowFolders, MailView View, PaneInboxGroup Folder,
     EventCallback<PaneInboxGroup> OnOpenFolder, EventCallback<MailView> OnShowView, IReadOnlyList<MailboxCardData> Mailboxes,
     IReadOnlyList<WatchedFolderRoute> WatchedFolders, MailFolderKey? ActiveFolder, EventCallback<MailFolderKey> OnOpenWatched)
 {
@@ -22,13 +28,20 @@ public sealed record MailMessageListData(PaneInboxGroup? Group, int? Total, Item
 {
     public string? FolderTitle { get; init; }
     public string EmptyText { get; init; } = "Nothing here.";
+
+    /// <summary>Whether rows show their triage status; the plain Inbox list doesn't.</summary>
+    public bool ShowsStatus { get; init; } = true;
 }
 
 public sealed record WatchedFolderSearchData(string Search, EventCallback<string> OnSearch);
 
 public sealed record WatchedFolderReadingData(SavedFolderReading? Reading, bool Loading, string? Notice);
 
-public sealed record ReadingPaneData(PaneInboxGroup Group, PaneInboxMessage? Message)
+/// <summary>
+/// The reading pane. With a <paramref name="Group"/> it's the Analysis tab's, with triage status and actions; without one
+/// it shows the message as the plain Inbox does.
+/// </summary>
+public sealed record ReadingPaneData(PaneInboxGroup? Group, PaneInboxMessage? Message)
 {
     public bool Summarizing { get; init; }
     public WorkItemProgress? Summary { get; init; }

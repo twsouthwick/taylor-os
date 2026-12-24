@@ -96,6 +96,12 @@ public sealed class MailTabTests(PostgresFixture postgres)
         string List(InboxGroup group) => tab.Find($".message-list[data-group={group}]").TextContent;
         int Total() => tab.FindAll(".pane-rail .pane-rail-item__count").Sum(count => int.Parse(count.TextContent));
         AngleSharp.Dom.IElement Action(string text) => tab.FindAll(".pane-detail__actions button").Single(b => b.TextContent.Trim() == text);
+
+        // Mail opens on the whole Inbox, newest first and without triage labels.
+        tab.WaitForAssertion(() => Assert.Equal(["Lunch photos", "Weekly newsletter", "Contract to sign"],
+            tab.FindAll(".message-row .row-subject").Select(subject => subject.TextContent)));
+        Assert.Empty(tab.FindAll(".message-row .row-status"));
+        await ClickAsync(tab, () => SectionTab(tab, "Analysis"));
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", List(InboxGroup.NeedsYou)));
         Assert.Contains("Take action", List(InboxGroup.NeedsYou));
         Assert.Contains("Synced just now", tab.Find(".inbox-mailbox").TextContent);
@@ -150,7 +156,9 @@ public sealed class MailTabTests(PostgresFixture postgres)
 
         // The pane's change watch polls again after the database recovers, though no job or Inbox change was published.
         poll.Advance(TimeSpan.FromSeconds(5));
-        // The unclassified message is in Left alone.
+        // The unclassified message is in the Inbox, and in Left alone under Analysis.
+        tab.WaitForAssertion(() => Assert.Equal("1", RailItem(tab, "Inbox").QuerySelector(".pane-rail-item__count")!.TextContent));
+        await ClickAsync(tab, () => SectionTab(tab, "Analysis"));
         tab.WaitForAssertion(() => Assert.Equal("1", RailItem(tab, "Left alone").QuerySelector(".pane-rail-item__count")!.TextContent));
         await ClickAsync(tab, () => RailItem(tab, "Left alone"));
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", tab.Find(".message-list").TextContent));
@@ -222,6 +230,9 @@ public sealed class MailTabTests(PostgresFixture postgres)
             }
         }
     }
+
+    private static AngleSharp.Dom.IElement SectionTab(IRenderedComponent<MailTab> tab, string name) =>
+        tab.FindAll("nav.mail-section-tabs button").Single(button => button.TextContent.Trim() == name);
 
     private static AngleSharp.Dom.IElement RailItem(IRenderedComponent<MailTab> tab, string text) =>
         tab.FindAll(".pane-rail .pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")!.TextContent == text);

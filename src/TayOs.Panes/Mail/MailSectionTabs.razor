@@ -1,0 +1,9 @@
+@inherits PaneControlComponent<MailSectionTabsData>
+
+@* Inbox reads mail like a normal client; Analysis holds Taylor OS's triage, briefing and cleanup. *@
+<nav class="mail-section-tabs" aria-label="Mail views">
+    <button type="button" class="mail-section-tab" aria-current="@(Model.Analysis ? null : "page")"
+            @onclick="() => Model.OnSelect.InvokeAsync(false)">Inbox</button>
+    <button type="button" class="mail-section-tab" aria-current="@(Model.Analysis ? "page" : null)"
+            @onclick="() => Model.OnSelect.InvokeAsync(true)">Analysis</button>
+</nav>

@@ -70,6 +70,10 @@ public sealed record InboxQuery(
 {
     public const int PageSize = 50;
     public int LimitFor(InboxGroup group) => Math.Clamp(Limits?.GetValueOrDefault(group, PageSize) ?? PageSize, 1, 10_000);
+
+    /// <summary>How many messages of the whole Inbox, across every group, to return.</summary>
+    public int InboxLimit { get; init; } = PageSize;
+    public int LimitForInbox() => Math.Clamp(InboxLimit, 1, 10_000);
 }
 
 public sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IReadOnlyList<InboxGroupPage> Groups, int NeedsYouTotal)
@@ -77,6 +81,14 @@ public sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IR
     public static InboxOverview Empty { get; } = new([], [], 0);
     public IReadOnlyList<InboxMessageView> Messages => Groups.SelectMany(g => g.Messages).ToList();
     public InboxGroupPage Group(InboxGroup group) => Groups.FirstOrDefault(g => g.Group == group) ?? new(group, 0, []);
+
+    /// <summary>The whole filtered Inbox in the query's sort order, without triage grouping.</summary>
+    public InboxListPage Inbox { get; init; } = InboxListPage.Empty;
+}
+
+public sealed record InboxListPage(int Total, IReadOnlyList<InboxMessageView> Messages)
+{
+    public static InboxListPage Empty { get; } = new(0, []);
 }
 
 public sealed record InboxGroupPage(InboxGroup Group, int Total, IReadOnlyList<InboxMessageView> Messages)

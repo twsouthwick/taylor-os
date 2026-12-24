@@ -25,6 +25,8 @@ public sealed class MailTab : ControlPane
     private MailCleanupState _cleanup = default!;
     private MailProviderSelection _selection = default!;
     private MailView _view = MailView.Inbox;
+    // Mail opens on the plain Inbox; the Analysis tab holds triage folders, Briefing and Cleanup.
+    private bool _analysis;
     private int _listRevision;
     private string? _jobFingerprint;
     private PaneDestination? _destination;
@@ -44,17 +46,19 @@ public sealed class MailTab : ControlPane
         MailView.Briefing => "Briefing",
         MailView.Cleanup => "Cleanup",
         MailView.Settings => "Mail settings",
-        _ => "Inbox",
+        _ => _analysis ? "Analysis" : "Inbox",
     };
     protected override string CommandLabel => _view == MailView.WatchedFolder ? "Folder commands" : $"{CommandTitle} commands";
-    protected override string? Badge => _view == MailView.Inbox ? $"{_inbox.Overview.NeedsYouTotal} need you" : null;
+    protected override string? Badge => _analysis && _view == MailView.Inbox ? $"{_inbox.Overview.NeedsYouTotal} need you" : null;
     protected override string DetailBackLabel => "Back to messages";
     protected override EventCallback DetailBack => _linkKey is not null && Navigation is { Navigate.HasDelegate: true } navigation
-        ? Bind(new PaneDestination(MailPaneView.PaneId), navigation.Navigate.InvokeAsync)
+        ? Bind(TabDestination, navigation.Navigate.InvokeAsync)
         : default;
+    private PaneDestination TabDestination => TabDestinationFor(_analysis);
     protected override string RailSummary => _view switch
     {
-        MailView.Inbox when ShowsFolder => $"{MailInboxState.FolderTitle(_inbox.Folder)} · {MailboxName(_inbox.Filter.Mailbox)}",
+        MailView.Inbox when ShowsFolder =>
+            $"{(_analysis ? MailInboxState.FolderTitle(_inbox.Folder) : "Inbox")} · {MailboxName(_inbox.Filter.Mailbox)}",
         MailView.WatchedFolder when _folders.Active is { } folder =>
             $"{folder.Path[^1].Name} · {MailboxName(folder.Folder.Key.Alias)}",
         _ => CommandTitle,
@@ -69,8 +73,10 @@ public sealed class MailTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         var mailboxes = _inbox.Overview.Mailboxes;
+        yield return PaneControl.For<MailSectionTabs, MailSectionTabsData>("mail-tabs", PaneRegion.CommandInfo,
+            new(_analysis, Handle<bool>(SelectTabAsync))) with { Order = -1 };
         yield return PaneControl.For<MailRail, MailRailData>("mail-navigation", PaneRegion.Rail,
-            new(_inbox.Overview, _inbox.HasMailboxes, _view, _inbox.Folder,
+            new(_analysis, _inbox.Overview, _inbox.HasMailboxes, _view, _inbox.Folder,
                 Handle<PaneInboxGroup>(folder => LeaveLinkAfter(() => OpenFolder(folder))),
                 Handle<MailView>(view => LeaveLinkAfter(() => ShowView(view))),
                 mailboxes.Select(mailbox => new MailboxCardData(mailbox,
@@ -186,6 +192,17 @@ public sealed class MailTab : ControlPane
                     : "Connect an Outlook or Gmail account in Accounts to sync your Inbox.");
         }
 
+        if (!_analysis)
+        {
+            return PaneControl.For<MessageList, MailMessageListData>("inbox-list", PaneRegion.Main,
+                new(null, _inbox.Overview.Inbox.Total, _inbox.ProvideInboxAsync, _inbox.SelectedKey, Time.GetUtcNow(), _listRevision,
+                    Handle<PaneInboxMessage>(OpenMessageAsync))
+                {
+                    FolderTitle = "Inbox",
+                    ShowsStatus = false,
+                    EmptyText = "Your Inbox is empty."
+                });
+        }
         var folder = _inbox.Folder;
         return PaneControl.For<MessageList, MailMessageListData>($"inbox-list-{folder}", PaneRegion.Main,
             new(folder, _inbox.Overview.Group(folder).Total, request => _inbox.ProvideMessagesAsync(folder, request),
@@ -194,7 +211,8 @@ public sealed class MailTab : ControlPane
 
     private Task OpenMessageAsync(PaneInboxMessage message)
     {
-        var destination = PaneDestination.MailMessage(message.MailboxAlias, message.MessageId);
+        var destination = _analysis ? PaneDestination.MailAnalysisMessage(message.MailboxAlias, message.MessageId)
+            : PaneDestination.MailMessage(message.MailboxAlias, message.MessageId);
         if (Navigation is { Navigate.HasDelegate: true } navigation && navigation.Current != destination)
         {
             return navigation.Navigate.InvokeAsync(destination);
@@ -213,10 +231,12 @@ public sealed class MailTab : ControlPane
     {
         // The lookup is authoritative for a linked message, so a removed or inaccessible one never shows cached details.
         var linked = _linkKey is { } key && _inbox.SelectedKey == key;
-        var selected = !linked ? _inbox.Selected : _linked is { } link && !_linkLoading ? (link.Group, link.Message) : null;
+        var selected = linked ? _linked is { } link && !_linkLoading ? (link.Group, link.Message) : null
+            : _analysis ? _inbox.Selected
+            : _inbox.SelectedInInbox is { } inInbox ? (PaneInboxGroup.LeftAlone, inInbox) : null;
         if (selected is not { } current)
         {
-            return new(_inbox.Folder, null)
+            return new(_analysis ? _inbox.Folder : null, null)
             {
                 Loading = linked && _linkLoading,
                 Unavailable = linked && !_linkLoading,
@@ -225,6 +245,10 @@ public sealed class MailTab : ControlPane
         }
 
         var message = current.Message;
+        if (!_analysis)
+        {
+            return new(null, message);
+        }
         var showsSimilar = _actions.TryGetSimilar(message, out var similar);
         return new(current.Group, message)
         {
@@ -293,9 +317,9 @@ public sealed class MailTab : ControlPane
         }
 
         _destination = destination;
-        if (destination is { Section: null, Account: { } alias, ItemId: { } messageId })
+        if (destination is { Section: null or PaneDestination.MailAnalysis, Account: { } alias, ItemId: { } messageId })
         {
-            await OpenLinkAsync(alias, messageId);
+            await OpenLinkAsync(alias, messageId, destination.Section == PaneDestination.MailAnalysis);
             return;
         }
 
@@ -304,6 +328,7 @@ public sealed class MailTab : ControlPane
         switch (destination?.Section)
         {
             case "briefing":
+                SetTab(analysis: true);
                 if (_briefingMailbox != destination.Account)
                 {
                     _briefingMailbox = destination.Account;
@@ -311,19 +336,66 @@ public sealed class MailTab : ControlPane
                 }
                 ShowView(MailView.Briefing);
                 break;
-            case "needs-you":
-                OpenFolder(PaneInboxGroup.NeedsYou);
-                break;
-            case null when hadLink:
-                // Leaving a message's link, such as with Back, returns to the list without a selection.
-                _inbox.ClearSelection();
-                CloseDetail();
+            case PaneDestination.MailAnalysis or null:
+                var analysis = destination?.Section == PaneDestination.MailAnalysis;
+                if (hadLink && analysis == _analysis)
+                {
+                    // Leaving a message's link, such as with Back, returns to the same list without a selection.
+                    _inbox.ClearSelection();
+                    CloseDetail();
+                }
+                else
+                {
+                    ShowTab(analysis);
+                }
                 break;
         }
     }
 
-    private async Task OpenLinkAsync(string alias, string messageId)
+    private static PaneDestination TabDestinationFor(bool analysis) =>
+        new(MailPaneView.PaneId, analysis ? PaneDestination.MailAnalysis : null);
+
+    // Each tab has its own address, so switching navigates; the rail's views within a tab don't.
+    private Task SelectTabAsync(bool analysis)
     {
+        var destination = TabDestinationFor(analysis);
+        if (Navigation is { Navigate.HasDelegate: true } navigation && navigation.Current != destination)
+        {
+            return navigation.Navigate.InvokeAsync(destination);
+        }
+        ShowTab(analysis);
+        return Task.CompletedTask;
+    }
+
+    // Opens a tab on its message list: the whole Inbox, or Analysis on Needs you.
+    private void ShowTab(bool analysis)
+    {
+        SetTab(analysis);
+        if (analysis)
+        {
+            OpenFolder(PaneInboxGroup.NeedsYou);
+        }
+        else
+        {
+            ShowView(MailView.Inbox);
+        }
+    }
+
+    private void SetTab(bool analysis)
+    {
+        if (_analysis == analysis)
+        {
+            return;
+        }
+        _analysis = analysis;
+        _inbox.ClearSelection();
+        CloseDetail();
+        ShowView(MailView.Inbox);
+    }
+
+    private async Task OpenLinkAsync(string alias, string messageId, bool analysis)
+    {
+        SetTab(analysis);
         ShowView(MailView.Inbox);
         _linkKey = (alias, messageId);
         _linked = null;
@@ -334,7 +406,7 @@ public sealed class MailTab : ControlPane
         {
             return;
         }
-        if (found is not null)
+        if (found is not null && _analysis)
         {
             _inbox.OpenFolder(found.Group);
             _inbox.SelectKey(alias, messageId);
@@ -416,7 +488,7 @@ public sealed class MailTab : ControlPane
         if (_linkKey is { } key && (_view != MailView.Inbox || _inbox.SelectedKey != key)
             && Navigation is { Navigate.HasDelegate: true } navigation)
         {
-            return navigation.Navigate.InvokeAsync(new PaneDestination(MailPaneView.PaneId));
+            return navigation.Navigate.InvokeAsync(TabDestination);
         }
         return Task.CompletedTask;
     }

@@ -10,20 +10,51 @@
 }
 
 <PaneDetail Title="@(Message is null ? null : MailFormat.Subject(Message.Subject))" ActionsLabel="Message actions"
-            EmptyText="@(Model.Loading ? "Loading message…" : "Select a message to see its details, Copilot summary and actions.")"
-            EmptyState="@(Model.Loading ? "loading" : "no-selection")">
+            EmptyText="@(Model.Loading ? "Loading message…" : Model.Group is null ? "Select a message to read it."
+                : "Select a message to see its details, Copilot summary and actions.")"
+            EmptyState="@(Model.Loading ? "loading" : "no-selection")" Actions="@(Model.Group is null ? null : AnalysisActions)">
     <Meta>
         @if (Message is not null)
         {
             <span class="reading-meta">@MailFormat.Sender(Message.Sender) · @Message.ReceivedAtUtc.ToLocalTime().ToString("g")@(Message.IsRead ? "" : " · Unread")</span>
-            <StatusChip>@MailInboxState.FolderTitle(Model.Group) · @Message.StatusLabel</StatusChip>
+            @if (Model.Group is { } group)
+            {
+                <StatusChip>@MailInboxState.FolderTitle(group) · @Message.StatusLabel</StatusChip>
+            }
             @if (Message.FolderName is { } folder)
             {
                 <StatusChip>@folder</StatusChip>
             }
         }
     </Meta>
-    <Actions>
+    <ChildContent>
+        @if (Message is not null && Model.Group is not null)
+        {
+            @if (Message.Rationale is { Length: > 0 } rationale && Message.HandledAtUtc is null)
+            {
+                <p class="rationale">@rationale</p>
+            }
+            @if (Message.LeftAloneReason is { } leftAloneReason)
+            {
+                <p class="left-alone-reason">Why it's left alone: @leftAloneReason</p>
+            }
+            @if (Model.ShowsSimilar)
+            {
+                <SimilarMessages Matches="Model.Similar" />
+            }
+            @if (Model.Summary is { } summary)
+            {
+                <MessageSummaryCard Context="Context" Job="summary" Actions="Model.CardActions" />
+            }
+        }
+    </ChildContent>
+</PaneDetail>
+
+@code {
+    private PaneInboxMessage? Message => Model.Message;
+
+    // The plain Inbox reads the message without Taylor OS's analysis actions.
+    private RenderFragment AnalysisActions => @<text>
         @if (Message is not null)
         {
             <button @onclick="() => Model.OnSummarize.InvokeAsync(false)" disabled="@Model.Summarizing">
@@ -49,32 +80,7 @@
                 </button>
             }
         }
-    </Actions>
-    <ChildContent>
-        @if (Message is not null)
-        {
-            @if (Message.Rationale is { Length: > 0 } rationale && Message.HandledAtUtc is null)
-            {
-                <p class="rationale">@rationale</p>
-            }
-            @if (Message.LeftAloneReason is { } leftAloneReason)
-            {
-                <p class="left-alone-reason">Why it's left alone: @leftAloneReason</p>
-            }
-            @if (Model.ShowsSimilar)
-            {
-                <SimilarMessages Matches="Model.Similar" />
-            }
-            @if (Model.Summary is { } summary)
-            {
-                <MessageSummaryCard Context="Context" Job="summary" Actions="Model.CardActions" />
-            }
-        }
-    </ChildContent>
-</PaneDetail>
-
-@code {
-    private PaneInboxMessage? Message => Model.Message;
+    </text>;
 
     private RenderFragment BackToMail => @<button type="button" @onclick="Model.OnBack">Back to Mail</button>;
 }

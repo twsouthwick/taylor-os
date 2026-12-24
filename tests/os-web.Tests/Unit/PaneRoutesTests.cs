@@ -53,11 +53,26 @@ public sealed class PaneRoutesTests
     }
 
     [Fact]
-    public void MailViewsWithoutAMessageOpenTheMailPane()
+    public void MailViewsWithoutAMessageOpenTheirTab()
     {
-        Assert.Equal("./mail", _routes.Href(PaneDestination.MailNeedsYou()));
+        Assert.Equal("./mail", _routes.Href(new PaneDestination("mail")));
         Assert.Equal("./mail", _routes.Href(PaneDestination.MailBriefing("gmail-1")));
         Assert.Equal(new PaneDestination("mail"), _routes.Match("mail"));
+        Assert.Equal("./mail/analysis", _routes.Href(PaneDestination.MailNeedsYou()));
+        Assert.Equal(PaneDestination.MailNeedsYou(), _routes.Match("mail/analysis"));
+        Assert.Null(_routes.Match("mail/inbox"));
+    }
+
+    [Fact]
+    public void ATriageMessageLinkOpensTheSameMessageUnderAnalysis()
+    {
+        const string Alias = "0f6b1c2d3e4f40a1b2c3d4e5f6a7b8c9";
+        var plain = _routes.Href(PaneDestination.MailMessage(Alias, "AAMk=/x+y"))!;
+        var triage = _routes.Href(PaneDestination.MailAnalysisMessage(Alias, "AAMk=/x+y"))!;
+
+        Assert.Equal(plain.Replace("./mail/", "./mail/analysis/", StringComparison.Ordinal), triage);
+        Assert.Equal(PaneDestination.MailAnalysisMessage(Alias, "AAMk=/x+y"), _routes.Match(triage[2..]));
+        Assert.Equal(PaneDestination.MailMessage(Alias, "AAMk=/x+y"), _routes.Match(plain[2..]));
     }
 
     [Theory]

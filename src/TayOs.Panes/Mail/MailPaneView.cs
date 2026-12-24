@@ -9,16 +9,12 @@ public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
     private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
 
     // The message key is the provider's message ID as unpadded base64url, so IDs with path separators stay one segment.
+    // A plain message link opens in the Inbox tab; the same message under analysis/ opens in its triage folder.
     private static readonly PaneDetailRoute[] Routes =
     [
-        new("accounts/{accountAlias}/messages/{messageKey}",
-            PaneRouteParameter.Create<string>("accountAlias",
-                (string segment, out string alias) => { alias = segment; return true; },
-                (destination, alias) => destination with { Account = alias },
-                destination => destination.Account),
-            PaneRouteParameter.Create<string>("messageKey", TryDecodeMessageKey,
-                (destination, id) => destination with { ItemId = id },
-                destination => destination.ItemId is { Length: > 0 } id ? Base64Url.EncodeToString(Encoding.UTF8.GetBytes(id)) : null))
+        new("accounts/{accountAlias}/messages/{messageKey}", AccountAlias(), MessageKey()),
+        new("{tab}", AnalysisTab()),
+        new("{tab}/accounts/{accountAlias}/messages/{messageKey}", AnalysisTab(), AccountAlias(), MessageKey()),
     ];
 
     public override string Id => PaneId;
@@ -27,6 +23,21 @@ public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
 
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<InboxDigestCard>("inbox-digest", PaneRegion.Side)];
+
+    // Only "analysis" binds; the Inbox tab is the pane's own path.
+    private static PaneRouteParameter AnalysisTab() => PaneRouteParameter.Create<string>("tab",
+        (string segment, out string tab) => { tab = PaneDestination.MailAnalysis; return segment == PaneDestination.MailAnalysis; },
+        (destination, tab) => destination with { Section = tab },
+        destination => destination.Section == PaneDestination.MailAnalysis ? PaneDestination.MailAnalysis : null);
+
+    private static PaneRouteParameter AccountAlias() => PaneRouteParameter.Create<string>("accountAlias",
+        (string segment, out string alias) => { alias = segment; return true; },
+        (destination, alias) => destination with { Account = alias },
+        destination => destination.Account);
+
+    private static PaneRouteParameter MessageKey() => PaneRouteParameter.Create<string>("messageKey", TryDecodeMessageKey,
+        (destination, id) => destination with { ItemId = id },
+        destination => destination.ItemId is { Length: > 0 } id ? Base64Url.EncodeToString(Encoding.UTF8.GetBytes(id)) : null);
 
     private static bool TryDecodeMessageKey(string segment, out string id)
     {

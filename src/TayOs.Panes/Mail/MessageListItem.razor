@@ -1,4 +1,4 @@
-@* A compact message row: sender, time, subject and status. Selecting it opens the message in the reading pane. *@
+@* A compact message row: sender, time, subject and, outside the plain Inbox, triage status. Selecting it opens the message in the reading pane. *@
 <button type="button" class="message-row @(Message.IsRead ? "" : "unread")" aria-current="@(Selected ? "true" : null)" @onclick="() => OnSelect.InvokeAsync(Message)">
     <span class="visually-hidden row-read-state">@(Message.IsRead ? "Read" : "Unread")</span>
     <span class="row-line">
@@ -7,7 +7,14 @@
     </span>
     <span class="row-line">
         <span class="row-subject">@MailFormat.Subject(Message.Subject)</span>
-        <span class="row-status">@(Message.FolderName is { } folder ? $"{folder} · {Message.StatusLabel}" : Message.StatusLabel)</span>
+        @if (ShowsStatus)
+        {
+            <span class="row-status">@(Message.FolderName is { } folder ? $"{folder} · {Message.StatusLabel}" : Message.StatusLabel)</span>
+        }
+        else if (Message.FolderName is { } folder)
+        {
+            <span class="row-status">@folder</span>
+        }
     </span>
 </button>
 
@@ -16,4 +23,5 @@
     [Parameter] public bool Selected { get; set; }
     [Parameter] public DateTimeOffset Now { get; set; }
     [Parameter] public EventCallback<PaneInboxMessage> OnSelect { get; set; }
+    [Parameter] public bool ShowsStatus { get; set; } = true;
 }

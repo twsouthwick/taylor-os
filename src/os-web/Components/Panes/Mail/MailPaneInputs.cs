@@ -60,9 +60,15 @@ internal static class MailPaneInputs
                 _ => throw new ArgumentOutOfRangeException(nameof(query), query.Sort, "Unknown Inbox sort.")
             };
             var result = await store.GetOverviewAsync(new InboxQuery(query.Mailbox, query.Search, query.UnreadOnly,
-                sort, query.Limits.ToDictionary(pair => ToStoreGroup(pair.Key), pair => pair.Value)), ct);
+                sort, query.Limits.ToDictionary(pair => ToStoreGroup(pair.Key), pair => pair.Value))
+            {
+                InboxLimit = query.InboxLimit ?? InboxQuery.PageSize
+            }, ct);
             return new(result.Mailboxes.Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray(),
-                result.Groups.Select(page => ToPanePage(page, ToPaneGroup(page.Group))).ToArray(), result.NeedsYouTotal);
+                result.Groups.Select(page => ToPanePage(page, ToPaneGroup(page.Group))).ToArray(), result.NeedsYouTotal)
+            {
+                Inbox = new(result.Inbox.Total, result.Inbox.Messages.Select(ToPaneMessage).ToArray())
+            };
         }
 
         public async Task<PaneInboxSelection?> GetMessageAsync(string alias, string messageId, CancellationToken ct) =>

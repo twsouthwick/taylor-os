@@ -69,7 +69,8 @@ internal sealed partial class InboxStore
             groups.Add(await ReadGroupAsync(db, filtered, group, query.Sort, query.LimitFor(group), ct));
         }
         var needsYou = await InboxQueries.InGroup(db, platform, readable, InboxGroup.NeedsYou).CountAsync(ct);
-        return new InboxOverview(mailboxes, groups, needsYou);
+        var (total, inbox) = await ReadPageAsync(db, filtered, query.Sort, query.LimitForInbox(), ct);
+        return new InboxOverview(mailboxes, groups, needsYou) { Inbox = new(total, inbox) };
     }
 
     public async Task<InboxMessageView?> GetMessageAsync(string alias, string messageId, CancellationToken ct)
@@ -103,12 +104,18 @@ internal sealed partial class InboxStore
         IQueryable<InboxMessageRecord> messages, InboxGroup group,
         InboxSort sort, int limit, CancellationToken ct)
     {
+        var (total, page) = await ReadPageAsync(db, InboxQueries.InGroup(db, platform, messages, group), sort, limit, ct);
+        return new InboxGroupPage(group, total, page);
+    }
+
+    private async Task<(int Total, List<InboxMessageView> Page)> ReadPageAsync(TayOsDbContextBase db,
+        IQueryable<InboxMessageRecord> messages, InboxSort sort, int limit, CancellationToken ct)
+    {
         var ownerId = db.RequiredOwnerId;
         var all = db.InboxMessages;
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var inGroup = InboxQueries.InGroup(db, platform, messages, group);
-        var total = await inGroup.CountAsync(ct);
-        var storedPage = await InboxQueries.WithEffectiveAttention(db, platform, InboxQueries.Sort(inGroup, sort).Take(limit))
+        var total = await messages.CountAsync(ct);
+        var storedPage = await InboxQueries.WithEffectiveAttention(db, platform, InboxQueries.Sort(messages, sort).Take(limit))
             .Select(row => new InboxMessageView(row.Message.MailboxAlias, row.Message.ProviderMessageId, row.Message.Sender,
                 row.Message.Subject, row.Message.ReceivedAtUtc, row.Message.IsRead, row.Message.HandledAtUtc, row.Category,
                 row.Automatic && row.Message.TriageStale ? null : row.Message.Suggestion,
@@ -128,7 +135,7 @@ internal sealed partial class InboxStore
             Rationale = ProtectedCache.TryUnprotect(cache.ForMailbox(ownerId, m.MailboxAlias, "rationale", m.MessageId),
                 m.Rationale, out var rationale) ? rationale : UnreadableRationale
         }).ToList();
-        return new InboxGroupPage(group, total, page);
+        return (total, page);
     }
 
     /// <summary>

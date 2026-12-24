@@ -37,7 +37,12 @@ after Inbox syncs. Today updates without a refresh; **Read briefing** opens the 
 conversation summaries and next steps. Turning triage off keeps the last saved briefing. If you haven't opted in, **Refresh
 briefing** still builds a manual briefing from synced previews.
 
-Choose **Review cleanup** to open **Mail → Briefing**. Cleanup uses Mail's saved classifications,
+Mail opens on **Inbox**, a plain list of every synced Inbox message, newest first, with its own
+reading pane. Taylor OS's triage folders (**Needs you**, **Suggested cleanup**, **Left alone**),
+**Briefing**, **Cleanup** and the Copilot summary and sender actions are on the **Analysis** tab
+(`/mail/analysis`). Links from Today's Needs you and Inbox digest open Analysis.
+
+Choose **Review cleanup** to open **Mail → Analysis → Briefing**. Cleanup uses Mail's saved classifications,
 so classify the Inbox first to see cleanup suggestions. Open a line for details and **Show email** for
 its synced preview. Action checkboxes and corrections never change your mailbox. Use **Needs me** to
 put an item in Needs you; classifying unchanged mail won't override that choice. **Apply all** prepares
