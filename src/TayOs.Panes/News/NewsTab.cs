@@ -34,6 +34,16 @@ public sealed class NewsTab : ControlPane
 
     protected override string? Badge => _state.Digest is { Count: > 0 } digest ? $"{digest.Count} stories" : null;
 
+    protected override string? RailSummary => _state.Owner is null ? null : _view.Kind switch
+    {
+        NewsViewKind.GroupedDigest => "Grouped digest",
+        NewsViewKind.Subscriptions => "Subscriptions",
+        NewsViewKind.Publishers => "Publishers",
+        _ => _view.Feed is { } feed ? _state.Feeds?.FirstOrDefault(item => item.Id == feed)?.Title ?? "Stories" : "All stories",
+    };
+
+    protected override string DetailBackLabel => _view.Kind == NewsViewKind.Subscriptions ? "Back to subscriptions" : "Back to stories";
+
     private IReadOnlyList<NewsDigestEntry> Stories =>
         (_state.Digest ?? []).Where(entry => _view.Feed is not { } feed || entry.SubscriptionId == feed).ToArray();
 
@@ -58,8 +68,10 @@ public sealed class NewsTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         var owner = _state.Owner;
-        var notices = new NewsNoticesData(_state.Status, _state.Error, owner is null ? null : _state.ActiveRefresh,
-            owner is null ? null : _state.LatestRefresh);
+        // Feed refresh progress belongs with stories and subscriptions; the grouped digest reports its own refresh.
+        var feedRefresh = owner is not null && _view.Kind is NewsViewKind.Stories or NewsViewKind.Subscriptions;
+        var notices = new NewsNoticesData(_state.Status, _state.Error, feedRefresh ? _state.ActiveRefresh : null,
+            feedRefresh ? _state.LatestRefresh : null);
         yield return PaneControl.For<NewsNotices, NewsNoticesData>("news-notices", PaneRegion.Top, notices) with
         {
             Visible = notices is not { Status: null, Error: null, ActiveRefresh: null, LatestRefresh: null },
@@ -77,7 +89,7 @@ public sealed class NewsTab : ControlPane
         {
             yield return _state.Busy
                 ? new PaneStateControl("loading", PaneRegion.Main, PaneStateKind.Loading, "Loading subscriptions…")
-                : new PaneStateControl("load-failed", PaneRegion.Main, PaneStateKind.Empty, "Subscriptions couldn't be loaded.",
+                : new PaneStateControl("load-failed", PaneRegion.Main, PaneStateKind.Error, "Subscriptions couldn't be loaded.",
                     new("Retry loading subscriptions", Handle(_state.RetryLoadAsync)));
             yield break;
         }
@@ -111,12 +123,18 @@ public sealed class NewsTab : ControlPane
     private IEnumerable<PaneControl> StoryControls()
     {
         var stories = Stories;
-        yield return stories.Count == 0
-            ? new PaneStateControl("no-stories", PaneRegion.Main, PaneStateKind.Empty, _state.Digest is null
-                ? "Loading stories…"
-                : "No saved news entries yet. Follow a feed in Subscriptions, then choose Refresh feeds there.")
-            : PaneControl.For<StoryList, StoryListData>("stories", PaneRegion.Main, new(stories, _story,
-                Handle<NewsDigestEntry>(entry => Run(() => _story = (entry.SubscriptionId, entry.Key)))));
+        yield return stories.Count > 0
+            ? PaneControl.For<StoryList, StoryListData>("stories", PaneRegion.Main, new(stories, _story,
+                Handle<NewsDigestEntry>(entry => Run(() =>
+                {
+                    _story = (entry.SubscriptionId, entry.Key);
+                    ShowDetail();
+                }))))
+            : _state.Digest is null
+                ? new PaneStateControl("loading-stories", PaneRegion.Main, PaneStateKind.Loading, "Loading stories…")
+                : new PaneStateControl("no-stories", PaneRegion.Main, PaneStateKind.Empty,
+                    "No saved news entries yet. Follow a feed in Subscriptions, then choose Refresh feeds there.",
+                    new("Open Subscriptions", Handle(() => SelectViewAsync(new(NewsViewKind.Subscriptions)))));
         var selected = stories.FirstOrDefault(entry => (entry.SubscriptionId, entry.Key) == _story);
         yield return PaneControl.For<StoryDetail, StoryDetailData>("story-detail", PaneRegion.Detail,
             new(selected, selected is not null && _state.AllowsArticleText(selected)));
@@ -145,7 +163,11 @@ public sealed class NewsTab : ControlPane
                 new(preview, busy, Handle(_state.ConfirmImportAsync), Handle(() => Run(_state.CancelImport))));
         }
         yield return PaneControl.For<FeedList, FeedListData>("feeds", PaneRegion.Main,
-            new(feeds, _feed, Handle<NewsSubscriptionView>(feed => Run(() => _feed = feed.Id)),
+            new(feeds, _feed, Handle<NewsSubscriptionView>(feed => Run(() =>
+                {
+                    _feed = feed.Id;
+                    ShowDetail();
+                })),
                 new("Refresh feeds", Handle(_state.RefreshAsync))
                 {
                     Kind = PaneActionKind.Refresh,

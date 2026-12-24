@@ -27,8 +27,19 @@
     font-size: 0.8125rem;
 }
 
-.story-row__title {
+.story-row__feed {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Long headlines wrap to two lines in the list; the detail shows them in full. */
+.story-row__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
 }
