@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.WebUtilities;
 using System.Net;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -31,6 +32,46 @@ public sealed class ConnectedAccountOAuthTests
         Assert.Equal(HttpStatusCode.BadRequest, wrongOrigin.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, noAntiforgery.StatusCode);
         Assert.Empty(store.ReceivedCalls());
+    }
+
+    [Theory]
+    [InlineData("4", "8", "Mail.Read Mail.ReadWrite Calendars.Read Calendars.ReadWrite")]
+    [InlineData("1", "0", "Mail.Read")]
+    [InlineData("0", "2", "Calendars.Read")]
+    [InlineData("0", "0", "")]
+    public async Task ConnectRequestsExactlyTheScopesForTheNativeAreaChoices(string mail, string calendar, string expected)
+    {
+        await using var test = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), new FakeTimeProvider(), "graph");
+        using var owner = await test.SignInAsync(Guid.NewGuid());
+        using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect",
+            new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken),
+                new("mailAccess", mail), new("calendarAccess", calendar)]));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var destination = Assert.IsType<Uri>(response.Headers.Location);
+        if (expected.Length == 0)
+        {
+            Assert.Equal("/?accounts=select-access", destination.OriginalString);
+        }
+        else
+        {
+            Assert.Equal(test.Registration.Provider.AuthorizationEndpoint, destination.GetLeftPart(UriPartial.Path));
+            var actual = QueryHelpers.ParseQuery(destination.Query)["scope"].ToString().Split(' ');
+            Assert.Equal(test.Registration.Provider.SignInScopes.Concat(expected.Split(' ')).Order(), actual.Order());
+        }
+    }
+
+    [Theory]
+    [InlineData("mailAccess", "2")] // Calendar scope in the Mail field.
+    [InlineData("calendarAccess", "8")] // Calendar write is unavailable for Google.
+    public async Task ConnectRejectsInvalidAreaChoices(string field, string choice)
+    {
+        await using var test = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), new FakeTimeProvider());
+        using var owner = await test.SignInAsync(Guid.NewGuid());
+        using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/google/connect",
+            new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new(field, choice)]));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Theory]

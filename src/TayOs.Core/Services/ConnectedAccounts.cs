@@ -16,6 +16,8 @@ public sealed record AccountProviderKind(string Id, string Label)
     /// <summary>The company that runs the provider's services, such as "Microsoft", for messages about its APIs.</summary>
     public string Service { get; init; } = Label;
 
+    public string? AccountTypeHint { get; init; }
+
     /// <summary>The name of the provider's calendar, such as "Outlook" or "Google", for calendar messages.</summary>
     public string CalendarLabel { get; init; } = Label;
 

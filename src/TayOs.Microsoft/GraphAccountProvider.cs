@@ -14,7 +14,8 @@ internal sealed class GraphAccountProvider : AccountProviderBase
 
     internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Graph, ThreadSource.Kind.Label)
     {
-        Service = "Microsoft"
+        Service = "Microsoft",
+        AccountTypeHint = "Microsoft personal or work account"
     };
 
     internal static AccountProviderMetadata Metadata { get; } = new(new FeatureCollection

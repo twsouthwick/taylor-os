@@ -16,6 +16,8 @@ public sealed record AccountProvider(string Label, string ConnectAction, IReadOn
     IReadOnlyList<string> SignInScopes, string? PermissionsUrl = null)
 {
     public string? PersonalPermissionsUrl { get; init; }
+    public string SignInService { get; init; } = Label;
+    public string? AccountTypeHint { get; init; }
 }
 public sealed record PaneAccount(string Alias, string DisplayName, string ProviderLabel, string? ChangeAccessAction, string RemoveAction,
     ConnectedAccountAccess Access, AccountProvider? Provider = null)

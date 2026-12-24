@@ -1,4 +1,97 @@
-.connect-actions__none {
+.connect-account {
+    display: grid;
+    gap: 1rem;
+    padding: clamp(0.75rem, 3vw, 1.125rem);
+    border: 2px solid var(--accent);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+    min-width: 0;
+}
+
+.connect-account__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.connect-account__header h3 {
+    margin: 0;
+    font-size: 1.0625rem;
+}
+
+.connect-account__cancel {
+    background: none;
+    border-color: transparent;
+    color: var(--accent);
+}
+
+.connect-account__providers {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+
+.connect-account__providers legend,
+.connect-account__prompt {
+    margin: 0 0 0.5rem;
+    padding: 0;
     color: var(--text-muted);
     font-size: 0.8125rem;
+}
+
+.connect-account__tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 0.625rem;
+}
+
+.connect-account__tile {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.625rem;
+    border: 2px solid var(--control-border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+}
+
+.connect-account__tile:has(input:checked) {
+    border-color: var(--accent);
+}
+
+.connect-account__tile:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.connect-account__tile input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+}
+
+.connect-account__badge {
+    display: grid;
+    place-items: center;
+    width: 2.125rem;
+    aspect-ratio: 1;
+    border-radius: 0.5rem;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 700;
+}
+
+.connect-account__tile small {
+    display: block;
+    color: var(--text-muted);
+}
+
+.connect-account__indicator {
+    color: var(--accent);
 }

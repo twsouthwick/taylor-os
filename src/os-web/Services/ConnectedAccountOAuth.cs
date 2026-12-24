@@ -26,6 +26,12 @@ internal static class ConnectedAccountOAuth
     internal const string AccessKey = "access";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
+    private static readonly (string Name, ConnectedAccountAccess Read, ConnectedAccountAccess Write)[] AccessFields =
+    [
+        ("mailAccess", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite),
+        ("calendarAccess", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite),
+    ];
+
     extension(IHostApplicationBuilder builder)
     {
         /// <summary>
@@ -174,6 +180,22 @@ internal static class ConnectedAccountOAuth
         foreach (var value in form[AccessKey])
         {
             if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var area)
+                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
+            {
+                return Results.BadRequest();
+            }
+            selected |= (ConnectedAccountAccess)area;
+        }
+        // Post the native radio values so a quick submit cannot send a stale choice from the Blazor circuit.
+        foreach (var (name, read, write) in AccessFields)
+        {
+            var values = form[name];
+            if (values.Count == 0 || (values.Count == 1 && values[0] == "0"))
+            {
+                continue;
+            }
+            if (values.Count != 1 || !int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out var area)
+                || ((ConnectedAccountAccess)area != read && (ConnectedAccountAccess)area != write)
                 || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
             {
                 return Results.BadRequest();
