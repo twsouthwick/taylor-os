@@ -4,7 +4,7 @@
     <div class="digest-title">
         <h2>What matters</h2>
         <PaneControlButton Button="@(new("Refresh digest", Model.OnRefresh)
-            { Kind = PaneActionKind.Refresh, AccessibleLabel = "Refresh grouped News digest",
+            { Kind = PaneActionKind.Refresh, AccessibleLabel = "Refresh digest: grouped News",
                 Busy = Model.LatestJob is { IsTerminal: false }, Disabled = Model.Busy })" />
     </div>
     <p>Related coverage from the previous 24 hours, ranked by your boosted topics and sources, then by publisher count,
