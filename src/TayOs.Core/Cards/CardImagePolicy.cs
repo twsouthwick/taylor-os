@@ -3,8 +3,9 @@ using System.Collections.Immutable;
 namespace TayOs.Cards;
 
 /// <summary>
-/// Decides where a card image may load from, so a card can't load tracking pixels from arbitrary hosts. A source loads
-/// directly when its host is on the allow list, through the proxy when one is configured, and otherwise not at all.
+/// Decides where the server may fetch a card image from, so a card can't load tracking pixels from arbitrary hosts. A
+/// source is fetched directly when its host is on the allow list, through the proxy when one is configured, and otherwise
+/// not at all. The browser only ever loads the cached copy from <see cref="ICardImageStore"/>.
 /// </summary>
 public sealed class CardImagePolicy
 {
@@ -38,6 +39,9 @@ public sealed class CardImagePolicy
 
         (_hosts, _suffixes, _proxy) = (hosts.ToImmutable(), suffixes.ToImmutable(), proxy);
     }
+
+    /// <summary>The configured image proxy, if any.</summary>
+    public Uri? Proxy => _proxy;
 
     /// <summary>The address to load <paramref name="source"/> from, or <see langword="null"/> when it's blocked.</summary>
     public Uri? Resolve(Uri source)
