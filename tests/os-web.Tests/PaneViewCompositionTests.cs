@@ -218,11 +218,16 @@ public sealed class PaneViewCompositionTests
         var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, ComposeNavigationTabs(context, manage: true)));
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
-        Assert.Equal("Switch pane", shell.Find(".drawer-label").TextContent);
-        Assert.Equal("Today", shell.Find("#active-pane-name").TextContent);
+        var trigger = Assert.Single(shell.FindAll("button[aria-controls=pane-list]"));
+        Assert.False(trigger.HasAttribute("aria-label"));
+        Assert.Equal("false", trigger.GetAttribute("aria-expanded"));
+        Assert.Equal("Today", trigger.QuerySelector(".pane-chip-title")!.TextContent);
+        Assert.Equal("Switch pane", trigger.QuerySelector(".visually-hidden")!.TextContent.Trim());
+        Assert.Equal("◷", trigger.QuerySelector(".pane-chip-icon[aria-hidden=true]")!.TextContent);
+        Assert.NotNull(trigger.QuerySelector("svg.pane-chip-chevron[aria-hidden=true]"));
         Assert.Empty(shell.FindAll("a.header-status"));
 
-        await shell.Find(".pane-list-toggle").ClickAsync(new());
+        await trigger.ClickAsync(new());
         Assert.Equal("true", shell.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
         Assert.False(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Single(shell.FindAll("#pane-list .pane-divider"));
@@ -233,7 +238,7 @@ public sealed class PaneViewCompositionTests
         await shell.Find(".pane-list-toggle").ClickAsync(new());
         await FollowAsync(context, shell, "#pane-list [aria-label=Manage] a");
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
-        Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
+        Assert.Equal("Queue", shell.Find(".pane-list-toggle .pane-chip-title").TextContent);
         Assert.Equal("workstreams::", shell.Find("main .control-text").TextContent);
         Assert.Equal(2, focus.Invocations.Count);
         Assert.DoesNotContain(browser.Invocations, invocation => invocation.Identifier == "save");
@@ -243,7 +248,7 @@ public sealed class PaneViewCompositionTests
         Assert.False(shell.Find("#pane-list a:not([aria-current])").HasAttribute("blazor:onclick:preventDefault"));
         await shell.Find("#pane-list [aria-current=true]").ClickAsync(new());
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
-        Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
+        Assert.Equal("Queue", shell.Find(".pane-list-toggle .pane-chip-title").TextContent);
         Assert.Equal(3, focus.Invocations.Count);
     }
 
@@ -270,7 +275,7 @@ public sealed class PaneViewCompositionTests
         await shell.InvokeAsync(() => context.Services.GetRequiredService<NavigationManager>().NavigateTo(status.GetAttribute("href")!));
 
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
-        Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
+        Assert.Equal("Queue", shell.Find(".pane-list-toggle .pane-chip-title").TextContent);
         Assert.Equal("Dashboard: Queue", shell.Find("h1").GetAttribute("aria-label"));
     }
 

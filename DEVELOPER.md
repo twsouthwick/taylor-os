@@ -617,8 +617,8 @@ one could regress.
 
 ## Dashboard panes
 
-The shell remembers the browser's compact pane list preference. On narrow screens, the active
-pane and its drawer switcher stay visible while the workspace scrolls. The pane that supplies
+The shell remembers the browser's compact pane list preference. On narrow screens, a sticky chip
+shows the active pane and opens the navigation drawer. The pane that supplies
 the work queue sets `ShowsWorkQueue` on its descriptor to make the shell's job status a link.
 For transient action feedback, inject the circuit-scoped
 `PaneNotifications` service and call `ShowAsync` with a `PaneNotification`. A notification can
@@ -658,6 +658,12 @@ query parameters for selection. Route shapes may not overlap each other or host 
 Resolve selections independently of filters and list pages through the pane's owner-scoped read
 inputs. Treat a missing or inaccessible item identically, cancel obsolete reads, and never run
 actions from a route.
+
+Weather and News own `/weather/setup` and `/news/setup` through their descriptors' literal
+section routes. These destinations show the existing search or subscription controls without
+opening the reader. When a module is disabled, its route-only descriptor serves a labeled
+fallback with a link back to Today. Keep those routes resolvable separately from which reader
+links are visible in navigation.
 
   ```csharp
   protected override IEnumerable<PaneControl> DescribeControls()

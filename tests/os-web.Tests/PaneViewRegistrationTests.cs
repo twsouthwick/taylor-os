@@ -49,7 +49,7 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+            [typeof(TodayPaneView), typeof(WeatherSetupUnavailableView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
                 typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(QueuePaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
@@ -132,7 +132,7 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedControllers.Add(typeof(MessagesTab));
         if (agents) expectedControllers.Add(typeof(AgentRunsTab));
         expectedControllers.AddRange([typeof(CopilotSessionsTab), typeof(QueueTab), typeof(AccountsTab)]);
-        Assert.Equal(expectedControllers, tabs.Select(tab => tab.ControlPage.ControllerType));
+        Assert.Equal(expectedControllers, tabs.Where(tab => tab.Group != PaneGroup.RouteOnly).Select(tab => tab.ControlPage.ControllerType));
         List<(string, PaneRegion)> expectedToday = [];
         if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
         if (tasks) expectedToday.Add(("tasks-today", PaneRegion.Side));
@@ -160,9 +160,32 @@ public sealed class PaneViewRegistrationTests
 
         await using var app = builder.Build();
         await using var scope = app.Services.CreateAsyncScope();
-        var panes = scope.ServiceProvider.GetServices<IPaneView>().Select(pane => pane.Id);
+        var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
         Assert.Equal(expectedWeather ? ["today", "weather", "copilot-sessions", "workstreams", "accounts"]
             : new[] { "today", "copilot-sessions", "workstreams", "accounts" }, panes);
+    }
+
+    [Theory]
+    [InlineData("weather/setup", "weather", "Add a weather place")]
+    [InlineData("news/setup", "news", "Follow news sources")]
+    public async Task DisabledSetupsOpenDirectlyWithoutAReaderOrNavigationEntry(string path, string reader, string heading)
+    {
+        await using var context = new BunitContext();
+        context.AddDashboardShell();
+        context.Services.AddPaneViews();
+        var routes = context.Services.GetRequiredService<PaneRoutes>();
+        Assert.Null(routes.Match(reader));
+        Assert.Null(routes.Href(new PaneDestination(reader)));
+        var destination = Assert.IsType<PaneDestination>(routes.Match(path));
+        Assert.Equal($"./{path}", routes.Href(destination));
+
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(path);
+        var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+        var shell = context.Render<DashboardShell>(parameters => parameters.Add(component => component.Tabs, tabs));
+        Assert.Equal(heading, shell.Find("h3[tabindex='-1']").TextContent);
+        Assert.Contains("isn't enabled", shell.Find("[data-state=setup-unavailable]").TextContent);
+        Assert.Equal("./", shell.Find("a.pane-setup-link").GetAttribute("href"));
+        Assert.Empty(shell.FindAll($"nav a[href='./{reader}'], form"));
     }
 
     [Theory]

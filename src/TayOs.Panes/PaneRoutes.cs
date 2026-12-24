@@ -26,6 +26,17 @@ public sealed class PaneRouteParameter
 public sealed class PaneDetailRoute
 {
     internal (string Literal, PaneRouteParameter? Parameter)[] Segments { get; }
+    internal string? Section { get; }
+
+    private PaneDetailRoute(string section)
+    {
+        if (!PaneRoutes.IsSafeSegment(section))
+            throw new ArgumentException($"Invalid pane route section '{section}'.", nameof(section));
+        Section = section;
+        Segments = [(section, null)];
+    }
+
+    public static PaneDetailRoute ForSection(string section) => new(section);
 
     public PaneDetailRoute(string template, params PaneRouteParameter[] parameters)
     {
@@ -85,7 +96,7 @@ public sealed class PaneRoutes
 
         var destination = new PaneDestination(pane.Id);
         if (segments.Length == 1)
-            return destination;
+            return pane.Group == PaneGroup.RouteOnly ? null : destination;
         foreach (var detail in pane.DetailRoutes)
             if (Bind(detail, segments.AsSpan(1), destination) is { } bound)
                 return bound;
@@ -110,7 +121,7 @@ public sealed class PaneRoutes
         }
 
         // A view or section without an item opens the pane's canonical path; the shell keeps the destination in memory.
-        return pane.DetailRoutes.Count == 0 || destination.ItemId is null
+        return pane.Group != PaneGroup.RouteOnly && (pane.DetailRoutes.Count == 0 || destination.ItemId is null)
             ? $"./{pane.RouteSegment}"
             : null;
     }
@@ -122,7 +133,7 @@ public sealed class PaneRoutes
         {
             if (parts.Count == 0 || parts[0] is { } segment && !SameSegment(segment, pane.RouteSegment))
                 continue;
-            if (parts.Count == 1 || pane.DetailRoutes.Any(route =>
+            if ((parts.Count == 1 && (pane.Group != PaneGroup.RouteOnly || prefix)) || pane.DetailRoutes.Any(route =>
                 (prefix ? route.Segments.Length >= parts.Count - 1 : route.Segments.Length == parts.Count - 1)
                 && parts.Skip(1).Select((part, i) => part is null || route.Segments[i].Parameter is not null
                     || SameSegment(part, route.Segments[i].Literal)).All(matches => matches)))
@@ -161,6 +172,6 @@ public sealed class PaneRoutes
                 return null;
             }
         }
-        return destination;
+        return route.Section is { } section ? destination with { Section = section } : destination;
     }
 }
