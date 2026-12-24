@@ -27,13 +27,14 @@ internal static class MicrosoftTestServices
     /// <summary>Runs the account chain for a synthetic Outlook account, as the host does for a connected account.</summary>
     public static IFeatureCollection Features(IServiceProvider services, HttpClient client, IAccessTokenSource tokens,
         string connectionId = "alias", string providerAccountId = "subject",
-        bool isCurrentClient = true)
+        bool isCurrentClient = true, Func<Type, bool>? allows = null, bool matchingProvider = true)
     {
         // The row type is internal to the provider, as it is for every account the host binds.
         var rowType = typeof(MicrosoftExtensions).Assembly.GetType("TayOs.Providers.Microsoft.MicrosoftAccountRow", true)!;
         var row = Activator.CreateInstance(rowType)!;
         rowType.GetProperty("ProviderAccountId")!.SetValue(row, providerAccountId);
-        var context = new Context(services, new Account(connectionId), tokens, client, isCurrentClient, row);
+        var context = new Context(services, new Account(connectionId), tokens, client, isCurrentClient,
+            matchingProvider ? row : new object(), allows);
         services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, default)
             .AsTask().GetAwaiter().GetResult();
         return context.Host.Features;
@@ -53,7 +54,7 @@ internal static class MicrosoftTestServices
         new(new ThrowingHandler($"{feature} must use its named HTTP client."));
 
     private sealed class Context(IServiceProvider services, IConnectedAccount account, IAccessTokenSource tokens, HttpClient http,
-        bool isCurrentClient, object row) : IAccountFeatureContext
+        bool isCurrentClient, object row, Func<Type, bool>? allows) : IAccountFeatureContext
     {
         public IConnectedAccount Host => account;
         public IServiceProvider Services => services;
@@ -62,7 +63,7 @@ internal static class MicrosoftTestServices
         public IAccessTokenSource Tokens => tokens;
         public HttpClient Http => http;
         public bool IsCurrentClient => isCurrentClient;
-        public bool Allows(Type feature) => true;
+        public bool Allows(Type feature) => allows?.Invoke(feature) ?? true;
         public TRow? ProviderRow<TRow>() where TRow : class => row as TRow;
     }
 

@@ -1,0 +1,26 @@
+@inherits PaneControlComponent<TaskListSelectorData>
+
+<h2 class="task-lists-heading">Task lists</h2>
+@foreach (var account in Model.Accounts)
+{
+    <section class="task-account" @key="account.Alias" aria-label="@account.Name">
+        <div class="task-account-header">
+            <h3>@account.Name</h3>
+            <PaneControlButton Button="account.Action" />
+        </div>
+        <p role="status">@account.Status @account.Freshness</p>
+        @if (account.Lists.Count > 0)
+        {
+            <ul>
+                @foreach (var list in account.Lists)
+                {
+                    var selected = list.List.Key == Model.Selected;
+                    <li @key="list.List.Key">
+                        <button type="button" aria-pressed="@(selected ? "true" : "false")"
+                                @onclick="() => Model.Select.InvokeAsync(list.List.Key)">@list.List.Name</button>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}

@@ -28,7 +28,50 @@
         {
             <p class="thread-detail__hint">This conversation isn't in your digest. Open Digest and select Refresh digest to have Copilot summarize it.</p>
         }
-        <p class="thread-detail__hint">Taylor OS shows conversation facts from its saved copy. Open your mail app to read or reply.</p>
+        <h4 class="thread-detail__heading">Messages</h4>
+        @if (Model.MessagesFailed)
+        {
+            <p class="thread-detail__hint" data-state="messages-failed">The saved messages couldn't be loaded. Try again in a moment.</p>
+        }
+        else if (Model.Messages is not { } messages)
+        {
+            <p class="thread-detail__hint" data-state="messages-loading">Loading messages…</p>
+        }
+        else
+        {
+            <ol class="thread-messages">
+                @foreach (var message in messages)
+                {
+                    <li class="thread-message@(message.FromYou ? " thread-message--sent" : "")">
+                        <div class="thread-message__meta">
+                            <span class="thread-message__sender">@(message.FromYou ? "You" : string.IsNullOrEmpty(message.Sender) ? "Unknown sender" : message.Sender)</span>
+                            <time datetime="@message.SentAt.ToString("o")">@MessagesText.Ago(Model.Now, message.SentAt)</time>
+                        </div>
+                        @if (message.BodyState == PaneMessageBodyState.Saved)
+                        {
+                            @if (string.IsNullOrWhiteSpace(message.Body))
+                            {
+                                <p class="thread-message__label">This message has no text.</p>
+                            }
+                            else
+                            {
+                                <div class="thread-message__body">@message.Body</div>
+                                @if (message.BodyTruncated)
+                                {
+                                    <p class="thread-message__label">Only the start of this long message was saved.</p>
+                                }
+                            }
+                        }
+                        else
+                        {
+                            <p class="thread-message__label">@MessagesText.PreviewLabel(message.BodyState)</p>
+                            <div class="thread-message__body thread-message__body--preview">@message.Preview</div>
+                        }
+                    </li>
+                }
+            </ol>
+        }
+        <p class="thread-detail__hint">Taylor OS shows the latest messages it saved from your Inbox, Sent and watched folders. Older mail and other folders aren't included; open your mail app to see the full history or reply.</p>
     }
 </PaneDetail>
 

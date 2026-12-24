@@ -16,6 +16,9 @@ internal sealed class GraphMailFoldersFeature(IAccountFeatureContext context, Ti
     public Task<MailFolder?> GetAsync(string folderId, CancellationToken ct) =>
         context.Tokens.ReadWithRetryAsync(token => GraphMailFolderReader.GetAsync(context.Http, token, folderId, ct), ct);
 
+    // Graph accepts the well-known name wherever a folder ID is expected.
+    public string? SentFolderId => "sentitems";
+
     public async Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(folderId);

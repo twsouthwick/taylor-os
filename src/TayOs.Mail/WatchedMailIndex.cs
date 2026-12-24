@@ -45,10 +45,15 @@ internal static class WatchedMailIndex
     }
 
     internal static async Task RemoveExcludedAsync(TayOsDbContextBase db, ProtectedCache cache, string alias,
-        IReadOnlyCollection<string> ids, CancellationToken ct)
+        IReadOnlyCollection<string> ids, CancellationToken ct, bool includeSent = true)
     {
         if (ids.Count == 0) return;
         await db.MailFolderMessages.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId)).ExecuteDeleteAsync(ct);
+        if (includeSent)
+        {
+            // Deleted, spam or trashed mail leaves Sent too.
+            await db.SentMailMessages.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId)).ExecuteDeleteAsync(ct);
+        }
         var rows = await db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId))
             .ToArrayAsync(ct);
         db.InboxMessages.RemoveRange(rows);

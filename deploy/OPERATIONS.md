@@ -24,7 +24,7 @@ unset.
 | Data Protection certificate (required outside Development) | `DataProtection__CertificatePath`, `DataProtection__CertificatePassword` | Encrypts the key ring that protects tokens, cursors, snippets, job results and cache entries | The app doesn't start. |
 | Sign-in (OIDC) | `TAYOS_OIDC_AUTHORITY`, `TAYOS_OIDC_ISSUER`, `TAYOS_OIDC_CLIENT_ID`, `TAYOS_OIDC_CLIENT_SECRET` | Signing in; every data surface is per signed-in owner | The app starts with sign-in and data surfaces disabled. |
 | Redis cache | `ConnectionStrings__cache` | A shared second-level cache for content Taylor OS can fetch again | In-memory cache only. See [Cache (Redis)](../README.md#cache-redis). |
-| Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Accounts**: selectable mail and calendar read/write access | Outlook can't be connected; existing connections can still be removed. |
+| Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Accounts**: selectable mail, calendar and Microsoft To Do read/write access | Outlook can't be connected; existing connections can still be removed. |
 | Gmail and Google Calendar | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Gmail: selectable mail read/move and calendar read access | Gmail can't be connected. |
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../DEVELOPER.md#configure-optional-integrations). |
@@ -47,7 +47,7 @@ and [Copilot job handlers](../src/os-web/Data/README.md#copilot-job-handlers).
 | Registration | Redirect URI | Scopes and consent |
 |---|---|---|
 | Sign-in provider (confidential client, authorization code with PKCE) | `https://<taylor host>/signin-oidc` | `openid`, `email`, `profile`. Use a tenant-specific issuer. |
-| Microsoft Entra **Web** application | `https://<taylor host>/auth/accounts/graph/callback` | Selectable delegated `Mail.Read`, `Mail.ReadWrite`, `Calendars.Read`, and `Calendars.ReadWrite`; always `openid`, `profile`, `email`, `offline_access`. Your tenant may require admin consent. |
+| Microsoft Entra **Web** application | `https://<taylor host>/auth/accounts/graph/callback` | Selectable delegated `Mail.Read`, `Mail.ReadWrite`, `Calendars.Read`, `Calendars.ReadWrite`, `Tasks.Read`, and `Tasks.ReadWrite`; always `openid`, `profile`, `email`, `offline_access`. Microsoft To Do is opt-in for both work/school and personal accounts. Your tenant may require admin consent. |
 | Google **Web application** OAuth client | `https://<taylor host>/auth/accounts/google/callback` | Selectable `gmail.readonly` and `gmail.modify` (restricted) and `calendar.readonly` (sensitive); always `openid`, `profile`, `email`. Enable the Gmail and Google Calendar APIs. Public production use needs Google's restricted- and sensitive-scope verification. |
 
 The callback origin must match `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` exactly, including any
@@ -106,12 +106,28 @@ That can include accessible sent or archived messages from the same conversation
 loads external content, follows links in mail, sends attachments, or uses model tools.
 
 Taylor OS keeps protected summaries, categories, suggested actions, content fingerprints and owner
-corrections; it does not store retrieved full text or prompts, and its Copilot sessions aren't journaled. A read, inference or coverage failure
+corrections; triage does not store the full text it retrieves or its prompts, and its Copilot sessions aren't journaled. A read, inference or coverage failure
 leaves the last good result visible with its freshness and the problem. **Sync Inbox now** requests
 the next check; if the grant was rejected, reconnect in Accounts and confirm triage again for the
 new grant. Disabling triage stops future processing and keeps the last saved result for the current
 grant. Removing the connection removes it. Automatic triage never writes to the provider; cleanup
 still requires an account-scoped preview and explicit Apply.
+
+### Saved message text
+
+Each Inbox sync also syncs the Sent folder and saves the full plain text of messages in the Inbox,
+Sent and folders the owner chose to watch, for Gmail and Outlook, so the Messages pane can show a
+conversation, including the owner's replies, without contacting the provider. It keeps the existing
+sync windows, with no full-history backfill, and reads at most 50 missing bodies per sync, so a
+large mailbox fills in over several syncs. It needs no additional OAuth scopes and never stores raw
+MIME, attachments or remote content, or writes to the mailbox. Bodies are protected with the Data
+Protection key ring in `mail.message_bodies`, one per owner, mailbox and message, and are never
+logged or sent to Copilot. Sent mail is not triaged or offered for cleanup.
+
+The saved text mirrors synced mail; it isn't an archive. A body is deleted when its message leaves
+the Inbox, Sent and every watched folder (including deletion, Spam and Trash), when its folder is
+unwatched, and when the connection is removed. Retention also deletes, within the hour, the bodies
+of a connection that lost mail access or was disconnected; until then they aren't shown.
 
 ### Hosted on-demand agent runs
 
@@ -199,7 +215,8 @@ Retention runs at startup and hourly. Summary of the
   attribution. Removing an owner also removes that owner's runs. A newer failure or cancellation
   doesn't change how long the last success is kept.
 - The Inbox copy follows the mailbox: removed messages and their embeddings are deleted on the
-  next successful sync.
+  next successful sync. Saved Sent messages and message text follow the same rule, and message text
+  of a connection that can no longer read mail is deleted hourly.
 - Removing a connection deletes everything saved for it.
 - Redis entries always expire (at most an hour for agendas and job logs, 15 minutes for mail
   bodies and six hours for public pages). Nothing in Redis needs backing up.
