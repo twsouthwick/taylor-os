@@ -32,6 +32,8 @@ public abstract class ControlPane : PaneComponent
 
     [Parameter, EditorRequired] public string Title { get; set; } = "";
 
+    [CascadingParameter] private PaneControl? SectionMenu { get; set; }
+
     protected CancellationToken Lifetime { get; }
     protected virtual string? Badge => null;
     protected virtual string? CommandTitle => null;
@@ -122,7 +124,8 @@ public abstract class ControlPane : PaneComponent
         builder.AddComponentParameter(2, nameof(PaneControlShell.Badge), Badge);
         builder.AddComponentParameter(3, nameof(PaneControlShell.Context), Context);
         builder.AddComponentParameter(4, nameof(PaneControlShell.Arrangement), Arrangement);
-        builder.AddComponentParameter(5, nameof(PaneControlShell.Controls), DescribeControls().ToArray());
+        builder.AddComponentParameter(5, nameof(PaneControlShell.Controls),
+            SectionMenu is { } menu ? [menu, .. DescribeControls()] : DescribeControls().ToArray());
         builder.AddComponentParameter(6, nameof(PaneControlShell.CommandTitle), CommandTitle);
         builder.AddComponentParameter(7, nameof(PaneControlShell.CommandLabel), CommandLabel);
         builder.AddComponentParameter(8, nameof(PaneControlShell.RailSummary), RailSummary);

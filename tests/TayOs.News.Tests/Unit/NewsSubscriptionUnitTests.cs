@@ -54,7 +54,8 @@ public sealed class NewsSubscriptionUnitTests
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         context.BindCurrentUser(owner);
 
-        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
+            .Add(p => p.Context, new PaneViewContext([], null, default, default)));
 
         tab.WaitForAssertion(() => Assert.Contains("Unable to access subscriptions. Try again.", tab.Find("[role=alert]").TextContent));
         Assert.Single(tab.FindAll("button"), button => button.TextContent == "Retry loading subscriptions");

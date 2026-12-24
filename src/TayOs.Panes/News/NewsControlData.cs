@@ -6,7 +6,7 @@ using TayOs.Services.News;
 namespace TayOs.Components.Panes.News;
 
 public sealed record NewsRailData(IReadOnlyList<NewsSubscriptionView> Feeds, IReadOnlyList<NewsDigestEntry> Digest,
-    int PublisherCount, bool ShowPublishers, NewsView View, EventCallback<NewsView> ViewChanged);
+    NewsView View, EventCallback<NewsView> ViewChanged);
 
 public sealed record NewsNoticesData(string? Status, string? Error, WorkItemProgress? ActiveRefresh, WorkItemProgress? LatestRefresh);
 

@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Components.Rendering;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.AgentRuns;
+using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
@@ -31,6 +33,7 @@ public sealed class PaneNamespaceBoundaryTests
     private static readonly IReadOnlySet<string> Panes = new HashSet<string>(StringComparer.Ordinal)
     {
         "Today", "Calendar", "Tasks", "Mail", "News", "Messages", "Workstreams", "AgentRuns", "CopilotSessions", "Accounts", "Weather",
+        "Settings", "Appearance",
     };
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
@@ -64,16 +67,20 @@ public sealed class PaneNamespaceBoundaryTests
     }
 
     [Theory]
-    [InlineData("Accounts", typeof(AccountsPaneView), typeof(AccountsTab))]
+    [InlineData("Accounts", typeof(AccountsSection), typeof(AccountsTab))]
     [InlineData("AgentRuns", typeof(AgentRunsPaneView), typeof(AgentRunsTab))]
+    [InlineData("Appearance", typeof(AppearanceSection), typeof(AppearanceSettingsTab))]
     [InlineData("Calendar", typeof(CalendarPaneView), typeof(CalendarTab))]
     [InlineData("CopilotSessions", typeof(CopilotSessionsPaneView), typeof(CopilotSessionsTab))]
     [InlineData("Mail", typeof(MailPaneView), typeof(MailTab))]
     [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
+    [InlineData("News", typeof(NewsSourcesSection), typeof(NewsSourcesSettingsTab))]
+    [InlineData("Settings", typeof(SettingsPaneView), typeof(SettingsTab))]
     [InlineData("Tasks", typeof(TasksPaneView), typeof(TasksTab))]
     [InlineData("Today", typeof(TodayPaneView), typeof(TodayTab))]
     [InlineData("Weather", typeof(WeatherPaneView), typeof(WeatherTab))]
+    [InlineData("Weather", typeof(WeatherPlacesSection), typeof(WeatherPlacesSettingsTab))]
     [InlineData("Workstreams", typeof(QueuePaneView), typeof(QueueTab))]
     public void ColocatedPanesAreScannedFromTheSharedPaneAssembly(string pane, Type descriptor, Type component)
     {

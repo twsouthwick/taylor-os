@@ -93,7 +93,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
             Assert.Equal(discovery.AuthorizationEndpoint, Redirect(challenge, web).GetLeftPart(UriPartial.Path));
         }
 
-        using (var settings = await anonymous.GetAsync(new Uri(web, "/settings"), cancellation))
+        using (var settings = await anonymous.GetAsync(new Uri(web, "/settings/appearance"), cancellation))
         {
             Assert.Equal("/auth/sign-in", Redirect(settings, web).AbsolutePath);
         }
@@ -437,7 +437,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         var stolen = new CookieContainer();
         stolen.Add(web, Assert.Single(aliceCookies.GetCookies(web).Cast<Cookie>(), item => item.Name == "__Host-TaylorOs"));
 
-        var page = await alice.GetStringAsync(new Uri(web, "/settings"), cancellation);
+        var page = await alice.GetStringAsync(new Uri(web, "/settings/appearance"), cancellation);
         var token = System.Text.RegularExpressions.Regex.Match(page,
             "<input[^>]*name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
         Assert.False(string.IsNullOrEmpty(token));

@@ -8,15 +8,13 @@ using TayOs.Services.News;
 namespace TayOs.Components.Panes.News;
 
 /// <summary>
-/// The News pane's data and commands: subscriptions, the saved digest, credentials, supported publishers and the refresh
-/// job. Components render this state and call its commands; every command runs one at a time for the signed-in owner.
+/// News source settings and commands. Every command runs one at a time for the signed-in owner.
 /// </summary>
-public sealed class NewsPaneState(
+internal sealed class NewsSourcesSettingsState(
     INewsSubscriptionStore subscriptions,
     INewsCredentialSettings credentials,
     INewsPublisherSettings publishers,
     IAgentOrchestratorService orchestrator,
-    INewsDigestRuns digestRuns,
     IPaneFailures failures,
     ILogger logger) : IDisposable
 {
@@ -26,7 +24,6 @@ public sealed class NewsPaneState(
 
     public Guid? Owner { get; private set; }
     public IReadOnlyList<NewsSubscriptionView>? Feeds { get; private set; }
-    public IReadOnlyList<NewsDigestEntry>? Digest { get; private set; }
     public IReadOnlyList<NewsCredentialView> Credentials { get; private set; } = [];
     public IReadOnlyList<NewsPublisherView> Publishers { get; private set; } = [];
     public IReadOnlyList<NewsOpmlListView> OpmlLists { get; private set; } = [];
@@ -65,8 +62,6 @@ public sealed class NewsPaneState(
     private IEnumerable<WorkItemProgress> RefreshJobs => _workItems.Where(job => job.Kind == NewsJobKinds.RefreshNews);
     public WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
     public WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
-    public WorkItemProgress? LatestDigest => _workItems.Where(job => job.Kind == NewsJobKinds.DigestNews)
-        .MaxBy(job => job.UpdatedAt);
 
     public bool CanRefresh => !Busy && ActiveRefresh is null && Feeds is not null
         && (Feeds.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) || OpmlLists.Count != 0);
@@ -105,11 +100,6 @@ public sealed class NewsPaneState(
     public NewsCredentialView? FindCredential(Guid subscription, NewsCredentialUse use) =>
         Credentials.FirstOrDefault(access => access.SubscriptionId == subscription && access.Use == use);
 
-    public bool AllowsArticleText(NewsDigestEntry entry) =>
-        FindCredential(entry.SubscriptionId, NewsCredentialUse.Article) is
-            { Status: NewsCredentialStatus.Connected, AllowRemoteArticleText: true } access
-        && access.Origin == entry.ArticleCredentialOrigin;
-
     /// <summary>Opens the access area when it needs attention or holds the form the user just opened.</summary>
     public bool ShowAccess(NewsSubscriptionView feed) =>
         feed.FeedSignInRequired
@@ -122,19 +112,6 @@ public sealed class NewsPaneState(
             NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
         Status = job.IsTerminal ? job.Message : "Feed refresh requested. See Queue for details.";
     });
-
-    public Task RefreshDigestAsync() => RunAsync(async (_, ct) =>
-    {
-        var start = await digestRuns.StartAsync(ct);
-        if (start.Job is { } job)
-        {
-            Status = job.IsTerminal ? job.Message : "Digest requested. See Agent runs for details.";
-        }
-        else
-        {
-            Error = start.Error;
-        }
-    }, savedDataError: "Unable to queue the News digest. Try again.");
 
     public Task AddAsync(string url) => RunAsync(async (owner, ct) =>
     {
@@ -210,8 +187,6 @@ public sealed class NewsPaneState(
             SetupResult = $"{Status} Stories are added when feeds refresh.";
         await ReloadAsync(owner, ct);
     }) : Task.CompletedTask;
-
-    internal void ClearSetupResult() => SetupResult = null;
 
     // Don't echo credentials, query strings, or fragments in an outcome.
     private static string SourceName(string url) =>
@@ -295,7 +270,6 @@ public sealed class NewsPaneState(
         Status = "Credentials saved. Refresh feeds to check access.";
         if (addingFeed && !ct.IsCancellationRequested)
             SetupResult = $"Private feed saved from {SourceName(submission.Target)}. Refresh feeds to check access.";
-        Digest = null;
         await ReloadAsync(owner, ct);
     }) : Task.CompletedTask;
 
@@ -303,7 +277,6 @@ public sealed class NewsPaneState(
     {
         var revoked = await credentials.RevokeAsync(access.SubscriptionId, access.Use, ct);
         Status = revoked ? "Access revoked and the saved credentials deleted." : "This access has already changed.";
-        Digest = null;
         await ReloadAsync(owner, ct);
     });
 
@@ -374,16 +347,11 @@ public sealed class NewsPaneState(
         Credentials = await credentials.ListAsync(ct);
         Publishers = await publishers.ListAsync(ct);
         OpmlLists = await subscriptions.ListOpmlAsync(ct);
-        if (Digest is null || ActiveRefresh is null)
-        {
-            Digest = await subscriptions.ReadDigestAsync(ct);
-        }
         Feeds = feeds;
         _refreshFingerprint = fingerprint;
     }
 
-    private async Task RunAsync(Func<Guid, CancellationToken, Task> action, bool preserveNotice = false,
-        string? savedDataError = null)
+    private async Task RunAsync(Func<Guid, CancellationToken, Task> action, bool preserveNotice = false)
     {
         if (Busy || Owner is not Guid owner)
         {
@@ -395,7 +363,7 @@ public sealed class NewsPaneState(
         if (!preserveNotice)
         {
             Status = null;
-            ClearSetupResult();
+            SetupResult = null;
         }
         var ct = _lifetime.Token;
         try
@@ -418,9 +386,9 @@ public sealed class NewsPaneState(
         catch (Exception ex) when (failures.IsSavedDataUnavailable(ex))
         {
             logger.LogWarning(ex, "Unable to access saved News data");
-            Error = savedDataError ?? (Status is null && SetupResult is null
+            Error = Status is null && SetupResult is null
                 ? "Unable to access subscriptions. Try again."
-                : "Unable to reload subscriptions. Reopen News to see the latest list.");
+                : "Unable to reload subscriptions. Reopen News sources to see the latest list.";
         }
         finally
         {
@@ -434,9 +402,6 @@ public sealed class NewsPaneState(
         _lifetime.Dispose();
     }
 }
-
-/// <summary>A story's reconnect action, if any, and whether its full article text may reach AI summaries.</summary>
-/// <param name="ReconnectFeed">Set when the feed's article credentials should be reconnected.</param>
 
 /// <summary>Edited subscription fields and the version they were opened at, which detects edits from another tab.</summary>
 public sealed record FeedEdit(uint Version, string Title, string? Group, bool Paused);

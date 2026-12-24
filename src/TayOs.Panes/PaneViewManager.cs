@@ -1,9 +1,12 @@
+using Microsoft.Extensions.Logging;
+using TayOs.Services;
+
 namespace TayOs.Components.Panes;
 
 public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
 {
-    public IReadOnlyList<DashboardTab> Compose(PaneViewContext context) =>
-        panes.Select(pane => new DashboardTab
+    public IReadOnlyList<DashboardTab> Compose(PaneViewContext context, IReadOnlySet<string>? hiddenPanes = null) =>
+        panes.Where(pane => hiddenPanes?.Contains(pane.Id) != true).Select(pane => new DashboardTab
         {
             Id = pane.Id,
             Title = pane.Title,
@@ -13,6 +16,18 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             ShowsWorkQueue = pane.ShowsWorkQueue,
             ControlPage = new(pane.Content, context)
         }).ToArray();
+
+    public async Task<IReadOnlySet<string>> ReadHiddenPanesAsync(ITayOsUser user, IPaneFailures failures, ILogger logger,
+        CancellationToken ct)
+    {
+        var hidden = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var pane in panes)
+        {
+            if (pane.Visibility.Requirement is { } requirement && await requirement.ReadAsync(user, failures, logger, ct) == false)
+                hidden.Add(pane.Id);
+        }
+        return hidden;
+    }
 
     public IEnumerable<PaneControl> TodayControls() => panes.SelectMany(pane => pane.TodayControls);
 }

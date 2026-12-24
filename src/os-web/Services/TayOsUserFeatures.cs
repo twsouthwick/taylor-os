@@ -25,6 +25,7 @@ internal sealed class UserAccountLink(AccountConnections connections) : IFeature
 {
     public async ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
     {
+        context.Watch(ChangeTopic.Account());
         if (!connections.HasProviders)
             return;
 

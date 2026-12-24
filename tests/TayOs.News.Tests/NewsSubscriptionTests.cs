@@ -66,7 +66,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task NewsTabShowsPreviewAndOnlyPersistsOnConfirmation()
+    public async Task NewsSourcesSettingsShowsPreviewAndOnlyPersistsOnConfirmation()
     {
         await using var database = await postgres.CreateNewsMigratedAsync();
         using var fetcher = CreateFetcher();
@@ -85,10 +85,8 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         context.BindCurrentUser(owner);
-        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News")
+        var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
             .Add(p => p.Context, new PaneViewContext([], null, default, default)));
-        tab.WaitForAssertion(() => Assert.NotEmpty(tab.FindAll("nav[aria-label='News navigation'] .pane-rail-item")));
-        tab.FindAll("nav[aria-label='News navigation'] .pane-rail-item").Single(item => item.TextContent.Contains("Subscriptions")).Click();
         tab.WaitForAssertion(() => Assert.Contains("You don't follow any feeds yet", tab.Markup));
 
         var file = InputFileContent.CreateFromText(Opml, "reading.opml");

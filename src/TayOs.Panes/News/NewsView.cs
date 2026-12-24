@@ -3,8 +3,6 @@ namespace TayOs.Components.Panes.News;
 public enum NewsViewKind
 {
     Stories,
-    Subscriptions,
-    Publishers,
     GroupedDigest,
 }
 

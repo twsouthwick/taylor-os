@@ -108,7 +108,7 @@ public sealed class CalendarTab : ControlPane
         var groups = CalendarDisplay.Group(accounts);
         var drawer = new CalendarDrawerData(groups, SyncedLabel(accounts),
             active > 0 ? $"Refreshing {SourceRefresh.Count(active, "calendar account", "calendar accounts")}…" : null,
-            _busy || sources.Count == 0 || active > 0, Handle(RefreshAsync), Bind(new PaneDestination("accounts"),
+            _busy || sources.Count == 0 || active > 0, Handle(RefreshAsync), Bind(SettingsPaneView.Destination(AccountSetupLinks.Section),
                 destination => Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask), _missingAccess,
             CalendarDisplay.SelectionGroups(accounts), Handle<CalendarSelection>(SetIncludedAsync), _selectionBusy, _selectionError);
         if (groups.Length == 0)

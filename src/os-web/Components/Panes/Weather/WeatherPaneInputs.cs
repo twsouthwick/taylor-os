@@ -12,7 +12,7 @@ namespace TayOs.Components.Panes.Weather;
 /// unavailable, like a provider failure.
 /// </summary>
 internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWeatherPlaceSearch search, ITayOsUser owner,
-    ICurrentUser user, IOwnerChangePublisher changes, TimeProvider clock, IPaneFailures failures) : IWeatherPaneInputs
+    ICurrentUser user, IOwnerChangePublisher changes, TimeProvider clock, IPaneFailures failures) : IWeatherPaneInputs, IWeatherSettingsInputs
 {
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
         (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
@@ -210,9 +210,10 @@ internal static class WeatherPaneInputs
     {
         var options = services.LastOrDefault(service => !service.IsKeyedService && service.ServiceType == typeof(Module.WeatherOptions));
         if (options?.ImplementationInstance is not Module.WeatherOptions { Enabled: true })
-            return services.AddPaneView<WeatherSetupUnavailableView>();
-        services.TryAddScoped<IWeatherPaneInputs, WeatherPaneSource>();
-        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITodaySetupSource, WeatherTodaySetup>());
-        return services.AddPaneView<WeatherPaneView>();
+            return services;
+        services.TryAddScoped<WeatherPaneSource>();
+        services.TryAddScoped<IWeatherPaneInputs>(services => services.GetRequiredService<WeatherPaneSource>());
+        services.TryAddScoped<IWeatherSettingsInputs>(services => services.GetRequiredService<WeatherPaneSource>());
+        return services.AddSettingsSection<WeatherPlacesSection>().AddPaneView<WeatherPaneView>();
     }
 }

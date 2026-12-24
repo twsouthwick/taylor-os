@@ -14,6 +14,13 @@ public static class PaneServiceCollectionExtensions
         return services;
     }
 
+    public static IServiceCollection AddSettingsSection<TSection>(this IServiceCollection services)
+        where TSection : class, ISettingsSection
+    {
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<ISettingsSection, TSection>());
+        return services;
+    }
+
     /// <summary>Registers a scoped handler for one card action verb. Verbs without a handler render disabled.</summary>
     public static IServiceCollection AddCardActionHandler<THandler>(this IServiceCollection services)
         where THandler : class, TayOs.Cards.ICardActionHandler

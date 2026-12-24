@@ -3,6 +3,7 @@
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.Primitives
 @using TayOs.Accounts
 @using TayOs.Components.Panes
 @using TayOs.Models
@@ -17,6 +18,8 @@
 @inject NavigationManager Navigation
 @inject PaneNotifications Notifications
 @inject ITransientFailureDetector TransientFailures
+@inject IServiceProvider Services
+@inject IPaneFailures PaneFailures
 
 @if (_destination is not null)
 {
@@ -58,6 +61,9 @@
     private PaneDestination? _destination;
     private Task<AuthenticationState>? _authentication;
     private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _readJobLog;
+    private IDisposable? _featureWatch;
+    private IReadOnlySet<string>? _hiddenPanes;
+    private int _visibilityVersion;
 
     private IReadOnlyList<DashboardTab> Tabs
     {
@@ -81,7 +87,7 @@
                     or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite
                     or ConnectedAccountAccess.TasksWrite
                     ? (ConnectedAccountAccess)access : null
-            });
+            }, _hiddenPanes);
         }
     }
 
@@ -121,7 +127,7 @@
 
         if (ReferenceEquals(_authentication, authentication) && ChangeOwner(ownerId))
         {
-            await _jobs.LoadInitialAsync();
+            await Task.WhenAll(_jobs.LoadInitialAsync(), WatchPaneVisibilityAsync());
         }
     }
 
@@ -136,7 +142,47 @@
         }
 
         _readJobLog = _jobs.Owner is { } owner ? (id, ct) => ReadJobLogAsync(owner, id, ct) : null;
+        _featureWatch?.Dispose();
+        _featureWatch = null;
+        _hiddenPanes = null;
         return true;
+    }
+
+    private Task WatchPaneVisibilityAsync()
+    {
+        if (_jobs.Owner is not { } owner || Services.GetService<ITayOsUser>() is not { } user || user.Id != owner.Id)
+            return Task.CompletedTask;
+
+        _featureWatch = ChangeToken.OnChange(() => user.ChangeToken, () => _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                await UpdatePaneVisibilityAsync(owner, user);
+                if (!owner.Token.IsCancellationRequested)
+                    StateHasChanged();
+            }
+            catch (Exception exception) when (!owner.Token.IsCancellationRequested)
+            {
+                await DispatchExceptionAsync(exception);
+            }
+        }));
+        return UpdatePaneVisibilityAsync(owner, user);
+    }
+
+    private async Task UpdatePaneVisibilityAsync(DashboardJobWatcher.OwnerScope owner, ITayOsUser user)
+    {
+        if (owner.Token.IsCancellationRequested)
+            return;
+        var version = ++_visibilityVersion;
+        try
+        {
+            var hiddenPanes = await PaneViews.ReadHiddenPanesAsync(user, PaneFailures, Logger, owner.Token);
+            if (!owner.Token.IsCancellationRequested && _visibilityVersion == version)
+                _hiddenPanes = hiddenPanes;
+        }
+        catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
+        {
+        }
     }
 
     private Task CancelAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async ct =>
@@ -229,6 +275,7 @@
     public ValueTask DisposeAsync()
     {
         _authentication = null;
+        _featureWatch?.Dispose();
         return _jobs?.DisposeAsync() ?? ValueTask.CompletedTask;
     }
 }

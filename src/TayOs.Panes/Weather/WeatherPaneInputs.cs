@@ -5,14 +5,8 @@ namespace TayOs.Components.Panes.Weather;
 public interface IWeatherPaneInputs
 {
     Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct);
-    Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
-    Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct);
-    Task<bool> RenameAsync(long id, string label, CancellationToken ct);
-    Task<bool> RemoveAsync(long id, CancellationToken ct);
-    Task<bool> SetDefaultAsync(long id, CancellationToken ct);
     Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct);
     Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
-    Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
     Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct);
     Task<AlertReport> ReadAlertsAsync(WeatherLocation location, CancellationToken ct);
 
@@ -21,6 +15,18 @@ public interface IWeatherPaneInputs
     /// alert coverage reads as not covered.
     /// </summary>
     Task<PlaceReadings> ReadLatestAsync(WeatherLocation location, CancellationToken ct);
+}
+
+public interface IWeatherSettingsInputs
+{
+    Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct);
+    Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
+    Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct);
+    Task<bool> RenameAsync(long id, string label, CancellationToken ct);
+    Task<bool> RemoveAsync(long id, CancellationToken ct);
+    Task<bool> SetDefaultAsync(long id, CancellationToken ct);
+    Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
+    Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
 }
 
 /// <summary>

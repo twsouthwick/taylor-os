@@ -1,6 +1,6 @@
 @using TayOs.Accounts
 
-<a href="@($"./{TayOs.Components.Panes.Accounts.AccountsPaneView.PaneId}?accounts=change&account={Uri.EscapeDataString(Alias)}&addAccess={(int)Access}")" target="_top">Add @AccountAccessText.Label(Access).ToLowerInvariant() access</a>
+<a href="@($"./{AccountSetupLinks.AccountsPath}?accounts=change&account={Uri.EscapeDataString(Alias)}&addAccess={(int)Access}")" target="_top">Add @AccountAccessText.Label(Access).ToLowerInvariant() access</a>
 
 @code {
     [Parameter, EditorRequired] public string Alias { get; set; } = "";

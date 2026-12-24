@@ -11,8 +11,11 @@ public interface IPaneView
     string? TabGroup => null;
     string RouteSegment => Id;
     bool IsDefaultRoute => false;
+    bool HasRootRoute => Group != PaneGroup.RouteOnly;
+    PaneDestination LandingDestination => new(Id);
     IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     bool ShowsWorkQueue => false;
+    PaneVisibility Visibility => PaneVisibility.Always;
     RenderFragment<PaneViewContext> Content { get; }
 
     /// <summary>Optional read-access guidance for this pane's account setup link.</summary>

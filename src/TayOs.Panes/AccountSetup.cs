@@ -29,10 +29,12 @@ public sealed record AccountSetupContext(string? IntentKey, AccountSetupIntent? 
 
 public static class AccountSetupLinks
 {
-    public const string AccountsPath = "accounts";
+    public const string Section = "accounts";
+    public const string AccountsPath = SettingsPaneView.PaneId + "/" + Section;
     public const string AddSection = "add";
     public const string AddPath = AccountsPath + "/" + AddSection;
-    public static PaneDestination Destination { get; } = new(AccountsPath, AddSection);
+    public static PaneDestination AccountsDestination { get; } = SettingsPaneView.Destination(Section);
+    public static PaneDestination Destination { get; } = SettingsPaneView.Destination(Section, AddSection);
 
     public static string Open(string? intent = null, string? returnTo = null, string? account = null) =>
         QueryHelpers.AddQueryString("./" + AddPath, new Dictionary<string, string?>

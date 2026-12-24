@@ -105,7 +105,8 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
             policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
         builder.Services.AddAntiforgery();
-        builder.Services.AddSingleton(new PaneRoutes([new AccountsPaneView(), new CalendarPaneView(), new MailPaneView(), new TasksPaneView(), new TodayPaneView()]));
+        builder.Services.AddSettingsSection<AccountsSection>().AddPaneView<SettingsPaneView>()
+            .AddPaneView<CalendarPaneView>().AddPaneView<MailPaneView>().AddPaneView<TasksPaneView>().AddPaneView<TodayPaneView>();
         builder.Services.AddOptions<OAuthOptions>(registration.Scheme).Configure<FakeMailProvider>((options, provider) =>
         {
             options.TimeProvider = time;

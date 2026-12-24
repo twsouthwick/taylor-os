@@ -1,6 +1,6 @@
 @inherits PaneControlComponent<WeatherEditorControl>
 
-<PaneCard Title="Manage this place" HeadingId="weather-manage-title">
+<PaneCard Title="@($"Manage {Model.PlaceName}")" HeadingId="weather-manage-title">
     <form class="weather-form" @onsubmit="() => Model.Rename.InvokeAsync()" @onsubmit:preventDefault>
         <label for="weather-place-label">Private label</label>
         <div class="weather-form__row">

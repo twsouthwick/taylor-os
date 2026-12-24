@@ -1,0 +1,13 @@
+@namespace TayOs.Components.Panes.Settings
+@inherits PaneControlComponent<IReadOnlyList<ISettingsSection>>
+@inject PaneRoutes Routes
+
+<nav class="settings-sections" aria-label="Settings sections">
+    @foreach (var section in Model)
+    {
+        <a @key="section.Id" href="@Routes.Href(SettingsPaneView.Destination(section.Id))"
+           aria-current="@(section.Id == Navigation?.Current.Section ? "page" : null)">
+            <span aria-hidden="true">@section.Icon</span> @section.Title
+        </a>
+    }
+</nav>

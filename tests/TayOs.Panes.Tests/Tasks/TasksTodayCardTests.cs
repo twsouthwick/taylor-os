@@ -111,7 +111,7 @@ public sealed class TasksTodayCardTests
         card.WaitForAssertion(() => Assert.Equal(["Saved task"], Titles(card)));
         Assert.Contains("Stale: Refresh failed", card.Find("[data-state=tasks-today-stale]").TextContent);
         Assert.Contains("Failed: Tasks are unavailable.", card.Find("[data-state=tasks-today-source-unavailable]").TextContent);
-        Assert.Equal("./accounts", card.Find("[data-state=tasks-today-reconnect] a").GetAttribute("href"));
+        Assert.Equal("./settings/accounts", card.Find("[data-state=tasks-today-reconnect] a").GetAttribute("href"));
         Assert.Contains("Mail only doesn't have Tasks access.", card.Find("[data-state=tasks-today-no-access]").TextContent);
 
         inputs.Data = new([inputs.Data.Sources[0], inputs.Data.Sources[3]], []);
@@ -171,7 +171,7 @@ public sealed class TasksTodayCardTests
         ui.Services.AddSingleton<ITasksPaneInputs>(inputs);
         ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         ui.Services.AddSingleton<TimeProvider>(clock ?? new FakeTimeProvider(Now));
-        ui.Services.AddSingleton(new PaneRoutes([new TasksPaneView(), new AccountsPaneView()]));
+        ui.Services.AddSettingsSection<AccountsSection>().AddPaneView<TasksPaneView>().AddPaneView<SettingsPaneView>();
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/tasks.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
         return ui;
     }

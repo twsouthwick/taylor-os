@@ -22,7 +22,7 @@ public sealed class TodayTab : ControlPane
     [Inject] private ILogger<TodayTab> Logger { get; set; } = default!;
     [Inject] private PaneViewManager Panes { get; set; } = default!;
     [Inject] private IEnumerable<ITodayCardContributor> TodayCardContributors { get; set; } = default!;
-    [Inject] private IEnumerable<ITodaySetupSource> SetupSources { get; set; } = default!;
+    [Inject] private IEnumerable<ISettingsSection> SettingsSections { get; set; } = default!;
 
     private TodayPaneState State { get; set; } = default!;
     private TodaySetupState _setup = default!;
@@ -65,12 +65,11 @@ public sealed class TodayTab : ControlPane
         if (Features.Mail)
             Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
 
-        _setup = new TodaySetupState(SetupSources.ToArray(), Failures, Logger);
-        for (var index = 0; index < _setup.Sources.Count; index++)
+        _setup = new TodaySetupState(SettingsSections.ToArray(), Failures, Logger);
+        if (Context.OwnerId is { } owner && IsCurrentOwner(owner) && Services.GetService<ITayOsUser>() is { } user
+            && user.Id == owner && _setup.HasSections)
         {
-            var source = index;
-            Watch(_setup.Sources[source].Topics, () => Context.OwnerId is { } owner && IsCurrentOwner(owner)
-                ? _setup.ReadAsync(source, owner, Lifetime) : Task.CompletedTask);
+            WatchUserFeatures(user, () => IsCurrentOwner(owner) ? _setup.LoadAsync(user, Lifetime) : Task.CompletedTask);
         }
     }
 
@@ -89,12 +88,13 @@ public sealed class TodayTab : ControlPane
 
     private Task UpdateSetupAsync()
     {
-        if (Context.OwnerId is not { } owner || !IsCurrentOwner(owner))
+        if (!_setup.HasSections || Context.OwnerId is not { } owner || !IsCurrentOwner(owner)
+            || Services.GetService<ITayOsUser>() is not { } user || user.Id != owner)
         {
             _setup.Reset();
             return Task.CompletedTask;
         }
-        return _setup.IsOwner(owner) ? Task.CompletedTask : _setup.LoadAsync(owner, Lifetime);
+        return _setup.IsOwner(owner) ? Task.CompletedTask : _setup.LoadAsync(user, Lifetime);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -127,7 +127,7 @@ public sealed class TodayTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         // The Paper keeps its URL, but Today only promotes it once a source confirms the owner has something to print.
-        if (_setup.Sources.Count == 0 || _setup.Confirmed)
+        if (_setup.Confirmed)
             yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
                 new("Open The Today Paper", default) { Href = "today/paper", SameTab = true, Kind = PaneActionKind.Primary });
 

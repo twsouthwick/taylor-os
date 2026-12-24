@@ -53,7 +53,7 @@ public sealed class ConnectedAccountOAuthTests
         var destination = Assert.IsType<Uri>(response.Headers.Location);
         if (expected.Length == 0)
         {
-            Assert.Equal("/accounts?accounts=select-access", destination.OriginalString);
+            Assert.Equal("/settings/accounts?accounts=select-access", destination.OriginalString);
         }
         else
         {
@@ -105,7 +105,7 @@ public sealed class ConnectedAccountOAuthTests
             _ => challenge.CallbackUrl("no-fake-code"),
         };
         var location = await owner.CallbackAsync(callback, includeCorrelation: correlation);
-        Assert.Equal(correlation ? $"/accounts/add?accounts={outcome}&intent=calendar&returnTo=calendar" : "/accounts?accounts=failed",
+        Assert.Equal(correlation ? $"/settings/accounts/add?accounts={outcome}&intent=calendar&returnTo=calendar" : "/settings/accounts?accounts=failed",
             location);
         if (outcome == "connected")
         {
@@ -121,8 +121,9 @@ public sealed class ConnectedAccountOAuthTests
     }
 
     [Theory]
-    [InlineData(null, "/accounts/add?accounts=connected")]
-    [InlineData("", "/accounts/add?accounts=connected&returnTo=")]
+    [InlineData(null, "/settings/accounts/add?accounts=connected")]
+    [InlineData("", "/settings/accounts/add?accounts=connected&returnTo=")]
+    [InlineData("settings/accounts", "/settings/accounts/add?accounts=connected&returnTo=settings%2Faccounts")]
     public async Task GenericSetupKeepsItsAccountsOrTodayReturnWithoutAnIntent(string? returnTo, string expected)
     {
         var stores = new OwnerStores();
@@ -159,13 +160,14 @@ public sealed class ConnectedAccountOAuthTests
         var callback = QueryHelpers.AddQueryString(challenge.Path, new Dictionary<string, string?>
             { ["state"] = challenge.State, ["error"] = "access_denied" });
 
-        Assert.Equal($"/accounts/add?accounts=denied&intent=calendar&returnTo=calendar&account={alias}", await owner.CallbackAsync(callback));
+        Assert.Equal($"/settings/accounts/add?accounts=denied&intent=calendar&returnTo=calendar&account={alias}", await owner.CallbackAsync(callback));
         Assert.Equal(0, test.Provider.ExchangeAttempts);
     }
 
     [Theory]
     [InlineData("not-registered", "calendar")]
     [InlineData("calendar", "//outside.test")]
+    [InlineData("calendar", "settings/accounts/add")]
     [InlineData("calendar", "mail/analysis?returnTo=https://outside.test")]
     public async Task TamperedContextDoesNotStartProviderAuthorization(string intent, string returnTo)
     {
@@ -210,7 +212,7 @@ public sealed class ConnectedAccountOAuthTests
             _ => throw new ArgumentOutOfRangeException(nameof(failure))
         };
 
-        Assert.Equal("/accounts?accounts=failed", result);
+        Assert.Equal("/settings/accounts?accounts=failed", result);
         Assert.Equal(0, test.Provider.ExchangeAttempts);
         Assert.Empty(store.ReceivedCalls());
 
@@ -258,7 +260,7 @@ public sealed class ConnectedAccountOAuthTests
         using var denied = await other.PostAsync(path, access: access);
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
         var start = await test.BeginAsync(owner, path);
-        Assert.Equal("/accounts?accounts=reconnected", await owner.CallbackAsync(test.Authorize(start, mailbox, "reconnect")));
+        Assert.Equal("/settings/accounts?accounts=reconnected", await owner.CallbackAsync(test.Authorize(start, mailbox, "reconnect")));
 
         await store[ownerId].Received(1).GetReconnectTargetAsync(target.Id, Arg.Any<CancellationToken>());
         await store[other.Session.OwnerId].Received(1).GetReconnectTargetAsync(target.Id, Arg.Any<CancellationToken>());
@@ -294,7 +296,7 @@ public sealed class ConnectedAccountOAuthTests
         }
 
         using var none = await owner.PostAsync(path);
-        Assert.Equal("/accounts?accounts=select-access", none.Headers.Location?.OriginalString);
+        Assert.Equal("/settings/accounts?accounts=select-access", none.Headers.Location?.OriginalString);
         if (provider == "google")
         {
             using var unsupported = await owner.PostAsync(path, access: ConnectedAccountAccess.CalendarWrite);
@@ -326,7 +328,7 @@ public sealed class ConnectedAccountOAuthTests
         var profile = test.Provider.Seed(ownerId, "provider-subject", "synthetic");
         // Earlier provider consent may still appear in the token response after the owner turns Tasks off.
         var returned = choice == "16" ? "Mail.Read Tasks.Read" : "Mail.Read https://graph.microsoft.com/Tasks.ReadWrite";
-        Assert.Equal("/accounts?accounts=reconnected", await owner.CallbackAsync(test.Authorize(start, profile, "tasks-access", scope: returned)));
+        Assert.Equal("/settings/accounts?accounts=reconnected", await owner.CallbackAsync(test.Authorize(start, profile, "tasks-access", scope: returned)));
         await store[ownerId].Received(1).SaveGrantAsync(target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
             Arg.Any<CancellationToken>(), expected);
     }
@@ -394,7 +396,7 @@ public sealed class ConnectedAccountOAuthTests
         store[ownerId].SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
             extra).Returns(new ConnectedAccountSave("connected", Saved));
         var start = await test.BeginAsync(owner, path, extra, ["openid", "profile", "email", "test.contacts"]);
-        Assert.Equal("/accounts?accounts=connected", await owner.CallbackAsync(test.Authorize(start, mailbox, "contacts",
+        Assert.Equal("/settings/accounts?accounts=connected", await owner.CallbackAsync(test.Authorize(start, mailbox, "contacts",
             scope: "openid test.contacts https://www.googleapis.com/auth/gmail.readonly")));
         await store[ownerId].Received(1).SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
             Arg.Any<CancellationToken>(), extra);
@@ -411,7 +413,7 @@ public sealed class ConnectedAccountOAuthTests
         store[ownerId].SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
             Arg.Any<ConnectedAccountAccess>()).Returns(new ConnectedAccountSave("connected", Saved));
         var start = await test.BeginAsync(owner, "/auth/accounts/graph/connect");
-        Assert.Equal("/accounts?accounts=connected-partial-11", await owner.CallbackAsync(test.Authorize(start, mailbox, "partial",
+        Assert.Equal("/settings/accounts?accounts=connected-partial-11", await owner.CallbackAsync(test.Authorize(start, mailbox, "partial",
             scope: "openid profile email Mail.Read https://graph.microsoft.com/Calendars.ReadWrite")));
         await store[ownerId].Received(1).SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
             Arg.Any<CancellationToken>(), ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.CalendarWrite);
@@ -429,7 +431,7 @@ public sealed class ConnectedAccountOAuthTests
         store[ownerId].GetReconnectTargetAsync(target.Id, Arg.Any<CancellationToken>()).Returns(target);
         store[ownerId].SaveGrantAsync(default, default!, default!, default, default).ReturnsForAnyArgs(new ConnectedAccountSave("reconnected", Saved));
         var reconnect = await test.BeginAsync(owner, $"/auth/accounts/google/reconnect/{target.Id}", ConnectedAccountAccess.CalendarRead);
-        Assert.Equal("/accounts?accounts=reconnected", await owner.CallbackAsync(test.Authorize(reconnect, mailbox, "narrow",
+        Assert.Equal("/settings/accounts?accounts=reconnected", await owner.CallbackAsync(test.Authorize(reconnect, mailbox, "narrow",
             scope: "openid https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.modify")));
         await store[ownerId].Received(1).SaveGrantAsync(target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
             Arg.Any<CancellationToken>(), ConnectedAccountAccess.CalendarRead);
@@ -449,7 +451,7 @@ public sealed class ConnectedAccountOAuthTests
         using var invalid = await owner.PostAsync(path, includeAntiforgery: false);
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         using var retired = await owner.PostAsync(path);
-        Assert.Equal("/accounts?accounts=option-moved", retired.Headers.Location?.OriginalString);
+        Assert.Equal("/settings/accounts?accounts=option-moved", retired.Headers.Location?.OriginalString);
         Assert.False(retired.Headers.Contains("Set-Cookie"));
         Assert.Empty(store.ReceivedCalls());
     }
@@ -464,7 +466,7 @@ public sealed class ConnectedAccountOAuthTests
         var mailbox = test.Provider.Seed(ownerId, "synthetic-subject", "synthetic mailbox");
         var start = await test.BeginAsync(owner, "/auth/accounts/google/connect");
 
-        Assert.Equal("/accounts?accounts=no-access", await owner.CallbackAsync(test.Authorize(start, mailbox, "partial", scope: "openid email")));
+        Assert.Equal("/settings/accounts?accounts=no-access", await owner.CallbackAsync(test.Authorize(start, mailbox, "partial", scope: "openid email")));
         Assert.Equal(1, test.Provider.ExchangeAttempts);
         Assert.Empty(store.ReceivedCalls());
     }
@@ -486,7 +488,7 @@ public sealed class ConnectedAccountOAuthTests
         store[ownerId].GetReconnectTargetAsync(target.Id, Arg.Any<CancellationToken>()).Returns(target);
         var start = await test.BeginAsync(owner, $"/auth/accounts/google/reconnect/{target.Id}");
 
-        Assert.Equal("/accounts?accounts=failed", await owner.CallbackAsync(test.Authorize(start, mailbox, "failed-reconnect")));
+        Assert.Equal("/settings/accounts?accounts=failed", await owner.CallbackAsync(test.Authorize(start, mailbox, "failed-reconnect")));
         Assert.Equal(1, test.Provider.ExchangeAttempts);
         Assert.Single(store.ReceivedCalls()); // Only the reconnect lookup, never SaveAsync.
     }
@@ -509,7 +511,7 @@ public sealed class ConnectedAccountOAuthTests
         using var notOwned = await other.PostAsync(path);
         Assert.Equal(HttpStatusCode.NotFound, notOwned.StatusCode);
         using var removed = await owner.PostAsync(path);
-        Assert.Equal("/accounts?accounts=removed-google", removed.Headers.Location?.OriginalString);
+        Assert.Equal("/settings/accounts?accounts=removed-google", removed.Headers.Location?.OriginalString);
         await store[ownerId].Received(1).RemoveAsync(id, Arg.Any<CancellationToken>());
         await store[other.Session.OwnerId].Received(1).RemoveAsync(id, Arg.Any<CancellationToken>());
         Assert.Equal(0, test.Provider.ExchangeAttempts);

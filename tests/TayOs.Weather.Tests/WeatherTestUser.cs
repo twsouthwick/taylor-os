@@ -46,7 +46,10 @@ internal sealed class WeatherTestUser
 
     private sealed record User(Guid Id, IFeatureCollection Features, IChangeToken ChangeToken) : ITayOsUser;
 
-    private sealed record Context(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext;
+    private sealed record Context(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
+    {
+        public void Watch(ChangeTopic topic) { }
+    }
 }
 
 /// <summary>Saved places held in memory; only listing and the unit are supported.</summary>
