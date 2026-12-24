@@ -8,7 +8,7 @@ namespace TayOs.Google;
 /// Lists Gmail labels as a folder tree, nested by <c>/</c>, and reads one label's changes with history filtered by that label.
 /// It sends only GET requests, built by the Gmail v1 client.
 /// </summary>
-internal sealed class GmailMailFoldersFeature(AccountBinding binding) : IMailFoldersFeature
+internal sealed class GmailMailFoldersFeature(IAccountFeatureContext context) : IMailFoldersFeature
 {
     public async Task<IReadOnlyList<MailFolder>?> ListTreeAsync(CancellationToken ct) => await ListLabelsAsync(ct);
 
@@ -25,13 +25,13 @@ internal sealed class GmailMailFoldersFeature(AccountBinding binding) : IMailFol
     }
 
     private Task<IReadOnlyList<MailFolder>> ListLabelsAsync(CancellationToken ct) =>
-        binding.Tokens.ReadWithRetryAsync(token => GmailLabelReader.ListAsync(binding.Http, token, ct), ct);
+        context.Tokens.ReadWithRetryAsync(token => GmailLabelReader.ListAsync(context.Http, token, ct), ct);
 
     public async Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(folderId);
-        var (changes, labels) = await binding.Tokens.ReadWithRetryAsync(token =>
-            GmailInboxReader.ReadAsync(binding.Http, new(token, cursor), folderId, ct), ct);
+        var (changes, labels) = await context.Tokens.ReadWithRetryAsync(token =>
+            GmailInboxReader.ReadAsync(context.Http, new(token, cursor), folderId, ct), ct);
         return new MailFolderChanges(
             [.. changes.Upserts.Select(m => new MailFolderMessage(m, labels.TryGetValue(m.Id, out var l) ? l : [folderId]))],
             changes.Removed, changes.NextCursor, changes.HasMore, changes.IsFullSnapshot)

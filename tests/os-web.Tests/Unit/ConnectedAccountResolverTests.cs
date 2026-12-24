@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Data;
 using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -69,15 +71,11 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
-    public async Task AFeaturePolicyRemovesTheFeaturesItDeniesForTheAccount()
+    public async Task ADenialLinkRemovesTheFeatureAndRecordsTheDenial()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar | ConnectedAccountAccess.CalendarWrite);
         Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, ConnectedAccountAccess.All);
-        var policy = Substitute.For<IAccountFeaturePolicy>();
-        policy.AllowsAsync(Arg.Any<AccountGrant>(), Arg.Any<Type>(), Arg.Any<CancellationToken>()).Returns(true);
-        policy.AllowsAsync(Arg.Is<AccountGrant>(grant => grant.ConnectionId == "alias-1"), typeof(ICalendarWriteFeature),
-            Arg.Any<CancellationToken>()).Returns(false);
-        var resolver = CreateResolver(policy: policy);
+        var resolver = CreateResolver(configure: tayOs => tayOs.AddFeatureProvider<IAccountFeatureContext, DenyFirstCalendarWrites>(order: 10));
 
         var denied = (await resolver.GetAsync("alias-1", default))!;
         Assert.Null(denied.Features.Get<ICalendarWriteFeature>());
@@ -90,6 +88,51 @@ public sealed class ConnectedAccountResolverTests
         var allowed = (await resolver.GetAsync("alias-2", default))!;
         Assert.NotNull(allowed.Features.Get<ICalendarWriteFeature>());
         Assert.Null(allowed.Features.Get<AccountFeatureDenials>());
+    }
+
+    [Fact]
+    public async Task ADecoratorLinkWrapsTheProvidersCalendarReads()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail | Calendar);
+        var resolver = CreateResolver(configure: tayOs => tayOs.AddFeatureProvider<IAccountFeatureContext, WrapCalendarReads>(order: 10));
+
+        var account = (await resolver.GetAsync("alias-1", default))!;
+
+        var wrapped = Assert.IsType<WrappedCalendar>(account.Calendar);
+        Assert.Equal("GoogleCalendarReadFeature", wrapped.Inner.GetType().Name);
+    }
+
+    [Fact]
+    public async Task TheScopeFilterRunsLastAndKeepsMarkersAndUncoveredFeatures()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail);
+        var resolver = CreateResolver(configure: tayOs => tayOs.AddFeatureProvider<IAccountFeatureContext, AddUngrantedFeatures>(order: 1000));
+
+        var account = (await resolver.GetAsync("alias-1", default))!;
+
+        // The calendar scopes weren't granted, so a later link's calendar features are removed; the rest stay.
+        Assert.Null(account.Calendar);
+        Assert.Null(account.CalendarWrites);
+        Assert.NotNull(account.Features.Get<UncoveredFeature>());
+        Assert.True(account.IsNotAllowed<IMailMoveFeature>());
+        Assert.NotNull(account.Inbox);
+    }
+
+    [Fact]
+    public async Task ProviderLinksStandAsideForOtherProvidersRows()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail);
+        _accounts[Owner].GetGrantAsync("alias-1", Arg.Any<CancellationToken>())
+            .Returns(Grant("alias-1", ConnectedAccountProviders.Graph, Mail) with
+            {
+                ProviderRow = new OtherProviderRow { ProviderAccountId = "synthetic-subject" }
+            });
+
+        var account = (await CreateResolver().GetAsync("alias-1", default))!;
+
+        // Neither provider binds an account whose row isn't its own.
+        Assert.Null(account.Inbox);
+        Assert.Null(account.Conversations);
     }
 
     [Fact]
@@ -155,18 +198,6 @@ public sealed class ConnectedAccountResolverTests
 
         Assert.Null(account.CalendarWrites);
         Assert.Equal("Google", account.Provider.CalendarLabel);
-    }
-
-    [Fact]
-    public async Task FeaturesAreReadOnlyOnceBound()
-    {
-        Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: false);
-
-        var account = (await CreateResolver().GetAsync("alias-1", default))!;
-
-        Assert.True(account.Features.IsReadOnly);
-        Assert.Throws<InvalidOperationException>(() => account.Features.Set(_writer));
-        Assert.Throws<InvalidOperationException>(() => account.Features[typeof(IMailMoveFeature)] = null);
     }
 
     [Fact]
@@ -357,11 +388,11 @@ public sealed class ConnectedAccountResolverTests
     private AccountGrant Grant(string alias, string provider, ConnectedAccountAccess capabilities) =>
         new(alias, provider, "synthetic-subject", Guid.NewGuid(),
             new DelegatedTokens("synthetic-access", "synthetic-refresh", _time.GetUtcNow().AddHours(1), "synthetic-client.apps.googleusercontent.com"), [],
-            capabilities, "synthetic@example.test");
+            capabilities, "synthetic@example.test") { ProviderRow = TestAccountProviders.Row(provider, "synthetic-subject") };
 
     private ConnectedAccountResolver CreateResolver(bool registerCalendar = true, bool registerCleanup = true,
         IDelegatedTokenRefresher? refresher = null, HttpClient? googleCalendar = null, bool registerCalendarChanges = true,
-        HttpMessageHandler? mail = null, Guid? owner = null, IAccountFeaturePolicy? policy = null)
+        HttpMessageHandler? mail = null, Guid? owner = null, Action<ITayOsBuilder>? configure = null)
     {
         var user = owner ?? Owner;
         var settings = TestAccountProviders.Settings(key => key switch
@@ -371,9 +402,11 @@ public sealed class ConnectedAccountResolverTests
             "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://tayos.example.test",
             _ => null
         });
-        var services = new ServiceCollection().AddSingleton<TimeProvider>(_time).AddOptions();
-        services.AddTestMicrosoft();
-        services.AddTestGoogle();
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        var services = builder.Services.AddSingleton<TimeProvider>(_time).AddOptions();
+        builder.RegisterTestAccountProviders();
+        builder.TayOs.AddConnectedAccountResolver();
+        configure?.Invoke(builder.TayOs);
         services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
         services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Google);
         services.AddSingleton(MailHtml.Converter);
@@ -403,10 +436,6 @@ public sealed class ConnectedAccountResolverTests
             http.CreateClient(TestAccountProviders.GoogleCalendarClient).Returns(_ => googleCalendar ?? new HttpClient());
             services.AddSingleton(http);
         }
-        if (policy is not null)
-        {
-            services.AddSingleton(policy);
-        }
         foreach (var key in new[] { ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google })
         {
             services.RemoveAllKeyed<IProviderAccountStore>(key);
@@ -415,11 +444,62 @@ public sealed class ConnectedAccountResolverTests
         var provider = services.BuildServiceProvider();
         var connections = new AccountConnections(provider, provider.GetServices<AccountProviderDefinition>());
         return new ConnectedAccountResolver(connections, settings,
-            provider.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, provider, _time,
+            provider.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, provider,
+            provider.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), _time,
             new CurrentUserChanges(_changes, TestUsers.User(user)), NullLogger<ConnectedAccountResolver>.Instance);
     }
 
     internal interface IUnsupportedFeature;
+
+    private sealed class OtherProviderRow : ProviderAccountRow;
+
+    private sealed class UncoveredFeature;
+
+    private sealed class DenyFirstCalendarWrites : IFeatureProvider<IAccountFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        {
+            if (context.Host.Alias == "alias-1")
+            {
+                context.Deny<ICalendarWriteFeature>();
+            }
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class WrapCalendarReads : IFeatureProvider<IAccountFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        {
+            if (context.Host.Features.Get<ICalendarReadFeature>() is { } inner)
+            {
+                context.Host.Features.Set<ICalendarReadFeature>(new WrappedCalendar(inner));
+            }
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class WrappedCalendar(ICalendarReadFeature inner) : ICalendarReadFeature
+    {
+        public ICalendarReadFeature Inner => inner;
+
+        public Task<ProviderCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
+            inner.ReadCalendarsAsync(from, until, ct);
+    }
+
+    // Registered after the provider links, it sets features the grant doesn't allow and denies one it does.
+    private sealed class AddUngrantedFeatures : IFeatureProvider<IAccountFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        {
+            context.Host.Features.Set(Substitute.For<ICalendarReadFeature>());
+            context.Host.Features.Set(Substitute.For<ICalendarWriteFeature>());
+            context.Host.Features.Set(new UncoveredFeature());
+            context.Host.Features.Set(Substitute.For<IMailMoveFeature>());
+            context.Deny<IMailMoveFeature>();
+            return ValueTask.CompletedTask;
+        }
+    }
 
     private sealed class StubTransport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {

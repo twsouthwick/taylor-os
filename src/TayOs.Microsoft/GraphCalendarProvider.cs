@@ -9,16 +9,16 @@ using Microsoft.Kiota.Abstractions;
 namespace TayOs.Providers.Microsoft;
 
 /// <summary>Reads calendars with the account's token, refreshing a rejected token once.</summary>
-internal sealed class GraphCalendarReadFeature(AccountBinding binding, GraphCalendarProvider reader) : ICalendarReadFeature
+internal sealed class GraphCalendarReadFeature(IAccountFeatureContext context, GraphCalendarProvider reader) : ICalendarReadFeature
 {
     public Task<ProviderCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
-        new CalendarTokenSource(binding.Tokens).ReadWithRetryAsync(token =>
-            reader.ReadCalendarsAsync(binding.Grant.Tokens with { AccessToken = token }, from, until, ct), ct);
+        new CalendarTokenSource(context.Tokens).ReadWithRetryAsync(token =>
+            reader.ReadCalendarsAsync(token, from, until, ct), ct);
 }
 
 /// <summary>
 /// Reads an Outlook account's calendars through Microsoft Graph with read-only requests. The account's
-/// <see cref="ICalendarReadFeature"/> calls it with the binding's current token.
+/// <see cref="ICalendarReadFeature"/> calls it with the account's current token.
 /// </summary>
 internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentClient)
 {
@@ -27,7 +27,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
     private const string ItemPath = "$.value[*]";
     private const string NextLinkPath = "$['@odata.nextLink']";
 
-    public async Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
+    public async Task<ProviderCalendar[]> ReadCalendarsAsync(string accessToken, DateTimeOffset from, DateTimeOffset until,
         CancellationToken ct)
     {
         // A grant issued to an earlier app registration can't be used with the current one; the owner must reconnect.
@@ -35,7 +35,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
-        var graph = new GraphSdkSession(client, grant.AccessToken);
+        var graph = new GraphSdkSession(client, accessToken);
         var calendarList = graph.Client.Me.Calendars;
         var calendars = await ReadPagesAsync(graph, CalendarList,
             calendarList.ToGetRequestInformation(config => config.QueryParameters.Select = ["id", "name"]).URI,

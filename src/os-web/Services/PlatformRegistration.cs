@@ -28,7 +28,7 @@ internal static class PlatformRegistration
             services.AddTaylorOsExecutionScopes();
             builder.AddSharedCache();
             services.AddOwnerChanges();
-            services.AddConnectedAccountResolver();
+            tayOs.AddConnectedAccountResolver();
             tayOs.AddAI().AddConnectedAccountState().AddJobs();
             return tayOs.AddUserFeatures();
         }
