@@ -97,6 +97,20 @@ public sealed class TasksTodayCardTests
     }
 
     [Fact]
+    public void HiddenTasksPaneHasNoReaderLinksButKeepsAccountRecovery()
+    {
+        var inputs = new Inputs(new([Source("work", "Work", TaskSourceStatus.Stale,
+            List("work", "Projects", ("Saved task", new DateDue(new(2026, 12, 23)), false)))],
+            [new("missing", "Mail only", ConnectedAccountAccess.TasksRead)]));
+        using var ui = CreateContext(inputs);
+        var card = Render(ui, hiddenPanes: new HashSet<string> { TasksPaneView.PaneId });
+
+        card.WaitForAssertion(() => Assert.Equal(["Saved task"], Titles(card)));
+        Assert.Empty(card.FindAll("button"));
+        Assert.Equal("./settings/accounts", Assert.Single(card.FindAll("a")).GetAttribute("href"));
+    }
+
+    [Fact]
     public void ShowsEachAccountsStateAndOnlySaysNothingIsDueWhenEveryReadSucceeded()
     {
         var inputs = new Inputs(new([
@@ -176,12 +190,13 @@ public sealed class TasksTodayCardTests
         return ui;
     }
 
-    private IRenderedComponent<TasksTodayCard> Render(BunitContext ui, IReadOnlyList<WorkItemProgress>? jobs = null) =>
+    private IRenderedComponent<TasksTodayCard> Render(BunitContext ui, IReadOnlyList<WorkItemProgress>? jobs = null,
+        IReadOnlySet<string>? hiddenPanes = null) =>
         ui.Render<CascadingValue<PaneNavigation>>(parameters => parameters
             .Add(value => value.Value, new PaneNavigation(new(TasksPaneView.PaneId),
                 EventCallback.Factory.Create<PaneDestination>(this, _navigated.Add)))
             .AddChildContent<TasksTodayCard>(card => card.Add(c => c.Context,
-                new PaneViewContext(jobs ?? [], null, default, default, OwnerId: _owner))))
+                new PaneViewContext(jobs ?? [], null, default, default, OwnerId: _owner) { HiddenPanes = hiddenPanes })))
             .FindComponent<TasksTodayCard>();
 
     private TaskSourceSnapshot Source(string alias, string name, TaskSourceStatus status, params TaskListSnapshot[] lists) =>

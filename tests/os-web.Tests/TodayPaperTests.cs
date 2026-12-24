@@ -75,7 +75,7 @@ public sealed class TodayPaperTests
             editorial => Assert.NotNull(editorial.QuerySelector(".paper-lead")),
             rail => Assert.NotNull(rail.QuerySelector("#paper-agenda")));
         Assert.Single(page.FindAll(".paper h2"), heading => heading.TextContent == "Review the proofs");
-        Assert.Equal("./today", page.Find(".paper-toolbar a").GetAttribute("href"));
+        Assert.Equal("./", page.Find(".paper-toolbar a").GetAttribute("href"));
 
         await page.FindAll(".paper-layouts button")[1].ClickAsync(new());
         Assert.Empty(page.FindAll(".paper-lead"));

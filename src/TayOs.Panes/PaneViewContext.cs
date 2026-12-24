@@ -21,6 +21,7 @@ public sealed record PaneViewContext(
     public string? ChangeAccessAlias { get; init; }
     public ConnectedAccountAccess? AddAccess { get; init; }
     public AccountSetupContext? AccountSetup { get; init; }
+    public IReadOnlySet<string>? HiddenPanes { get; init; }
 }
 
 public abstract class PaneComponent : ComponentBase, IDisposable

@@ -650,8 +650,9 @@ rechecks on `ITayOsUser.ChangeToken` and leaves unreadable panes visible. A user
 
 Today is visible once any registered section's `ConfiguredWhen` holds. When the default pane is hidden,
 the root path opens the pane that declares `IPaneView.IsSetupLanding` (Settings) and stays there when
-the first source appears. The dashboard doesn't render the active pane until the owner's first
-visibility read finishes, so a hidden default never flashes.
+the first source appears. Global links back to the dashboard use the root path rather than a
+specific pane URL. The dashboard doesn't render the active pane until the owner's first visibility
+read finishes, so a hidden default never flashes.
 
 A section's `ConfiguredWhen` uses the same `UserFeatureRequirement` type and `SetupActions`
 contributes the commands shown on Today. An unreadable requirement is not evidence that an

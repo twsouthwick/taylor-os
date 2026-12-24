@@ -79,6 +79,10 @@ public sealed class TodaySetupBrowserTests
         await Expect(weatherPane).ToHaveCountAsync(0);
         await Expect(todayPane).ToHaveCountAsync(0);
 
+        await page.GetByRole(AriaRole.Link, new() { Name = "Taylor OS", Exact = true }).PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/").AbsoluteUri);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 })).ToBeVisibleAsync();
+
         // Weather only works without a mailbox, and setup discovery moves to a compact entry.
         fixture.Places = [Place];
         await OpenTodayAsync(page, origin);

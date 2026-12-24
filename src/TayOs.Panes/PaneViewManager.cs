@@ -5,8 +5,10 @@ namespace TayOs.Components.Panes;
 
 public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
 {
-    public IReadOnlyList<DashboardTab> Compose(PaneViewContext context, IReadOnlySet<string>? hiddenPanes = null) =>
-        panes.Where(pane => hiddenPanes?.Contains(pane.Id) != true).Select(pane => new DashboardTab
+    public IReadOnlyList<DashboardTab> Compose(PaneViewContext context, IReadOnlySet<string>? hiddenPanes = null)
+    {
+        context = context with { HiddenPanes = hiddenPanes };
+        return panes.Where(pane => hiddenPanes?.Contains(pane.Id) != true).Select(pane => new DashboardTab
         {
             Id = pane.Id,
             Title = pane.Title,
@@ -16,6 +18,7 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             ShowsWorkQueue = pane.ShowsWorkQueue,
             ControlPage = new(pane.Content, context)
         }).ToArray();
+    }
 
     public async Task<IReadOnlySet<string>> ReadHiddenPanesAsync(ITayOsUser user, IPaneFailures failures, ILogger logger,
         CancellationToken ct)

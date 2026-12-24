@@ -1,13 +1,12 @@
 ﻿@using Microsoft.AspNetCore.Components.Sections
 @using TayOs.Components.Panes
-@using TayOs.Components.Panes.Today
 @inherits LayoutComponentBase
 @inject PaneRoutes PaneRoutes
 
 <div class="app-shell">
     <header class="masthead">
         <div class="masthead-inner">
-            <a class="brand" href="@PaneRoutes.Href(new(TodayPaneView.PaneId))">
+            <a class="brand" href="./">
                 <span class="brand-mark" aria-hidden="true">T</span>
                 Taylor OS
             </a>
