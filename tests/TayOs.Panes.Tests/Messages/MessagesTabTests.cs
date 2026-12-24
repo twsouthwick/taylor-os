@@ -772,6 +772,57 @@ public sealed class MessagesTabTests
         }
     }
 
+    [Fact]
+    public async Task ALinkedConversationShowsWhenTheListFailsOrNoAccountIsConnected()
+    {
+        var source = new FakeSource(OneThread, new TimeoutException());
+        await using var context = CreateContext(source);
+
+        var tab = context.Render<CascadingValue<PaneNavigation>>(p => Select(p, "mail.work.budget"));
+        Assert.NotNull(tab.Find("[data-state=load-failed]"));
+        Assert.Equal("Budget review", tab.Find("[aria-label=Details] .pane-detail h3").TextContent);
+
+        source.Failure = null;
+        source.Result = PaneMessages.Empty;
+        await tab.Find("[data-state=load-failed] button").ClickAsync(new());
+        tab.Render(p => Select(p, "mail.work.gone"));
+        Assert.NotNull(tab.Find("[data-state=no-account]"));
+        Assert.Contains("This conversation is unavailable.", tab.Find("[aria-label=Details] [data-state=notice]").TextContent);
+
+        static void Select(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, string key) =>
+            parameters.Add(c => c.Value, new PaneNavigation(MessagesPaneView.Thread(key), default))
+                .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+    }
+
+    [Fact]
+    public async Task EnteringADigestViewLeavesTheConversationPathAndReopeningTheCurrentOneRetriesItsRead()
+    {
+        var source = new FakeSource(OneThread);
+        await using var context = CreateContext(source, new FakeDigest(SavedDigest));
+        var current = MessagesPaneView.Thread("mail.work.budget");
+        var navigated = new List<PaneDestination>();
+        source.PendingThread = (_, _) => Task.FromException<PaneThreadDetail?>(new TimeoutException());
+        var tab = context.Render<CascadingValue<PaneNavigation>>(Parameters);
+        Assert.Contains("couldn't be loaded", tab.Find("[aria-label=Details] [data-state=messages-failed]").TextContent);
+
+        // Choosing the conversation the URL already names reads it again rather than navigating.
+        source.PendingThread = null;
+        await tab.Find(".thread-row").ClickAsync(new());
+        Assert.Empty(navigated);
+        Assert.Equal(2, source.MessageReads.Count);
+        Assert.Empty(tab.FindAll("[data-state=messages-failed]"));
+
+        await tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Digest")).ClickAsync(new());
+        Assert.Equal(new PaneDestination(MessagesPaneView.PaneId), Assert.Single(navigated));
+        current = navigated[0];
+        tab.Render(Parameters);
+        Assert.Equal("Digest", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+
+        void Parameters(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters) =>
+            parameters.Add(c => c.Value, new PaneNavigation(current, EventCallback.Factory.Create<PaneDestination>(this, navigated.Add)))
+                .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+    }
+
     private static Task Navigate(IRenderedComponent<MessagesTab> tab, string text) =>
         tab.FindAll(".pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")?.TextContent == text).ClickAsync(new());
 
