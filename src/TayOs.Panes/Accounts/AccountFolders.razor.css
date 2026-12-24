@@ -1,10 +1,10 @@
 @media (max-width: 56rem), (pointer: coarse) {
-    .account-folders__tree ::deep(.pane-tree__row) {
+    .account-folders__tree ::deep .pane-tree__row {
         min-height: 44px;
     }
 
-    .account-folders__tree ::deep(.pane-tree__chevron),
-    .account-folders__tree ::deep(.pane-tree__check) {
+    .account-folders__tree ::deep .pane-tree__chevron,
+    .account-folders__tree ::deep .pane-tree__check {
         min-inline-size: 44px;
         min-block-size: 44px;
     }
