@@ -43,7 +43,7 @@ public sealed class PostgresAgentOrchestratorTests : IDisposable
     public async Task RefreshDecodesOnlyJobsWhoseVersionChanged(bool newExecution)
     {
         var unchanged = WithResult(Job("Unchanged") with { Status = WorkItemStatus.Completed }, "Unchanged");
-        var updated = WithResult(Job("Updated") with { Status = WorkItemStatus.Running, ReplaySafe = true }, "Original");
+        var updated = WithResult(Job("Updated") with { Status = WorkItemStatus.Completed }, "Original");
         SetListedJobs(unchanged, updated);
         var orchestrator = Orchestrator;
 
@@ -51,9 +51,7 @@ public sealed class PostgresAgentOrchestratorTests : IDisposable
         var repeated = await orchestrator.GetAllAsync();
         _protector.Received(2).Unprotect(Arg.Any<byte[]>());
         Assert.Equal(["Unchanged", "Original"], repeated.Select(job => Assert.Single(job.Summaries).Value));
-        Assert.True(repeated[1].CanCancel);
 
-        updated = updated with { Status = WorkItemStatus.Failed };
         updated = WithResult(newExecution ? updated with { ExecutionId = Guid.NewGuid() }
             : updated with { UpdatedAt = updated.UpdatedAt.AddSeconds(1) }, "Updated");
         SetListedJobs(updated, unchanged);
@@ -61,8 +59,24 @@ public sealed class PostgresAgentOrchestratorTests : IDisposable
 
         _protector.Received(3).Unprotect(Arg.Any<byte[]>());
         Assert.Equal(["Updated", "Unchanged"], changed.Select(job => Assert.Single(job.Summaries).Value));
-        Assert.False(changed[0].CanCancel);
-        Assert.True(changed[0].CanRetry);
+    }
+
+    [Fact]
+    public async Task ReconnectedJobShowsItsNewStatusEvenWhenTheTimestampDidNotChange()
+    {
+        var reconnect = WithResult(Job("Sync") with { Status = WorkItemStatus.Reconnect, Message = "Reconnect the account." }, "Saved");
+        SetListedJobs(reconnect);
+        var orchestrator = Orchestrator;
+        Assert.Equal(WorkItemStatus.Reconnect, Assert.Single(await orchestrator.GetAllAsync()).Status);
+
+        var failed = reconnect with { Status = WorkItemStatus.Failed, Message = "Reconnected. Waiting for the next sync." };
+        SetListedJobs(failed);
+        _queue.GetAsync(failed.Id, default).Returns(failed);
+
+        var details = Assert.IsType<WorkItemProgress>(await orchestrator.GetByIdAsync(failed.Id.ToString()));
+        Assert.Equal((WorkItemStatus.Failed, failed.Message, reconnect.UpdatedAt), (details.Status, details.Message, details.UpdatedAt));
+        Assert.Equal(details, Assert.Single(await orchestrator.GetAllAsync()));
+        _protector.Received(2).Unprotect(Arg.Any<byte[]>());
     }
 
     [Fact]

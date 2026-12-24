@@ -18,8 +18,10 @@ internal sealed class ProtectedJobData(IDataProtectionProvider protection, TimeP
 
     public bool TryGetProgress(JobSnapshot job, [NotNullWhen(true)] out WorkItemProgress? progress)
     {
+        // Reconnecting an account can change a job's status and message without advancing UpdatedAt.
         if (_progress.TryGetValue((job.OwnerId, job.Id), out ProgressEntry? entry)
-            && entry is not null && entry.ExecutionId == job.ExecutionId && entry.UpdatedAt == job.UpdatedAt)
+            && entry is not null && entry.ExecutionId == job.ExecutionId && entry.UpdatedAt == job.UpdatedAt
+            && entry.Status == job.Status)
         {
             progress = entry.Progress;
             return true;
@@ -33,7 +35,7 @@ internal sealed class ProtectedJobData(IDataProtectionProvider protection, TimeP
         // Charge by stored text length plus a minimum entry size, but retain only the dashboard projection.
         var size = Math.Max(16 * 1024, sizeof(char) * (job.Payload.Length + (job.Result?.Length ?? 0L)
             + job.Message.Length + (job.ConnectionAlias?.Length ?? 0)));
-        _progress.Set((job.OwnerId, job.Id), new ProgressEntry(job.ExecutionId, job.UpdatedAt, progress),
+        _progress.Set((job.OwnerId, job.Id), new ProgressEntry(job.ExecutionId, job.UpdatedAt, job.Status, progress),
             new MemoryCacheEntryOptions { Size = size, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5) });
     }
 
@@ -90,7 +92,7 @@ internal sealed class ProtectedJobData(IDataProtectionProvider protection, TimeP
 
     public void Dispose() => _progress.Dispose();
 
-    private sealed record ProgressEntry(Guid ExecutionId, DateTimeOffset UpdatedAt, WorkItemProgress Progress);
+    private sealed record ProgressEntry(Guid ExecutionId, DateTimeOffset UpdatedAt, WorkItemStatus Status, WorkItemProgress Progress);
 
     private sealed class CacheClock(TimeProvider time) : ISystemClock
     {
