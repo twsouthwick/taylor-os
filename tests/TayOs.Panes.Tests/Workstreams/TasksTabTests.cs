@@ -51,7 +51,7 @@ public sealed class TasksTabTests
     }
 
     [Theory]
-    [InlineData(0, new[] { "Cancel" })]
+    [InlineData(0, new[] { "Cancel job" })]
     [InlineData(1, new string[0])]
     [InlineData(2, new string[0])]
     [InlineData(3, new[] { "Retry" })]
@@ -75,7 +75,8 @@ public sealed class TasksTabTests
 
         Assert.Equal("true", rendered.FindAll(".job-row")[index].GetAttribute("aria-current"));
         Assert.Equal(items[index].Title, rendered.Find(".pane-detail h3").TextContent);
-        Assert.Equal(actions, rendered.FindAll(".pane-detail__actions button").Select(button => button.TextContent).ToArray());
+        Assert.Equal(actions, rendered.FindAll(".pane-detail__actions button, .action-confirmation button")
+            .Select(button => button.TextContent).ToArray());
     }
 
     [Fact]
@@ -245,7 +246,9 @@ public sealed class TasksTabTests
         var rendered = Render(ui, context);
 
         await rendered.FindAll(".job-row")[0].ClickAsync(new());
-        await rendered.Find(".pane-detail__actions button").ClickAsync(new());
+        await rendered.Find(".action-confirmation button").ClickAsync(new());
+        Assert.Empty(cancelled);
+        await rendered.Find(".action-confirmation__actions button[data-action=destructive]").ClickAsync(new());
         await rendered.FindAll(".job-row")[1].ClickAsync(new());
         await rendered.Find(".pane-detail__actions button").ClickAsync(new());
 

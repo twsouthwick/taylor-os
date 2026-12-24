@@ -4,7 +4,7 @@
 {
     @if (unsubscribe.Status == OneClickUnsubscribeStatus.Available)
     {
-        <label class="cleanup-unsubscribe @LabelClass">
+        <label class="cleanup-unsubscribe cleanup-unsubscribe-choice @LabelClass">
             <input type="checkbox" checked="@unsubscribe.Selected" disabled="@Disabled"
                    @onchange="e => SelectedChanged.InvokeAsync(e.Value is true)" />
             Also unsubscribe (one-click, verified for @unsubscribe.Domain)

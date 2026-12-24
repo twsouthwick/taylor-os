@@ -251,6 +251,10 @@ public sealed class MessagesTabTests
         await using var context = CreateContext(new FakeSource(OneThread), digest, orchestrator);
         var tab = Render(context);
 
+        Assert.Empty(tab.FindAll("button.refresh-digest"));
+        await Navigate(tab, "Digest");
+        Assert.Equal("Refresh digest: conversations",
+            tab.Find("[aria-labelledby=messages-digest-title] button.refresh-digest").GetAttribute("aria-label"));
         await tab.Find("button.refresh-digest").ClickAsync(new());
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
@@ -300,6 +304,7 @@ public sealed class MessagesTabTests
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null), orchestrator);
         var tab = Render(context);
+        await Navigate(tab, "Digest");
         await tab.Find("button.refresh-digest").ClickAsync(new());
         var queued = orchestrator.Queued!;
         tab.Render(parameters => parameters.Add(t => t.Context,

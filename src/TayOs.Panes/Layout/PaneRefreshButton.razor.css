@@ -20,6 +20,13 @@
     block-size: 1.25rem;
 }
 
+@media (max-width: 56rem), (pointer: coarse) {
+    .pane-refresh {
+        min-inline-size: max(44px, 2.75rem);
+        min-block-size: max(44px, 2.75rem);
+    }
+}
+
 .pane-refresh[aria-busy="true"] {
     opacity: 1;
     cursor: progress;

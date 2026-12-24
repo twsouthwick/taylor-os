@@ -21,7 +21,7 @@
         {
             <div class="news-confirm" role="group" aria-label="Confirm removal">
                 <span>Remove this feed from future digests?</span>
-                <button type="button" disabled="@Model.Busy" @onclick="Model.OnConfirmRemoval">Confirm removal</button>
+                <PaneControlButton Button="@(new("Confirm removal", Model.OnConfirmRemoval) { Kind = PaneActionKind.Destructive, Disabled = Model.Busy })" />
                 <button type="button" disabled="@Model.Busy" @onclick="Model.OnCancelRemoval">Cancel removal</button>
             </div>
         }
@@ -30,6 +30,13 @@
             <FeedAccess Feed="feed" Busy="Model.Busy" Open="Model.AccessOpen" FeedCredential="Model.FeedCredential"
                         ArticleCredential="Model.ArticleCredential" CredentialForm="@CredentialForm"
                         OnStartCredential="Model.OnStartCredential" OnRevoke="Model.OnRevoke" OnConsent="Model.OnConsent" />
+            @if (Model.ListTitle is null)
+            {
+                <div class="feed-destructive">
+                    <PaneControlButton Button="@(new("Remove feed", Model.OnStartRemoval)
+                        { Kind = PaneActionKind.Destructive, AccessibleLabel = $"Remove feed {feed.Title}", Disabled = Model.Busy })" />
+                </div>
+            }
         }
     }
 </PaneDetail>
@@ -63,9 +70,5 @@
     private RenderFragment Actions => __builder =>
     {
         <button type="button" disabled="@Model.Busy" @onclick="Model.OnEdit">Edit subscription</button>
-        @if (Model.ListTitle is null)
-        {
-            <button type="button" disabled="@Model.Busy" @onclick="Model.OnStartRemoval">Remove feed</button>
-        }
     };
 }

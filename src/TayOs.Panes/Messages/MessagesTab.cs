@@ -68,12 +68,6 @@ public sealed class MessagesTab : ControlPane
             _state.SetActionStateAsync(change.Item, change.State));
         var openThread = Handle<string>(OpenThreadAsync);
 
-        yield return new PaneButtonControl("refresh-digest", PaneRegion.CommandActions,
-            new("Refresh digest", Handle(RefreshDigestAsync))
-            {
-                Class = "refresh-digest button-primary",
-                Disabled = !_state.CanRefresh(Context.WorkItems),
-            });
         yield return PaneControl.For<MessagesRail, MessagesRailData>("message-views", PaneRegion.Rail,
             new(_view, Handle<MessagesView>(view =>
             {
@@ -84,10 +78,18 @@ public sealed class MessagesTab : ControlPane
         yield return PaneControl.For<ReconnectNotices, IReadOnlyList<PaneMessageConnection>>("message-reconnect", PaneRegion.Top,
             messages.Connections) with { Visible = messages.Connections.Any(connection => connection.State != MessageConnectionState.Connected) };
         var job = _state.DigestJob(Context.WorkItems);
-        yield return PaneControl.For<DigestStatus, DigestStatusData>("digest-status", PaneRegion.Top,
-            new(job, _state.DigestNotice, digest is not null)) with
+        PaneButton? refresh = _view == MessagesView.Digest ? new("Refresh digest", Handle(RefreshDigestAsync))
         {
-            Visible = _state.DigestNotice is not null || job?.Status is WorkItemStatus.Queued or WorkItemStatus.Running
+            Kind = PaneActionKind.Refresh,
+            Class = "refresh-digest",
+            AccessibleLabel = "Refresh digest: conversations",
+            Disabled = !_state.CanRefresh(Context.WorkItems),
+            Busy = job is { IsTerminal: false },
+        } : null;
+        yield return PaneControl.For<DigestStatus, DigestStatusData>("digest-status", PaneRegion.Top,
+            new(job, _state.DigestNotice, digest is not null, refresh)) with
+        {
+            Visible = refresh is not null || _state.DigestNotice is not null || job?.Status is WorkItemStatus.Queued or WorkItemStatus.Running
                 or WorkItemStatus.Reconnect or WorkItemStatus.Failed or WorkItemStatus.Cancelled,
         };
         if (_state.ActionNotice is { } actionNotice)

@@ -113,7 +113,8 @@ public sealed class TodayTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        yield return PaneControl.For<TodayPaperLink>("open-today-paper", PaneRegion.CommandActions);
+        yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
+            new("Open The Today Paper", default) { Href = "today/paper", SameTab = true, Kind = PaneActionKind.Primary });
 
         if (State.Time.Zone is { } zone)
             yield return new PaneTextControl("device-zone", PaneRegion.CommandInfo, $"Time zone: {zone.Id}", "today-zone");
@@ -151,6 +152,8 @@ public sealed class TodayTab : ControlPane
                 AccessibleLabel = $"{(active > 0 ? "Refreshing" : "Refresh")} {RefreshTarget}",
                 Icon = "↻",
                 Class = "today-refresh",
+                Kind = PaneActionKind.Refresh,
+                Busy = active > 0 && !State.CanRefreshAll(work),
                 Warning = freshness.Warning,
                 Disabled = !State.CanRefreshAll(work),
             });
@@ -346,6 +349,7 @@ public sealed class TodayTab : ControlPane
         var open = new PaneButton("View job", Bind(PaneDestination.WorkstreamJob(item.Id), NavigateAsync))
         {
             AccessibleLabel = $"View {item.Title} in Queue",
+            Kind = PaneActionKind.Primary,
         };
         return item.CanRetry ? [open, new("Retry", Bind(item, retry => Context.Retry.InvokeAsync(retry)))] : [open];
     }

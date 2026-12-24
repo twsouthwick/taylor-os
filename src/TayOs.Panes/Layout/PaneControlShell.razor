@@ -1,7 +1,8 @@
 <PaneLayout Label="@Title" Rail="@OptionalRegion(PaneRegion.Rail, "Views and filters")" RailSummary="@RailSummary"
             Detail="@OptionalRegion(PaneRegion.Detail)" BackLabel="@BackLabel" DetailRequest="@DetailRequest">
     <CommandBar>
-        <PaneCommandBar Title="@(CommandTitle ?? Title)" Label="@CommandLabel" Badge="@Badge" Actions="@OptionalRegion(PaneRegion.CommandActions)">
+        <PaneCommandBar Title="@(CommandTitle ?? Title)" Label="@CommandLabel" Badge="@Badge"
+                        Actions="@CommandActions">
             @OptionalRegion(PaneRegion.CommandInfo)
         </PaneCommandBar>
     </CommandBar>
@@ -32,6 +33,13 @@
     [Parameter] public int DetailRequest { get; set; }
 
     private ILookup<PaneRegion, PaneControl> _regions = default!;
+    private RenderFragment? CommandActions => !_regions.Contains(PaneRegion.CommandActions) ? null : @<text>
+        @foreach (var control in _regions[PaneRegion.CommandActions].OrderBy(control =>
+            control is PaneButtonControl action ? PaneActionGroup.Rank(action.Button) : 1))
+        {
+            <PaneControlSlot @key="control.Id" Control="control" Context="Context" />
+        }
+    </text>;
 
     protected override void OnParametersSet() =>
         _regions = Controls.Where(item => item.Visible).OrderBy(item => item.Order).ToLookup(item => item.Region);

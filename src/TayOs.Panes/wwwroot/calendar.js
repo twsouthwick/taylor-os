@@ -44,7 +44,8 @@ function rem(value) {
 }
 
 function hourHeight(scroll) {
-    return parseFloat(scroll.style.getPropertyValue("--hour")) || rem(3);
+    return Math.max(parseFloat(getComputedStyle(scroll).getPropertyValue("--calendar-min-hour")) || 0,
+        parseFloat(scroll.style.getPropertyValue("--calendar-fit-hour")) || rem(3));
 }
 
 function fitGrid(scroll) {
@@ -55,7 +56,7 @@ function fitGrid(scroll) {
     const timed = scroll.querySelector(".timed");
     const head = timed ? timed.getBoundingClientRect().top - box.top + scroll.scrollTop : rem(6);
     const hour = Math.min(rem(8), Math.max(rem(3), (height - head - 2) / hoursOnScreen));
-    scroll.style.setProperty("--hour", `${hour}px`);
+    scroll.style.setProperty("--calendar-fit-hour", `${hour}px`);
     scroll.style.height = `${height}px`;
 }
 

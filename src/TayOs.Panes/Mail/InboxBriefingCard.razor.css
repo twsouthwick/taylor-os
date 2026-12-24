@@ -22,6 +22,16 @@
 .inbox-briefing summary { padding: 0.45rem 0; cursor: pointer; }
 .briefing-details { padding: 0 0 0.5rem 1rem; }
 .briefing-action { display: block; margin: 0.35rem 0; }
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .briefing-action {
+        display: flex;
+        align-items: center;
+        gap: 0.375rem;
+        min-block-size: 44px;
+        min-inline-size: 44px;
+    }
+}
 .briefing-original { margin: 0.5rem 0; }
 .briefing-body { white-space: pre-wrap; }
 

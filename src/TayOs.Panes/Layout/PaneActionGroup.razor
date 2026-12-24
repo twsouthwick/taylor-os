@@ -1,0 +1,15 @@
+@foreach (var action in Actions.OrderBy(Rank))
+{
+    <PaneControlButton Button="action" />
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<PaneButton> Actions { get; set; } = [];
+
+    internal static int Rank(PaneButton action) => action.Kind switch
+    {
+        PaneActionKind.Primary => 0,
+        PaneActionKind.Destructive => 2,
+        _ => 1,
+    };
+}

@@ -14,6 +14,9 @@
         {
             <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="Model.SetDefault">Set as default</button>
         }
-        <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="Model.Remove">Remove place</button>
     </div>
+    <PaneActionConfirmation @key="Model.PlaceId" Label="Remove place" AccessibleLabel="@($"Remove place: {Model.PlaceName}")"
+                            Prompt="@($"Remove {Model.PlaceName} from your saved weather places?")" Disabled="Model.Busy">
+        <PaneControlButton Button="@(new("Confirm removal", Model.Remove) { Kind = PaneActionKind.Destructive, Disabled = Model.Busy })" />
+    </PaneActionConfirmation>
 </PaneCard>

@@ -1,24 +1,36 @@
 @inherits PaneControlComponent<FeedListData>
 
-<ul class="feed-list" aria-label="Subscriptions">
-    @foreach (var feed in Model.Feeds)
-    {
-        <li @key="feed.Id">
-            <button type="button" class="feed-row" aria-current="@(feed.Id == Model.Selected ? "true" : null)"
-                    @onclick="() => Model.OnSelected.InvokeAsync(feed)">
-                <span class="feed-row__heading">
-                    <strong class="feed-row__title">@feed.Title</strong>
-                    <StatusChip Tone="@NewsLabels.FeedTone(feed)">@NewsLabels.FeedStatus(feed)</StatusChip>
-                </span>
-                @if (feed.RefreshError is not null)
+<PaneCard Title="Subscriptions" HeadingId="news-subscriptions-title">
+    <HeaderActions><PaneControlButton Button="Model.Refresh" /></HeaderActions>
+    <ChildContent>
+        @if (Model.Feeds.Count == 0)
+        {
+            <PaneState State="no-feeds">You don't follow any feeds yet.</PaneState>
+        }
+        else
+        {
+            <ul class="feed-list" aria-label="Subscriptions">
+                @foreach (var feed in Model.Feeds)
                 {
-                    <span class="feed-row__error">Last refresh failed</span>
+                    <li @key="feed.Id">
+                        <button type="button" class="feed-row" aria-current="@(feed.Id == Model.Selected ? "true" : null)"
+                                @onclick="() => Model.OnSelected.InvokeAsync(feed)">
+                            <span class="feed-row__heading">
+                                <strong class="feed-row__title">@feed.Title</strong>
+                                <StatusChip Tone="@NewsLabels.FeedTone(feed)">@NewsLabels.FeedStatus(feed)</StatusChip>
+                            </span>
+                            @if (feed.RefreshError is not null)
+                            {
+                                <span class="feed-row__error">Last refresh failed</span>
+                            }
+                            else if (feed.Group is not null)
+                            {
+                                <span class="feed-row__group">@feed.Group</span>
+                            }
+                        </button>
+                    </li>
                 }
-                else if (feed.Group is not null)
-                {
-                    <span class="feed-row__group">@feed.Group</span>
-                }
-            </button>
-        </li>
-    }
-</ul>
+            </ul>
+        }
+    </ChildContent>
+</PaneCard>

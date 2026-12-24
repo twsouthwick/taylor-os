@@ -376,9 +376,9 @@ public sealed class PaneViewCompositionTests
         Assert.Equal("Queue", tab.Find("main h2").TextContent.Trim());
         Assert.Contains("Test job", tab.Markup);
         await tab.Find(".job-row").ClickAsync(new MouseEventArgs());
-        await tab.FindAll(".pane-detail__actions button")
-            .Single(button => button.TextContent.Trim() == "Cancel")
-            .ClickAsync(new MouseEventArgs());
+        await tab.Find("button[aria-label='Cancel job: Test job']").ClickAsync(new MouseEventArgs());
+        Assert.Null(cancelled);
+        await tab.Find(".action-confirmation__actions button[data-action=destructive]").ClickAsync(new MouseEventArgs());
 
         Assert.Same(workItem, cancelled);
     }

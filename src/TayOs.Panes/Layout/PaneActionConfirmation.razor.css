@@ -1,0 +1,17 @@
+.action-confirmation {
+    margin-block-start: 0.5rem;
+    padding-block-start: 0.75rem;
+    border-block-start: 1px solid var(--line);
+}
+
+.action-confirmation__body {
+    margin-block-start: 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+.action-confirmation__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-start: 0.5rem;
+}

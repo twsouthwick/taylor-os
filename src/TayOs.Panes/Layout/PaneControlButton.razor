@@ -1,15 +1,18 @@
 @if (Button.Href is { } href)
 {
     @* A disabled link has no destination, so it can't be followed or focused. *@
-    <a class="pane-link-button @Button.Class" href="@(Button.Disabled ? null : href)" target="_blank" rel="noopener noreferrer"
-       aria-label="@Button.AccessibleLabel" aria-disabled="@(Button.Disabled ? "true" : null)" data-warning="@AriaFlag(Button.Warning)"
+    <a class="pane-link-button pane-action @Button.Class" href="@(Unavailable ? null : href)"
+       target="@(Button.SameTab ? null : "_blank")" rel="@(Button.SameTab ? null : "noopener noreferrer")"
+       aria-label="@Button.AccessibleLabel" aria-disabled="@(Unavailable ? "true" : null)" data-warning="@AriaFlag(Button.Warning)"
+       data-action="@Intent" aria-busy="@(Button.Busy ? "true" : null)"
        data-pill="@AriaFlag(Button.Pill)" data-accent="@AriaFlag(Button.Accent)">
         @Content</a>
 }
 else
 {
-    <button type="button" class="@Button.Class" aria-label="@Button.AccessibleLabel" aria-expanded="@AriaFlag(Button.Expanded)"
-            aria-controls="@Button.Controls" data-warning="@AriaFlag(Button.Warning)" disabled="@Button.Disabled"
+    <button type="button" class="pane-action @Button.Class" aria-label="@Button.AccessibleLabel" aria-expanded="@AriaFlag(Button.Expanded)"
+            aria-controls="@Button.Controls" data-warning="@AriaFlag(Button.Warning)" disabled="@Unavailable"
+            data-action="@Intent" aria-busy="@(Button.Busy ? "true" : null)"
             data-pill="@AriaFlag(Button.Pill)" data-accent="@AriaFlag(Button.Accent)"
             @onclick="InvokeAsync">
         @Content</button>
@@ -23,7 +26,9 @@ else
             <span aria-hidden="true">@icon</span>
         }@Button.Text</text>;
 
-    private Task InvokeAsync() => Button.Disabled ? Task.CompletedTask : Button.Click.InvokeAsync();
+    private bool Unavailable => Button.Disabled || Button.Busy;
+    private string Intent => Button.Kind.ToString().ToLowerInvariant();
+    private Task InvokeAsync() => Unavailable ? Task.CompletedTask : Button.Click.InvokeAsync();
 
     private static string? AriaFlag(bool? value) => value?.ToString().ToLowerInvariant();
 }

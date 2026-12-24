@@ -25,3 +25,41 @@ button[data-warning="true"]:not(:disabled), a[data-warning="true"]:not([aria-dis
     opacity: 0.6;
     cursor: not-allowed;
 }
+
+.pane-action {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+}
+
+a.pane-action[data-action="primary"], button.pane-action[data-action="primary"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
+a.pane-action[data-action="primary"][href]:hover, button.pane-action[data-action="primary"]:enabled:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.pane-action[data-action="refresh"] {
+    border-color: transparent;
+    background: var(--surface-muted);
+}
+
+.pane-action[data-action="destructive"] {
+    border-color: currentColor;
+    background: transparent;
+    color: var(--danger);
+}
+
+.pane-action[aria-busy="true"] {
+    cursor: progress;
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .pane-action {
+        min-inline-size: 44px;
+        min-block-size: 44px;
+    }
+}

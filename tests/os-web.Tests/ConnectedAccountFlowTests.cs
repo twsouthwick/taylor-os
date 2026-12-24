@@ -113,8 +113,9 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         Assert.Equal(ConnectedAccountAccess.CalendarRead, renewed.Access);
         Assert.Equal(browser.Session.SessionId, (await browser.ReadSessionAsync()).SessionId);
 
-        await AssertAccountFormsAsync(host.Settings, store, ownerId, connect, reconnect);
-        using var removed = await browser.PostAsync($"/auth/accounts/remove/{connected.ConnectionId}");
+        var remove = $"/auth/accounts/remove/{connected.ConnectionId}";
+        await AssertAccountFormsAsync(host.Settings, store, ownerId, connect, reconnect, remove);
+        using var removed = await browser.PostAsync(remove);
         Assert.Equal("/?accounts=removed-google", removed.Headers.Location?.OriginalString);
         Assert.Empty(await store.LoadAllAsync(default));
         Assert.Equal(2, host.Provider.ExchangeAttempts);
@@ -122,7 +123,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
     }
 
     private static async Task AssertAccountFormsAsync(ConnectedAccountSettings settings, IProviderAccountStore store,
-        Guid ownerId, string connect, string reconnect)
+        Guid ownerId, string connect, string reconnect, string remove)
     {
         await using var component = new BunitContext();
         component.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -148,9 +149,12 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
             Assert.NotNull(tab.Find($"form[action='{connect}'] input[name=calendarAccess][value='2'][checked]"));
             Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name=mailAccess][value='0'][checked]"));
             Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name=calendarAccess][value='2'][checked]"));
-            Assert.Equal(3, tab.FindAll("input[name='__RequestVerificationToken']").Count);
+            Assert.Empty(tab.FindAll($"form[action='{remove}']"));
+            Assert.Equal(2, tab.FindAll("input[name='__RequestVerificationToken']").Count);
             Assert.Contains("revoke consent", tab.Find("[role=status]").TextContent, StringComparison.OrdinalIgnoreCase);
         });
+        await tab.Find("button[aria-label^='Remove account ']").ClickAsync(new());
+        Assert.NotNull(tab.WaitForElement($"form[action='{remove}'] input[name='__RequestVerificationToken']"));
     }
 
     private sealed class StubAntiforgeryState : AntiforgeryStateProvider

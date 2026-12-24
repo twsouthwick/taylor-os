@@ -62,26 +62,6 @@
     font-weight: 600;
 }
 
-.account-card__actions {
-    display: flex;
-    flex: none;
-    align-items: center;
-}
-
-.account-card__actions ::deep .account-action__danger {
-    min-height: 2rem;
-    padding: 0.25rem 0.6rem;
-    border-color: transparent;
-    background: transparent;
-    color: var(--danger);
-    font-weight: 600;
-}
-
-.account-card__actions ::deep .account-action__danger:hover {
-    border-color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-
 .account-card__sections {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

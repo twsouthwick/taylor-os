@@ -21,7 +21,8 @@
 .drawer-trigger { display: none; }
 .calendar-content { min-width: 0; }
 .calendar-scroll {
-    --hour: 3rem;
+    --calendar-min-hour: 0px;
+    --hour: max(var(--calendar-min-hour), var(--calendar-fit-hour, 3rem));
     --calendar-head: 3.25rem;
     --calendar-half-line: color-mix(in srgb, currentColor 7%, transparent);
     position: relative;
@@ -32,6 +33,13 @@
     border-radius: .75rem;
     background: var(--calendar-surface);
 }
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .calendar-scroll {
+        /* The shortest slot occupies half an hour, minus the 2px gap. */
+        --calendar-min-hour: 92px;
+    }
+}
 .calendar-days {
     display: grid;
     grid-template-columns: 4.25rem repeat(var(--calendar-columns), minmax(0, 1fr));
@@ -39,6 +47,16 @@
     min-height: 100%;
 }
 .calendar-days[data-view="week"] { grid-template-columns: 4.25rem repeat(var(--calendar-columns), minmax(6.5rem, 1fr)); }
+@media (max-width: 56rem), (pointer: coarse) {
+    .calendar-days {
+        --calendar-touch-column: calc((44px + .15rem) * var(--calendar-overlap) + .5rem + 1px);
+        grid-template-columns: 4.25rem repeat(var(--calendar-columns), minmax(var(--calendar-touch-column), 1fr));
+    }
+
+    .calendar-days[data-view="week"] {
+        grid-template-columns: 4.25rem repeat(var(--calendar-columns), minmax(max(6.5rem, var(--calendar-touch-column)), 1fr));
+    }
+}
 .calendar-gutter, .calendar-day {
     display: grid;
     grid-template-rows: subgrid;

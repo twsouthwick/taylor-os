@@ -68,7 +68,7 @@ a {
     text-underline-offset: 0.16em;
 }
 
-:is(a, button, input, select, textarea):focus-visible {
+:is(a, button, input, select, textarea, summary):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 3px;
 }
@@ -154,8 +154,14 @@ theme-picker label {
 @media (max-width: 56rem), (pointer: coarse) {
     button,
     select,
+    summary,
     .button-primary {
-        min-height: 2.75rem;
+        min-block-size: 44px;
+        min-inline-size: 44px;
+    }
+
+    summary {
+        align-content: center;
     }
 }
 

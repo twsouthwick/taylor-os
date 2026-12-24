@@ -19,9 +19,6 @@
                 </p>
             }
         </div>
-        <div class="account-card__actions">
-            <AccountActionForm Action="@Account.RemoveAction" Label="Remove" Kind="AccountActionKind.Danger" />
-        </div>
     </div>
     @if ((Account.ChangeAccessAction is not null && Account.Provider is not null) || Calendars is not null || ShowFolders)
     {
@@ -56,6 +53,10 @@
             }
         </div>
     }
+    <PaneActionConfirmation Label="Remove account" AccessibleLabel="@($"Remove account {Account.DisplayName}")"
+                            Prompt="@($"Disconnect {Account.DisplayName} from Taylor OS?")">
+        <AccountActionForm Action="@Account.RemoveAction" Label="Confirm removal" Kind="AccountActionKind.Danger" />
+    </PaneActionConfirmation>
 </li>
 
 @code {

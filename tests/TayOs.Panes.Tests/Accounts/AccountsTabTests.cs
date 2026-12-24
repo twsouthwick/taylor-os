@@ -45,7 +45,8 @@ public sealed class AccountsTabTests
             return;
         }
 
-        await tab.Find("[data-state=no-accounts] button").ClickAsync(new());
+        Assert.Empty(tab.FindAll("[data-state=no-accounts] button"));
+        await tab.Find(".pane-command-bar button[data-action=primary]").ClickAsync(new());
         Assert.Equal("true", tab.Find(".pane-command-bar button").GetAttribute("aria-expanded"));
         Assert.Equal(count, tab.FindAll("#add-account input[name=connect-provider]").Count);
         if (count > 1)
@@ -116,18 +117,20 @@ public sealed class AccountsTabTests
                 Assert.Equal("Change access", card.QuerySelector("[data-section=access] .account-section__title")?.TextContent);
                 Assert.True(card.QuerySelector("[data-section=access] .account-section__body")?.HasAttribute("hidden"));
                 Assert.NotNull(card.QuerySelector($"a[href='{Gmail.PermissionsUrl}']"));
-                Assert.Equal(2, card.QuerySelectorAll("form").Length);
+                Assert.Single(card.QuerySelectorAll("form"));
             },
             card =>
             {
                 Assert.Equal("Work mail", card.QuerySelector(".account-card__name")?.TextContent);
                 Assert.Contains("Mail: none · Calendar: read", card.TextContent);
-                Assert.Single(card.QuerySelectorAll("form"));
+                Assert.Empty(card.QuerySelectorAll("form"));
             });
         AssertPost(tab, "/fake/reconnect/personal", "Continue to Google sign-in");
         Assert.Equal(["1", "0"], SelectedChoices(tab, "form[action='/fake/reconnect/personal']"));
-        AssertPost(tab, "/fake/remove/personal", "Remove");
-        AssertPost(tab, "/fake/remove/work", "Remove");
+        await tab.Find("button[aria-label='Remove account Personal mail']").ClickAsync(new());
+        await tab.Find("button[aria-label='Remove account Work mail']").ClickAsync(new());
+        AssertPost(tab, "/fake/remove/personal", "Confirm removal");
+        AssertPost(tab, "/fake/remove/work", "Confirm removal");
         Assert.DoesNotContain("No accounts connected.", tab.Markup);
     }
 

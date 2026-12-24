@@ -86,7 +86,8 @@ public sealed class NewsComponentTests
         NewsSubscriptionView? selected = null;
 
         var list = ui.Render<FeedList>(parameters => parameters.Add(l => l.Model,
-            new([Daily, Other with { RefreshError = "HTTP 500" }], Daily.Id, Callback<NewsSubscriptionView>(feed => selected = feed))));
+            new([Daily, Other with { RefreshError = "HTTP 500" }], Daily.Id, Callback<NewsSubscriptionView>(feed => selected = feed),
+                new("Refresh feeds", default))));
 
         var rows = list.FindAll(".feed-row");
         Assert.Equal("true", rows[0].GetAttribute("aria-current"));
@@ -104,7 +105,8 @@ public sealed class NewsComponentTests
         var model = new FeedDetailData(Daily, false, null, false, false);
         var detail = ui.Render<FeedDetail>(parameters => parameters.Add(d => d.Model, model));
 
-        Assert.Equal(["Edit subscription", "Remove feed"], detail.FindAll("[role=toolbar] button").Select(b => b.TextContent));
+        Assert.Equal("Edit subscription", detail.Find("[role=toolbar] button").TextContent);
+        Assert.Equal("Remove feed", detail.Find(".pane-detail__body [data-action=destructive]").TextContent);
         Assert.Single(detail.FindAll(".news-access"));
 
         detail.Render(parameters => parameters.Add(d => d.Model, model with { Editing = true }));

@@ -1,7 +1,7 @@
 @inherits PaneControlComponent<JobDetailData>
 
 <PaneDetail Title="@Model.Item?.Title" EmptyText="Select a job to see its progress and outcome." ActionsLabel="Job actions"
-            Meta="@Meta" Actions="@(Model.Item is { CanCancel: true } or { CanRetry: true } ? Actions : null)">
+            Meta="@Meta" Actions="@(Model.Item is { CanRetry: true } ? Actions : null)">
     @if (Model.Item is { } item)
     {
         <p class="job-detail__message">@item.Message</p>
@@ -53,6 +53,14 @@
         {
             <JobLog @key="item.Id" Item="item" Read="read" />
         }
+        @if (item.CanCancel)
+        {
+            <PaneActionConfirmation @key="@((item.Id, nameof(PaneActionConfirmation)))" Label="Cancel job" AccessibleLabel="@($"Cancel job: {item.Title}")"
+                                    Prompt="@($"Request cancellation of {item.Title}?")">
+                <PaneControlButton Button="@(new("Confirm cancellation", EventCallback.Factory.Create(this, () => Model.OnCancel.InvokeAsync(item)))
+                    { Kind = PaneActionKind.Destructive })" />
+            </PaneActionConfirmation>
+        }
     }
 </PaneDetail>
 
@@ -75,13 +83,7 @@
     private RenderFragment Actions => __builder =>
     {
         var item = Model.Item!;
-        @if (item.CanCancel)
-        {
-            <button type="button" @onclick="() => Model.OnCancel.InvokeAsync(item)">Cancel</button>
-        }
-        @if (item.CanRetry)
-        {
-            <button type="button" @onclick="() => Model.OnRetry.InvokeAsync(item)">Retry</button>
-        }
+        <PaneControlButton Button="@(new("Retry", EventCallback.Factory.Create(this, () => Model.OnRetry.InvokeAsync(item)))
+            { Kind = PaneActionKind.Primary, AccessibleLabel = $"Retry {item.Title}" })" />
     };
 }

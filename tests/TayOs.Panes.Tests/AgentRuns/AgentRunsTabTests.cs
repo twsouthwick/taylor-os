@@ -160,10 +160,12 @@ public sealed class AgentRunsTabTests
         tab.Find("[data-state='run-load-failed'] button").Click();
         Assert.Empty(tab.FindAll("[data-state='run-load-failed']"));
 
-        tab.Find(".pane-detail__actions button").Click();
+        tab.Find(".action-confirmation button").Click();
+        await source.DidNotReceive().CancelAsync(id, Arg.Any<CancellationToken>());
+        tab.Find(".action-confirmation__actions button").Click();
         await source.Received(1).CancelAsync(id, Arg.Any<CancellationToken>());
         Assert.Equal("Cancelling", tab.Find(".pane-detail__meta .status-chip").TextContent);
-        Assert.Empty(tab.FindAll(".pane-detail__actions button"));
+        Assert.Empty(tab.FindAll(".action-confirmation button"));
 
         current = current with { Status = WorkItemStatus.Cancelled, CompletedAt = Now, Message = "Cancelled." };
         changes.Publish(owner, ChangeTopic.Jobs);
@@ -191,10 +193,10 @@ public sealed class AgentRunsTabTests
         list.SetException(new TimeoutException());
         tab.WaitForAssertion(() => tab.Find("[data-state='history-load-failed'] button").Click());
         tab.Find("[data-run-id]").Click();
-        Assert.NotNull(tab.Find("[data-state='run-loading']"));
+        tab.WaitForElement("[data-state='run-loading']");
         detail.SetException(new TimeoutException());
         tab.WaitForAssertion(() => tab.Find("[data-state='run-load-failed'] button").Click());
-        Assert.NotNull(tab.Find("[data-state='run-unavailable']"));
+        tab.WaitForElement("[data-state='run-unavailable']");
         Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
     }
 

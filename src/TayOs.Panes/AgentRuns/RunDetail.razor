@@ -23,7 +23,7 @@
     }
     @if (Model.Detail is { Run: var run } detail)
     {
-        <PaneDetail Title="@(run.Definition ?? "Unknown definition")" Meta="@Meta(run)" Actions="@(run.CanCancel ? CancelAction(run.Id) : null)">
+        <PaneDetail Title="@(run.Definition ?? "Unknown definition")" Meta="@Meta(run)">
             <ChildContent>
                 @if (Model.CancelNotice is { } notice)
                 {
@@ -45,6 +45,14 @@
                 {
                     @Output("Last successful result", previous)
                 }
+                @if (run.CanCancel)
+                {
+                    <PaneActionConfirmation @key="run.Id" Label="Cancel run" AccessibleLabel="@($"Cancel run: {run.Definition ?? "Unknown definition"}")"
+                                            Prompt="@($"Request cancellation of this run of {run.Definition ?? "Unknown definition"}?")" Disabled="Model.Cancelling">
+                        <PaneControlButton Button="@(new("Confirm cancellation", EventCallback.Factory.Create(this, () => Model.OnCancel.InvokeAsync(run.Id)))
+                            { Kind = PaneActionKind.Destructive, Busy = Model.Cancelling })" />
+                    </PaneActionConfirmation>
+                }
             </ChildContent>
         </PaneDetail>
     }
@@ -55,10 +63,6 @@
 </AgentRunsRegion>
 
 @code {
-    private RenderFragment CancelAction(Guid id) => @<button type="button" disabled="@Model.Cancelling" @onclick="() => Model.OnCancel.InvokeAsync(id)">
-        @(Model.Cancelling ? "Cancelling…" : "Cancel run")
-    </button>;
-
     private static RenderFragment Meta(AgentRunSummary run) => @<text>
         <StatusChip Tone="@StatusTones.For(run.Status)">@run.StatusLabel()</StatusChip>
         <span>Revision @(run.Revision ?? "unavailable") · @(run.Trigger ?? "Unknown trigger")</span>

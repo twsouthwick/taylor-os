@@ -47,12 +47,11 @@ public sealed class AccountsTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         var providers = Connections.EnabledProviders;
-        var addAccount = new PaneButton("Add account", Bind(true, SetAddingAccountAsync));
         if (providers.Count > 0)
         {
             yield return new PaneButtonControl("add-account-button", PaneRegion.CommandActions,
                 new("Add account", Bind(!_addingAccount, SetAddingAccountAsync))
-                { Icon = "+ ", Accent = true, Controls = _addingAccount ? AddAccountId : null, Expanded = _addingAccount });
+                { Kind = PaneActionKind.Primary, Icon = "+ ", Controls = _addingAccount ? AddAccountId : null, Expanded = _addingAccount });
         }
         if (Context.AccountsOutcome is { } outcome && AccountsOutcomes.Message(outcome) is not null)
         {
@@ -70,8 +69,7 @@ public sealed class AccountsTab : ControlPane
             (true, _, _) => new PaneStateControl("loading-accounts", PaneRegion.Main, PaneStateKind.Loading, "Loading connected accounts…"),
             (_, true, _) => new PaneStateControl("unavailable", PaneRegion.Main, PaneStateKind.Notice, "Connected accounts are temporarily unavailable."),
             (_, _, 0) => new PaneStateControl("no-accounts", PaneRegion.Main, PaneStateKind.Empty,
-                providers.Count == 0 ? "No accounts connected. No providers are configured for new connections." : "No accounts connected.",
-                providers.Count > 0 && !_addingAccount ? addAccount : null),
+                providers.Count == 0 ? "No accounts connected. No providers are configured for new connections." : "No accounts connected."),
             _ => PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
                 new([.. _accounts.Select(WithAttention)], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync))
                 { FolderContext = _hasFolderSelection ? Context : null })

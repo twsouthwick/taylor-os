@@ -1,5 +1,19 @@
 @inherits PaneControlComponent<DigestStatusData>
 
+@if (Model.Refresh is { } refresh)
+{
+    <PaneCard Title="Conversation digest" HeadingId="messages-digest-title">
+        <HeaderActions><PaneControlButton Button="refresh" /></HeaderActions>
+        <ChildContent>@Status</ChildContent>
+    </PaneCard>
+}
+else
+{
+    @Status
+}
+
+@code {
+    private RenderFragment Status => @<text>
 @if (Model.Job is { } job)
 {
     @switch (job.Status)
@@ -22,7 +36,6 @@
 {
     <p class="digest-status" role="status" data-state="digest-notice">@notice</p>
 }
-
-@code {
+    </text>;
     private string KeptNote => Model.HasDigest ? " Your last digest is still shown." : "";
 }
