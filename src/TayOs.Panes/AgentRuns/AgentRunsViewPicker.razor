@@ -1,0 +1,18 @@
+@inherits PaneControlComponent<AgentRunsViewPickerData>
+
+<label class="agent-view-picker">
+    <span>View</span>
+    <select aria-label="Agent runs view" value="@Model.View" @onchange="ChangeAsync">
+        <option value="@AgentRunsView.History">Run history</option>
+        <option value="@AgentRunsView.BuiltIn">Built-in agents</option>
+        <option value="@AgentRunsView.Private">My agents</option>
+        <option value="@AgentRunsView.Schedules">Schedules</option>
+    </select>
+</label>
+
+@code {
+    private Task ChangeAsync(ChangeEventArgs args) =>
+        Enum.TryParse<AgentRunsView>(args.Value?.ToString(), out var view) && Enum.IsDefined(view)
+            ? Model.ViewChanged.InvokeAsync(view)
+            : Task.CompletedTask;
+}

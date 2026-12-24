@@ -1,11 +1,13 @@
 @inherits PaneControlComponent<JobRailData>
 
-<PaneRail Label="Job filters">
-    <PaneRailSection Title="Show">
-        @foreach (var filter in JobFilters.Ordered)
-        {
-            <PaneRailItem @key="filter" Text="@filter.Label()" Count="@Model.Items.Count(item => filter.Matches(item))"
-                          Selected="@(filter == Model.Filter)" OnSelected="() => Model.FilterChanged.InvokeAsync(filter)" />
-        }
-    </PaneRailSection>
-</PaneRail>
+<div class="job-filters">
+    <PaneRail Label="Job filters">
+        <PaneRailSection Title="Show">
+            @foreach (var filter in JobFilters.Ordered)
+            {
+                <PaneRailItem @key="filter" Text="@filter.Label()" Count="@Model.Items.Count(item => filter.Matches(item))"
+                              Selected="@(filter == Model.Filter)" OnSelected="() => Model.FilterChanged.InvokeAsync(filter)" />
+            }
+        </PaneRailSection>
+    </PaneRail>
+</div>

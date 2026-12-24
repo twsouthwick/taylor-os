@@ -693,7 +693,7 @@ The supported Adaptive Cards subset accepts versions 1.0–1.5 and these element
 
 Text, facts and text runs support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Other inline Markdown isn't rendered. Container and column styles use dashboard theme tokens and status tones; card-supplied colors, highlights, background images and pixel sizes are ignored. Columns stack when the card is narrower than 30rem, and tables scroll horizontally in a focusable, labeled region with `th scope="col"` headers.
 
-Images load only from approved sources, so a card can't load tracking pixels. An `Image` without `altText` fails with `CardFailure.MissingAltText`, and a source that isn't an absolute `https` URL without credentials fails with `UnsafeUrl`. At render time, `CardImagePolicy` loads a source directly when its host is listed in `Cards:Images:AllowedHosts` (`images.example.com` or `*.example.com`), sends it to `Cards:Images:ProxyUrl` as its `url` query parameter when a proxy is configured, and otherwise blocks it. Nothing is allowed by default. Blocked images and images that fail to load show their alt text. Images load lazily with `referrerpolicy="no-referrer"`.
+Images load only from approved sources, so a card can't load tracking pixels. An `Image` without `altText` fails with `CardFailure.MissingAltText`, and a source that isn't an absolute `https` URL without credentials fails with `UnsafeUrl`. `CardImagePolicy` approves a source only when its host is listed in `Cards:Images:AllowedHosts` (`images.example.com` or `*.example.com`), and fetches approved sources through `Cards:Images:ProxyUrl` as its `url` query parameter when a proxy is configured. A proxy never makes an unlisted source eligible, and nothing is allowed by default. The browser never contacts the source or the proxy: the host's `ICardImageStore` fetches approved images on the server, without cookies, credentials or redirects, only from public addresses (the configured proxy may be private), within 10 seconds including queue time, 5 MB and 32 pending downloads. It keeps PNG, JPEG, GIF and WebP images (checked by signature, never SVG) in a bounded 64 MB memory cache for the source's `max-age` or `Expires`, at most 1 hour, and doesn't keep `no-store`, `no-cache` or already-stale responses. Cache entries and keys belong to the owner who loaded them, so a signed or owner-specific source is never readable by another owner. The card renders the cached copy from the owner-authorized `/cards/images/{key}` endpoint under a random key; an unknown, expired or other owner's key returns 404. If a lazy image's entry expired before the browser requested it, the card asks once for a fresh URL. Blocked images, images that can't be fetched and images that fail to load show their alt text, and failed fetches aren't retried for a minute.
 
 #### Card actions
 
@@ -1228,6 +1228,13 @@ chain, News adds `PausedFeedSource` or `FeedSignInRequired` as appropriate and r
 read features, so a decorator cannot make those sources readable.
 
 ### Weather place links
+
+The Weather Overview lists all saved places and maps their latest recorded temperatures and alerts
+without a separate refresh or a map service. Its [bundled world outline](src/TayOs.Panes/wwwroot/weather/world-outline.svg)
+comes from [Natural Earth 1:110m Land, v5.1.2](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson)
+([public domain](https://www.naturalearthdata.com/about/terms-of-use/)). The SVG uses the equirectangular
+projection (`longitude + 180`, `90 - latitude`) with coordinates rounded to 0.1 degrees. Places whose pins would overlap
+on a phone share one cluster pin, which expands into a list of those places below the map.
 
 Each saved weather place is an `IWeatherPlace` host (`Id`, `Name`, `Latitude` and `Longitude`) built by
 the `IWeatherPlaceFeatureContext` chain. The Weather module's `IUserFeatureContext` link adds

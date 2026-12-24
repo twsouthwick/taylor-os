@@ -10,9 +10,9 @@
 }
 @if (Model.ActiveRefresh is { } active)
 {
-    <p class="news-refresh" role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Queue for progress or to cancel.</p>
+    <p class="news-refresh" role="status">Feed refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Queue for progress or to cancel.</p>
 }
 else if (Model.LatestRefresh is { } latest)
 {
-    <p class="news-refresh">@latest.Message</p>
+    <p class="news-refresh">Last feed refresh: @latest.Message</p>
 }

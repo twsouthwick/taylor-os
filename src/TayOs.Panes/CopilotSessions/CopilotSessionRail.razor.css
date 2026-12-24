@@ -1,0 +1,5 @@
+@media (max-width: 56rem) {
+    .session-filters ::deep .pane-rail-item {
+        min-block-size: 2.75rem;
+    }
+}

@@ -12,7 +12,7 @@
     <p>Refreshing sends eligible public article text and feed excerpts to hosted GitHub Copilot for this run.</p>
     @if (Model.LatestJob is { } job)
     {
-        <p role="status">@job.StatusLabel: @job.Message</p>
+        <p role="status">Digest refresh @job.StatusLabel.ToLowerInvariant(): @job.Message</p>
     }
     @if (State.Loading)
     {

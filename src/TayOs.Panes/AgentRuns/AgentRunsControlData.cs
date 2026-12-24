@@ -24,19 +24,19 @@ public sealed class FocusRequest
     }
 }
 
-public sealed record AgentRunsRailData(AgentRunsView View, EventCallback<AgentRunsView> ViewChanged);
+public sealed record AgentRunsViewPickerData(AgentRunsView View, EventCallback<AgentRunsView> ViewChanged);
 
 /// <param name="Newest">Whether the page is the newest runs rather than an older page.</param>
-/// <param name="Focus">Focuses the selected run's row, or the heading when that row isn't shown.</param>
-public sealed record RunHistoryData(AgentRunPage? Page, bool Newest, Guid? Selected, FocusRequest? Focus,
+public sealed record RunHistoryData(AgentRunPage? Page, bool Newest, Guid? Selected,
     EventCallback<Guid> OnSelected, EventCallback<long?> OnPage);
 
-public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool Loading, bool Failed, FocusRequest? Focus)
+public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool Loading, bool Failed)
 {
+    public FocusRequest? Focus { get; init; }
+    public bool Queued { get; init; }
     public bool Cancelling { get; init; }
     public string? CancelNotice { get; init; }
     public PaneStateKind CancelNoticeKind { get; init; }
-    public EventCallback OnBack { get; init; }
     public EventCallback OnRetry { get; init; }
     public EventCallback<Guid> OnCancel { get; init; }
 }
