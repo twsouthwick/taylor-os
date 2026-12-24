@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using TayOs.Data;
@@ -13,6 +14,7 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
 {
     internal const string CookieScheme = CookieAuthenticationDefaults.AuthenticationScheme;
     internal const string OidcScheme = OpenIdConnectDefaults.AuthenticationScheme;
+    internal const string ReturnUrlParameter = "ReturnUrl";
     internal static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(8);
 
     public bool Enabled =>
@@ -90,8 +92,8 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             app.Logger.LogWarning("OIDC sign-in is disabled. Set valid HTTPS values for TAYOS_OIDC_AUTHORITY and TAYOS_OIDC_ISSUER, and set TAYOS_OIDC_CLIENT_ID and TAYOS_OIDC_CLIENT_SECRET.");
         }
 
-        app.MapGet("/auth/sign-in", () => settings.Enabled
-            ? Results.Challenge(new AuthenticationProperties { RedirectUri = "/" }, [OidcScheme])
+        app.MapGet("/auth/sign-in", ([FromQuery(Name = ReturnUrlParameter)] string? returnUrl) => settings.Enabled
+            ? Results.Challenge(new AuthenticationProperties { RedirectUri = SafeReturnUrl(returnUrl) }, [OidcScheme])
             : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous();
 
         app.MapPost("/auth/sign-out", async (HttpContext context, IAntiforgery antiforgery) =>
@@ -184,6 +186,32 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return context.Response.WriteAsync("Taylor OS could not verify this sign-in.");
         };
+    }
+
+    /// <summary>
+    /// Returns <paramref name="returnUrl"/> when it is a same-origin path (with optional query), otherwise <c>/</c>.
+    /// Rejects absolute, protocol-relative and backslash URLs so sign-in can't become an open redirect.
+    /// </summary>
+    internal static string SafeReturnUrl(string? returnUrl)
+    {
+        if (returnUrl is not { Length: > 0 and <= 2048 } || returnUrl[0] != '/'
+            || returnUrl.StartsWith("//", StringComparison.Ordinal)
+            || returnUrl.Any(c => c == '\\' || char.IsControl(c))
+            || IsSignInPath(returnUrl))
+        {
+            return "/";
+        }
+
+        return returnUrl;
+    }
+
+    private static bool IsSignInPath(string returnUrl)
+    {
+        var path = returnUrl.Split('?', '#')[0];
+        return path.StartsWith("/auth/", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/auth", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/sign-in", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/sign-in/", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsHttpsUrl(string? value) =>

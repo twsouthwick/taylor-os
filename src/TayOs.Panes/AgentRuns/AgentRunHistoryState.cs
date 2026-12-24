@@ -5,9 +5,11 @@ namespace TayOs.Components.Panes.AgentRuns;
 
 /// <summary>Run history and the selected run, owned by <see cref="AgentRunsTab"/> so they survive view changes and reloads.</summary>
 internal sealed class AgentRunHistoryState(IAgentRunHistory runs, IPaneFailures failures, ILogger logger, CancellationToken lifetime)
+    : IDisposable
 {
     private int _listVersion;
     private int _detailVersion;
+    private CancellationTokenSource? _detailRead;
 
     public AgentRunPage? Page { get; private set; }
     public AgentRunDetail? Detail { get; private set; }
@@ -34,12 +36,30 @@ internal sealed class AgentRunHistoryState(IAgentRunHistory runs, IPaneFailures 
 
     public Task SelectAsync(Guid id)
     {
-        RunQueued = false;
+        Clear();
         Selected = id;
-        Detail = null;
-        CancelNotice = null;
+        _detailRead = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         return RetryDetailAsync();
     }
+
+    /// <summary>Clears the selected run and abandons its pending read.</summary>
+    public void Deselect() => Clear();
+
+    private void Clear()
+    {
+        _detailVersion++;
+        _detailRead?.Cancel();
+        _detailRead?.Dispose();
+        _detailRead = null;
+        RunQueued = false;
+        Selected = null;
+        Detail = null;
+        CancelNotice = null;
+        DetailLoading = false;
+        DetailFailed = false;
+    }
+
+    public void Dispose() => Clear();
 
     public Task RetryDetailAsync()
     {
@@ -81,28 +101,29 @@ internal sealed class AgentRunHistoryState(IAgentRunHistory runs, IPaneFailures 
 
     private async Task LoadDetailAsync()
     {
-        if (Selected is not { } id)
+        if (Selected is not { } id || _detailRead is not { } read)
         {
             return;
         }
+        var ct = read.Token;
         var version = ++_detailVersion;
         try
         {
-            var detail = await runs.ReadAsync(id, lifetime);
-            if (version == _detailVersion)
+            var detail = await runs.ReadAsync(id, ct);
+            if (version == _detailVersion && !ct.IsCancellationRequested)
             {
                 Detail = detail;
                 DetailFailed = false;
                 DetailLoading = false;
             }
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
         catch (Exception exception) when (failures.IsTransient(exception))
         {
             logger.LogWarning("Could not load agent run {RunId} ({ExceptionType}).", id, exception.GetType().Name);
-            if (version == _detailVersion)
+            if (version == _detailVersion && !ct.IsCancellationRequested)
             {
                 DetailFailed = true;
                 DetailLoading = false;

@@ -39,6 +39,8 @@ public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool 
     public PaneStateKind CancelNoticeKind { get; init; }
     public EventCallback OnRetry { get; init; }
     public EventCallback<Guid> OnCancel { get; init; }
+    /// <summary>Returns to run history from an unavailable run, when the pane can navigate.</summary>
+    public EventCallback OnBack { get; init; }
 }
 
 /// <param name="Page">The loaded catalog, or null while it loads or after it fails.</param>

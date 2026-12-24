@@ -101,7 +101,7 @@ public sealed class TodayComponentTests
         Assert.Equal("View all 9 in Mail", card.Find(".today-mail-link").TextContent);
         Assert.Contains("See Sources", card.Find(".today-card__warning").TextContent);
         await card.FindAll(".today-row-menu button").First(button => button.TextContent.Trim() == "Open in Mail").ClickAsync(new());
-        Assert.Equal(PaneDestination.MailNeedsYou(Gmail.Alias, "0"), destination);
+        Assert.Equal(PaneDestination.MailMessage(Gmail.Alias, "0"), destination);
         await card.Find(".pane-card-list__toggle").ClickAsync(new());
         Assert.Equal(6, card.FindAll(".today-message").Count);
         await card.Find(".pane-card__toggle").ClickAsync(new());

@@ -25,6 +25,7 @@ public sealed class TasksTab : ControlPane
     private TaskSourceKey? _selectedSource;
     private TaskListKey? _selectedList;
     private TaskKey? _selectedTask;
+    private PaneDestination? _destination;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private bool _showCompleted;
     private bool _loadFailed;
@@ -48,9 +49,23 @@ public sealed class TasksTab : ControlPane
         await LoadAsync();
     }
 
+    protected override void OnParametersSet() => ApplyDestination();
+
     protected override Task OnParametersSetAsync() => _write is { Progress.IsTerminal: false } active &&
         Context.WorkItems.FirstOrDefault(item => item.Id == active.Progress.Id) is { } progress
         ? ObserveWriteAsync(active.Request, progress) : Task.CompletedTask;
+
+    // Only a new destination selects its list and task, so reloads don't undo the owner's own selection.
+    private void ApplyDestination()
+    {
+        if (_data is null || Navigation?.Current is not { } destination || destination == _destination) return;
+        _destination = destination;
+        if (TasksDue.Parse(destination) is not { } parsed) return;
+        var (list, task) = parsed;
+        _ = SelectListAsync(list);
+        if (task is { } key && _selectedList == list)
+            _ = SelectTaskAsync(key);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -355,6 +370,7 @@ public sealed class TasksTab : ControlPane
             {
                 ClearTaskSelection();
             }
+            ApplyDestination();
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
