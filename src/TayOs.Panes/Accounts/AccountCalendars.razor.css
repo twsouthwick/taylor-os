@@ -41,3 +41,9 @@ p {
     color: var(--text-muted);
     font-size: 0.8125rem;
 }
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .account-calendars__choices label {
+        min-block-size: 44px;
+    }
+}
