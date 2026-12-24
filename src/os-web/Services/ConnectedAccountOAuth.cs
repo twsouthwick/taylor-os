@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using TayOs.Components.Panes.Accounts;
 using TayOs.Data;
 using TayOs.Models;
 
@@ -30,6 +31,7 @@ internal static class ConnectedAccountOAuth
     [
         ("mailAccess", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite),
         ("calendarAccess", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite),
+        ("tasksAccess", ConnectedAccountAccess.TasksRead, ConnectedAccountAccess.TasksWrite),
     ];
 
     extension(IHostApplicationBuilder builder)
@@ -144,13 +146,13 @@ internal static class ConnectedAccountOAuth
                 }
 
                 var removed = await store.RemoveAsync(id.ToString("N"), context.RequestAborted);
-                return removed is null ? Results.NotFound() : Results.LocalRedirect(AccountsUrl($"removed-{removed}"));
+                return removed is null ? Results.NotFound() : Results.LocalRedirect(AccountsUrl(context, $"removed-{removed}"));
             });
         }
     }
 
     private static async Task<IResult> RetiredAsync(HttpContext context, IAntiforgery antiforgery) =>
-        await antiforgery.IsRequestValidAsync(context) ? Results.LocalRedirect(AccountsUrl("option-moved")) : Results.BadRequest();
+        await antiforgery.IsRequestValidAsync(context) ? Results.LocalRedirect(AccountsUrl(context, "option-moved")) : Results.BadRequest();
 
     private static async Task<IResult> BeginAsync(string provider, Guid? id, HttpContext context, IAntiforgery antiforgery,
         AccountConnections store, ConnectedAccountSettings settings, ConnectedAccountScopes scopes, TimeProvider time)
@@ -205,7 +207,7 @@ internal static class ConnectedAccountOAuth
         selected = selected.IncludingReads();
         if (selected == ConnectedAccountAccess.None)
         {
-            return Results.LocalRedirect(AccountsUrl("select-access"));
+            return Results.LocalRedirect(AccountsUrl(context, "select-access"));
         }
         if ((selected & ~scopes.Supported(provider)) != 0)
         {
@@ -214,7 +216,7 @@ internal static class ConnectedAccountOAuth
 
         var properties = new OAuthChallengeProperties
         {
-            RedirectUri = AccountsUrl("failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration, selected)
+            RedirectUri = AccountsUrl(context, "failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration, selected)
         };
         properties.Items.Add(AccessKey, ((int)selected).ToString(CultureInfo.InvariantCulture));
         properties.Items.Add(OwnerKey, ownerId.ToString("N"));
@@ -234,10 +236,11 @@ internal static class ConnectedAccountOAuth
         return Results.Challenge(properties, [registration.Scheme]);
     }
 
-    private static string AccountsUrl(string outcome) => $"/?accounts={outcome}";
+    private static string AccountsUrl(HttpContext context, string outcome) =>
+        $"{context.Request.PathBase}/{AccountsPaneView.PaneId}?accounts={outcome}";
 
     private static void ReturnToAccounts(HttpContext context, string outcome) =>
-        context.Response.Redirect(AccountsUrl(outcome));
+        context.Response.Redirect(AccountsUrl(context, outcome));
 
     internal static void SetResponseHeaders(HttpContext context)
     {

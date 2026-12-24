@@ -1,7 +1,11 @@
+using Microsoft.AspNetCore.Components.Endpoints;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Net.Http.Headers;
 using TayOs.Cards;
 using TayOs.Components.Panes;
+using TayOs.Components.Pages;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Weather;
@@ -49,12 +53,34 @@ internal static class DashboardRegistration
             {
                 app.UseExceptionHandler("/Error", createScopeForErrors: true);
             }
-            app.UseWhen(context => HttpMethods.IsGet(context.Request.Method)
-                && !context.Request.Path.StartsWithSegments("/_blazor")
-                && !context.Request.Path.StartsWithSegments("/auth"),
-                branch => branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true));
+            app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+            app.Use((context, next) =>
+            {
+                if ((!HttpMethods.IsGet(context.Request.Method) || context.Request.Path.StartsWithSegments("/_blazor")
+                    || context.Request.Path.StartsWithSegments("/auth"))
+                    && context.Features.Get<IStatusCodePagesFeature>() is { } statusPages)
+                {
+                    statusPages.Enabled = false;
+                }
+                return next(context);
+            });
             app.UseDashboardOrigins();
             app.UseAuthentication();
+            // Unregistered paths should be 404s, not challenges from the dashboard catch-all.
+            app.Use(async (context, next) =>
+            {
+                if (IsDashboardPage(context.GetEndpoint()))
+                {
+                    var path = context.Request.Path.ToUriComponent();
+                    var routes = context.RequestServices.GetRequiredService<PaneRoutes>();
+                    if (routes.Match(path.Length == 0 ? "" : path[1..]) is null)
+                    {
+                        context.Response.StatusCode = StatusCodes.Status404NotFound;
+                        return;
+                    }
+                }
+                await next(context);
+            });
             app.UseHttpCurrentUser();
             app.UseAuthorization();
             app.UseAntiforgery();
@@ -76,7 +102,29 @@ internal static class DashboardRegistration
                 .AddInteractiveServerRenderMode(options =>
                     options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)
                 .RequireAuthorization(OwnerIdentity.Policy);
+            ValidatePaneRoutes(app);
             return app;
+        }
+    }
+
+    private static bool IsDashboardPage(Endpoint? endpoint) =>
+        endpoint?.Metadata.GetMetadata<ComponentTypeMetadata>()?.Type == typeof(Home);
+
+    internal static void ValidatePaneRoutes(IEndpointRouteBuilder endpoints)
+    {
+        using var scope = endpoints.ServiceProvider.CreateScope();
+        var panes = scope.ServiceProvider.GetRequiredService<PaneRoutes>();
+        foreach (var prefix in new[] { "_content", "_framework", "_blazor", "auth", "signin-oidc", "signout-callback-oidc", "signout-oidc" })
+            panes.ValidateReservedRoute([prefix], prefix: true);
+
+        foreach (var endpoint in endpoints.DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>())
+        {
+            if (IsDashboardPage(endpoint))
+                continue;
+            var segments = endpoint.RoutePattern.PathSegments;
+            var parts = segments.Select(segment => segment.Parts is [RoutePatternLiteralPart literal] ? literal.Content : null).ToArray();
+            if (parts.Length > 0 && parts[0] is not null)
+                panes.ValidateReservedRoute(parts);
         }
     }
 

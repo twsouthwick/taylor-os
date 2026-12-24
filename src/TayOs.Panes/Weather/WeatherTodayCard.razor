@@ -5,9 +5,10 @@
 @inject TimeProvider Clock
 @inject IPaneFailures Failures
 @inject ILogger<WeatherTodayCard> Logger
+@inject PaneRoutes PaneRoutes
 
 <section class="weather-today" aria-labelledby="weather-today-title">
-    <h3 id="weather-today-title"><a href="./?pane=@WeatherPaneView.PaneId">Weather</a></h3>
+    <h3 id="weather-today-title"><a href="@PaneRoutes.Href(new(WeatherPaneView.PaneId))">Weather</a></h3>
     @if (_loading)
     {
         <TodaySkeleton Label="Loading weather" />

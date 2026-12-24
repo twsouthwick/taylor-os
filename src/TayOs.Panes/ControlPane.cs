@@ -36,6 +36,7 @@ public abstract class ControlPane : PaneComponent
 
     /// <summary>Names the button that returns from an item's detail to its list on narrow panes.</summary>
     protected virtual string DetailBackLabel => "Back to list";
+    protected virtual EventCallback DetailBack => default;
 
     private int _detailRequest;
 
@@ -45,6 +46,7 @@ public abstract class ControlPane : PaneComponent
     /// a wide pane keeps the list and detail side by side.
     /// </summary>
     protected void ShowDetail() => _detailRequest++;
+    protected void CloseDetail() => _detailRequest = 0;
     protected abstract IEnumerable<PaneControl> DescribeControls();
 
     protected EventCallback Handle(Func<Task> handler) =>
@@ -119,6 +121,7 @@ public abstract class ControlPane : PaneComponent
         builder.AddComponentParameter(8, nameof(PaneControlShell.RailSummary), RailSummary);
         builder.AddComponentParameter(9, nameof(PaneControlShell.BackLabel), DetailBackLabel);
         builder.AddComponentParameter(10, nameof(PaneControlShell.DetailRequest), _detailRequest);
+        builder.AddComponentParameter(11, nameof(PaneControlShell.DetailBack), DetailBack);
         builder.CloseComponent();
     }
 

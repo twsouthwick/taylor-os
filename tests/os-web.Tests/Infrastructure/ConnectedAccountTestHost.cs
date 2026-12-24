@@ -170,6 +170,11 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         IEnumerable<string>? expectedScopes = null)
     {
         using var result = await browser.PostAsync(path, access: access ?? SupportedAccess);
+        return ReadChallenge(result, expectedScopes ?? Scopes.Requested(Registration, access ?? SupportedAccess));
+    }
+
+    public Challenge ReadChallenge(HttpResponseMessage result, IEnumerable<string> expectedScopes)
+    {
         Assert.Equal(HttpStatusCode.Redirect, result.StatusCode);
         var correlation = Assert.Single(result.Headers.GetValues(HeaderNames.SetCookie).Select(value => SetCookieHeaderValue.Parse(value)),
             cookie => cookie.Name.StartsWith("__Secure-TaylorOs-account-", StringComparison.Ordinal));
@@ -183,8 +188,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         Assert.Equal(Registration.CallbackUrl, query["redirect_uri"].ToString());
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         Assert.Equal("code", query["response_type"].ToString());
-        Assert.Equal((expectedScopes ?? Scopes.Requested(Registration, access ?? SupportedAccess)).Order(),
-            query["scope"].ToString().Split(' ').Order());
+        Assert.Equal(expectedScopes.Order(), query["scope"].ToString().Split(' ').Order());
         // The host sends each provider registration's extra authorization parameters.
         if (Registration.ProviderId == "google")
         {

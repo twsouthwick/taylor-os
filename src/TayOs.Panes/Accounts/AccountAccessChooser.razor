@@ -8,6 +8,8 @@
         "Read messages and move them between folders, for example during cleanup.", "Read messages without moving them.")
     @AccessRow("Calendar", "calendarAccess", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "Read and change",
         "See events and create, update or delete them after you approve.", "See events without changing them.")
+    @AccessRow("Tasks", "tasksAccess", ConnectedAccountAccess.TasksRead, ConnectedAccountAccess.TasksWrite, "Read and change",
+        "See tasks and create, edit, complete or reopen them.", "See tasks without changing them.")
     @foreach (var area in Provider.Areas.Where(area => (area.Access & ConnectedAccountAccess.All) == 0))
     {
         <label @key="area.Access" class="account-access__extra">
@@ -54,6 +56,8 @@
     {
         _supported = Provider.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
         _selected = Initial.IncludingReads() & _supported;
+        if (AddingAccount)
+            _selected &= ~(ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite);
     }
 
     private RenderFragment AccessRow(string title, string name, ConnectedAccountAccess read, ConnectedAccountAccess write,

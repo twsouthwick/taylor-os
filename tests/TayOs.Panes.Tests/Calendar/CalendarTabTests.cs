@@ -270,7 +270,7 @@ public sealed class CalendarTabTests
         Assert.All(links, link =>
         {
             Assert.Equal("Add read calendar access", link.TextContent);
-            Assert.Equal("/?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
+            Assert.Equal("./accounts?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
         });
         Assert.Contains("can't read calendars for Work Outlook", tab.Markup);
         Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer .pane-refresh").Count > 0);

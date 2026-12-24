@@ -41,7 +41,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention, startup migration orchestration, the Data Protection key repository and EF readiness check registration. Exports no public types. |
 | `src/TayOs.Data.Postgres` | PostgreSQL operations (including atomic key inserts), model mappings, all production migrations and their design-time tooling, and the probe's PostgreSQL connection settings. The host selects it with `builder.TayOs.AddPostgres()`. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. Named for its vendor because it serves several modules. |
-| `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
+| `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail, calendar and Microsoft To Do features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its module because it serves only News. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
@@ -627,7 +627,7 @@ workspace scrollport so they don't cover pane controls. Keep loading, empty and 
 error states in the pane rather than publishing them as toasts.
 
 1. Put the controller, descriptor, and any pane-specific renderers, styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Inherit `ControlPane` for the controller and `ControlPaneView<YourController>, IPaneView` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace.
-2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order controls navigation order within each group. Descriptors in `PaneGroup.Manage` appear below the divider in dashboard navigation. Descriptors with the same `TabGroup` within a pane group share one navigation entry and an in-pane switcher. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` in place of the descriptor registration. Optional panes check for their module's input service in that registration or in the descriptor's `ShouldRegister`; the host composes panes after module registration. Put legacy navigation aliases on the descriptor and set `LinkId` only if generated links must keep using a legacy ID. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
+2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order controls navigation order within each group. Descriptors in `PaneGroup.Manage` appear below the divider in dashboard navigation. Descriptors with the same `TabGroup` within a pane group share one navigation entry and an in-pane switcher. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` in place of the descriptor registration. Optional panes check for their module's input service in that registration or in the descriptor's `ShouldRegister`; the host composes panes after module registration. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
 3. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Add the new namespace segment to the `Panes` set and the descriptor/component pair to the colocation theory in [`PaneNamespaceBoundaryTests`](tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs). Update the host's [`PaneViewRegistrationTests`](tests/os-web.Tests/PaneViewRegistrationTests.cs) for the new tab and its position. No route, `Home.razor`, project, solution, or container changes are needed just to add a pane.
 
 ### Registering controls
@@ -638,6 +638,17 @@ error states in the pane rather than publishing them as toasts.
 - On phones or coarse pointers, shared actions and disclosures use at least 44×44 CSS px. Verify narrow wrapping, keyboard focus and larger text when adding custom controls. Use visible text when icons are ambiguous, an explicit accessible name for icon-only controls, and announce loading or failure without hiding the recovery action.
 - For a list with a selected-item `Detail`, call `ShowDetail()` from the handler for an explicit selection. On a narrow pane the detail then replaces the list, takes focus and shows a back button (`DetailBackLabel`, "Back to list" by default) that restores the list's scroll, the focused or selected row and the controller's filters; wide panes keep both columns and focus stays put. Override `RailSummary` to name the current view or filter on the narrow rail toggle. Don't call `ShowDetail()` for automatic or data-driven selection, and don't branch on pane IDs; Queue is the reference.
 - Use `Handle` for typed callbacks or `Bind(input, handler)` for a button with a typed input. Keep handlers and state in the controller or self-contained control, use the existing scoped inputs and approval paths, and pass the controller's `Lifetime` (or a shorter, linked token) to pending operations. Actions do not select an owner. To open another pane, use the cascaded `PaneNavigation` callback with a `PaneDestination`.
+
+Each pane's canonical URL is `/{RouteSegment}` (`Id` by default). Today is the default at `/`,
+and its links use `/today`. Declare detail paths in `IPaneView.DetailRoutes`, relative to the pane
+segment, and bind each placeholder with a typed `PaneRouteParameter`. For example,
+[`TasksPaneView`](src/TayOs.Panes/Workstreams/TasksPaneView.cs) binds `jobs/{jobId}` to a GUID in
+`PaneDestination.ItemId`. Use `PaneNavigation.Navigate` for interactive selection or
+`PaneRoutes.Href` for an app-relative anchor; don't build detail URLs by concatenation or use
+query parameters for selection. Route shapes may not overlap each other or host endpoints.
+Resolve selections independently of filters and list pages through the pane's owner-scoped read
+inputs. Treat a missing or inaccessible item identically, cancel obsolete reads, and never run
+actions from a route.
 
   ```csharp
   protected override IEnumerable<PaneControl> DescribeControls()
@@ -1379,9 +1390,10 @@ registered calendar write scopes that the grant doesn't allow, and otherwise rep
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as the Mail module's check of the grant revision, write access and confirmed preview before a move.
 
-On **Accounts**, **Add account** opens an inline provider and access chooser. Mail and Calendar offer
+On **Accounts**, **Add account** opens an inline provider and access chooser. Mail, Calendar and Tasks offer
 full, read-only, or off where supported, with exact scope names under **Technical details**.
-New connections start with all supported access selected; **Change access** uses the same chooser
+New connections start with supported access selected except for Tasks, which is opt-in.
+**Change access** uses the same chooser
 with the stored grant. Both start OAuth through an antiforgery-protected POST.
 The callback records only the selected access that the token response grants. If `scope` is omitted,
 the OAuth request stands in for the response. A write scope includes read in its own area. Earlier
@@ -1528,9 +1540,9 @@ To add a feature:
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an
    allowed grant and a missing scope or setting; don't treat a bound feature as permission.
 
-## Outlook requests
+## Microsoft Graph requests
 
-Outlook mail and calendar requests use the official Microsoft Graph .NET SDK through
+Outlook mail, calendar and Microsoft To Do requests use the official Microsoft Graph .NET SDK through
 `GraphSdkSession` in `src/TayOs.Microsoft`. It wraps the caller's typed
 `HttpClient` with one connected-account grant, sends the grant only to `https://graph.microsoft.com`,
 adds no SDK retry or redirect middleware, and fails a claims challenge instead of re-sending the
@@ -1539,6 +1551,11 @@ with `GraphSdkSession.Get` only after checking it with `IsGraphEndpoint`. `SendA
 results with the raw JSON root. `SendRawAsync` returns the response so an adapter can keep its own
 status mapping and JSON validation. SDK types stay in `TayOs.Microsoft`, out of the host, Core, Data and Panes.
 Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
+
+Microsoft To Do reads follow `/me/todo` continuation links only on the original collection path.
+A prepared write uses the Tasks module's owner-lock grant and revision fence and sends one request
+without retries. Edits and completion changes use the stored Graph ETag and only send changed
+fields. Task notes are plain text in Taylor OS; Graph receives edited notes as encoded HTML.
 
 Calendar paging follows the full Graph continuation URL unchanged after validating its host and
 collection path. Path and loop checks compare each path segment in a canonical escaping, so `=` and

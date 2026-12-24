@@ -249,6 +249,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
             .AddAuthorizationCore(options => options.AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser()))
             .AddSingleton<AuthenticationStateProvider, AnonymousState>()
             .AddSingleton(Substitute.For<IJSRuntime>())
+            .AddSingleton(new TayOs.Components.Panes.PaneRoutes([new TodayPaneView()]))
             .BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
         var body = await renderer.Dispatcher.InvokeAsync(async () =>

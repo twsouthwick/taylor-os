@@ -29,7 +29,7 @@ public sealed class MailTabTests
 
         var mailbox = tab.Find(".inbox-mailbox");
         Assert.Contains("can't read mail", mailbox.TextContent);
-        Assert.Equal("/?accounts=change&account=gmail-1&addAccess=1", mailbox.QuerySelector("a")?.GetAttribute("href"));
+        Assert.Equal("./accounts?accounts=change&account=gmail-1&addAccess=1", mailbox.QuerySelector("a")?.GetAttribute("href"));
         Assert.Empty(mailbox.QuerySelectorAll("button"));
     }
 

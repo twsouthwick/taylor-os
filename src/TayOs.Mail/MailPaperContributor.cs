@@ -13,7 +13,7 @@ internal sealed class MailPaperContributor(ISavedTodayInbox saved, ITayOsUser us
 
     public PaperSectionDescriptor Section => new("mail", "Inbox", 20, PaperSectionPresentation.Correspondence,
         Display: new("Needs you", "From your Inbox", "Needs you", "No saved Needs you items.",
-            "Copilot didn't choose any Inbox items for this edition.", "./?pane=mail", "Open Mail"));
+            "Copilot didn't choose any Inbox items for this edition.", "mail", "Open Mail"));
 
     public string EditorialInstructions =>
         "Set fullText to true only for a mail candidate whose exact wording or context matters, at most 2; "
