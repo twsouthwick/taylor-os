@@ -10,6 +10,11 @@
 @inject ILogger<TasksTodayCard> Logger
 @inject PaneRoutes PaneRoutes
 
+@* Without a Tasks source or an access gap to fix, Today offers account setup instead of this card. *@
+@if (!_loading && !_failed && _data is { Sources.Count: 0, MissingAccess.Count: 0 })
+{
+    return;
+}
 <section class="tasks-today" aria-labelledby="tasks-today-title">
     <h3 id="tasks-today-title"><a href="@PaneRoutes.Href(new(TasksPaneView.PaneId))">Tasks</a></h3>
     @if (_loading || _zone is null)
@@ -74,17 +79,7 @@
                 </p>
             }
         }
-        else if (data.Sources.Count == 0)
-        {
-            @if (data.MissingAccess.Count == 0)
-            {
-                <p data-state="tasks-today-no-sources">
-                    Connect an account with Tasks access to see due tasks here.
-                    <a href="@PaneRoutes.Href(new("accounts"))">Open Accounts settings</a>
-                </p>
-            }
-        }
-        else if (data.Sources.All(source => CurrentStatus(source) == TaskSourceStatus.Fresh))
+        else if (data.Sources.Count > 0 && data.Sources.All(source => CurrentStatus(source) == TaskSourceStatus.Fresh))
         {
             <p data-state="tasks-today-nothing-due">Nothing is overdue or due today.</p>
         }

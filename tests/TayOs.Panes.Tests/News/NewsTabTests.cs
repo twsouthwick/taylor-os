@@ -1058,6 +1058,8 @@ public sealed class NewsTabTests
         public Task<IReadOnlyList<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<NewsOpmlListView>>(Lists.ToList());
 
+        public Task<bool> HasSourcesAsync(CancellationToken ct = default) => Task.FromResult(feeds.Count > 0 || Lists.Count > 0);
+
         public Task<bool> FollowOpmlAsync(string url, CancellationToken ct = default)
         {
             Followed.Add((owner, url));

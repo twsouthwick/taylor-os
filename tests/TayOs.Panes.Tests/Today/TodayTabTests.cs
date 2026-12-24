@@ -3,6 +3,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using TayOs.Accounts;
 using TayOs.Cards;
 using TayOs.Components.Panes;
@@ -140,6 +141,95 @@ public sealed class TodayTabTests
     }
 
     [Fact]
+    public async Task OwnerWithoutSourcesSeesOneClearNextStepInsteadOfEmptySections()
+    {
+        var (context, changes, account, weather, news) = SetupContext(accounts: false);
+        await using var _ = context;
+        var briefing = Substitute.For<IInboxBriefingInputs>();
+        briefing.MailboxesAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<PaneInboxMailbox>>([]));
+        context.Services.AddSingleton(briefing);
+        context.Services.AddPaneView<MailPaneView>();
+
+        var tab = Render(context, OwnerContext());
+
+        var setup = tab.Find("section[aria-labelledby=today-setup-heading]");
+        Assert.Equal("Get started", setup.QuerySelector("h3")!.TextContent);
+        Assert.Equal([("Connect an account", "./accounts/add?returnTo=", "primary"), ("Add a weather place", "./weather/setup", "secondary"),
+                ("Follow a feed", "./news/setup", "secondary")],
+            setup.QuerySelectorAll("a").Select(link => (link.TextContent, link.GetAttribute("href"), link.GetAttribute("data-action"))));
+        Assert.Empty(tab.FindAll("a[href='today/paper'], .today-sources-toggle, .now-next__links, .today-add-sources, "
+            + "#today-now-next-heading, #today-needs-you-heading, #today-agenda-heading, #today-week-heading, #inbox-digest-title, "
+            + "[data-state=today-empty], :is(.pane-controls__side, .pane-controls__primary, .pane-controls__main):not(:empty)"));
+        Assert.Equal((1, 1, 1), (account.Reads, weather.Reads, news.Reads));
+
+        // Adding a place rereads only Weather, replaces the welcome with a compact entry and promotes the Paper.
+        weather.HasSources = true;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, WeatherSetupTopic));
+        Assert.Equal((1, 2, 1), (account.Reads, weather.Reads, news.Reads));
+        Assert.Empty(tab.FindAll("#today-setup-heading"));
+        Assert.Equal(["Connect an account", "Add a weather place", "Follow a feed"],
+            tab.FindAll(".today-add-sources a").Select(link => link.TextContent));
+        Assert.Equal("Add sources", tab.Find(".today-add-sources summary").TextContent);
+        Assert.Single(tab.FindAll("[role=toolbar] a[href='today/paper']"));
+
+        weather.HasSources = false;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, WeatherSetupTopic));
+        Assert.Single(tab.FindAll("#today-setup-heading"));
+        Assert.Empty(tab.FindAll("a[href='today/paper']"));
+    }
+
+    [Fact]
+    public async Task WithoutAccountProvidersTheFirstAvailableChoiceLeadsAndWithNoneAccountsStaysReachable()
+    {
+        var (context, _, _, _, _) = SetupContext(accounts: false, provider: false);
+        await using (context)
+        {
+            var tab = Render(context, OwnerContext());
+            Assert.Equal([("Add a weather place", "primary"), ("Follow a feed", "secondary")],
+                tab.FindAll("#today-setup-heading ~ * a, .today-setup a").Select(link => (link.TextContent, link.GetAttribute("data-action"))));
+        }
+
+        await using var nothing = CreateContext();
+        nothing.AddCurrentUser(OwnerId);
+        nothing.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
+        nothing.Services.AddSingleton<ITodaySetupSource>(new FakeSetupSource(null, false, ChangeTopic.Account()));
+        var empty = Render(nothing, OwnerContext());
+        Assert.Contains("No sources can be set up", empty.Find("[data-state=today-setup-unavailable]").TextContent);
+        Assert.Equal("./accounts", empty.Find(".today-setup a").GetAttribute("href"));
+        Assert.Empty(empty.FindAll("a[href='today/paper'], .today-add-sources"));
+    }
+
+    [Fact]
+    public async Task AnUnreadableSetupSourceDoesNotShowTheWelcome()
+    {
+        var (context, _, _, weather, _) = SetupContext(accounts: false);
+        await using var _ = context;
+        weather.Failure = new TimeoutException();
+
+        var tab = Render(context, OwnerContext());
+
+        Assert.Empty(tab.FindAll("#today-setup-heading, a[href='today/paper']"));
+        Assert.Equal(3, tab.FindAll(".today-add-sources a").Count);
+    }
+
+    [Fact]
+    public async Task MailOnlyOwnerSeesMailWithoutCalendarPlaceholdersOrOrphanJumps()
+    {
+        var (context, _, _, _, _) = SetupContext(accounts: true, inbox: WithMailbox());
+        await using var _ = context;
+
+        var tab = Render(context, OwnerContext());
+
+        Assert.Equal(["today-needs-you-heading"], tab.FindAll(".pane-controls h3[id]").Select(heading => heading.Id));
+        Assert.NotNull(tab.Find(".pane-controls__top #today-needs-you-heading"));
+        Assert.Empty(tab.FindAll(".now-next__links, #today-setup-heading, #today-agenda-heading, #today-week-heading"));
+        Assert.Single(tab.FindAll("a[href='today/paper']"));
+        await ToggleSources(tab);
+        Assert.Empty(tab.FindAll("#today-calendars-heading"));
+        Assert.Single(tab.FindAll("#today-inbox-heading"));
+    }
+
+    [Fact]
     public async Task MissingAccessLinksTargetTheAffectedAccountAndRefreshSkipsIt()
     {
         var orchestrator = new FakeOrchestrator();
@@ -193,7 +283,7 @@ public sealed class TodayTabTests
     [Fact]
     public async Task RendersTodayItemsRegisteredByEveryPaneInRegistrationOrder()
     {
-        await using var context = CreateContext();
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), WithMailbox());
         context.Services.AddPaneView<ContributingPane>().AddPaneView<SecondContributor>();
 
         var tab = Render(context);
@@ -369,7 +459,7 @@ public sealed class TodayTabTests
     [Fact]
     public async Task ATodayItemThatFailsToRenderDoesNotHideTheOthers()
     {
-        await using var context = CreateContext();
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), WithMailbox());
         context.Services.AddPaneView<FailingPane>();
 
         var tab = Render(context);
@@ -794,6 +884,30 @@ public sealed class TodayTabTests
         return context;
     }
 
+    private static readonly ChangeTopic WeatherSetupTopic = new("test.weather");
+
+    private static PaneViewContext OwnerContext() => new([], null, default, default, OwnerId: OwnerId);
+
+    private static (BunitContext, FakeOwnerChanges, FakeSetupSource Account, FakeSetupSource Weather, FakeSetupSource News) SetupContext(
+        bool accounts, bool provider = true, FakeInbox? inbox = null)
+    {
+        var context = CreateContext(new FakeCalendars([]), inbox);
+        var changes = new FakeOwnerChanges(OwnerId);
+        context.AddCurrentUser(OwnerId);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        var account = new FakeSetupSource(provider ? new("Connect an account", "./accounts/add?returnTo=", Primary: true) : null,
+            accounts, ChangeTopic.Account());
+        var weather = new FakeSetupSource(new("Add a weather place", "./weather/setup"), false, WeatherSetupTopic);
+        var news = new FakeSetupSource(new("Follow a feed", "./news/setup"), false, ChangeTopic.FeedSources);
+        // Pane registration order, which Today keeps for every choice after the primary one.
+        context.Services.AddSingleton<ITodaySetupSource>(weather);
+        context.Services.AddSingleton<ITodaySetupSource>(news);
+        context.Services.AddSingleton<ITodaySetupSource>(account);
+        return (context, changes, account, weather, news);
+    }
+
+    private static FakeInbox WithMailbox() => new(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
+
     private static IRenderedComponent<TodayTab> Render(BunitContext context, PaneViewContext? paneContext = null) =>
         context.Render<TodayTab>(parameters => parameters.Add(p => p.Title, "Today")
             .Add(p => p.Context, paneContext ?? new PaneViewContext([], null, default, default)));
@@ -927,6 +1041,21 @@ public sealed class TodayTabTests
 
         public Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
+    }
+
+    private sealed class FakeSetupSource(TodaySetupChoice? choice, bool hasSources, params ChangeTopic[] topics) : ITodaySetupSource
+    {
+        public bool HasSources { get; set; } = hasSources;
+        public Exception? Failure { get; set; }
+        public int Reads { get; private set; }
+        public TodaySetupChoice? Choice => choice;
+        public IReadOnlyList<ChangeTopic> Topics => topics;
+
+        public Task<bool> HasSourcesAsync(CancellationToken ct)
+        {
+            Reads++;
+            return Failure is { } failure ? Task.FromException<bool>(failure) : Task.FromResult(HasSources);
+        }
     }
 
     private sealed class FakeFailures : IPaneFailures

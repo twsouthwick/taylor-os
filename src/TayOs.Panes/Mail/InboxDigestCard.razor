@@ -5,6 +5,11 @@
 @inject IPaneFailures Failures
 @inject ILogger<InboxDigestCard> Logger
 
+@* Without a mailbox, Today offers account setup instead of this card. *@
+@if (!_loading && _mailboxes.Count == 0 && _notice is null)
+{
+    return;
+}
 <section class="inbox-digest" aria-labelledby="inbox-digest-title">
     <div class="digest-title">
         <h3 id="inbox-digest-title">Inbox digest</h3>
@@ -111,7 +116,7 @@
         }
         else if (_notice is null)
         {
-            <p>@(_alias is null ? "Connect a mailbox to get an Inbox digest." : "No saved briefing yet.")</p>
+            <p>No saved briefing yet.</p>
         }
         @if (_alias is { } alias)
         {

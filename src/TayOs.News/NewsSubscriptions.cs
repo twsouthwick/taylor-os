@@ -10,6 +10,9 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
 
     public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
 
+    public async Task<bool> HasSourcesAsync(CancellationToken ct = default) =>
+        await store.AnyAsync(ct) || await lists.AnyAsync(ct);
+
     public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) => store.ReadDigestAsync(ct);
 
     public async Task<bool> AddAsync(string url, CancellationToken ct = default)

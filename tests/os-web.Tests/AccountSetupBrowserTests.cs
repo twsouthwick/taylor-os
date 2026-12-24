@@ -112,6 +112,7 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
+        builder.Services.AddCascadingValue<ICurrentUser>(_ => new FixtureUser());
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<CalendarPaneView>().AddPaneView<AccountsPaneView>();
         var calendars = Substitute.For<ICalendarPaneSource>();
@@ -150,10 +151,17 @@ public sealed class AccountSetupBrowserTests
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
     }
 
+    // Today reads the owner's setup sources only for the circuit's current user.
+    private sealed class FixtureUser : ICurrentUser
+    {
+        public TayOsUser User { get; } = TayOsUser.FromAuthenticatedPrincipal(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(TayOsUser.OwnerClaimType, FixtureAuthentication.Owner)], "fixture")))!;
+    }
+
     private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
-        private static readonly string Owner = Guid.NewGuid().ToString("D");
+        public static readonly string Owner = Guid.NewGuid().ToString("D");
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.Success(
             new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, Owner)], Scheme.Name)), Scheme.Name)));
     }

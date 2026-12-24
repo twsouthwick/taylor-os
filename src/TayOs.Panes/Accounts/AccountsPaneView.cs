@@ -1,3 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace TayOs.Components.Panes.Accounts;
 
 public sealed class AccountsPaneView : ControlPaneView<AccountsTab>, IPaneView
@@ -17,6 +20,6 @@ public sealed class AccountsPaneView : ControlPaneView<AccountsTab>, IPaneView
     public PaneGroup Group => PaneGroup.Manage;
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
 
-    public IEnumerable<PaneControl> TodayControls =>
-        [PaneControl.For<AccountOnboardingAction>("account-onboarding", PaneRegion.CommandActions)];
+    public static void RegisterServices(IServiceCollection services) =>
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITodaySetupSource, AccountsTodaySetup>());
 }

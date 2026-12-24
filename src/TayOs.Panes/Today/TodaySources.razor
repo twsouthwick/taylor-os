@@ -14,7 +14,8 @@
             }
         </div>
     }
-    @if (Model.Features.Calendar)
+    @* A kind of source the owner doesn't have is left out rather than shown empty. *@
+    @if (Model.Features.Calendar && (Model.Accounts is not { Length: 0 } || Model.CalendarError is not null))
     {
         <PaneCard Title="Calendars" HeadingId="today-calendars-heading" Collapsible>
             <ChildContent>
@@ -24,10 +25,6 @@
             }
             @if (Model.Accounts is { } accounts)
             {
-                @if (accounts.Length == 0)
-                {
-                    <p class="pane-card__empty">Connect an account with calendar access in Accounts to see your agenda.</p>
-                }
                 <PaneCardList ListId="today-calendar-sources" Items="accounts" Context="visible">
                     @foreach (var account in visible)
                     {
@@ -49,7 +46,7 @@
             </ChildContent>
         </PaneCard>
     }
-    @if (Model.Features.Mail)
+    @if (Model.Features.Mail && (Model.Inbox is not { Mailboxes.Count: 0 } || Model.InboxError is not null))
     {
         <PaneCard Title="Inbox refresh" HeadingId="today-inbox-heading" Collapsible>
             <ChildContent>
@@ -59,10 +56,6 @@
             }
             @if (Model.Inbox is { } inbox)
             {
-                @if (inbox.Mailboxes.Count == 0)
-                {
-                    <p class="pane-card__empty">Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
-                }
                 <PaneCardList ListId="today-inbox-sources" Items="inbox.Mailboxes" Context="visible">
                     @foreach (var mailbox in visible)
                     {

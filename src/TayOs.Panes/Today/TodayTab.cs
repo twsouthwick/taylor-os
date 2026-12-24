@@ -22,8 +22,10 @@ public sealed class TodayTab : ControlPane
     [Inject] private ILogger<TodayTab> Logger { get; set; } = default!;
     [Inject] private PaneViewManager Panes { get; set; } = default!;
     [Inject] private IEnumerable<ITodayCardContributor> TodayCardContributors { get; set; } = default!;
+    [Inject] private IEnumerable<ITodaySetupSource> SetupSources { get; set; } = default!;
 
     private TodayPaneState State { get; set; } = default!;
+    private TodaySetupState _setup = default!;
     private readonly StoredCards _cards = new();
     private readonly Dictionary<string, TodayCardResult> _moduleCards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SemaphoreSlim> _moduleCardGates = new(StringComparer.Ordinal);
@@ -62,6 +64,14 @@ public sealed class TodayTab : ControlPane
             Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], ReloadCalendarsAsync);
         if (Features.Mail)
             Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
+
+        _setup = new TodaySetupState(SetupSources.ToArray(), Failures, Logger);
+        for (var index = 0; index < _setup.Sources.Count; index++)
+        {
+            var source = index;
+            Watch(_setup.Sources[source].Topics, () => Context.OwnerId is { } owner && IsCurrentOwner(owner)
+                ? _setup.ReadAsync(source, owner, Lifetime) : Task.CompletedTask);
+        }
     }
 
     protected override async Task OnParametersSetAsync()
@@ -74,7 +84,17 @@ public sealed class TodayTab : ControlPane
             ? State.LoadAsync(Context.WorkItems, JobsChangedAsync)
             // A sync transition can unblock a due refresh. Other job updates only affect the display.
             : Features.Calendar && !previous.SequenceEqual(jobs) ? ReloadCalendarsAsync() : Task.CompletedTask;
-        await Task.WhenAll(stateLoad, UpdateModuleCardsAsync());
+        await Task.WhenAll(stateLoad, UpdateModuleCardsAsync(), UpdateSetupAsync());
+    }
+
+    private Task UpdateSetupAsync()
+    {
+        if (Context.OwnerId is not { } owner || !IsCurrentOwner(owner))
+        {
+            _setup.Reset();
+            return Task.CompletedTask;
+        }
+        return _setup.IsOwner(owner) ? Task.CompletedTask : _setup.LoadAsync(owner, Lifetime);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -106,8 +126,10 @@ public sealed class TodayTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
-            new("Open The Today Paper", default) { Href = "today/paper", SameTab = true, Kind = PaneActionKind.Primary });
+        // The Paper keeps its URL, but Today only promotes it once a source confirms the owner has something to print.
+        if (_setup.Sources.Count == 0 || _setup.Confirmed)
+            yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
+                new("Open The Today Paper", default) { Href = "today/paper", SameTab = true, Kind = PaneActionKind.Primary });
 
         if (State.Time.Zone is { } zone)
             yield return new PaneTextControl("device-zone", PaneRegion.CommandInfo, $"Time zone: {zone.Id}", "today-zone");
@@ -128,12 +150,18 @@ public sealed class TodayTab : ControlPane
         var agenda = Features.Calendar ? State.CreateAgenda(now) : null;
         var loadingAgenda = State.Accounts is null && State.CalendarError is null
             || State.Accounts is { Length: > 0 } && State.Time.Zone is null;
+        // Each section shows while its source loads, has content or needs repair; an owner without one doesn't see it.
+        var showHighlights = Features.Calendar && (State.HasCalendars || State.Accounts is null && State.CalendarError is null);
+        var showAgenda = showHighlights || Features.Calendar && (State.CalendarError is not null || State.MissingCalendarAccess.Count > 0);
+        var showNeedsYou = Features.Mail && (State.Inbox is not { Mailboxes.Count: 0 } || State.InboxError is not null);
 
-        if (Features.Calendar)
+        if (_setup.Welcome)
+            yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-setup", PaneRegion.Top, new(true, _setup.Choices()));
+        if (showHighlights)
             yield return PaneControl.For<TodayNowNextItem, TodayHighlights>("today-now-next", PaneRegion.Top,
-                new(agenda, now, State.Time, loadingAgenda, Features.Mail, inbox?.NeedsYou.Total));
-        if (Features.Mail)
-            yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>("today-needs-you", Features.Calendar ? PaneRegion.Primary : PaneRegion.Top,
+                new(agenda, now, State.Time, loadingAgenda, showNeedsYou, inbox?.NeedsYou.Total));
+        if (showNeedsYou)
+            yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>("today-needs-you", showHighlights ? PaneRegion.Primary : PaneRegion.Top,
                 new(inbox, State.Working, now, State.InboxError, State.DismissalError, State.UndoLabel, Handle(State.UndoDismissalAsync),
                     Handle<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync), Handle<PaneDestination>(NavigateAsync)));
 
@@ -142,7 +170,7 @@ public sealed class TodayTab : ControlPane
         if (State.Notice is { } notice)
             yield return new PaneTextControl("today-notice", PaneRegion.Top, notice, "today-notice", Announce: true);
 
-        if (Features.HasSources)
+        if (Features.HasSources && (State.HasSources || State.CalendarError is not null || State.InboxError is not null))
         {
             var freshness = State.Freshness(work);
             var sources = State.RefreshSources;
@@ -177,16 +205,19 @@ public sealed class TodayTab : ControlPane
             }
         }
 
+        if (!_setup.Welcome && _setup.Loaded && _setup.Choices() is { Count: > 0 } choices)
+            yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-add-sources", PaneRegion.Top, new(false, choices));
+
         var jobs = TodayJobSummary.From(work);
-        if (!Features.HasSources && !jobs.HasContent)
+        if (!Features.HasSources && !jobs.HasContent && !_setup.Welcome)
             yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
                 "No jobs need attention and there are no recommendations.");
 
-        if (Features.Calendar)
+        if (showAgenda)
         {
             yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>("today-agenda", PaneRegion.Main,
                 new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work), State.CalendarWarning(work),
-                    Bind(new PaneDestination("calendar"), NavigateAsync), State.MissingCalendarAccess));
+                    Bind(new PaneDestination("calendar"), NavigateAsync), State.MissingCalendarAccess, showHighlights));
         }
 
         if (jobs.Attention.Count > 0)

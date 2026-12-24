@@ -1,3 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace TayOs.Components.Panes.News;
 
 public sealed class NewsPaneView : ControlPaneView<NewsTab>, IPaneView
@@ -12,6 +15,9 @@ public sealed class NewsPaneView : ControlPaneView<NewsTab>, IPaneView
     public override string Title => "News";
     public override string Icon => "▤";
     public IReadOnlyList<PaneDetailRoute> DetailRoutes { get; } = [SetupRoute];
+
+    public static void RegisterServices(IServiceCollection services) =>
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITodaySetupSource, NewsTodaySetup>());
 }
 
 public sealed class NewsSetupUnavailableView() : UnavailableSetupView(new NewsPaneView(),

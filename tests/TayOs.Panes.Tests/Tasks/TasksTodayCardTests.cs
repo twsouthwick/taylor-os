@@ -138,6 +138,17 @@ public sealed class TasksTodayCardTests
     }
 
     [Fact]
+    public void RendersNothingWithoutASourceOrAnAccessGap()
+    {
+        var inputs = new Inputs(new([], []));
+        using var ui = CreateContext(inputs);
+        var card = Render(ui);
+
+        card.WaitForAssertion(() => Assert.Equal(1, inputs.Reads));
+        Assert.Empty(card.Markup.Trim());
+    }
+
+    [Fact]
     public void ShowsAFailedReadInsteadOfAnEmptyList()
     {
         var inputs = new Inputs(new([], [])) { Failure = new TimeoutException() };

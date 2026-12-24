@@ -37,6 +37,8 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
             .Select(list => new NewsOpmlListView(list.Id, list.Url, list.Title, list.LastSuccessfulSyncAtUtc, list.SyncError))
             .ToListAsync(ct));
 
+    public Task<bool> AnyAsync(CancellationToken ct) => WithDatabaseAsync(ct, db => db.NewsOpmlLists.AnyAsync(ct));
+
     public Task<bool> ExistsAsync(string url, CancellationToken ct) =>
         WithDatabaseAsync(ct, db => db.NewsOpmlLists.AnyAsync(list => list.Url == url, ct));
 
@@ -51,6 +53,7 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
         db.NewsOpmlLists.Add(new NewsOpmlList { Url = url, Title = title });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
         return true;
     });
 

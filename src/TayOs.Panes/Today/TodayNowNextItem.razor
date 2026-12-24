@@ -3,7 +3,7 @@
 @inject IJSRuntime JS
 
 <TodayOverviewLayout />
-<PaneCard Title="Now / Next" HeadingId="today-now-next-heading" Class="today-highlights">
+<PaneCard Title="Now / Next" HeadingId="today-now-next-heading" Class="today-highlights today-overview">
     @if (Model.Agenda is { } agenda)
     {
         var next = agenda.Days.SelectMany(day => day.Events).Where(e => !TodaySchedule.IsAllDay(e) && e.End > Model.Now

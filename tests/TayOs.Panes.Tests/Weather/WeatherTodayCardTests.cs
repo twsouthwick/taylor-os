@@ -106,16 +106,24 @@ public sealed class WeatherTodayCardTests
         Assert.Contains("10 °C", card.Find(".weather-today__now").TextContent);
     }
 
-    [Theory]
-    [InlineData(true, "No default place is set")]
-    [InlineData(false, "Save a place in Weather")]
-    public async Task NeverChoosesADefaultOnTheUsersBehalf(bool hasPlaces, string message)
+    [Fact]
+    public async Task RendersNothingWithoutASavedPlace()
     {
-        var inputs = hasPlaces ? new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, false)) : new WeatherInputsFake();
+        var inputs = new WeatherInputsFake();
+        await using var context = CreateContext(inputs);
+
+        Assert.Empty(Render(context).Markup.Trim());
+        Assert.Empty(inputs.Reads);
+    }
+
+    [Fact]
+    public async Task NeverChoosesADefaultOnTheUsersBehalf()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, false));
         await using var context = CreateContext(inputs);
         var card = Render(context);
 
-        Assert.Contains(message, card.Find("[data-state=weather-today-no-default]").TextContent);
+        Assert.Contains("No default place is set", card.Find("[data-state=weather-today-no-default]").TextContent);
         Assert.Empty(inputs.Reads);
         Assert.Empty(card.FindAll(".weather-today__place"));
         Assert.Empty(card.FindAll(".weather-hourly"));

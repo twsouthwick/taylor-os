@@ -1,0 +1,47 @@
+@inherits PaneControlComponent<TodaySetupData>
+
+<TodayOverviewLayout />
+@if (Model.Welcome)
+{
+    <PaneCard Title="Get started" HeadingId="today-setup-heading" Class="today-setup today-overview">
+        @if (Model.Choices.Count > 0)
+        {
+            <p>Add a source to see your day here. Each one is optional, and you can add more at any time.</p>
+            <div class="today-setup__actions">
+                @foreach (var (choice, index) in Model.Choices.Select((choice, index) => (choice, index)))
+                {
+                    <PaneControlButton @key="choice.Href" Button="@Button(choice, index == 0)" />
+                }
+            </div>
+        }
+        else
+        {
+            <p data-state="today-setup-unavailable">No sources can be set up on this Taylor OS server yet. Accounts shows what's available.</p>
+            <div class="today-setup__actions">
+                <PaneControlButton Button="@(new("Open Accounts", default) { Href = "./" + AccountSetupLinks.AccountsPath, SameTab = true })" />
+            </div>
+        }
+    </PaneCard>
+}
+else
+{
+    <details class="today-add-sources today-overview">
+        <summary>Add sources</summary>
+        <ul aria-label="Add sources">
+            @foreach (var choice in Model.Choices)
+            {
+                <li @key="choice.Href"><a href="@choice.Href">@choice.Label</a></li>
+            }
+        </ul>
+    </details>
+}
+
+@code {
+    // The first choice leads, so there is always one clear next step even when accounts aren't available.
+    private static PaneButton Button(TodaySetupChoice choice, bool first) => new(choice.Label, default)
+    {
+        Href = choice.Href,
+        SameTab = true,
+        Kind = first ? PaneActionKind.Primary : PaneActionKind.Secondary,
+    };
+}

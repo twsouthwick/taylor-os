@@ -20,6 +20,11 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
     private (PaneInboxDismissal Action, Func<CancellationToken, Task<bool>> Apply)? _undo;
 
     public CalendarAccount[]? Accounts { get; private set; }
+
+    /// <summary>Whether the owner has a calendar account or mailbox, including one that's syncing or needs repair.</summary>
+    public bool HasSources => HasCalendars || Inbox is { Mailboxes.Count: > 0 };
+
+    public bool HasCalendars => Accounts is { Length: > 0 };
     public IReadOnlyList<PaneAccessGap> MissingCalendarAccess { get; private set; } = [];
 
     public PaneInboxToday? Inbox { get; private set; }
@@ -80,7 +85,8 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
     public string? AgendaPlaceholder(IReadOnlyList<WorkItemProgress> jobs) => Accounts switch
     {
         null => null,
-        { Length: 0 } => "Connect an account with calendar access in Accounts to see your agenda.",
+        // Without a calendar account, the agenda shows only its access gaps or errors.
+        { Length: 0 } => null,
         _ when Time.Zone is null => "Waiting for your device's time zone.",
         var accounts when accounts.All(account => account.Snapshot is null) =>
             accounts.Select(account => MissingAgendaStatus(account, jobs)).FirstOrDefault(status => status is not null)
