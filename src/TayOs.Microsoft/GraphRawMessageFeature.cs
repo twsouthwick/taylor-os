@@ -3,7 +3,7 @@ using System.Net;
 namespace TayOs.Providers.Microsoft;
 
 /// <summary>Reads a message's MIME content with <c>GET /me/messages/{id}/$value</c>, streamed up to a byte cap.</summary>
-internal sealed class GraphRawMessageFeature(AccountBinding binding) : IRawMessageFeature
+internal sealed class GraphRawMessageFeature(IAccountFeatureContext context) : IRawMessageFeature
 {
     public async Task<RawMessage> ReadAsync(string messageId, int maxBytes, ProviderRequestCheck authorize, CancellationToken ct)
     {
@@ -13,19 +13,19 @@ internal sealed class GraphRawMessageFeature(AccountBinding binding) : IRawMessa
         {
             return await ReadOnceAsync();
         }
-        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && context.Tokens.CanRetryRejected)
         {
             await authorize(ct);
-            await binding.Tokens.RefreshAsync(ct);
+            await context.Tokens.RefreshAsync(ct);
             return await ReadOnceAsync();
         }
 
         async Task<RawMessage> ReadOnceAsync()
         {
             await authorize(ct);
-            var access = await binding.Tokens.GetAsync(ct);
+            var access = await context.Tokens.GetAsync(ct);
             await authorize(ct);
-            var graph = new GraphSdkSession(binding.Http, access);
+            var graph = new GraphSdkSession(context.Http, access);
             // Inbox sync stores immutable IDs, so the read must address the message the same way.
             var request = graph.Client.Me.Messages[messageId].Content.ToGetRequestInformation(config =>
                 config.Headers.Add("Prefer", "IdType=\"ImmutableId\""));

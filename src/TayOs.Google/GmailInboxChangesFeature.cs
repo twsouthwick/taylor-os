@@ -7,10 +7,10 @@ using Google.Apis.Util;
 
 namespace TayOs.Google;
 
-internal sealed class GmailInboxChangesFeature(AccountBinding binding) : IInboxChangesFeature
+internal sealed class GmailInboxChangesFeature(IAccountFeatureContext context) : IInboxChangesFeature
 {
     public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>
-        binding.Tokens.ReadWithRetryAsync(token => GmailInboxReader.ReadAsync(binding.Http, new(token, cursor, entireInbox), ct), ct);
+        context.Tokens.ReadWithRetryAsync(token => GmailInboxReader.ReadAsync(context.Http, new(token, cursor, entireInbox), ct), ct);
 }
 
 /// <summary>

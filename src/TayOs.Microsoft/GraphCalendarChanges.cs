@@ -409,8 +409,9 @@ internal sealed record GraphCalendarAccess(string ConnectionId, string ProviderA
     public override string ToString() => nameof(GraphCalendarAccess);
 }
 
-/// <summary>Outlook calendar changes for one bound account. The binding owns the token and its refresh.</summary>
-internal sealed class GraphCalendarWriteFeature(AccountBinding binding, GraphCalendarChanges changes) : ICalendarWriteFeature
+/// <summary>Outlook calendar changes for one bound account. The account context owns the token and its refresh.</summary>
+internal sealed class GraphCalendarWriteFeature(IAccountFeatureContext context, string providerAccountId,
+    GraphCalendarChanges changes) : ICalendarWriteFeature
 {
     public async Task<CalendarChangeSet> PreviewAsync(CalendarChangeRequest request, ICalendarWriteFeature? source,
         CancellationToken ct)
@@ -435,10 +436,10 @@ internal sealed class GraphCalendarWriteFeature(AccountBinding binding, GraphCal
     private async Task<GraphCalendarAccess> AccessAsync(CancellationToken ct)
     {
         // A grant issued to an earlier app registration can't be used with the current one; the owner must reconnect.
-        if (!binding.IsCurrentClient)
+        if (!context.IsCurrentClient)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
-        return new(binding.Grant.ConnectionId, binding.Grant.ProviderAccountId, await binding.Tokens.GetAsync(ct));
+        return new(context.Host.Alias, providerAccountId, await context.Tokens.GetAsync(ct));
     }
 }

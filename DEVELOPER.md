@@ -181,7 +181,7 @@ Warning signs in shared code:
 
 Good examples:
 
-- Account features: `GoogleAccountProvider.BindFeatures` binds Gmail's implementations of the Mail
+- Account features: Google's account link binds Gmail's implementations of the Mail
   feature contracts, so Mail asks the connected account for `IInboxChangesFeature` without knowing the
   vendor. See [connected accounts and features](#connected-accounts-and-features).
 - Retention: `DatabaseRetention` prunes the platform's data, then runs every registered `IRetentionPolicy`.
@@ -555,12 +555,13 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
 - **Change topics.** Define a module's topics next to its kinds, as `MailChangeTopics.Inbox(alias)`
   and `CalendarChangeTopics.Calendar(alias)` do, and publish with `IOwnerChangePublisher` only
   after the write commits.
-- **Feature policies.** An `IAccountFeaturePolicy` registered with `AddAccountFeaturePolicy<T>()`
-  is asked about each feature a provider binds. A feature it denies isn't bound, so
-  `Features.Get<T>()` returns null and `GetRequiredFeature<T>()` throws. `account.IsNotAllowed<T>()`
-  tells a denial apart from a provider or grant that doesn't offer the feature, so a handler can
-  say it isn't allowed rather than ask for a reconnect. Policies are scoped and run in the account
-  owner's scope.
+- **Feature denials.** To deny an account feature from the module's own state, register an
+  `IFeatureProvider<IAccountFeatureContext>` link at a positive order with
+  `AddFeatureProvider<IAccountFeatureContext, T>(order)` and call `context.Deny<TFeature>()`. A denied
+  feature isn't bound, so `Features.Get<T>()` returns null and `GetRequiredFeature<T>()` throws.
+  `account.IsNotAllowed<T>()` tells a denial apart from a provider or grant that doesn't offer the
+  feature, so a handler can say it isn't allowed rather than ask for a reconnect. Links are scoped and
+  run in the account owner's scope.
 - **Retention.** An `IRetentionPolicy` registered with `AddRetentionPolicy<T>()` prunes the
   module's expired rows each hour, after the platform's own retention, in a system scope. A
   transient failure is logged and retried on the next run.
@@ -1072,7 +1073,7 @@ tables in the `mail` schema, with its own `mail.__ef_migrations_mail` history. I
 creates the pgvector extension and the 1536-dimension HNSW index. Raw SQL in the
 module names its tables with the `mail.` schema. The platform reaches mail only through generic
 hooks: job registrations (lanes, coalescing and admission policies), `IAccountReconnectObserver`
-for a replaced grant, `IJobCompletionObserver` and `IAccountFeaturePolicy`; no platform query
+for a replaced grant, `IJobCompletionObserver` and account feature links; no platform query
 reads a mail table.
 
 `TayOs.Agents` owns private agent definitions and revisions and agent schedules in the `agents` schema, with its own
@@ -1152,7 +1153,7 @@ Links run in ascending order, preserving registration order for ties. The first 
 of a context/provider pair wins. Providers bind at `0`. Use a positive order for an override
 or decorator: read the earlier feature with `Features.Get<T>()`, then replace it with
 `Features.Set<T>(replacement)` or remove it with `Features.Set<T>(null)`. The platform grant
-scope filter runs last when account binding moves to the chain.
+scope filter runs after every account link.
 
 `AddKeyed<T>(key, item)` adds an entry by feature type and ordinal string key and rejects
 duplicates. Use `TryAddKeyed<T>` to leave an existing entry alone, `RemoveKeyed<T>` to remove
@@ -1175,11 +1176,12 @@ host migrates, its existing binding API and read-only behavior remain unchanged;
 ## Connected accounts and features
 
 See [Feature hosts and feature chains](#feature-hosts-and-feature-chains) for the shared
-primitives and the account binding migration.
+primitives.
 
 A connected account is an `IConnectedAccount` (`src/TayOs.Core/Services/ConnectedAccounts.cs`): its
 owner-scoped `Alias`, its `Provider` (an `AccountProviderKind` with the stored ID and display label),
-its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
+its `DisplayName` and an `IFeatureCollection Features` that its feature chain built. It never exposes
+the grant, tokens or HTTP client. Core uses the
 `Microsoft.Extensions.Features` package for the collection (its types are in the
 `Microsoft.AspNetCore.Http.Features` namespace) and doesn't reference the ASP.NET Core framework.
 
@@ -1188,8 +1190,8 @@ collection API: `Features.Get<T>()` returns the bound implementation or null, an
 `Features.GetRequiredFeature<T>()` throws `InvalidOperationException` when it's missing. The public feature contracts live in Core:
 `TayOs.Mail` (`IInboxChangesFeature`, `IMailFoldersFeature`, `IConversationFeature`, `IMessageBodyFeature`, `IRawMessageFeature`,
 `IMessageLinkFeature`, `IMailMoveFeature` and the records they use) and `TayOs.Calendar` (`ICalendarReadFeature`, `ICalendarWriteFeature`). The
-provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProviderBase`, `AccountBinding`,
-`IAccessTokenSource`, `DelegatedTokens`, `AccountGrant`, `ProviderAccount` and
+provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `IAccountFeatureContext` and its `Bind` and
+`Deny` helpers, `IAccessTokenSource`, `DelegatedTokens`, `AccountGrant`, `ProviderAccount` and
 `AccountProviderRegistration`. Provider implementations reference the `TayOs.Plugins` SDK, which
 references Core; neither the host nor tests need access to a provider's internals.
 
@@ -1208,8 +1210,29 @@ reconnect their accounts.
 from the current user's stored read/write access, with a token source that refreshes itself.
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
-internal `IConnectedAccountBinder.BindAsync(grant, ct)` instead of reading it again. Both apply the
-registered [feature policies](#module-primitives). Read a feature with
+internal `IConnectedAccountBinder.BindAsync(grant, ct)` instead of reading it again; so does a grant
+from `LoadAllAsync`. Either way binding makes no further reads.
+
+Binding builds the account (alias, provider kind and display name) with an empty, writable `Features`
+and runs the `IAccountFeatureContext` chain. The context gives links the grant's `Access` and
+`Revision`, the account's `Tokens` and `Http` client, `IsCurrentClient`, `Allows(Type)` and
+`ProviderRow<TRow>()`, which returns the provider's own row only when `TRow` is its type. Row types are
+internal to their provider, so only the owning provider's links can read provider fields such as the
+provider account ID. The links are:
+
+- **Provider links** at order 0. Each binds its features only when `ProviderRow<TRow>()` returns its
+  own row, and stands aside for every other account.
+- **Module links** at a positive order. They can wrap a feature, such as a decorator around
+  `ICalendarReadFeature`, or remove one with `context.Deny<TFeature>()`, which records it in
+  `AccountFeatureDenials` for `IsNotAllowed<T>()`. See [module primitives](#module-primitives).
+- **Grant requirements**, a host link, sets `AccountFeatureGrantRequirements` to the features the
+  provider registered scopes for that the grant doesn't allow.
+- **Grant scope filter**, the host's terminal link. Binding runs it after every registered link,
+  whatever its order. It removes every feature that a registered scope
+  request covers and the grant doesn't allow, so no link can add an ungranted feature. Markers, and
+  features no scope request covers, stay.
+
+Read a feature with
 `account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar`,
 `account.CalendarWrites` or `account.Cleanup`, which return null when the account doesn't have it,
 and `account.Features.Get<T>()` for others. Use `GetRequiredFeature<T>()` only where a missing
@@ -1229,9 +1252,10 @@ provider consent never expands a narrower selection. Replacing a grant invalidat
 operations bound to its previous revision. The provider's app permissions page handles revoking its consent separately.
 
 Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
-while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label and
-`BindFeatures`, which adds the features one account has. The bound collection is the only record of
-what an account can do; there's no separate list of supported features. Its static `ReadConfiguration` builds an
+while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label, and its
+account link (`GoogleAccountFeatures` or `GraphAccountFeatures`) adds the features one account has. The
+bound collection is the only record of what an account can do; there's no separate list of supported
+features. Its static `ReadConfiguration` builds an
 `AccountProviderRegistration` (client, authorization, token and user info endpoints, sign-in scopes and
 extra authorization parameters) from its environment variables. Providers never run OAuth: the host's
 `ConnectedAccountOAuthHandler` maps the registration onto `OAuthOptions` and runs the PKCE code
@@ -1244,9 +1268,9 @@ provider ID.
 
 ### Adding a provider assembly
 
-For a host that has migrated, add a provider link as described in
-[Feature hosts and feature chains](#feature-hosts-and-feature-chains). Use the existing
-binding contracts below until that host migrates.
+Add a provider link as described in
+[Feature hosts and feature chains](#feature-hosts-and-feature-chains). Connected accounts use the
+`IAccountFeatureContext` chain; feeds keep their existing binding contracts until they migrate.
 
 Create the provider as a class library referencing `TayOs.Core` and `TayOs.Plugins`
 (plus any necessary provider SDK packages). Name it `TayOs.<Area>.<Source>` when it serves one module,
@@ -1255,8 +1279,9 @@ or `TayOs.<Vendor>` when it serves several modules through a connected account; 
 ASP.NET Core framework, and do not add friend assemblies. Keep implementation types internal;
 only the `ITayOsBuilder` extension class and any public options should be exposed.
 
-Implement `IAccountProvider` for a connected account or `IFeedProvider` for a feed source. Bind
-Core feature contracts for the capabilities the source and its grant allow. An account provider
+Implement `IAccountProvider` and an internal `IFeatureProvider<IAccountFeatureContext>` link for a
+connected account, or `IFeedProvider` for a feed source. Bind Core feature contracts for the
+capabilities the source and its grant allow. An account provider
 returns `AccountProviderRegistration` data; `os-web` alone runs OAuth. For plugin-owned persistence,
 implement and register an `IDbModelBuilderPlugin` as described in [database model plugins](#database-model-plugins).
 For connected accounts, derive an internal `ProviderAccountRow` and configure it with
@@ -1316,8 +1341,8 @@ Provider extensions compose at three levels:
 
 1. **App:** Expose an extension block on `ITayOsBuilder` and call it at startup, for example
    `builder.TayOs.AddMicrosoft().AddGoogle().AddRss()`. `builder.TayOs` wraps the `IHostApplicationBuilder` and
-   doesn't register services on read. Inside the extension, use `AddAccountProvider<T>` with the kind
-   and configuration reader, `AddAccountScopes` to register each read or write area's scopes and the features that use them, and
+   doesn't register services on read. Inside the extension, use `AddAccountProvider<TProvider, TRow>` with the kind
+   and configuration reader, `AddFeatureProvider<IAccountFeatureContext, TLink>()` for the provider's account link, `AddAccountScopes` to register each read or write area's scopes and the features that use them, and
    `AddProviderHttpClient` to have the host apply its outbound read policy to a named client. Modules
    register additional labeled single-bit areas with `AddAccountAccessArea`; keep their persisted values stable
    and distinct. Providers with a special returned-scope format register an `AddAccountScopeNormalizer`
@@ -1330,18 +1355,20 @@ Provider extensions compose at three levels:
    replace or remove what an earlier one set. The platform link exposes the user's accounts
    (`user.Accounts`, including `ListAsync` and lookup by alias) and feed sources (`user.Feeds`). The
    user's one-shot change token observes both account and feed changes.
-3. **Account:** Implement `IAccountProvider` (usually deriving from `AccountProviderBase`) with its
-   `BindFeatures`. Bind against the stored grant and the public services
-   available from `AccountBinding`, such as `IHtmlToText` for message bodies. Keep implementation
-   types internal and test through the builder, provider contract and bound features.
+3. **Account:** Implement the provider's account link. Return at once unless
+   `context.ProviderRow<TRow>()` is the provider's own row, then set each feature with
+   `context.Bind<TFeature>(create)`, which sets it only when the grant allows it. Features capture the
+   context's `Tokens` and `Http` and the public services from `context.Services`, such as `IHtmlToText`
+   for message bodies. Keep implementation types internal and test through the builder, the chain and
+   bound features.
 
 To add a feature:
 
 1. Define its public interface in Core (`TayOs.Mail`, `TayOs.Calendar` or a new area). Its methods
-   take no `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
+   take no `HttpClient` or access token; the implementation gets them from the `IAccountFeatureContext`.
 2. Register the feature's consent requirements with `AddAccountScopes(provider, access, scopes, typeof(TFeature))`.
-3. In each provider that supports it, set it in `BindFeatures` only when `binding.Allows(typeof(TFeature))`
-   (or use `AccountProviderBase.Bind`).
+3. In each provider that supports it, set it from the provider's account link with
+   `context.Bind<TFeature>(create)`.
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an
    allowed grant and a missing scope or setting; don't treat a bound feature as permission.
 

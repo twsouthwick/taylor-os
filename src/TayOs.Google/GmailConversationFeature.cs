@@ -10,7 +10,7 @@ using static TayOs.Mail.ConversationContent;
 
 namespace TayOs.Google;
 
-internal sealed class GmailConversationFeature(AccountBinding binding) : IConversationFeature, IMessageBodyFeature
+internal sealed class GmailConversationFeature(IAccountFeatureContext context) : IConversationFeature, IMessageBodyFeature
 {
     public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, ProviderRequestCheck authorize, CancellationToken ct)
     {
@@ -18,20 +18,20 @@ internal sealed class GmailConversationFeature(AccountBinding binding) : IConver
         {
             return await ReadThreadAsync();
         }
-        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && context.Tokens.CanRetryRejected)
         {
             await authorize(ct);
-            await binding.Tokens.RefreshAsync(ct);
+            await context.Tokens.RefreshAsync(ct);
             return await ReadThreadAsync();
         }
 
         async Task<IReadOnlyList<ConversationMessage>> ReadThreadAsync() =>
-            Complete(thread, await ReadMessagesAsync(binding.Http, thread.ConversationId, thread.Targets.First().Id, TokenAsync, ct));
+            Complete(thread, await ReadMessagesAsync(context.Http, thread.ConversationId, thread.Targets.First().Id, TokenAsync, ct));
 
         async Task<string> TokenAsync(CancellationToken token)
         {
             await authorize(token);
-            var access = await binding.Tokens.GetAsync(token);
+            var access = await context.Tokens.GetAsync(token);
             await authorize(token);
             return access;
         }
@@ -43,10 +43,10 @@ internal sealed class GmailConversationFeature(AccountBinding binding) : IConver
         {
             return await ReadAsync();
         }
-        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && context.Tokens.CanRetryRejected)
         {
             await authorize(ct);
-            await binding.Tokens.RefreshAsync(ct);
+            await context.Tokens.RefreshAsync(ct);
             return await ReadAsync();
         }
 
@@ -54,16 +54,16 @@ internal sealed class GmailConversationFeature(AccountBinding binding) : IConver
         {
             var get = GoogleSdkSession.Gmail.Users.Messages.Get("me", messageId);
             get.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Full;
-            var message = await GmailGetAsync(binding.Http, get, TokenAsync, ct);
+            var message = await GmailGetAsync(context.Http, get, TokenAsync, ct);
             if (message.Id != messageId) throw Incomplete();
-            var body = await FromGmailAsync(message, binding.Http, TokenAsync, ct);
+            var body = await FromGmailAsync(message, context.Http, TokenAsync, ct);
             return body with { Body = CheckedText(body.Body) };
         }
 
         async Task<string> TokenAsync(CancellationToken token)
         {
             await authorize(token);
-            var access = await binding.Tokens.GetAsync(token);
+            var access = await context.Tokens.GetAsync(token);
             await authorize(token);
             return access;
         }
@@ -189,7 +189,7 @@ internal sealed class GmailConversationFeature(AccountBinding binding) : IConver
             {
                 ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
             }
-            return mediaType == "text/html" ? binding.Services.GetRequiredService<IHtmlToText>().Convert(text) : CheckedText(text);
+            return mediaType == "text/html" ? context.Services.GetRequiredService<IHtmlToText>().Convert(text) : CheckedText(text);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or NotSupportedException)
         {

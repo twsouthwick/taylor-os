@@ -88,7 +88,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountProviders.Graph)!, fake, writes: true));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google,
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountProviders.Google)!, fake));
-        services.AddConnectedAccountResolver();
+        builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks();
         services.AddScoped<ITayOsUser>(sp =>
         {
             var features = new FeatureCollection();

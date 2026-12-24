@@ -85,8 +85,12 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         {
             SyntheticAccountModel.Register(builder.TayOs);
             var kind = new AccountProviderKind("fake", "Fake");
+            // Like any provider, it requests scopes for its features, so the grant scope filter keeps the ones granted.
             builder.TayOs.AddAccountProvider<FakeAccountProvider, SyntheticAccountRow>(kind,
-                _ => AccountProviderConfiguration.NotConfigured(kind));
+                    _ => AccountProviderConfiguration.NotConfigured(kind))
+                .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailRead, ["mail.read"], typeof(IInboxChangesFeature),
+                    typeof(IMailFoldersFeature), typeof(IConversationFeature), typeof(IRawMessageFeature))
+                .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailWrite, ["mail.write"], typeof(IMailMoveFeature));
         }
         await using (var model = services.BuildServiceProvider())
         {
@@ -104,7 +108,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddPostgresModuleServices();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddJobSystemStore();
-        services.AddConnectedAccountResolver();
+        builder.TayOs.AddConnectedAccountResolver();
         services.AddSingleton<ConnectedAccountScopes>();
         services.TryAddSingleton(TestAccountProviders.Settings(name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
         foreach (var definition in builder.TayOs.AccountProviders.ToArray())
@@ -115,6 +119,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
             services.AddKeyedSingleton<IAccountProvider>(provider, new FakeAccountProvider(Provider));
             services.AddKeyedSingleton(provider, FakeAccountProvider.MetadataFor(provider));
         }
+        builder.TayOs.UseFakeAccountLinks();
         services.AddHttpClient();
         var migrations = new ServiceCollection();
         foreach (var descriptor in services)

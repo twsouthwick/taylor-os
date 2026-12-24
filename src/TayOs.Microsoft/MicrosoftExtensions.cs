@@ -39,6 +39,7 @@ public static class MicrosoftExtensions
                     [GraphAccountProvider.CalendarReadScope], typeof(ICalendarReadFeature))
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.CalendarWrite,
                     [GraphAccountProvider.CalendarWriteScope], typeof(ICalendarWriteFeature))
+                .AddFeatureProvider<IAccountFeatureContext, GraphAccountFeatures>()
                 .AddProviderHttpClient(CalendarClientName);
         }
     }

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 using TayOs.Plugins;
 using TayOs.Services;
 using Xunit;
@@ -23,19 +24,19 @@ internal static class MicrosoftTestServices
         return builder;
     }
 
-    /// <summary>Binds the Graph provider's features for a synthetic account, as the host does for a connected account.</summary>
+    /// <summary>Runs the account chain for a synthetic Outlook account, as the host does for a connected account.</summary>
     public static IFeatureCollection Features(IServiceProvider services, HttpClient client, IAccessTokenSource tokens,
         string connectionId = "alias", string providerAccountId = "subject",
         bool isCurrentClient = true)
     {
-        var provider = services.GetRequiredKeyedService<IAccountProvider>(ConnectedAccountProviders.Graph);
-        var features = new FeatureCollection();
-        provider.BindFeatures(new AccountBinding(
-            new(connectionId, ConnectedAccountProviders.Graph, providerAccountId, Guid.Empty,
-                new("access", "refresh", DateTimeOffset.UnixEpoch, isCurrentClient ? ClientId : Guid.NewGuid().ToString("D")), [],
-                Access: ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead),
-            tokens, client, _ => true, services, isCurrentClient), features);
-        return features;
+        // The row type is internal to the provider, as it is for every account the host binds.
+        var rowType = typeof(MicrosoftExtensions).Assembly.GetType("TayOs.Providers.Microsoft.MicrosoftAccountRow", true)!;
+        var row = Activator.CreateInstance(rowType)!;
+        rowType.GetProperty("ProviderAccountId")!.SetValue(row, providerAccountId);
+        var context = new Context(services, new Account(connectionId), tokens, client, isCurrentClient, row);
+        services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, default)
+            .AsTask().GetAwaiter().GetResult();
+        return context.Host.Features;
     }
 
     public static TFeature Bind<TFeature>(IServiceProvider services, HttpClient client, string accessToken = "token",
@@ -50,6 +51,29 @@ internal static class MicrosoftTestServices
     /// <summary>An account client that fails the test: features that must use a named client never send through it.</summary>
     public static HttpClient UnusedAccountClient(string feature) =>
         new(new ThrowingHandler($"{feature} must use its named HTTP client."));
+
+    private sealed class Context(IServiceProvider services, IConnectedAccount account, IAccessTokenSource tokens, HttpClient http,
+        bool isCurrentClient, object row) : IAccountFeatureContext
+    {
+        public IConnectedAccount Host => account;
+        public IServiceProvider Services => services;
+        public ConnectedAccountAccess Access => ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead;
+        public Guid Revision => Guid.Empty;
+        public IAccessTokenSource Tokens => tokens;
+        public HttpClient Http => http;
+        public bool IsCurrentClient => isCurrentClient;
+        public bool Allows(Type feature) => true;
+        public TRow? ProviderRow<TRow>() where TRow : class => row as TRow;
+    }
+
+    private sealed class Account(string alias) : IConnectedAccount
+    {
+        public string Alias => alias;
+        public AccountProviderKind Provider => new(ConnectedAccountProviders.Graph, "Outlook");
+        public string DisplayName => "Synthetic";
+        public IFeatureCollection Features { get; } = new FeatureCollection();
+        public IChangeToken ChangeToken => new CancellationChangeToken(CancellationToken.None);
+    }
 
     public sealed class TestTokens(Func<string> next) : IAccessTokenSource
     {

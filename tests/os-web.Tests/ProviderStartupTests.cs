@@ -244,7 +244,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
                     kind, SyncProvider.ClientId, "synthetic", "https://provider.example.test/authorize",
                     "https://provider.example.test/token", "https://provider.example.test/userinfo", ["openid"], new Dictionary<string, string>())))
                 .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailRead, ["mail.read"], typeof(IInboxChangesFeature))
-                .AddAccountScopes(kind.Id, ConnectedAccountAccess.CalendarRead, ["calendar.read"], typeof(ICalendarReadFeature));
+                .AddAccountScopes(kind.Id, ConnectedAccountAccess.CalendarRead, ["calendar.read"], typeof(ICalendarReadFeature))
+                .AddFeatureProvider<IAccountFeatureContext, SyncProvider>();
         }
         if (mail)
             tayOs.AddMail();
@@ -431,18 +432,23 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
     }
 
-    private sealed class SyncProvider(TimeProvider clock) : AccountProviderBase, IInboxChangesFeature, ICalendarReadFeature
+    private sealed class SyncProvider(TimeProvider clock) : IAccountProvider, IFeatureProvider<IAccountFeatureContext>,
+        IInboxChangesFeature, ICalendarReadFeature
     {
         public const string ClientId = "synthetic-module-client";
         public const string Subject = "Synthetic Inbox message";
         public const string CalendarName = "Synthetic primary calendar";
         public static readonly AccountProviderKind ProviderKind = new("synthetic", "Synthetic");
-        public override AccountProviderKind Kind => ProviderKind;
+        public AccountProviderKind Kind => ProviderKind;
 
-        public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
         {
-            Bind<IInboxChangesFeature>(binding, features, () => this);
-            Bind<ICalendarReadFeature>(binding, features, () => this);
+            if (context.ProviderRow<SyntheticAccountRow>() is not null)
+            {
+                context.Bind<IInboxChangesFeature>(() => this);
+                context.Bind<ICalendarReadFeature>(() => this);
+            }
+            return ValueTask.CompletedTask;
         }
 
         public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>

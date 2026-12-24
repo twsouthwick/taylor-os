@@ -5,10 +5,10 @@ using Microsoft.Kiota.Abstractions;
 
 namespace TayOs.Providers.Microsoft;
 
-internal sealed class GraphInboxChangesFeature(AccountBinding binding, TimeProvider time) : IInboxChangesFeature
+internal sealed class GraphInboxChangesFeature(IAccountFeatureContext context, TimeProvider time) : IInboxChangesFeature
 {
     public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>
-        binding.Tokens.ReadWithRetryAsync(token => GraphInboxReader.ReadAsync(binding.Http, new(token, cursor, entireInbox), time, ct), ct);
+        context.Tokens.ReadWithRetryAsync(token => GraphInboxReader.ReadAsync(context.Http, new(token, cursor, entireInbox), time, ct), ct);
 }
 
 // Inbox readers only send GET requests, built by the provider's SDK, to the provider's mail APIs. Taylor OS state such as

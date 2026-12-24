@@ -348,16 +348,16 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     // Binds as each account's conversation feature and reads with the account's own token source.
     private sealed class Reader(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize = null)
     {
-        public IConversationFeature Bind(AccountBinding binding) => new Feature(messages, afterAuthorize, binding);
+        public IConversationFeature Bind(IAccountFeatureContext context) => new Feature(messages, afterAuthorize, context);
 
         private sealed class Feature(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize,
-            AccountBinding binding) : IConversationFeature
+            IAccountFeatureContext context) : IConversationFeature
         {
             public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, ProviderRequestCheck authorize,
                 CancellationToken ct)
             {
                 await authorize(ct);
-                Assert.StartsWith("synthetic-access-", await binding.Tokens.GetAsync(ct));
+                Assert.StartsWith("synthetic-access-", await context.Tokens.GetAsync(ct));
                 await authorize(ct);
                 if (afterAuthorize is not null) await afterAuthorize();
                 return messages(thread);

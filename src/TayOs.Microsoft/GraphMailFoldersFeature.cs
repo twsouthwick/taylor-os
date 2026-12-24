@@ -8,19 +8,19 @@ namespace TayOs.Providers.Microsoft;
 /// Lists Outlook mail folders and reads one folder's delta. It sends only GET requests, built by the Graph SDK, to Graph's
 /// mail folder APIs.
 /// </summary>
-internal sealed class GraphMailFoldersFeature(AccountBinding binding, TimeProvider time) : IMailFoldersFeature
+internal sealed class GraphMailFoldersFeature(IAccountFeatureContext context, TimeProvider time) : IMailFoldersFeature
 {
     public Task<IReadOnlyList<MailFolder>> ListAsync(string? parentId, CancellationToken ct) =>
-        binding.Tokens.ReadWithRetryAsync(token => GraphMailFolderReader.ListAsync(binding.Http, token, parentId, ct), ct);
+        context.Tokens.ReadWithRetryAsync(token => GraphMailFolderReader.ListAsync(context.Http, token, parentId, ct), ct);
 
     public Task<MailFolder?> GetAsync(string folderId, CancellationToken ct) =>
-        binding.Tokens.ReadWithRetryAsync(token => GraphMailFolderReader.GetAsync(binding.Http, token, folderId, ct), ct);
+        context.Tokens.ReadWithRetryAsync(token => GraphMailFolderReader.GetAsync(context.Http, token, folderId, ct), ct);
 
     public async Task<MailFolderChanges> ReadChangesAsync(string folderId, string? cursor, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(folderId);
-        var changes = await binding.Tokens.ReadWithRetryAsync(token =>
-            GraphInboxReader.ReadAsync(binding.Http, new(token, cursor), folderId, time, ct), ct);
+        var changes = await context.Tokens.ReadWithRetryAsync(token =>
+            GraphInboxReader.ReadAsync(context.Http, new(token, cursor), folderId, time, ct), ct);
         // An Outlook message is in exactly one folder, so a message read from this folder's delta is only in this folder.
         IReadOnlyList<string> folders = [folderId];
         return new MailFolderChanges([.. changes.Upserts.Select(m => new MailFolderMessage(m, folders))], changes.Removed,
