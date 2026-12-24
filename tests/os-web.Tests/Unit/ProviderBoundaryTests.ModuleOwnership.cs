@@ -1,10 +1,12 @@
 using System.Reflection;
 using TayOs.Agents;
 using TayOs.Ai;
+using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Jobs;
 using TayOs.Models;
 using TayOs.Panes.Tests;
+using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Today;
 using Xunit;
@@ -138,7 +140,13 @@ public sealed partial class ProviderBoundaryTests
         yield return Scan(typeof(AiRegistration).Assembly, null);
         yield return Scan(typeof(TayOsDbContext).Assembly, null);
         yield return Scan(typeof(ITayOsBuilder).Assembly, null);
-        yield return Scan(typeof(DashboardHost).Assembly, null, type => Outermost(type).Namespace == "TayOs.Services");
+        yield return Scan(typeof(DashboardHost).Assembly, null,
+            type => Outermost(type).Namespace == "TayOs.Services" || IsFeatureChainCode(type));
+        foreach (var assembly in new[] { typeof(TayOsUser).Assembly, typeof(PostgresPersistence).Assembly,
+            typeof(ServiceDefaultsExtensions).Assembly, typeof(PaneComponent).Assembly })
+        {
+            yield return Scan(assembly, null, IsFeatureChainCode);
+        }
         yield return Scan(typeof(AgentsModule).Assembly, "Agents");
         yield return Scan(typeof(TodayModule).Assembly, "Today");
     }
@@ -146,6 +154,11 @@ public sealed partial class ProviderBoundaryTests
     private static IReadOnlyList<OwnershipViolation> FindOwnershipViolations(IEnumerable<OwnershipScan> scans)
     {
         var core = typeof(TayOsUser).Assembly;
+        var moduleIds = ModuleEntryPoints.Select(type => type.Name[..^"Module".Length]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var implementationNames = ProviderEntryPoints.Concat(ModuleEntryPoints)
+            .Select(type => type.Assembly).ToHashSet();
+        var featureIds = core.GetTypes().Where(type => type.IsInterface && type.Name.EndsWith("Feature", StringComparison.Ordinal))
+            .Select(type => type.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // Module constants are inlined where they're used, so they're found by value.
         var constants = core.GetTypes()
             .Where(type => AreaOf(type) is not null)
@@ -161,8 +174,11 @@ public sealed partial class ProviderBoundaryTests
             foreach (var type in scan.Types)
             {
                 var source = Outermost(type).FullName ?? type.Name;
+                var sharedChainCode = scan.Area is null && IsFeatureChainCode(type);
                 foreach (var dependency in PaneNamespaceBoundary.DependenciesOf(type))
                 {
+                    if (sharedChainCode && implementationNames.Contains(dependency.Target.Assembly))
+                        found.Add((source, dependency.Target.FullName!, dependency.Target.FullName!, dependency.Via));
                     if (dependency.Target.Assembly == core && AreaOf(dependency.Target) is { } area && area != scan.Area
                         && !SharedModuleContracts.ContainsKey($"{assembly} -> {dependency.Target.FullName}"))
                     {
@@ -174,6 +190,8 @@ public sealed partial class ProviderBoundaryTests
                 {
                     if (VendorIds.FirstOrDefault(id => string.Equals(id, literal.Value, StringComparison.OrdinalIgnoreCase)) is { } vendor)
                         found.Add((source, $"\"{vendor}\"", $"\"{vendor}\"", literal.Via));
+                    if (sharedChainCode && (moduleIds.Contains(literal.Value) || featureIds.Contains(literal.Value)))
+                        found.Add((source, $"\"{literal.Value}\"", $"\"{literal.Value}\"", literal.Via));
                     foreach (var constant in constants[literal.Value].Where(constant => constant.Area != scan.Area))
                         found.Add((source, constant.Name, $"{constant.Area}: \"{constant.Value}\" ({constant.Name})", literal.Via));
                 }

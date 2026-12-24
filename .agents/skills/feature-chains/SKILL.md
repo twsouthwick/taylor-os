@@ -14,14 +14,14 @@ Core defines `IFeatureContext<out THost>` (`Host`, `Services`) and
 
 Add a link, not a host, when the capability belongs to an existing host:
 
-| Context | Host | Existing path until migration |
+| Context | Host | When bound |
 | --- | --- | --- |
-| `IUserFeatureContext` | `ITayOsUser` | Migrated; the chain runs when the user scope opens |
-| `IAccountFeatureContext` | `IConnectedAccount` | Migrated: the account chain builds keyed entries on the user |
-| `IFeedFeatureContext` | `IFeedSource` | Migrated; News binds each source and adds followed ones to the user |
-| `IWeatherPlaceFeatureContext` | `IWeatherPlace` | Migrated; places build on the first `user.WeatherPlaces` read |
+| `IUserFeatureContext` | `ITayOsUser` | When an owner is bound to a user scope |
+| `IAccountFeatureContext` | `IConnectedAccount` | When the user link or a revision-fenced job binds a readable grant |
+| `IFeedFeatureContext` | `IFeedSource` | When News binds followed sources or a preview |
+| `IWeatherPlaceFeatureContext` | `IWeatherPlace` | On the first `user.WeatherPlaces` list or lookup |
 
-All four contexts have landed. Calendar capabilities stay on accounts;
+Calendar capabilities stay on accounts;
 weather place search stays a module service. Account rows already belong to providers: map an
 internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderPlugin`, using
 `ProviderAccountRow.Configure` for the common columns and connection foreign key. Register it with
@@ -47,7 +47,8 @@ provider.
 ## Add an account provider
 
 1. Implement `IAccountProvider` (its kind) and an internal `IFeatureProvider<IAccountFeatureContext>`
-   link in the provider assembly. Register both from `Add<Provider>()`:
+   link in `src/TayOs.<Vendor>/<Vendor>AccountProvider.cs` (see `GoogleAccountProvider.cs`).
+   Register both from `Add<Provider>()`:
    `AddAccountProvider<TProvider, TRow>(...)`, `AddAccountScopes(...)` for each access area and the
    features it covers, and `AddFeatureProvider<IAccountFeatureContext, TLink>()` at order `0`.
 2. In the link, return at once unless `context.ProviderRow<TRow>()` is the provider's own row. This
@@ -58,21 +59,25 @@ provider.
 4. Every feature the provider binds needs a scope request: the host's grant scope filter runs after
    every registered link and removes any covered feature the grant doesn't allow.
 5. Test by running the chain over a fake `IAccountFeatureContext` whose `ProviderRow<TRow>()` returns a
-   row of the provider's type, as `GoogleTestServices` and `MicrosoftTestServices` do.
+   row of the provider's type, as `GoogleTestServices` and `MicrosoftTestServices` do in their
+   provider test projects. Cover the wrong row type and disallowed grant.
 
 ## Override an account feature
 
-Register a module link at a positive order with `AddFeatureProvider<IAccountFeatureContext, TLink>(order)`.
+Put the decorator or denial link in `src/TayOs.<Area>/` and register it from that module's
+`Add<Area>()` file at a positive order with `AddFeatureProvider<IAccountFeatureContext, TLink>(order)`.
 Read the provider's feature with `context.Host.Features.Get<T>()` and wrap or replace it, or call
 `context.Deny<TFeature>()` to remove it and record the denial for `account.IsNotAllowed<T>()`.
 `ProviderRow<TRow>()` matches only the row's exact type, so a module link can't read provider rows. Don't
 check provider IDs; check the feature or the module's own state. The grant scope filter still removes a
 covered feature the grant doesn't allow, and markers and uncovered features stay. Test with
-`AddFeatureProvider` on the resolver's test builder, as `ConnectedAccountResolverTests` does.
+`AddFeatureProvider` on the resolver's test builder in `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`.
+Cover the absent prior feature and confirm neither replacement nor denial bypasses the post-chain scope filter.
 
 ## Feed links
 
-- A feed provider registers `AddFeatureProvider<IFeedFeatureContext, TLink>()` at order 0, binds only
+- Put the link in the provider and register `AddFeatureProvider<IFeedFeatureContext, TLink>()` at
+  order 0 from its `Add<Provider>()` extension (see `src/TayOs.News.Rss/RssFeedProvider.cs`). Bind only
   the `Host.Kind` values it reads, and stands aside when `CredentialRequired` and `Credential` is null.
   Features capture the setup they need (owner, ID, kind, revision, credential, `FetchAsync`), never the
   context. When `IsPreview` is true, read and write no stored provider state.
@@ -82,50 +87,70 @@ covered feature the grant doesn't allow, and markers and uncovered features stay
   `AddKeyed` (through `features.AddFeed(source)`). Don't add a resolver service. After work that
   follows or unfollows sources in a long-lived scope, read with `user.ReadFeedsAsync(ct)` or
   `user.ReadFeedAsync(id, ct)`, which rebind only the feed entries through `IUserFeedRefresh` once the
-  feed-source token fires. Accounts and weather places refresh their own entries the same way; never
-  rebuild the whole user.
+  feed-source token fires. Never rebuild the whole user.
 - Test a feed link with a fake `IFeedFeatureContext` run through `IFeatureChain<IFeedFeatureContext>`,
-  or with `FeedSourceBinder` from a test scope; keep `FetchAsync`'s SSRF and credential checks.
+  or with `FeedSourceBinder` from a test scope (see `tests/TayOs.News.Tests/Unit/FeedSourceLinksTests.cs`).
+  Cover a missing credential, preview isolation and the post-chain markers; keep `FetchAsync`'s
+  SSRF and credential checks.
 
 ## Weather place links
 
-Bind a place feature (`IForecastFeature`, `IRadarFeature`, `IAlertFeature`) from the provider's
+Put the link in the provider (see `src/TayOs.Weather.Noaa/NoaaPlaceLinks.cs`) and register it at
+order 0 from `Add<Provider>()`. Bind a place feature (`IForecastFeature`, `IRadarFeature`, `IAlertFeature`) from the provider's
 `IFeatureProvider<IWeatherPlaceFeatureContext>`, capturing only `Host.Latitude` and `Host.Longitude`.
 Bind only where the provider can serve the place, using its own coverage check without a network
 call; readers treat a missing radar or alert feature as not covered. Keep attribution on the feature,
 as `IForecastFeature.Credit`. Place search stays `IWeatherPlaceSearch`. Read places through
 `user.WeatherPlaces` (`ListAsync`, `GetAsync(id)`); they load lazily, are keyed by ID on
 `user.Features`, and rebuild after the store publishes a place change. Test a link with
-`WeatherTestServices.PlaceAsync` in `tests/TayOs.Weather.Tests`.
+`WeatherTestServices.PlaceAsync` and `WeatherPlaceTests.cs` in `tests/TayOs.Weather.Tests`.
+Cover readings outside provider coverage and a positive-order override.
 
 ## Add a link
 
 1. Implement `IFeatureProvider<TContext>` in the owning assembly. The link decides whether
-   the host applies (for example by checking `context.Host.Provider`); shared code does not name providers.
+   the host applies (for example by matching its exact provider row type); shared code does not
+   branch on provider, module or feature IDs.
 2. Register the link from the owner's `Add` extension. Provider links use order `0`. Decorators
    use a positive order, retrieve the earlier feature, then wrap, replace or remove it. Ties use
    registration order and duplicate context/provider registrations keep the first order. The
-   account grant scope filter runs last.
+   account grant scope filter and News source markers run after their respective chains, not as registered links.
 3. Change only `context.Host.Features`. Use scoped dependencies and pass cancellation through.
    Do not swap context inputs or put account grants, token sources or feed credentials on hosts.
    Keep commit-time grants, revision fences and approvals even when the feature is present.
-4. Unit-test the link with a fake context, a feature collection, a test scope and fake inputs.
+4. Add tests in `tests/TayOs.<Area>.Tests/` or the provider test project, with a fake context,
+   a feature collection, a test scope and fake inputs.
    Cover applicability and an absent prerequisite feature. Test a decorator over an earlier
    feature; use a real chain registration for ordering or scope behavior.
 
-## Add or migrate a host
+## Add a host
 
 1. Add a host only for a distinct entity with its own capabilities and change lifetime. Keep the
-   host and one `<Host>FeatureContext` interface in Core. The host exposes writable `Features` and a
+   host and one `I<Host>FeatureContext` interface in `src/TayOs.Core/<Area>/` (see
+   `Weather/WeatherProviders.cs`). The host exposes writable `Features` and a
    `ChangeToken`; the context exposes fixed setup inputs and the owning scope's `Services`.
-2. Have the host creator construct the context and await `IFeatureChain<TContext>` in the owning
+2. Put the creator in the owning module, as in `src/TayOs.Weather/UserWeatherPlaces.cs`.
+   Construct the context and await `IFeatureChain<TContext>` in the owning
    scope before publishing the host. Do not do async binding in a DI factory. The user chain runs
    in `CreateUserScopeAsync`, the HTTP request middleware and the circuit handler; resolving
    `ITayOsUser` before then throws. Preserve owner isolation and rebuild invalidated entries in
    long-lived scopes.
-3. For entries on a user, use `AddKeyed<T>`, `TryAddKeyed<T>`, `RemoveKeyed<T>`, `GetKeyed<T>` and
-   `GetAll<T>` on `user.Features`. Keys are ordinal per type; use typed user accessors to hide storage
-   details. Keep existing bindings until that host's migration, then remove the superseded APIs.
-4. Test host creation with fake links and verify scope ownership, discovery through the right typed
-   or keyed accessor, and refresh on the change token where applicable. Preserve negative tests for
-   grant checks, approvals and feed SSRF policy. Update the guide and this skill for the migration.
+3. Add owner-scope, cancellation and change-token tests in `tests/TayOs.<Area>.Tests/` with
+   fake links (see `WeatherPlaceTests.cs`). For shared ordering and scope mechanics, use
+   `tests/os-web.Tests/Unit/FeatureChainTests.cs`. Preserve negative tests for grant checks,
+   approvals and feed SSRF policy. Update the central guidance in `DEVELOPER.md` and this skill.
+
+## Add keyed entries on the user
+
+1. Give readers typed accessors in the Core contract file (see `src/TayOs.Core/Feeds/FeedSources.cs`).
+   Use `GetKeyed<T>` and `GetAll<T>`. Keys are ordinal per type.
+2. Add an `IUserFeatureContext` link in the owner assembly and register it from `Add<Area>()`
+   (see `src/TayOs.News/UserFeedsLink.cs` and its registration in News). Use `AddKeyed<T>` for new
+   entries, `TryAddKeyed<T>` to keep an existing entry, `SetKeyed<T>` to replace it in place,
+   and `RemoveKeyed<T>` for a removed entry.
+3. Put change-token reconciliation in the owner's entries adapter. See `UserAccountEntries` in
+   `src/os-web/Services/TayOsUserFeatures.cs` for account refresh without eagerly resolving the
+   OAuth binder, `UserFeedsLink.cs` for feed refresh, and `UserWeatherPlaces.cs` for lazy place reads.
+4. Add tests alongside the owning link's tests to cover discovery by key, adding and removing
+   entries after invalidation, and leaving unrelated user features intact. See
+   `tests/TayOs.Core.Tests/KeyedFeatureCollectionTests.cs` for collection behavior.
