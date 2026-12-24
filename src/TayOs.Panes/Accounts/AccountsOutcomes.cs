@@ -12,7 +12,7 @@ public static class AccountsOutcomes
         "cleanup-enabled" => "Account access updated.",
         "option-moved" => "This option moved. Use Change access.",
         "select-access" => "Select at least one kind of access before continuing.",
-        "no-access" => "No selected mail or calendar access was granted. No connection was saved.",
+        "no-access" => "None of the selected access was granted. No connection was saved.",
         "already-connected" => "This account is already connected. Use Change access to renew its access.",
         "account-mismatch" => "Access was not changed. Choose the original Outlook or Gmail account.",
         "connection-changed" => "The saved connection changed. Start again from Accounts.",

@@ -30,6 +30,8 @@ public sealed record PaneAccount(string Alias, string DisplayName, string Provid
 
 public static class AccountAccessText
 {
+    private const ConnectedAccountAccess TasksAccess = ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite;
+
     public static string Label(ConnectedAccountAccess access) => access switch
     {
         ConnectedAccountAccess.MailRead => "Read mail",
@@ -44,6 +46,9 @@ public static class AccountAccessText
     public static string Summary(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas = null) =>
         $"Mail: {access.Describe(ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "read and move")} · "
         + $"Calendar: {access.Describe(ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "read and change")}"
+        + ((access & TasksAccess) != 0 || areas?.Any(area => (area.Access & TasksAccess) != 0) == true
+            ? $" · Tasks: {access.Describe(ConnectedAccountAccess.TasksRead, ConnectedAccountAccess.TasksWrite, "read and change")}"
+            : "")
         + string.Concat(AdditionalLabels(access, areas).Select(label => $" · {label}"));
 
     private static IEnumerable<string> AdditionalLabels(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas) =>

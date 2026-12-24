@@ -12,4 +12,6 @@ public sealed record JobDetailData(
     EventCallback<WorkItemProgress> OnCancel,
     EventCallback<WorkItemProgress> OnRetry,
     Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? ReadJobLog,
-    PaneCardActions? CardActions = null);
+    PaneCardActions? CardActions = null,
+    bool HasSelection = false,
+    bool Loading = false);

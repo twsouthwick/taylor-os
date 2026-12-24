@@ -11,7 +11,7 @@ internal sealed class NewsPaperContributor(INewsGroupedDigestReader reader, INew
 {
     public PaperSectionDescriptor Section => new("news", "News", 30, PaperSectionPresentation.Reports,
         Display: new("Worth reading", "From your feeds", "News", "No saved stories match your News preferences.",
-            "Copilot didn't choose any feed stories for this edition.", "./?pane=news", "Open News"));
+            "Copilot didn't choose any feed stories for this edition.", "news", "Open News"));
 
     public int? LeadRank(PaperStory story, PaperReadContext context) => 2;
 

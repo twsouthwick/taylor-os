@@ -31,6 +31,31 @@ public sealed class AccountsComponentTests
         Assert.False(chooser.Find("button").HasAttribute("disabled"));
     }
 
+    [Theory]
+    [InlineData(true, "0")]
+    [InlineData(false, "32")]
+    public async Task TasksAccessIsOptInForNewConnectionsAndReflectsExistingConsent(bool addingAccount, string initialChoice)
+    {
+        await using var context = CreateContext();
+        var provider = AccountsTabTests.Outlook with
+        {
+            Areas = [.. AccountsTabTests.Outlook.Areas, new(ConnectedAccountAccess.TasksRead, ["Tasks.Read"]),
+                new(ConnectedAccountAccess.TasksWrite, ["Tasks.ReadWrite"])]
+        };
+        var chooser = context.Render<AccountAccessChooser>(parameters => parameters
+            .Add(form => form.Provider, provider)
+            .Add(form => form.Action, "/fake/access")
+            .Add(form => form.Initial, ConnectedAccountAccess.MailRead | ConnectedAccountAccess.TasksWrite)
+            .Add(form => form.AddingAccount, addingAccount));
+
+        Assert.Equal(initialChoice, chooser.Find("input[name=tasksAccess][checked]").GetAttribute("value"));
+        Assert.Equal(["Read and change", "Read only", "Off"],
+            chooser.FindAll("[aria-label=Tasks] label span").Select(label => label.TextContent));
+        await chooser.Find("input[name=tasksAccess][value='16']").ChangeAsync("16");
+        Assert.True(chooser.Find("input[name=tasksAccess][value='16']").HasAttribute("checked"));
+        Assert.True(chooser.Find("input[name=mailAccess][value='1']").HasAttribute("checked"));
+    }
+
     [Fact]
     public async Task AccessChooserNamesTasksScopesInTheTechnicalDetails()
     {

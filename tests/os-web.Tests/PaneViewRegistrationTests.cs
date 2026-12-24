@@ -1,5 +1,6 @@
 using Bunit;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -104,7 +105,7 @@ public sealed class PaneViewRegistrationTests
             .Add(component => component.Tabs, tabs)
             .Add(component => component.ShowActivePane, false));
         Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agent activity", "Queue", "Accounts"]),
-            shell.FindAll("nav[aria-label='Dashboard navigation'] button").Select(entry => entry.TextContent.Trim()));
+            shell.FindAll("nav[aria-label='Dashboard navigation'] a").Select(entry => entry.TextContent.Trim()));
         Assert.Equal(["Main panes", "Manage"],
             shell.FindAll("#pane-list > [role=group]").Select(group => group.GetAttribute("aria-label")));
         Assert.Equal("true", shell.Find("#pane-list [aria-label=Manage] > :first-child.pane-divider").GetAttribute("aria-hidden"));
@@ -156,17 +157,17 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Theory]
-    [InlineData("overview", "Today")]
+    [InlineData("today", "Today")]
     [InlineData("queue", "Queue")]
-    public async Task LegacySelectionOpensItsPaneEvenWhenItIsNotFirst(string alias, string title)
+    public async Task CanonicalPathOpensItsPaneEvenWhenItIsNotFirst(string path, string title)
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
         context.Services.AddPaneViews();
         var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(path);
         var shell = context.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, tabs.Skip(1).Append(tabs[0]).ToArray())
-            .Add(component => component.DefaultTabId, alias)
             .Add(component => component.ShowActivePane, false));
 
         Assert.Equal(title, shell.Find("nav [aria-current=true]").TextContent.Trim());

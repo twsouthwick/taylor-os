@@ -16,11 +16,16 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.Playwright;
 using TayOs.Data;
+using TayOs.Jobs;
+using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 using Xunit.Abstractions;
+using Cookie = System.Net.Cookie;
 
 namespace TayOs.Tests;
 
@@ -139,6 +144,8 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
             Assert.Empty(await bobDb.AccountConnections.ToListAsync(cancellation));
         }
 
+        await AssertQueueNavigationAsync(web, alice, bob, aliceCookies, aliceUser.OwnerId, options, cancellation);
+
         using var rejected = AutheliaFixture.CreateClient(new CookieContainer());
         using var rejectedCallback = await SignInAsync(rejected, wrongIssuer, fixture, "alice", cancellation);
         Assert.Equal(HttpStatusCode.Forbidden, rejectedCallback.StatusCode);
@@ -154,6 +161,94 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
             await AssertCircuitResumeOwnershipAsync(fixture, protocol, web, aliceCookies, bobCookies, cancellation);
             await AssertSignOutRevokesSessionAsync(fixture, protocol, web, alice, aliceCookies, repeat, cancellation);
         }
+    }
+
+    private static async Task AssertQueueNavigationAsync(Uri web, HttpClient alice, HttpClient bob, CookieContainer aliceCookies,
+        Guid ownerId, DbContextOptions<TayOsDbContext> options, CancellationToken cancellation)
+    {
+        var jobOptions = new DbContextOptionsBuilder<TayOsDbContext>(options).UseModelPlugins([new JobsModel()]).Options;
+        await using var jobs = new TayOsDbContext(jobOptions);
+        jobs.SetOwner(ownerId);
+        var first = AddJob("First fixture job");
+        var second = AddJob("Second fixture job");
+        await jobs.SaveChangesAsync(cancellation);
+
+        var firstUrl = new Uri(web, $"queue/jobs/{first}");
+        var secondUrl = new Uri(web, $"queue/jobs/{second}");
+        using var direct = await alice.GetAsync(firstUrl, cancellation);
+        Assert.Equal(HttpStatusCode.OK, direct.StatusCode);
+        Assert.Contains("First fixture job", await direct.Content.ReadAsStringAsync(cancellation));
+        using var inaccessible = await bob.GetAsync(firstUrl, cancellation);
+        using var missing = await bob.GetAsync(new Uri(web, $"queue/jobs/{Guid.NewGuid()}"), cancellation);
+        foreach (var response in new[] { inaccessible, missing })
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var html = await response.Content.ReadAsStringAsync(cancellation);
+            Assert.Contains("This job is unavailable.", html);
+            Assert.DoesNotContain("First fixture job", html);
+        }
+
+        using var unsupported = await alice.GetAsync(new Uri(web, "queue/jobs/not-a-guid"), cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, unsupported.StatusCode);
+        Assert.Contains("Page not found", await unsupported.Content.ReadAsStringAsync(cancellation));
+
+        var cookie = Assert.Single(aliceCookies.GetCookies(web).Cast<Cookie>(), item => item.Name == "__Host-TaylorOs");
+        await AssertQueueHistoryAsync(web, firstUrl, secondUrl, cookie);
+
+        Guid AddJob(string title)
+        {
+            var id = Guid.NewGuid();
+            var now = DateTimeOffset.UtcNow;
+            jobs.Set<Job>().Add(new()
+            {
+                Id = id, ExecutionId = id, OwnerId = ownerId, Kind = new("RoutingFixture"), Lane = "fixture",
+                IdempotencyKey = id.ToString(), Payload = JsonSerializer.Serialize(new { Source = "Fixture", Title = title }),
+                Status = WorkItemStatus.Completed, Attempts = 1, Progress = 100, Message = "Saved result.",
+                CreatedAt = now, UpdatedAt = now, AvailableAt = now, CompletedAt = now
+            });
+            return id;
+        }
+    }
+
+    private static async Task AssertQueueHistoryAsync(Uri web, Uri first, Uri second, Cookie cookie)
+    {
+        if (BrowserTheoryAttribute.Executable is not { } executable)
+        {
+            Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")), "Chromium is required in CI.");
+            return;
+        }
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = executable });
+        var page = await browser.NewPageAsync(new()
+        {
+            IgnoreHTTPSErrors = true, ViewportSize = new() { Width = 390, Height = 844 }
+        });
+        await page.Context.AddCookiesAsync([new Microsoft.Playwright.Cookie
+        {
+            Name = cookie.Name, Value = cookie.Value, Url = web.AbsoluteUri, HttpOnly = true, Secure = true
+        }]);
+        var queue = new Uri(web, "queue").AbsoluteUri;
+        await page.GotoAsync(first.AbsoluteUri);
+        await page.ReloadAsync();
+        await ExpectDetail("First fixture job");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Back to jobs" }).ClickAsync();
+        await page.WaitForURLAsync(queue);
+        await page.Locator(".job-row").Filter(new() { HasText = "Second fixture job" }).ClickAsync();
+        await page.WaitForURLAsync(second.AbsoluteUri);
+        await ExpectDetail("Second fixture job");
+        await page.GoBackAsync();
+        await page.WaitForURLAsync(queue);
+        await Assertions.Expect(page.Locator("[data-state=no-selection]")).ToBeAttachedAsync();
+        await page.GoBackAsync();
+        await page.WaitForURLAsync(first.AbsoluteUri);
+        await ExpectDetail("First fixture job");
+        await page.GoForwardAsync();
+        await page.WaitForURLAsync(queue);
+        await page.GoForwardAsync();
+        await page.WaitForURLAsync(second.AbsoluteUri);
+        await ExpectDetail("Second fixture job");
+
+        Task ExpectDetail(string title) => Assertions.Expect(page.Locator(".pane-detail h3")).ToHaveTextAsync(title);
     }
 
     private static async Task AssertUntrustedOriginsAreRejectedAsync(AutheliaFixture fixture, IHubProtocol protocol, Uri web,

@@ -97,7 +97,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var mailbox = host.Provider.Seed(ownerId, "provider-subject", "synthetic@example.test");
         const string connect = "/auth/accounts/google/connect";
         var start = await host.BeginAsync(browser, connect);
-        Assert.Equal("/?accounts=connected", await browser.CallbackAsync(host.Authorize(start, mailbox, "initial")));
+        Assert.Equal("/accounts?accounts=connected", await browser.CallbackAsync(host.Authorize(start, mailbox, "initial")));
         var connected = Assert.Single(await store.LoadAllAsync(default));
         var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
         Assert.Equal("provider-subject", initial.ProviderAccountId);
@@ -107,7 +107,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
 
         var reconnect = $"/auth/accounts/google/reconnect/{connected.ConnectionId}";
         start = await host.BeginAsync(browser, reconnect, ConnectedAccountAccess.CalendarRead);
-        Assert.Equal("/?accounts=reconnected", await browser.CallbackAsync(host.Authorize(start, mailbox, "new")));
+        Assert.Equal("/accounts?accounts=reconnected", await browser.CallbackAsync(host.Authorize(start, mailbox, "new")));
         var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
         Assert.NotEqual(initial.Revision, renewed.Revision);
         Assert.Equal("synthetic-refresh-new", renewed.Tokens.RefreshToken);
@@ -117,7 +117,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var remove = $"/auth/accounts/remove/{connected.ConnectionId}";
         await AssertAccountFormsAsync(host.Settings, store, ownerId, connect, reconnect, remove);
         using var removed = await browser.PostAsync(remove);
-        Assert.Equal("/?accounts=removed-google", removed.Headers.Location?.OriginalString);
+        Assert.Equal("/accounts?accounts=removed-google", removed.Headers.Location?.OriginalString);
         Assert.Empty(await store.LoadAllAsync(default));
         Assert.Equal(2, host.Provider.ExchangeAttempts);
         Assert.Empty(host.Provider.AttemptedWrites);

@@ -93,6 +93,7 @@ public sealed class PaneViewCompositionTests
     private sealed class ControlFixtureView : ControlPaneView<ControlFixture>, IPaneView
     {
         public override string Id => "control-fixture";
+        public bool IsDefaultRoute => true;
         public override string Title => "Control fixture";
         public override string Icon => "";
         public PaneGroup Group => PaneGroup.Manage;
@@ -164,12 +165,11 @@ public sealed class PaneViewCompositionTests
         await using var context = new BunitContext();
         context.AddDashboardShell();
         var shell = context.Render<DashboardShell>(parameters => parameters
-            .Add(component => component.Tabs, ComposeNavigationTabs())
-            .Add(component => component.DefaultTabId, "today"));
+            .Add(component => component.Tabs, ComposeNavigationTabs(context)));
 
         Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
 
-        await shell.FindAll("nav button")[1].ClickAsync(new MouseEventArgs());
+        await FollowAsync(context, shell, "nav a[href='./mail']");
 
         Assert.Equal("Mail", shell.Find("nav [aria-current=true]").TextContent.Trim());
         Assert.Equal("mail::", shell.Find("main .control-text").TextContent);
@@ -180,7 +180,7 @@ public sealed class PaneViewCompositionTests
     {
         await using var context = new BunitContext();
         var browser = context.AddDashboardShell();
-        var tabs = ComposeNavigationTabsWithManage();
+        var tabs = ComposeNavigationTabs(context, manage: true);
         var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs).Add(c => c.ShowActivePane, false));
         Assert.Equal("true", shell.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
 
@@ -189,18 +189,20 @@ public sealed class PaneViewCompositionTests
         Assert.Equal("pane-list", shell.Find(".pane-list-toggle").GetAttribute("aria-controls"));
         Assert.Equal("Today", shell.Find("#pane-list [aria-current=true]").GetAttribute("aria-label"));
         Assert.Equal("◷", shell.Find("#pane-list [aria-current=true] [aria-hidden=true]").TextContent);
-        Assert.Equal("Mail", shell.Find("#pane-list button[aria-label=Mail]").GetAttribute("title"));
-        Assert.Equal("Queue", shell.Find("#pane-list [aria-label=Manage] button").GetAttribute("aria-label"));
+        Assert.Equal("Mail", shell.Find("#pane-list a[aria-label=Mail]").GetAttribute("title"));
+        Assert.Equal("Queue", shell.Find("#pane-list [aria-label=Manage] a").GetAttribute("aria-label"));
         Assert.Single(shell.FindAll("#pane-list .pane-divider"));
 
         var saved = Assert.IsType<bool>(Assert.Single(browser.Invocations["save"]).Arguments[0]);
         await using var reloadedContext = new BunitContext();
         var reloadedBrowser = reloadedContext.AddDashboardShell(collapsed: saved);
-        var reloaded = reloadedContext.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs)
-            .Add(c => c.DefaultTabId, "queue").Add(c => c.ShowActivePane, false));
+        var reloadedTabs = ComposeNavigationTabs(reloadedContext, manage: true);
+        reloadedContext.Services.GetRequiredService<NavigationManager>().NavigateTo("queue");
+        var reloaded = reloadedContext.Render<DashboardShell>(p => p.Add(c => c.Tabs, reloadedTabs)
+            .Add(c => c.ShowActivePane, false));
         Assert.Equal("false", reloaded.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
         Assert.Equal(["Today", "Mail", "Queue"],
-            reloaded.FindAll("#pane-list button").Select(entry => entry.GetAttribute("aria-label")));
+            reloaded.FindAll("#pane-list a").Select(entry => entry.GetAttribute("aria-label")));
         Assert.Equal("Queue", reloaded.Find("#pane-list [aria-current=true]").GetAttribute("aria-label"));
 
         await reloaded.Find(".pane-list-toggle").ClickAsync(new());
@@ -214,7 +216,7 @@ public sealed class PaneViewCompositionTests
         await using var context = new BunitContext();
         var browser = context.AddDashboardShell(narrow: true, collapsed: true);
         var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
-        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, ComposeNavigationTabsWithManage()));
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, ComposeNavigationTabs(context, manage: true)));
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Equal("Switch pane", shell.Find(".drawer-label").TextContent);
         Assert.Equal("Today", shell.Find("#active-pane-name").TextContent);
@@ -224,17 +226,25 @@ public sealed class PaneViewCompositionTests
         Assert.Equal("true", shell.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
         Assert.False(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Single(shell.FindAll("#pane-list .pane-divider"));
-        await shell.Find("#pane-list [aria-label=Manage] button").KeyDownAsync(new KeyboardEventArgs { Key = "Escape" });
+        await shell.Find("#pane-list [aria-label=Manage] a").KeyDownAsync(new KeyboardEventArgs { Key = "Escape" });
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Single(focus.Invocations);
 
         await shell.Find(".pane-list-toggle").ClickAsync(new());
-        await shell.Find("#pane-list [aria-label=Manage] button").ClickAsync(new());
+        await FollowAsync(context, shell, "#pane-list [aria-label=Manage] a");
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
         Assert.Equal("workstreams::", shell.Find("main .control-text").TextContent);
         Assert.Equal(2, focus.Invocations.Count);
         Assert.DoesNotContain(browser.Invocations, invocation => invocation.Identifier == "save");
+
+        await shell.Find(".pane-list-toggle").ClickAsync(new());
+        Assert.True(shell.Find("#pane-list [aria-current=true]").HasAttribute("blazor:onclick:preventDefault"));
+        Assert.False(shell.Find("#pane-list a:not([aria-current])").HasAttribute("blazor:onclick:preventDefault"));
+        await shell.Find("#pane-list [aria-current=true]").ClickAsync(new());
+        Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
+        Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
+        Assert.Equal(3, focus.Invocations.Count);
     }
 
     [Fact]
@@ -249,17 +259,15 @@ public sealed class PaneViewCompositionTests
         var shell = context.Render<DashboardShell>(p => p
             .Add(c => c.Tabs, manager.Compose(new([item], null, default, default)))
             .Add(c => c.WorkItems, [item])
-            .Add(c => c.DefaultTabId, "today")
             .Add(c => c.ShowActivePane, false));
 
         var status = shell.Find("a.header-status");
         Assert.Contains("0 running / 1 queued", status.TextContent);
         Assert.Contains("View Queue", status.TextContent);
-        Assert.Equal("./?pane=queue", status.GetAttribute("href"));
+        Assert.Equal("./queue", status.GetAttribute("href"));
 
         await shell.Find(".pane-list-toggle").ClickAsync(new());
         await shell.InvokeAsync(() => context.Services.GetRequiredService<NavigationManager>().NavigateTo(status.GetAttribute("href")!));
-        shell.Render(p => p.Add(c => c.DefaultTabId, "queue"));
 
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Equal("Queue", shell.Find("#active-pane-name").TextContent);
@@ -267,11 +275,12 @@ public sealed class PaneViewCompositionTests
     }
 
     [Fact]
-    public async Task PaneNavigationPreservesSectionsAndResolvesTheLegacyOverviewAlias()
+    public async Task PaneNavigationPreservesInAppSectionsWithoutPuttingThemInLinks()
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, ComposeNavigationTabs()).Add(c => c.DefaultTabId, "today"));
+        var tabs = ComposeNavigationTabs(context);
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs));
 
         await shell.Find("main button").ClickAsync(new MouseEventArgs());
 
@@ -282,23 +291,29 @@ public sealed class PaneViewCompositionTests
 
         Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
         Assert.Equal("today:status:work", shell.Find("main .control-text").TextContent);
+        Assert.EndsWith("/today", context.Services.GetRequiredService<NavigationManager>().Uri);
     }
 
-    private static IReadOnlyList<DashboardTab> ComposeNavigationTabs() =>
-        new PaneViewManager([new NavigationTestPaneView("today", "Today", alias: "overview"), new NavigationTestPaneView("mail", "Mail")])
-            .Compose(new([], null, default, default));
+    private static Task FollowAsync(BunitContext ui, IRenderedComponent<DashboardShell> shell, string selector) =>
+        shell.InvokeAsync(() => ui.Services.GetRequiredService<NavigationManager>().NavigateTo(shell.Find(selector).GetAttribute("href")!));
 
-    private static IReadOnlyList<DashboardTab> ComposeNavigationTabsWithManage() =>
-        new PaneViewManager([new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail"),
-            new NavigationTestPaneView("workstreams", "Queue", PaneGroup.Manage, alias: "queue")]).Compose(new([], null, default, default));
+    private static IReadOnlyList<DashboardTab> ComposeNavigationTabs(BunitContext ui, bool manage = false)
+    {
+        List<IPaneView> panes = [new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail")];
+        if (manage)
+            panes.Add(new NavigationTestPaneView("workstreams", "Queue", PaneGroup.Manage, "queue"));
+        ui.Services.AddSingleton(new PaneRoutes(panes));
+        return new PaneViewManager(panes).Compose(new([], null, default, default));
+    }
 
-    private sealed class NavigationTestPaneView(string id, string title, PaneGroup group = PaneGroup.Main, string? alias = null) : ControlPaneView<NavigationTestPane>, IPaneView
+    private sealed class NavigationTestPaneView(string id, string title, PaneGroup group = PaneGroup.Main, string? segment = null) : ControlPaneView<NavigationTestPane>, IPaneView
     {
         public override string Id => id;
         public override string Title => title;
         public override string Icon => "◷";
         public PaneGroup Group => group;
-        public string? NavigationAlias => alias;
+        public string RouteSegment => segment ?? Id;
+        public bool IsDefaultRoute => Id == "today";
     }
 
     private sealed class NavigationTestPane : ControlPane
@@ -308,7 +323,7 @@ public sealed class PaneViewCompositionTests
             var navigation = Navigation!;
             var current = navigation.Current;
             var destination = current.PaneId == "mail"
-                ? new PaneDestination("overview", "status", "work")
+                ? new PaneDestination("today", "status", "work")
                 : PaneDestination.MailBriefing("work");
             yield return new PaneButtonControl("navigate", PaneRegion.Main, new("Navigate", Bind(destination, navigation.Navigate.InvokeAsync)));
             yield return new PaneTextControl("destination", PaneRegion.Main, $"{current.PaneId}:{current.Section}:{current.Account}");
@@ -324,18 +339,17 @@ public sealed class PaneViewCompositionTests
         context.Services.AddLogging().AddPaneViews();
         context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         var manager = context.Services.GetRequiredService<PaneViewManager>();
-        var failed = new WorkItemProgress("job-1", "test", "Failed job", WorkItemStatus.Failed, 25,
+        var failed = new WorkItemProgress(Guid.NewGuid().ToString("D"), "test", "Failed job", WorkItemStatus.Failed, 25,
             "Job did not finish", DateTimeOffset.UnixEpoch, [], []);
-        var other = failed with { Id = "job-2", Title = "Other job", Status = WorkItemStatus.Completed };
+        var other = failed with { Id = Guid.NewGuid().ToString("D"), Title = "Other job", Status = WorkItemStatus.Completed };
         var paneContext = new PaneViewContext([other, failed], null, default, default);
         var shell = context.Render<DashboardShell>(parameters => parameters
-            .Add(component => component.Tabs, manager.Compose(paneContext))
-            .Add(component => component.DefaultTabId, "today"));
+            .Add(component => component.Tabs, manager.Compose(paneContext)));
 
         await shell.Find("button[aria-label='View Failed job in Queue']").ClickAsync(new MouseEventArgs());
 
         Assert.Equal("Queue", shell.Find("#pane-list [aria-label=Manage] [aria-current=true]").TextContent.Trim());
-        Assert.EndsWith("/?pane=queue", context.Services.GetRequiredService<NavigationManager>().Uri);
+        Assert.EndsWith($"/queue/jobs/{failed.Id}", context.Services.GetRequiredService<NavigationManager>().Uri);
         Assert.Equal("Failed job", shell.Find(".job-row[aria-current=true] .job-row__title").TextContent);
         Assert.Equal("Job did not finish", shell.Find(".job-detail__message").TextContent);
 
@@ -343,17 +357,18 @@ public sealed class PaneViewCompositionTests
         shell.Render(parameters => parameters.Add(component => component.Tabs,
             manager.Compose(paneContext with { WorkItems = [other, failed with { Message = "New status" }] })));
         Assert.Equal("Other job", shell.Find(".pane-detail h3").TextContent);
+        Assert.EndsWith($"/queue/jobs/{other.Id}", context.Services.GetRequiredService<NavigationManager>().Uri);
     }
 
     [Fact]
-    public async Task QueueInvokesCancelWithTheSelectedJobFromALegacyDestination()
+    public async Task QueueInvokesCancelOnlyAfterExplicitConfirmationOnADirectJobLink()
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
         context.Services.AddPaneViews();
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var workItem = new WorkItemProgress(
-            "job-1",
+            Guid.NewGuid().ToString("D"),
             "test",
             "Test job",
             WorkItemStatus.Running,
@@ -368,14 +383,13 @@ public sealed class PaneViewCompositionTests
             null,
             EventCallback.Factory.Create<WorkItemProgress>(context, item => cancelled = item),
             default);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo($"queue/jobs/{workItem.Id}");
         var tab = context.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, manager.Compose(paneContext))
-            .Add(component => component.DefaultTabId, "workstreams")
             .Add(component => component.WorkItems, paneContext.WorkItems));
 
         Assert.Equal("Queue", tab.Find("main h2").TextContent.Trim());
         Assert.Contains("Test job", tab.Markup);
-        await tab.Find(".job-row").ClickAsync(new MouseEventArgs());
         await tab.Find("button[aria-label='Cancel job: Test job']").ClickAsync(new MouseEventArgs());
         Assert.Null(cancelled);
         await tab.Find(".action-confirmation__actions button[data-action=destructive]").ClickAsync(new MouseEventArgs());

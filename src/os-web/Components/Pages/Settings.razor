@@ -1,11 +1,14 @@
 @page "/settings"
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
+@using TayOs.Components.Panes
+@using TayOs.Components.Panes.Today
 @using TayOs.Services
+@inject PaneRoutes PaneRoutes
 
 <PageTitle>Settings | Taylor OS</PageTitle>
 
 <main class="settings">
-    <a href="./">Back to dashboard</a>
+    <a href="@PaneRoutes.Href(new(TodayPaneView.PaneId))">Back to dashboard</a>
     <h1 tabindex="-1">Settings</h1>
     <theme-picker></theme-picker>
     <form method="post" action="auth/sign-out">
