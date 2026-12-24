@@ -61,8 +61,17 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         Assert.Equal(first.Lists.SelectMany(list => list.Items), stale.Lists.SelectMany(list => list.Items));
         Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, work)).Status);
 
-        host.Provider.AfterList = (_, _) => throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
-        await Assert.ThrowsAsync<JobReconnectException>(() => host.RefreshAsync(alice, personal));
+        using var refreshCancellation = new CancellationTokenSource();
+        var refresh = await host.ClaimRefreshAsync(alice, personal);
+        var leaseEnded = false;
+        host.Provider.AfterList = async (_, _) =>
+        {
+            leaseEnded = await host.FinishAsync(refresh, WorkItemStatus.Cancelled);
+            refreshCancellation.Cancel();
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        };
+        await Assert.ThrowsAsync<JobReconnectException>(() => host.RunRefreshAsync(refresh, refreshCancellation.Token, finish: false));
+        Assert.True(leaseEnded);
         var rejected = await SourceAsync(alice, personal);
         Assert.Equal(TaskSourceStatus.Reconnect, rejected.Status);
         Assert.Empty(rejected.Lists);
@@ -142,10 +151,74 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, (await SourceAsync(alice, personal)).Status);
 
         await host.RefreshAsync(alice, personal);
+        using var writeCancellation = new CancellationTokenSource();
+        host.Provider.AfterPrepare = () =>
+        {
+            writeCancellation.Cancel();
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        };
+        var access = await edits.SetCompletedAsync(snapshot.Source, task.Key, task.Version, true, writeCancellation.Token);
+        Assert.True(access is TaskAccessLost { Reconnect: true });
+        var rejected = await SourceAsync(alice, personal);
+        Assert.Equal(TaskSourceStatus.Reconnect, rejected.Status);
+        Assert.Empty(rejected.Lists);
+
+        await host.RefreshAsync(alice, personal);
         host.Provider.AfterPrepare = () => host.ReconnectAsync(alice, personal, "Personal", Read);
         Assert.True(await edits.SetCompletedAsync(snapshot.Source, task.Key, task.Version, true, default) is TaskAccessLost);
         Assert.Single(host.Provider.Writes);
         Assert.Empty((await SourceAsync(alice, personal)).Lists);
+    }
+
+    [PostgresFact]
+    public async Task AnOverlappingRefreshWaitsForTheWriteEvenIfSavingItsReceiptFails()
+    {
+        await using var host = await TasksHost.CreateAsync(postgres);
+        await using var scope = await host.AddOwnerAsync("alice");
+        var owner = scope.ServiceProvider;
+        var alias = await host.ConnectAsync(owner, "Personal", Write);
+        await host.RefreshAsync(owner, alias);
+        var snapshot = await SourceAsync(owner, alias);
+        var refresh = await host.ClaimRefreshAsync(owner, alias);
+        var enteredSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshReachedLock = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(15);
+        host.Provider.AfterCreate = async () =>
+        {
+            enteredSend.SetResult();
+            await releaseSend.Task.WaitAsync(timeout);
+            host.Faults.Arm(sql => sql.Contains("UPDATE tasks.sources", StringComparison.Ordinal));
+        };
+        var write = owner.GetRequiredService<ITaskMutations>()
+            .CreateAsync(snapshot.Source, Item(snapshot).Key.List, new("One write", null, null), default);
+        await enteredSend.Task.WaitAsync(timeout);
+        host.Provider.AfterList = (_, _) =>
+        {
+            refreshReachedLock.TrySetResult(false);
+            return Task.CompletedTask;
+        };
+        host.Faults.ArmBefore(sql => sql.Contains("FROM owners", StringComparison.Ordinal) &&
+            sql.Contains("FOR UPDATE", StringComparison.Ordinal), () =>
+        {
+            refreshReachedLock.TrySetResult(true);
+            return Task.CompletedTask;
+        });
+        var read = host.RunRefreshAsync(refresh);
+        bool locked;
+        try
+        {
+            locked = await refreshReachedLock.Task.WaitAsync(timeout);
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+        }
+        Assert.True(await write is TaskOutcomeUnconfirmed);
+        await read;
+        Assert.True(locked);
+        Assert.Equal(1, host.Provider.Creates);
+        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(owner, alias)).Status);
     }
 
     private static async Task<TaskSourceSnapshot> SourceAsync(IServiceProvider owner, string alias) =>
@@ -227,6 +300,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
     private sealed class TasksHost(PostgresTestDatabase database) : IAsyncDisposable
     {
         internal FakeProvider Provider { get; } = new();
+        internal FaultInterceptor Faults { get; } = new();
         internal FakeTimeProvider Clock { get; } = new(TimeProvider.System.GetUtcNow());
         private ServiceProvider _services = null!;
         private IDbContextFactory<TayOsDbContext> _factory = null!;
@@ -259,7 +333,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
                 .AddAccountScopes(Provider.Kind.Id, Write, ["synthetic.write"], typeof(ITaskWriteFeature));
             await using (var model = services.BuildServiceProvider())
             {
-                _factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
+                _factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>(), Faults);
             }
             await PostgresTestDatabase.ApplyMigrationsAsync(_factory, services);
 
@@ -306,25 +380,39 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
                 new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default, access: access));
         }
 
-        internal async Task RefreshAsync(IServiceProvider owner, string alias)
+        internal async Task RefreshAsync(IServiceProvider owner, string alias) =>
+            await RunRefreshAsync(await ClaimRefreshAsync(owner, alias));
+
+        internal async Task<JobSnapshot> ClaimRefreshAsync(IServiceProvider owner, string alias)
         {
             var request = new TabWorkRequest(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: alias);
             var work = await owner.GetRequiredService<IAgentOrchestratorService>().QueueAsync(request);
             var system = _system.ServiceProvider;
             var job = Assert.IsType<JobSnapshot>(await system.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
             Assert.Equal(Guid.Parse(work.Id), job.Id);
-            var leases = system.GetRequiredService<IJobLeaseStore>();
+            return job;
+        }
+
+        internal Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, JobOutcome? outcome = null) =>
+            _system.ServiceProvider.GetRequiredService<IJobLeaseStore>().FinishAsync(job, status,
+                outcome?.Message ?? "Synthetic refresh did not complete.", null, outcome?.Result, TimeSpan.Zero, default);
+
+        internal async Task RunRefreshAsync(JobSnapshot job, CancellationToken ct = default, bool finish = true)
+        {
+            var leases = _system.ServiceProvider.GetRequiredService<IJobLeaseStore>();
             var registration = Assert.Single(_services.GetServices<JobRegistration>(), entry => entry.Kind == TaskJobKinds.Refresh);
             await using var scope = await _services.CreateUserScopeAsync(job.OwnerId);
             try
             {
                 var outcome = await registration.RunAsync(scope.ServiceProvider, job.Payload,
-                    TestUsers.ExecutionIn(scope.ServiceProvider, registration, job, leases), default);
-                Assert.True(await leases.FinishAsync(job, WorkItemStatus.Completed, outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
+                    TestUsers.ExecutionIn(scope.ServiceProvider, registration, job, leases), ct);
+                if (finish)
+                    Assert.True(await FinishAsync(job, WorkItemStatus.Completed, outcome));
             }
             catch (JobFailureException)
             {
-                Assert.True(await leases.FinishAsync(job, WorkItemStatus.Failed, "Synthetic job failed.", null, null, TimeSpan.Zero, default));
+                if (finish)
+                    Assert.True(await FinishAsync(job, WorkItemStatus.Failed));
                 throw;
             }
         }

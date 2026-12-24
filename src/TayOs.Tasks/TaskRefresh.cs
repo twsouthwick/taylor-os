@@ -15,12 +15,7 @@ internal sealed class TaskRefresh(TaskStore store, IConnectedAccountRevisions re
     {
         var connection = context.Connection ?? throw ConnectionChanged();
         var alias = connection.Alias;
-        await using var readDb = await store.OpenAsync(ct);
-        if (readDb.CurrentOwnerId != context.User.Id || await store.AccountAsync(readDb, alias, ct) is not { } state)
-            throw ConnectionChanged();
-
-        var source = new TaskSourceKey(context.User.Id, alias, state.Revision);
-        var generation = (await TaskStore.SourceAsync(readDb, alias, ct))?.Generation;
+        var (source, generation) = await BeginReadAsync(context, alias, ct);
         var (account, binding) = await revisions.BindAsync(alias, source.Revision, ct);
         if (binding is AccountGrantBindingStatus.GrantMissing or AccountGrantBindingStatus.RevisionChanged)
             throw ConnectionChanged();
@@ -39,7 +34,7 @@ internal sealed class TaskRefresh(TaskStore store, IConnectedAccountRevisions re
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
-            await RecordAsync(TaskSourceStatus.Reconnect, null);
+            await store.MarkReconnectAsync(source, generation);
             throw new JobReconnectException("Reconnect this account before refreshing Tasks.", "tasks_reconnect");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -80,6 +75,25 @@ internal sealed class TaskRefresh(TaskStore store, IConnectedAccountRevisions re
             await db.Database.CommitTransactionAsync(ct);
             changes.Publish(source.OwnerId, TaskChangeTopics.Sources(alias));
         }
+    }
+
+    private async Task<(TaskSourceKey Source, Guid? Generation)> BeginReadAsync(JobContext context, string alias, CancellationToken ct)
+    {
+        await using var db = await store.OpenAsync(ct, locked: true);
+        if (db.CurrentOwnerId != context.User.Id || await store.AccountAsync(db, alias, ct) is not { } state)
+            throw ConnectionChanged();
+        var row = await TaskStore.SourceAsync(db, alias, ct);
+        if (row is { Status: TaskSourceStatus.OutcomeUnconfirmed } && row.Revision == state.Revision)
+        {
+            if (!await jobs.HoldsLeaseAsync(db, context.Job.Lease, lockForCommit: true, ct))
+                throw new OperationCanceledException("The Tasks refresh lost its job lease.", ct);
+            // The owner lock waits out any write already sending. Advance its marker so a write
+            // that hasn't started sending can't run behind this read if its receipt later fails.
+            row.Generation = Guid.NewGuid();
+            await db.SaveChangesAsync(ct);
+        }
+        await db.Database.CommitTransactionAsync(ct);
+        return (new(context.User.Id, alias, state.Revision), row?.Generation);
     }
 
     private static async Task<List<TaskListRow>> ReadAllAsync(TaskSourceKey source, ITaskReadFeature feature, CancellationToken ct)

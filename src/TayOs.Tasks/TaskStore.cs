@@ -5,7 +5,8 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskStore(IUserDbContextFactory contexts, IConnectedAccountState accounts, ICurrentUser currentUser)
+internal sealed class TaskStore(IUserDbContextFactory contexts, IConnectedAccountState accounts, ICurrentUser currentUser,
+    IOwnerChangePublisher changes)
 {
     internal async Task<TayOsDbContextBase> OpenAsync(CancellationToken ct, bool locked = false)
     {
@@ -66,6 +67,23 @@ internal sealed class TaskStore(IUserDbContextFactory contexts, IConnectedAccoun
 
     internal static Task<int> DeleteListsAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
         db.Set<TaskListRow>().Where(list => list.AccountAlias == alias).ExecuteDeleteAsync(ct);
+
+    internal async Task MarkReconnectAsync(TaskSourceKey source, Guid? generation)
+    {
+        // A rejected grant must stop serving data even if the request or job was cancelled.
+        var ct = CancellationToken.None;
+        await using var db = await OpenAsync(ct, locked: true);
+        var row = await SourceAsync(db, source.AccountAlias, ct);
+        if (db.CurrentOwnerId != source.OwnerId || row?.Generation != generation ||
+            (await AccountAsync(db, source.AccountAlias, ct))?.Revision != source.Revision)
+            return;
+        row = await ResetGrantAsync(db, row, source, ct);
+        row.Status = TaskSourceStatus.Reconnect;
+        row.Generation = Guid.NewGuid();
+        await db.SaveChangesAsync(ct);
+        await db.Database.CommitTransactionAsync(ct);
+        changes.Publish(source.OwnerId, TaskChangeTopics.Sources(source.AccountAlias));
+    }
 }
 
 internal sealed class TaskReconnectObserver : IAccountReconnectObserver

@@ -64,7 +64,7 @@ internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, I
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
-            await RecordReconnectAsync(source, generation, ct);
+            await store.MarkReconnectAsync(source, generation);
             return new TaskAccessLost(true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -153,18 +153,6 @@ internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, I
         var (account, status) = await revisions.BindAsync(source.AccountAlias, source.Revision, ct);
         return status == AccountGrantBindingStatus.Bound && account?.Alias == source.AccountAlias &&
             account.Features.Get<ITaskReadFeature>() is not null ? account.Features.Get<ITaskWriteFeature>() : null;
-    }
-
-    private async Task RecordReconnectAsync(TaskSourceKey source, Guid generation, CancellationToken ct)
-    {
-        await using var db = await store.OpenAsync(ct, locked: true);
-        var row = await TaskStore.SourceAsync(db, source.AccountAlias, ct);
-        if (row?.Generation != generation || (await store.AccountAsync(db, source.AccountAlias, ct))?.Revision != source.Revision)
-            return;
-        row.Status = TaskSourceStatus.Reconnect;
-        row.Generation = Guid.NewGuid();
-        await CommitAsync(db, ct);
-        changes.Publish(source.OwnerId, TaskChangeTopics.Sources(source.AccountAlias));
     }
 
     private static async Task CommitAsync(TayOsDbContextBase db, CancellationToken ct)
