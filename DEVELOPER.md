@@ -1228,6 +1228,12 @@ read features, so a decorator cannot make those sources readable.
 
 ### Weather place links
 
+The Weather Overview lists all saved places and maps their latest recorded temperatures and alerts
+without a separate refresh or a map service. Its [bundled world outline](src/TayOs.Panes/wwwroot/weather/world-outline.svg)
+comes from [Natural Earth 1:110m Land, v5.1.2](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson)
+([public domain](https://www.naturalearthdata.com/about/terms-of-use/)). The SVG uses the equirectangular
+projection (`longitude + 180`, `90 - latitude`) with coordinates rounded to 0.1 degrees.
+
 Each saved weather place is an `IWeatherPlace` host (`Id`, `Name`, `Latitude` and `Longitude`) built by
 the `IWeatherPlaceFeatureContext` chain. The Weather module's `IUserFeatureContext` link adds
 `IUserWeatherPlaces`, read as `user.WeatherPlaces`. Places load on its first `ListAsync` or `GetAsync`,
