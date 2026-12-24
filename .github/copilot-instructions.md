@@ -90,7 +90,7 @@ Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and ru
 - `src/os-web` is the web application host.
 - `src/TayOs.Core` holds shared contracts, `src/TayOs.Plugins` is the module and provider SDK, and `src/TayOs.Panes` contains all dashboard panes and their shared infrastructure.
 - Platform services: `src/TayOs.Data` (provider-neutral EF persistence), `src/TayOs.Data.Postgres` (PostgreSQL implementation and migrations), `src/TayOs.Jobs` (the durable job queue and worker) and `src/TayOs.AI` (Copilot and `Microsoft.Extensions.AI`).
-- Modules: `src/TayOs.Mail`, `src/TayOs.Calendar`, `src/TayOs.News`, `src/TayOs.Agents`, `src/TayOs.Weather` and `src/TayOs.Today`.
+- Modules: `src/TayOs.Mail`, `src/TayOs.Calendar`, `src/TayOs.News`, `src/TayOs.Agents`, `src/TayOs.Tasks`, `src/TayOs.Weather` and `src/TayOs.Today`.
 - Providers: `src/TayOs.Google`, `src/TayOs.Microsoft`, `src/TayOs.News.Rss`, `src/TayOs.Weather.OpenMeteo` and `src/TayOs.Weather.Noaa`. See [DEVELOPER.md](../DEVELOPER.md#repository-layout) for what each project owns.
 - `src/TayOs.AppHost` orchestrates the app and can grow to include other services as needed.
 - `.github/extensions/delivery-board` holds the delivery board canvas and the orchestration tools.

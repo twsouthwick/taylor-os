@@ -10,15 +10,20 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 
 | Project | Contents | Needs |
 |---|---|---|
-| `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, and durable job wiring. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
+| `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, durable job wiring, and the Tasks module's snapshots, refreshes and fenced writes. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
+| `TayOs.AI.Tests` | Copilot SDK adapter, agent and tool policies, embedding registration and generation, and Copilot session journaling and export. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads and model plugin boundaries. Offline PostgreSQL implementation tests run in `os-web.Tests`. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Agents.Tests` | The Agents module: run admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. It compiles `src/TayOs.Agents` into the test assembly instead of referencing it; it must not reference `os-web` or `TayOs.Agents`. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
+| `TayOs.Google.Tests` | Google configuration and Gmail, Calendar and Tasks provider adapters tested with fake HTTP responses. | Nothing. |
+| `TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail, calendar and To Do provider adapters tested with fake HTTP responses. | Nothing. |
 | `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.News.Rss.Tests` | RSS, Atom and OPML parsing. | Nothing. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the projects that run integration tests. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
 | `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`, matching the pane folders in `src/TayOs.Panes/`. | Nothing. |
+| `TayOs.Today.Tests` | Today Paper curation and scheduling. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
+| `TayOs.Weather.Tests` | Weather providers, feature links, readings, place behavior and HTTP policy using fake HTTP responses and `FakeTimeProvider`. | Nothing. |
 
 ## Conventions
 
@@ -51,9 +56,11 @@ must not need PostgreSQL or Aspire:
   through headless Chromium with Playwright and reads the PDF with PdfPig. It uses `TAYOS_CHROMIUM`, an installed
   Chrome or Chromium, or a Playwright browser download; without one it skips locally and fails in CI. PDFs and preview
   screenshots go to `TAYOS_PRINT_ARTIFACTS`, or `today-paper-print` under the test output.
-- `WeatherOverviewLayoutTests` and `WeatherConditionsLayoutTests` carry the same traits and find Chromium the same
-  way. They lay out bUnit-rendered Weather markup at 375, 768, 1280 and 1920 CSS px with the app's style sheets,
-  served by `PaneLayoutPage`, and check that nothing overflows. Build `TayOs.Panes` first so its scoped styles exist.
+- The Weather layout tests (`WeatherOverviewLayoutTests`, `WeatherConditionsLayoutTests`,
+  `WeatherHourlyStripLayoutTests`, `WeatherDailyOutlookLayoutTests` and `WeatherTodayCardLayoutTests`)
+  carry the same traits and find Chromium the same way. They lay out bUnit-rendered markup at
+  375, 768, 1280 and 1920 CSS px with the app's style sheets, served by `PaneLayoutPage`, and
+  check layout and overflow. Build `TayOs.Panes` first so its scoped styles exist.
 
 Unit tests in a class that also has PostgreSQL tests carry the `Unit` trait on the method.
 Prefer a separate unit class when the tests don't need the fixture, as in
@@ -136,9 +143,9 @@ WSL containers) and trust the ASP.NET Core developer certificate with
 dotnet test taylor-os.slnx
 ```
 
-The tests don't select or probe a runtime themselves. Each integration test starts the AppHost with
-Aspire.Hosting.Testing, and Aspire picks the runtime. Integration tests always run; if Aspire can't
-start their containers, they fail. To select only the shared PostgreSQL integration tests, use
+Container-backed tests start the AppHost with Aspire.Hosting.Testing, and Aspire picks the runtime.
+If Aspire can't start their containers, those tests fail. Browser and opt-in live Copilot tests
+have their own prerequisites. To select only the shared PostgreSQL integration tests, use
 `--filter 'Database=Postgres'`.
 
 The shared xUnit collection in `TayOs.Testing.AppHost` starts only the `postgres` resource

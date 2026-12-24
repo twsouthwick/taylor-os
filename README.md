@@ -1,7 +1,7 @@
 # Taylor OS
 
-Taylor OS is a personal dashboard for mail, news subscriptions, and the work you hand off to
-agents. Each person signs in with their own account and sees only their own data.
+Taylor OS is a personal dashboard for your schedule, tasks, mail, news, weather, and the work you
+hand off to agents. Each person signs in with their own account and sees only their own data.
 
 Choose where to run Taylor OS:
 
@@ -12,9 +12,9 @@ Choose where to run Taylor OS:
 | Hosted on an existing container platform | [Web image and runtime requirements](DEVELOPER.md#hosted-container-platforms). Bring your own HTTPS ingress, OIDC provider and database; the local Aspire stack is not a production deployment recipe. |
 
 > [!NOTE]
-> Taylor OS is early. Every provider beyond sign-in is optional and off until you configure it.
-> Inbox and calendar sync are read-only. Copilot features need a server token. Mailbox cleanup and
-> Outlook calendar changes require a separate reviewed confirmation. See
+> Taylor OS is early. Connected accounts, Copilot, and Weather are optional and off until configured.
+> Inbox and calendar sync are read-only. Copilot features need a server token. Mailbox cleanup
+> requires a separate reviewed confirmation; task edits require explicit write access. See
 > [OPERATIONS.md](deploy/OPERATIONS.md) for what to enable and how to run a shared server.
 
 Open **Today** for your current or next meeting, next free block, and the Inbox messages that need
@@ -26,9 +26,10 @@ working hours (9 AM–5 PM). Today doesn't book or change events.
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
-Inbox and see its last successful sync. Choose which calendars to use on each account in **Accounts**;
-unselected calendars don't appear in Calendar, Today or agent runs. Today refreshes calendars in
-the background every 15 minutes and keeps the last good agenda while it is cached for up to an hour.
+Inbox and see its last successful sync. Choose which calendars to use in **Accounts** or in
+Calendar's **Calendars** drawer. Unselected calendars don't appear in Calendar, Today or agent runs.
+Today refreshes calendars in the background every 15 minutes and keeps the last good agenda while
+it is cached for up to an hour.
 When jobs are active, the **Running** pill opens **Queue**.
 
 In Today's **Inbox digest**, choose a mailbox and open **Set up automatic triage** to review what
@@ -52,15 +53,10 @@ until you confirm that review. For deleted junk whose sender signed a one-click 
 It's off until you choose it, sends one HTTPS request to the signed address and never sends email or
 opens a link. Activity reports the outcome with the signing domain only, never the unsubscribe address.
 
-Open **Calendar** to preview an import or clear. **Refresh calendars** there loads your latest
-Outlook calendars and shows when they were last synced. The date
-range is UTC, includes From, excludes Until, and defaults to 366 days when Until is blank.
-Import copies appointments, not attendees, and can include entire recurring series beyond the
-selected dates. Repeating an import reconciles its tagged copies; an optional removal setting
-only removes verified copies. Clear removes appointments starting in the range and leaves meetings
-alone. Review the exact changes and apply within 15 minutes. An apply is a separate job: cancelling
-stops further requests, and Jobs distinguishes applied, failed, unconfirmed, and untouched changes.
-Always create a fresh preview after a partial or unconfirmed result.
+Open **Calendar** for a read-only week or day view of your selected Outlook and Google calendars.
+Open an event to see its details. The **Calendars** drawer shows sync freshness and lets you
+refresh your calendars or change which ones Taylor OS uses. The Calendar pane doesn't offer
+import or clear actions.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the header's theme picker to
 choose **System** (follows your device), **Paper** (light blue and white), or **Midnight** (dark navy).
@@ -155,8 +151,8 @@ Restarting Taylor OS revokes its locally stored sign-in sessions, which signs ou
 
 The dashboard opens on **Today**, which shows your schedule and Inbox when those features are enabled,
 plus jobs that need attention and up to three recommendations. The other dashboard tabs are
-**Calendar**, **Tasks**, **Mail**, **News**, and **Messages**, subject to the enabled features. Below the divider
-are **Agent activity**, **Queue**, and **Accounts**. In **Agent activity**, you can switch between
+**Weather**, **Calendar**, **Tasks**, **Mail**, **News**, and **Messages**, subject to the enabled
+features. Below the divider are **Agent activity**, **Queue**, and **Accounts**. In **Agent activity**, you can switch between
 **Agent runs** and **Copilot sessions**.
 
 In **Tasks**, pick an account and list to browse or refresh its tasks. To create, edit, complete, or
