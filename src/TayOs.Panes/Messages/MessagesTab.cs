@@ -18,11 +18,22 @@ public sealed class MessagesTab : ControlPane
     private MessagesPaneState _state = default!;
     private MessagesView _view = MessagesView.Recent;
     private string? _selectedKey;
+    private PaneDestination? _destination;
+    // The digest view a conversation was opened from, restored when history returns to the list.
+    private MessagesView? _returnView;
 
     protected override string? Badge =>
         _state.Messages?.Threads.Count(thread => thread.NeedsYou) is > 0 and var count ? $"{count} need you" : null;
     protected override string RailSummary => _view.Label();
     protected override string DetailBackLabel => "Back to conversations";
+    // The back button returns to the conversation list; browser history restores a digest view instead.
+    protected override EventCallback DetailBack => CanNavigate(out var navigation)
+        ? Handle(() =>
+        {
+            _returnView = null;
+            return navigation.Navigate.InvokeAsync(new PaneDestination(MessagesPaneView.PaneId));
+        })
+        : default;
 
     protected override async Task OnInitializedAsync()
     {
@@ -40,7 +51,49 @@ public sealed class MessagesTab : ControlPane
         await reload;
     }
 
-    protected override Task OnParametersSetAsync() => _state.SyncJobsAsync(Context.WorkItems);
+    protected override async Task OnParametersSetAsync()
+    {
+        await _state.SyncJobsAsync(Context.WorkItems);
+
+        var destination = Navigation?.Current;
+        if (destination == _destination)
+        {
+            return;
+        }
+        _destination = destination;
+        if (destination is { PaneId: MessagesPaneView.PaneId, ItemId: { } key })
+        {
+            ShowConversationView(key);
+            await SelectThreadAsync(key);
+            return;
+        }
+
+        _selectedKey = null;
+        _state.ClearSelection();
+        CloseDetail();
+        if (_returnView is { } view)
+        {
+            _view = view;
+            _returnView = null;
+        }
+    }
+
+    // Shows the list a conversation belongs to, remembering a digest view so going back returns to it.
+    private void ShowConversationView(string key)
+    {
+        var listed = _state.Messages?.Threads.Any(thread => thread.Key == key) == true ? MessagesView.Recent
+            : _state.DigestCards.Any(thread => thread.Key == key) ? MessagesView.Older
+            : (MessagesView?)null;
+        if (!_view.IsConversations())
+        {
+            _returnView = _view;
+            _view = listed ?? MessagesView.Recent;
+        }
+        else if (listed == MessagesView.Older || listed == MessagesView.Recent && _view == MessagesView.Older)
+        {
+            _view = listed.Value;
+        }
+    }
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
@@ -74,6 +127,7 @@ public sealed class MessagesTab : ControlPane
             new(_view, Handle<MessagesView>(view =>
             {
                 _view = view;
+                _returnView = null;
                 return Task.CompletedTask;
             }), recent.Count, recent.Count(thread => thread.NeedsYou), _state.DigestCards.Count,
                 digest is null ? null : _state.OpenActionCount, digest?.Topics.Count, messages.Connections, now));
@@ -111,15 +165,22 @@ public sealed class MessagesTab : ControlPane
             yield return threads.Count == 0
                 ? new PaneStateControl(emptyState, PaneRegion.Main, PaneStateKind.Empty, emptyText)
                 : PaneControl.For<ThreadList, ThreadListData>($"conversation-list-{_view}", PaneRegion.Main,
-                    new(threads, messages.Connections, now, _selectedKey, Handle<PaneMessageThread>(thread => SelectThreadAsync(thread.Key)),
+                    new(threads, messages.Connections, now, _selectedKey, Handle<PaneMessageThread>(thread => OpenAsync(thread.Key)),
                     label, cssClass));
-            var selected = _selectedKey is null ? null : _state.FindThread(_selectedKey);
+            // The detail comes from the conversation's own read, so a link opens it even when it isn't listed.
+            var loaded = _selectedKey is not null && _state.SelectedKey == _selectedKey ? _state.SelectedThread : null;
+            var unavailable = _selectedKey is not null && _state.SelectedKey == _selectedKey && _state.SelectedUnavailable;
+            var selected = loaded?.Thread ?? (_selectedKey is null || unavailable ? null : _state.FindThread(_selectedKey));
             yield return PaneControl.For<ThreadDetail, ThreadDetailData>("conversation-detail", PaneRegion.Detail,
-                new(selected, selected is null ? null : _state.ConnectionFor(selected), now,
+                new(selected, loaded?.Connection ?? (selected is null ? null : _state.ConnectionFor(selected)), now,
                     selected is null ? null : _state.SummaryFor(selected.Key),
                     selected is null ? [] : _state.ActionItemsFor(selected.Key), _state.IsSaving, changeAction,
-                    selected is not null && _state.ThreadMessagesKey == selected.Key ? _state.ThreadMessages : null,
-                    selected is not null && _state.ThreadMessagesKey == selected.Key && _state.ThreadMessagesFailed));
+                    loaded?.Messages, selected is not null && _state.ThreadMessagesFailed)
+                {
+                    HasSelection = _selectedKey is not null,
+                    Loading = _selectedKey is not null && selected is null && !unavailable && !_state.ThreadMessagesFailed,
+                    Failed = _selectedKey is not null && selected is null && _state.ThreadMessagesFailed,
+                });
         }
         else if (_state.DigestFailed)
         {
@@ -156,8 +217,22 @@ public sealed class MessagesTab : ControlPane
 
     private Task OpenThreadAsync(string key)
     {
+        if (CanNavigate(out var navigation))
+        {
+            return navigation.Navigate.InvokeAsync(MessagesPaneView.Thread(key));
+        }
         _view = _state.Messages?.Threads.Any(thread => thread.Key == key) == true ? MessagesView.Recent : MessagesView.Older;
         return SelectThreadAsync(key);
+    }
+
+    private Task OpenAsync(string key) => CanNavigate(out var navigation)
+        ? navigation.Navigate.InvokeAsync(MessagesPaneView.Thread(key))
+        : SelectThreadAsync(key);
+
+    private bool CanNavigate(out PaneNavigation navigation)
+    {
+        navigation = Navigation!;
+        return Navigation is { Navigate.HasDelegate: true };
     }
 
     private Task SelectThreadAsync(string key)

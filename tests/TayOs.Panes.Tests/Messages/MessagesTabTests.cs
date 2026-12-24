@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes;
@@ -656,6 +657,120 @@ public sealed class MessagesTabTests
         Assert.Equal("This digest has no action items.", Text(tab.Find("[data-state=action-items-none]")));
     }
 
+    [Theory]
+    [InlineData("mail.work.budget")]
+    [InlineData("mail.Älvsjö mail.x/y+z=")]
+    public void ThreadRoutesCarryAnOpaqueUrlSafeKeyAndRoundTrip(string key)
+    {
+        var routes = new PaneRoutes([new MessagesPaneView()]);
+
+        var href = routes.Href(MessagesPaneView.Thread(key))!;
+
+        Assert.StartsWith("./messages/threads/", href);
+        Assert.DoesNotContain(key, href);
+        Assert.Equal(MessagesPaneView.Thread(key), routes.Match(href[2..]));
+        Assert.Equal("./messages", routes.Href(new PaneDestination(MessagesPaneView.PaneId)));
+    }
+
+    [Theory]
+    [InlineData("messages/threads")]
+    [InlineData("messages/threads/not+base64")]
+    [InlineData("messages/threads/bWFpbC53b3JrLmJ1ZGdldA=")]
+    [InlineData("messages/threads/bWFpbC53b3JrLmJ1ZGdldB")]
+    [InlineData("messages/threads/_w")]
+    [InlineData("messages/threads/bWFpbC53b3JrLmJ1ZGdldA/extra")]
+    [InlineData("messages/conversations/bWFpbC53b3JrLmJ1ZGdldA")]
+    public void MalformedThreadPathsAreNotRoutes(string path) =>
+        Assert.Null(new PaneRoutes([new MessagesPaneView()]).Match(path));
+
+    [Fact]
+    public async Task ADirectLinkOpensAConversationOutsideTheListsAndAnUnknownOneIsUnavailable()
+    {
+        var source = new FakeSource(OneThread);
+        var unlisted = new PaneMessageThread("mail.work.archived", "work", new MessageSourceKind("Outlook"), "Archived plan", 2, 2,
+            Now.AddDays(-20), false);
+        source.Messages[unlisted.Key] = [new("Dana", Now.AddDays(-20), false, "Preview", PaneMessageBodyState.Saved, "Old plan")];
+        var pending = new TaskCompletionSource<PaneThreadDetail?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstRead = CancellationToken.None;
+        source.PendingThread = (key, ct) =>
+        {
+            if (key == "mail.work.slow")
+            {
+                firstRead = ct;
+                return pending.Task;
+            }
+            return Task.FromResult(key == unlisted.Key ? new PaneThreadDetail(unlisted, OneThread.Connections[0], source.Messages[key]) : null);
+        };
+        await using var context = CreateContext(source);
+        var navigation = new List<PaneDestination>();
+
+        var tab = context.Render<CascadingValue<PaneNavigation>>(p => Select(p, "mail.work.slow"));
+        Assert.Equal("Loading conversation…", tab.Find("[aria-label=Details] [data-state=loading]").TextContent);
+
+        tab.Render(p => Select(p, unlisted.Key));
+        Assert.True(firstRead.IsCancellationRequested);
+        Assert.Equal("Archived plan", tab.Find(".pane-detail h3").TextContent);
+        Assert.Equal("Old plan", tab.Find(".pane-detail .thread-message__body").TextContent);
+        Assert.Equal("Outlook · Work mail", tab.Find(".pane-detail .thread-source").TextContent);
+        Assert.Empty(tab.FindAll(".thread-row[aria-current=true]"));
+
+        // A conversation that isn't the owner's, or no longer exists, looks the same and offers no actions.
+        tab.Render(p => Select(p, "mail.other-owner.key"));
+        Assert.Contains("This conversation is unavailable.", tab.Find("[aria-label=Details] [data-state=notice]").TextContent);
+        Assert.DoesNotContain("Archived plan", tab.Find("[aria-label=Details]").TextContent);
+        Assert.Empty(tab.FindAll("[aria-label=Details] button"));
+        Assert.Single(tab.FindAll(".thread-row"));
+
+        await tab.Find(".thread-row").ClickAsync(new());
+        Assert.Equal(MessagesPaneView.Thread("mail.work.budget"), Assert.Single(navigation));
+        Assert.Equal(["mail.work.slow", unlisted.Key, "mail.other-owner.key"], source.MessageReads);
+
+        tab.Render(p => Select(p, null));
+        Assert.NotNull(tab.Find("[aria-label=Details] [data-state=no-selection]"));
+
+        void Select(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, string? key) =>
+            parameters.Add(c => c.Value, new PaneNavigation(new PaneDestination(MessagesPaneView.PaneId, ItemId: key),
+                    EventCallback.Factory.Create<PaneDestination>(this, navigation.Add)))
+                .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+    }
+
+    [Fact]
+    public async Task HistoryReturnsFromADigestLinkToTheDigestAndForwardReopensTheConversation()
+    {
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
+        PaneDestination current = new(MessagesPaneView.PaneId);
+        IRenderedComponent<CascadingValue<PaneNavigation>> tab = null!;
+        var navigate = EventCallback.Factory.Create<PaneDestination>(this, destination =>
+        {
+            current = destination;
+            tab.Render(Parameters);
+        });
+        tab = context.Render<CascadingValue<PaneNavigation>>(Parameters);
+        await tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Digest")).ClickAsync(new());
+
+        await tab.Find("button.digest-thread__open").ClickAsync(new());
+        Assert.Equal(MessagesPaneView.Thread("mail.work.budget"), current);
+        Assert.Equal("Recent", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+        Assert.Equal("Budget review", tab.Find(".pane-detail h3").TextContent);
+
+        // Back
+        current = new(MessagesPaneView.PaneId);
+        tab.Render(Parameters);
+        Assert.Equal("Digest", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+        Assert.NotNull(tab.Find("button.digest-thread__open"));
+
+        // Forward
+        current = MessagesPaneView.Thread("mail.work.budget");
+        tab.Render(Parameters);
+        Assert.Equal("Recent", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+        Assert.Equal("true", tab.Find(".thread-row").GetAttribute("aria-current"));
+        Assert.Equal("Dana needs budget approval by Friday.", tab.Find(".pane-detail .digest-summary").TextContent);
+
+        void Parameters(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters) =>
+            parameters.Add(c => c.Value, new PaneNavigation(current, navigate))
+                .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+    }
+
     private static Task Navigate(IRenderedComponent<MessagesTab> tab, string text) =>
         tab.FindAll(".pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")?.TextContent == text).ClickAsync(new());
 
@@ -760,10 +875,18 @@ public sealed class MessagesTabTests
         public Dictionary<string, IReadOnlyList<PaneThreadMessage>> Messages { get; } = new(StringComparer.Ordinal);
         public List<string> MessageReads { get; } = [];
 
-        public Task<IReadOnlyList<PaneThreadMessage>?> ReadMessagesAsync(string key, CancellationToken ct)
+        public Func<string, CancellationToken, Task<PaneThreadDetail?>>? PendingThread { get; set; }
+
+        public Task<PaneThreadDetail?> ReadThreadAsync(string key, CancellationToken ct)
         {
             MessageReads.Add(key);
-            return Task.FromResult(Messages.GetValueOrDefault(key));
+            if (PendingThread is { } pending)
+            {
+                return pending(key, ct);
+            }
+            var thread = Result.Threads.Concat(Older).FirstOrDefault(thread => thread.Key == key);
+            return Task.FromResult(thread is null ? null : new PaneThreadDetail(thread,
+                Result.Connections.First(connection => connection.Alias == thread.ConnectionAlias), Messages.GetValueOrDefault(key) ?? []));
         }
     }
 
