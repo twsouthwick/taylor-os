@@ -1091,12 +1091,9 @@ foreign key to a News table.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.
-The host adapts the module's contracts to the Weather pane's own types in `WeatherPaneSource`. It searches
-through `IWeatherPlaceSearch` and reads a saved place's forecast, radar and alerts from the features on
-`user.WeatherPlaces`; a place without radar or alerts reads as not covered, as it did when the provider
-reported no coverage. The forecast feature's credit travels on the pane's report, so the conditions,
-forecast and Today card credit whichever provider served it. Saved places that can't load read as
-unavailable. See [weather place links](#weather-place-links).
+The host adapts the module's contracts to Weather pane inputs in `WeatherPaneSource`. The forecast
+feature's credit travels on the pane's report so the conditions, forecast and Today card credit
+whichever provider served it. See [weather place links](#weather-place-links) for binding and reads.
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.
 Curated editions stay in job results. The paper learns which calendar accounts lack read access through
@@ -1104,38 +1101,11 @@ Core's `IConnectedAccountAccessGaps`, which the host supplies because it owns pr
 
 ### Feed sources and RSS state
 
-A followed feed or OPML list is an `IFeedSource` feature host and a keyed entry on the user: read
-them with `user.Feeds`, or one with `user.Feed(id)`, which returns null if the owner doesn't follow it.
-A source has a change token and exposes `IFeedEntriesFeature` or `IFeedListFeature` when it can be read.
-
-News builds each source through the `IFeedFeatureContext` chain. The context gives links the
-`OwnerId`, `CredentialRevision`, `CredentialRequired`, the owner's current `Credential` and
-`FetchAsync`, which applies the SSRF policy, sends the credential and rejects a login page served in
-place of a credentialed feed. `IsPreview` is true for an unsaved source (an empty `Id`). The links are:
-
-- **Provider links** at order 0. `TayOs.News.Rss` registers one with
-  `AddFeatureProvider<IFeedFeatureContext, RssFeedProvider>()` that binds `IFeedEntriesFeature` to
-  feeds and `IFeedListFeature` to OPML lists, unless a required credential is missing. A provider
-  binds only the kinds it reads and captures only the setup its features use.
-- **Decorators** at a positive order, which read an earlier feature and wrap, replace or remove it.
-
-After the chain, News marks a paused source with `PausedFeedSource` and a source whose required
-credential couldn't be read with `FeedSignInRequired`, and removes their read features. This runs
-outside the chain, so no link at any order can make those sources readable.
-
-News's `IFeatureProvider<IUserFeatureContext>` link adds the owner's subscriptions and lists with
-`AddKeyed`, in one query for the sources and one for the feed credentials of the sources that need
-them. It resolves the credential store only then, so hosts without feed credentials never read one.
-The sources share a `ChangeTopic.FeedSources` token. In a long-lived scope such as a circuit or a
-job, read them with `await user.ReadFeedsAsync(ct)` or `await user.ReadFeedAsync(id, ct)`: once the
-token has fired, the user's `IUserFeedRefresh` rebinds only the feed entries first, leaving accounts,
-places and other features alone. The refresh job reads each feed this way, so feeds its OPML lists
-just followed are refreshed in the same run. If the feed's stored credential revision differs from
-the one its entry was bound with, as after a reconnect on another instance, the job rebinds the
-entries before reading, and saves only against the revision the entry was bound with. URL validation and
-uploaded OPML (`FeedSourceBinder.ValidateFeedAsync` and `ReadUploadedOpmlAsync`) bind previews
-through the same chain without adding them to the user; previews read and write no stored provider
-state.
+See [feed hosts and keyed entries](#feed-hosts-and-keyed-entries) for binding, previews and reads.
+The refresh job rereads the keyed entries so it can process feeds followed by an OPML list in the
+same run. If a feed's stored credential revision differs from the bound revision, as after a
+reconnect on another instance, the job rebinds before reading and saves only against the revision
+the entry was bound with.
 
 `TayOs.News.Rss` parses the document and supplies an opaque pending state update. Both news stores
 apply it on their user context in the transaction that saves the read. The RSS provider ignores
@@ -1169,8 +1139,7 @@ and changes only `context.Host.Features`. The host does not expose its setup con
 particular, account grants and token sources and feed credentials stay in their contexts;
 features capture only what they need.
 
-Each host gets one fixed context. These are the context contracts for the migration, not types
-introduced by the primitives alone:
+Each host gets one fixed context:
 
 | Context | Host | Additional read-only setup |
 | --- | --- | --- |
@@ -1181,22 +1150,63 @@ introduced by the primitives alone:
 
 Register an internal link from its owning module or provider's `Add<Area>()` or
 `Add<Provider>()` extension: `tayOs.AddFeatureProvider<TContext, TProvider>(order: 0)`.
-Provider links decide whether the host applies to them; shared code does not switch on
-provider or module IDs. Links are resolved from `context.Services` and can inject scoped
+Provider links decide whether the host applies to them; shared code does not branch on
+provider, module or feature IDs. Links are resolved from `context.Services` and can inject scoped
 dependencies. The chain awaits one link before resolving the next; an exception stops it.
 Compatible base-context links also run, including links for `IFeatureContext<IFeatureHost>`.
 Links run in ascending order, preserving registration order for ties. The first registration
 of a context/provider pair wins. Providers bind at `0`. Use a positive order for an override
 or decorator: read the earlier feature with `Features.Get<T>()`, then replace it with
-`Features.Set<T>(replacement)` or remove it with `Features.Set<T>(null)`. The platform grant
-scope filter runs after every account link.
+`Features.Set<T>(replacement)` or remove it with `Features.Set<T>(null)`. Feature hosts keep
+writable collections; read-only provider metadata is not a feature host. **Feature presence is
+not authorization:** write paths still check the grant, revision and required approval at commit time.
 
 `AddKeyed<T>(key, item)` adds an entry by feature type and ordinal string key and rejects
 duplicates. Use `TryAddKeyed<T>` to leave an existing entry alone, `RemoveKeyed<T>` to remove
 one, `GetKeyed<T>` to look one up (null if missing), and `GetAll<T>()` for an insertion-order
-snapshot. Different types may use the same key. Removing and re-adding puts the entry last.
-The planned user accessors `user.Accounts`, `user.Feeds` and `user.WeatherPlaces` read the
-corresponding keyed entries. Long-lived scopes rebuild an entry when its `ChangeToken` fires.
+snapshot. `SetKeyed<T>` replaces an entry without moving it. Different types may use the same key.
+Removing and re-adding puts the entry last. Expose typed accessors and refresh the owning entries,
+not the entire user, when their change tokens invalidate a read.
+
+### User scopes
+
+The user chain runs when `CreateUserScopeAsync`, the HTTP request middleware or the Blazor circuit
+binds its owner (`TayOsUserHost` in `TayOs.Data`). It doesn't run in a DI factory; resolving
+`ITayOsUser` before the owner is bound throws. User links can resolve optional dependencies only
+when needed. In particular, the account link doesn't resolve the binder or its OAuth settings if
+there are no readable grants, and weather places aren't loaded until a place read.
+
+### Account hosts and keyed entries
+
+The host's user link loads the owner's grants in one query per registered provider and binds
+readable grants under their aliases. `user.Accounts` lists them and `user.Account(alias)` looks up
+one. In a long-lived scope, `await user.ReadAccountsAsync(ct)` or
+`await user.ReadAccountAsync(alias, ct)` reconciles changed, added or removed entries before reading.
+User links own entries they replace or remove; use an account-chain decorator for a customization
+that should be applied on each rebind. A readable grant with no binding provider is tracked
+separately (`user.IsAccountProviderUnavailable(alias)`), so it can still be disconnected.
+
+An account provider's link uses `context.ProviderRow<TRow>()`, which matches only the exact row
+type, not a base type. The row type is internal to the owning provider. `context.Bind<T>(create)`
+binds only when `Allows` permits it. Register a scope request for each grant-covered feature.
+The host's grant-requirements link records missing grants in `AccountFeatureGrantRequirements`.
+The binder runs the grant scope filter **after** the chain, not as a registered link: it removes
+only covered features that the grant doesn't allow, leaving markers and uncovered features intact.
+
+### Feed hosts and keyed entries
+
+News binds followed `IFeedSource` hosts and adds them to the user by ID. Read them with
+`user.Feeds` or `user.Feed(id)` (null if not followed). In long-lived scopes, use
+`await user.ReadFeedsAsync(ct)` or `await user.ReadFeedAsync(id, ct)`: the `IUserFeedRefresh`
+adapter reconciles feed entries after `ChangeTopic.FeedSources` fires.
+
+An order-zero link such as `RssFeedProvider` binds only the kinds it reads (`IFeedEntriesFeature`
+for feeds, `IFeedListFeature` for OPML lists) and stands aside if a required credential is missing.
+Use `context.FetchAsync` to preserve SSRF, credential and login-page checks. The chain also
+binds previews for URL validation and uploaded OPML (`IsPreview` is true, `Id` is empty);
+previews aren't keyed entries and must not read or write stored provider state. **After** the
+chain, News adds `PausedFeedSource` or `FeedSignInRequired` as appropriate and removes the
+read features, so a decorator cannot make those sources readable.
 
 ### Weather place links
 
@@ -1208,13 +1218,65 @@ weather store. Each place is then added to the user's features with `AddKeyed(id
 The store publishes an owner change when a place is saved, renamed, removed or made the default; the
 places' `ChangeToken` fires and the next read rebuilds them all.
 
-Provider links bind per-place features at order `0`: `TayOs.Weather.OpenMeteo` binds `IForecastFeature`,
-which carries its `WeatherCredit`, everywhere, and `TayOs.Weather.Noaa` binds `IRadarFeature` and
+`TayOs.Weather.OpenMeteo` binds `IForecastFeature`, which carries its `WeatherCredit`, everywhere.
+`TayOs.Weather.Noaa` binds `IRadarFeature` and
 `IAlertFeature` only inside NOAA/NWS coverage. Coverage is the provider's own check on the coordinates
 and makes no network call; a covered point the service rejects still reads as not covered. Readers
 treat a missing radar or alert feature as not covered and a missing forecast as unavailable. A module
-can override a provider with a positive-order link, such as wrapping the forecast or removing radar.
-Place search isn't tied to a place, so it stays a module service, `IWeatherPlaceSearch`.
+can override a provider with a positive-order link. Place search isn't tied to a place, so it
+stays a module service, `IWeatherPlaceSearch`.
+
+### Worked examples
+
+**Provider link.** In `TayOs.Weather.OpenMeteo/OpenMeteoProvider.cs`, implement
+`IFeatureProvider<IWeatherPlaceFeatureContext>` in an internal `OpenMeteoForecastLink`. Inject the
+provider dependency and use the host's coordinates to construct the feature without retaining the
+context:
+
+```csharp
+public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+{
+    var place = context.Host;
+    place.Features.Set<IForecastFeature>(new Forecast(provider, place.Latitude, place.Longitude));
+    return ValueTask.CompletedTask;
+}
+```
+
+Register it from `AddOpenMeteo()` with
+`builder.AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>()`.
+
+**Override link.** A Weather module decorator implements the same context contract. Register
+`builder.AddFeatureProvider<IWeatherPlaceFeatureContext, ForecastDecorator>(order: 10)` from
+the owning `Add<Area>()`. In `AddFeaturesAsync`, wrap only an existing forecast:
+
+```csharp
+var features = context.Host.Features;
+if (features.Get<IForecastFeature>() is { } forecast)
+    features.Set<IForecastFeature>(new DecoratedForecast(forecast));
+return ValueTask.CompletedTask;
+```
+
+`DecoratedForecast` implements `IForecastFeature`, forwarding attribution and cancellation to the
+wrapped feature. To deny an account feature instead, use `context.Deny<T>()` in an account link
+to remove it and record the denial for `account.IsNotAllowed<T>()`.
+
+**New host.** For a new per-entity capability, follow the saved-place implementation end to end:
+declare `IWeatherPlace : IFeatureHost` and `IWeatherPlaceFeatureContext :
+IFeatureContext<IWeatherPlace>` in Core. In the owning module, define the host and its context:
+
+```csharp
+private sealed record WeatherPlace(long Id, string Name, double Latitude, double Longitude,
+    IFeatureCollection Features, IChangeToken ChangeToken) : IWeatherPlace;
+
+private sealed record Context(IWeatherPlace Host, IServiceProvider Services) : IWeatherPlaceFeatureContext;
+```
+
+In `UserWeatherPlaces`, watch for owner changes before reading saved rows. Construct each host with
+a fresh `FeatureCollection` and that change token. If a chain is registered, await
+`chain.AddFeaturesAsync(new Context(host, services), ct)` with the owning scope's services before
+publishing the host. Publish the completed places as keyed entries on `user.Features`.
+To add another host, repeat that pattern with the new entity's own typed context, owner-scoped
+store and change lifetime.
 
 Test a link with a fake context, a fresh `FeatureCollection` and a real test DI scope. Seed
 the earlier feature when testing an override. For behavior that depends on multiple links,
@@ -1222,15 +1284,12 @@ register them on a test `ITayOsBuilder`, run the chain, and assert the resulting
 Cover missing or inapplicable features and use fake grants, tokens and HTTP dependencies;
 do not use a real mailbox.
 
-Chain-built hosts keep writable feature collections. **Feature presence is not authorization.**
-Write paths still check the grant, revision and required approval at commit time. Until each
-host migrates, its existing binding API and read-only behavior remain unchanged; see the
-[feature-chains skill](.agents/skills/feature-chains/SKILL.md) for migration status.
+See the [feature-chains skill](.agents/skills/feature-chains/SKILL.md) for file and test checklists.
 
 ## Connected accounts and features
 
-See [Feature hosts and feature chains](#feature-hosts-and-feature-chains) for the shared
-primitives.
+See [account hosts and keyed entries](#account-hosts-and-keyed-entries) for binding, scope
+filtering and the user read APIs.
 
 A connected account is an `IConnectedAccount` (`src/TayOs.Core/Services/ConnectedAccounts.cs`): its
 owner-scoped `Alias`, its `Provider` (an `AccountProviderKind` with the stored ID and display label),
@@ -1260,43 +1319,12 @@ they get access, revision and cache generation, but not tokens. The migration fr
 table removes the legacy connections and their dependent rows rather than copying grants; users
 reconnect their accounts.
 
-The platform's user link loads the scoped owner's readable grants once per registered provider
-when the scope opens and binds each under its alias. Hosts without readable grants don't resolve
-the binder or its OAuth settings. `user.Accounts` lists the bound entries and `user.Account(alias)`
-looks up one. A later user link can add or remove an entry, or replace it in place with `SetKeyed<T>`.
-An unavailable provider is recorded separately (`user.IsAccountProviderUnavailable(alias)`) so it
-can still be disconnected in Accounts. Unreadable grants are skipped. `account.Access` describes
-the granted access for display, not authorization.
-
-In a circuit, `await user.ReadAccountsAsync(ct)` or `await user.ReadAccountAsync(alias, ct)`
-reconciles connections on the next read after an account change. A reconnect or setting change
-rebinds the affected entry, leaving unaffected entries and the user in place. A newly connected
-or removed account updates the list. User links that replace an entry own their replacement;
-use an account-chain decorator for a customization that should run again on each bind.
+`account.Access` describes the granted access for display, not authorization.
 Jobs that fence their work on a revision use
 `IConnectedAccountRevisions.BindAsync(alias, revision, ct)` instead of the scope's entry. It reads
 the matching stored grant, then passes it to `IConnectedAccountBinder` without another grant query.
 It reports a changed revision separately from a missing grant or unavailable provider. The scope and
 job paths both use the same account chain and its scope filter.
-
-Binding builds the account (alias, provider kind and display name) with writable `Features` and
-runs the `IAccountFeatureContext` chain. The context gives links the grant's `Access` and
-`Revision`, the account's `Tokens` and `Http` client, `IsCurrentClient`, `Allows(Type)` and
-`ProviderRow<TRow>()`, which returns the provider's own row only when `TRow` is its type. Row types are
-internal to their provider, so only the owning provider's links can read provider fields such as the
-provider account ID. The links are:
-
-- **Provider links** at order 0. Each binds its features only when `ProviderRow<TRow>()` returns its
-  own row, and stands aside for every other account.
-- **Module links** at a positive order. They can wrap a feature, such as a decorator around
-  `ICalendarReadFeature`, or remove one with `context.Deny<TFeature>()`, which records it in
-  `AccountFeatureDenials` for `IsNotAllowed<T>()`. See [module primitives](#module-primitives).
-- **Grant requirements**, a host link, sets `AccountFeatureGrantRequirements` to the features the
-  provider registered scopes for that the grant doesn't allow.
-- **Grant scope filter**, the host's terminal link. Binding runs it after every registered link,
-  whatever its order. It removes every feature that a registered scope
-  request covers and the grant doesn't allow, so no link can add an ungranted feature. Markers, and
-  features no scope request covers, stay.
 
 Read a feature with
 `account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar`,
