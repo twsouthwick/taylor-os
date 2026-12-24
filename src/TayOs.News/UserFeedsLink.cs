@@ -7,6 +7,7 @@ internal sealed class UserFeedsLink(IServiceProvider services) : IFeatureProvide
 {
     public async ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
     {
+        context.Watch(ChangeTopic.FeedSources);
         var entries = new UserFeedEntries(context.Host, services);
         await entries.LoadAsync(ct);
         context.Host.Features.Set<IUserFeedRefresh>(entries);

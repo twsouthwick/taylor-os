@@ -1,0 +1,16 @@
+@namespace TayOs.Components.Panes.Settings
+@inherits PaneComponent
+
+@if (Sections.FirstOrDefault(section => section.Id == Navigation?.Current.Section) is { } selected)
+{
+    <CascadingValue @key="selected.Id" Value="@Menu">
+        @selected.Content(Context)
+    </CascadingValue>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ISettingsSection> Sections { get; set; } = [];
+
+    private PaneControl Menu => PaneControl.For<SettingsSectionMenu, IReadOnlyList<ISettingsSection>>(
+        "settings-section-navigation", PaneRegion.Intro, Sections) with { Order = int.MinValue };
+}

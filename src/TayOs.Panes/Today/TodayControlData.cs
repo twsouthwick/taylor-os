@@ -23,4 +23,4 @@ public sealed record TodayRecommendationsData(IReadOnlyList<TodayRecommendationR
 
 public sealed record TodayRecommendationRow(object Key, string Title, string? Text, string Source, TayOs.Cards.Card? Card);
 
-public sealed record TodaySetupData(bool Welcome, IReadOnlyList<TodaySetupChoice> Choices);
+public sealed record TodaySetupData(bool Welcome, IReadOnlyList<PaneControl> Choices);

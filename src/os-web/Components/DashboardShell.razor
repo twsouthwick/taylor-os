@@ -105,6 +105,10 @@ else
                     @(page.Content(page.Context))
                 </CascadingValue>
             }
+            else if (ShowActivePane)
+            {
+                <p role="status">This pane is not available with your current sources.</p>
+            }
         </main>
     </div>
 }
@@ -366,7 +370,7 @@ else
         }
     }
 
-    private string? GetPaneHref(DashboardTab tab) => PaneRoutes.Href(new(tab.Id));
+    private string? GetPaneHref(DashboardTab tab) => PaneRoutes.LandingHref(tab.Id);
 
     // Following a link to the current location would add a duplicate history entry.
     private bool IsCurrentLocation(string? href) =>

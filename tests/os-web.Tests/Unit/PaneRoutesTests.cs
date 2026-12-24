@@ -66,17 +66,24 @@ public sealed class PaneRoutesTests
     [Theory]
     [InlineData("", "./#dashboard-heading")]
     [InlineData("mail/analysis", "./mail/analysis#dashboard-heading")]
-    [InlineData("accounts/add", "./accounts#dashboard-heading")]
-    [InlineData("//outside.test", "./accounts#dashboard-heading")]
-    [InlineData("mail/%2f%2foutside.test", "./accounts#dashboard-heading")]
-    [InlineData("mail?returnTo=//outside.test", "./accounts#dashboard-heading")]
+    [InlineData("settings/accounts", "./settings/accounts#dashboard-heading")]
+    [InlineData("settings/accounts/add", "./settings/accounts#dashboard-heading")]
+    [InlineData("//outside.test", "./settings/accounts#dashboard-heading")]
+    [InlineData("mail/%2f%2foutside.test", "./settings/accounts#dashboard-heading")]
+    [InlineData("mail?returnTo=//outside.test", "./settings/accounts#dashboard-heading")]
     public void AccountSetupIsDistinctFromAccountsAndOnlyReturnsToKnownPanePaths(string returnTo, string back)
     {
-        var routes = new PaneRoutes([new TodayPaneView(), new AccountsPaneView(), new MailPaneView()]);
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var routes = new PaneRoutes([new TodayPaneView(), new SettingsPaneView([new AccountsSection(services)]), new MailPaneView()]);
         var add = AccountSetupLinks.Destination;
-        Assert.Equal(add, routes.Match("accounts/add?intent=mail"));
-        Assert.Equal("./accounts/add", routes.Href(add));
-        Assert.Equal("./accounts", routes.Href(new("accounts")));
+        Assert.Equal(new PaneDestination("settings", "accounts", ItemId: "add"), add);
+        Assert.Equal(add, routes.Match("settings/accounts/add?intent=mail"));
+        Assert.Equal("./settings/accounts/add", routes.Href(add));
+        Assert.Equal(new PaneDestination("settings", "accounts"), AccountSetupLinks.AccountsDestination);
+        Assert.Equal("./settings/accounts", routes.Href(AccountSetupLinks.AccountsDestination));
+        Assert.Null(routes.Match("accounts"));
+        Assert.Null(routes.Match("accounts/add"));
+        Assert.Null(routes.Match("settings/accounts/remove"));
         Assert.Equal(back, AccountSetupContext.Read(routes, "mail", returnTo).BackLink);
     }
 

@@ -2,7 +2,9 @@ using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components;
@@ -23,6 +25,59 @@ public sealed class HomeTests
 {
     private const string OriginalJobId = "42c8b7e8-bbdf-4fab-b316-f91ab28efe23";
     private const string RetryJobId = "2334298a-53a1-4a74-90c1-6daf9efc97a4";
+
+    [Fact]
+    public async Task DashboardReevaluatesVisibilityFromRefreshedFeaturesAndKeepsUnreadablePanesVisible()
+    {
+        await using var ui = new BunitContext();
+        var owner = Guid.NewGuid();
+        var user = TestUsers.Features(owner);
+        using var first = new CancellationTokenSource();
+        using var second = new CancellationTokenSource();
+        using var third = new CancellationTokenSource();
+        var token = first.Token;
+        user.ChangeToken.Returns(_ => new CancellationChangeToken(token));
+        ui.Services.AddSingleton(user);
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        var nested = TestUsers.Features(owner);
+        var configured = false;
+        var readable = true;
+        var visibility = PaneVisibility.WhenUserHas<ITayOsUser, TestReadFeature>((current, _) =>
+        {
+            if (!readable)
+                throw new InvalidOperationException("Unreadable fixture");
+            if (configured)
+                current.Features.AddKeyed("test", nested);
+            else
+                current.Features.RemoveKeyed<ITayOsUser>("test");
+            return Task.CompletedTask;
+        });
+        nested.Features.Set(new TestReadFeature());
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
+            [new OwnerPaneView("today"), new OwnerPaneView("reader", visibility: visibility)]);
+
+        var home = ui.Render<Home>();
+        const string reader = "#pane-list a[href='./reader']";
+        Assert.Empty(home.FindAll(reader));
+
+        configured = true;
+        token = second.Token;
+        first.Cancel();
+        home.WaitForAssertion(() => Assert.Single(home.FindAll(reader)));
+
+        configured = false;
+        token = third.Token;
+        second.Cancel();
+        home.WaitForAssertion(() => Assert.Empty(home.FindAll(reader)));
+
+        readable = false;
+        token = CancellationToken.None;
+        third.Cancel();
+        home.WaitForAssertion(() => Assert.Single(home.FindAll(reader)));
+        Assert.Single(home.FindAll("#pane-list a[href='./today']"));
+    }
 
     [Fact]
     public async Task DashboardRefreshesAtTheFakeDeadlineWithoutAnOwnerSignal()
@@ -260,7 +315,10 @@ public sealed class HomeTests
     private static WorkItemProgress Job(string id) =>
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);
 
-    private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null)
+    private sealed class TestReadFeature;
+
+    private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null,
+        PaneVisibility? visibility = null)
         : ControlPaneView<OwnerPane>, IPaneView
     {
         public override string Id => id;
@@ -270,6 +328,7 @@ public sealed class HomeTests
         public string? TabGroup => tabGroup;
         public string RouteSegment => Id == "workstreams" ? "queue" : Id;
         public bool IsDefaultRoute => Id == "today";
+        public PaneVisibility Visibility => visibility ?? PaneVisibility.Always;
         public IReadOnlyList<PaneDetailRoute> DetailRoutes => Id == "workstreams" ? new TasksPaneView().DetailRoutes : [];
     }
 

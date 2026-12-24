@@ -1,5 +1,7 @@
 using System.Globalization;
 using TayOs.Models;
+using TayOs.Services;
+using TayOs.Weather;
 
 namespace TayOs.Components.Panes.Weather;
 
@@ -18,14 +20,9 @@ public sealed class WeatherPaneView : ControlPaneView<WeatherTab>, IPaneView
     public static string RefreshTitle => TayOs.Weather.WeatherRefreshRequest.Title;
 
     public const string PaneId = "weather";
-    internal const string SetupTitle = "Add a weather place";
-    private const string SetupSection = "setup";
-    public static PaneDestination Setup { get; } = new(PaneId, Section: SetupSection);
-    internal static PaneDetailRoute SetupRoute { get; } = PaneDetailRoute.ForSection(SetupSection);
 
     private static readonly PaneDetailRoute[] Routes =
     [
-        SetupRoute,
         new("places/{placeId}", PaneRouteParameter.Create<long>("placeId", TryParsePlaceId,
             (destination, id) => destination with { ItemId = FormatPlaceId(id) },
             destination => destination.ItemId))
@@ -40,14 +37,15 @@ public sealed class WeatherPaneView : ControlPaneView<WeatherTab>, IPaneView
     internal static bool TryParsePlaceId(string segment, out long id) =>
         long.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out id) && FormatPlaceId(id) == segment;
 
-    private static string FormatPlaceId(long id) => id.ToString(CultureInfo.InvariantCulture);
+    internal static string FormatPlaceId(long id) => id.ToString(CultureInfo.InvariantCulture);
+
+    internal static Task RefreshPlacesAsync(ITayOsUser user, CancellationToken ct) => user.WeatherPlaces.ListAsync(ct);
 
     public override string Id => PaneId;
     public override string Title => "Weather";
     public override string Icon => "☀";
 
+    public PaneVisibility Visibility => PaneVisibility.WhenUserHas<IWeatherPlace>(RefreshPlacesAsync);
+
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<WeatherTodayCard>("weather-today", PaneRegion.Side)];
 }
-
-public sealed class WeatherSetupUnavailableView() : UnavailableSetupView(new WeatherPaneView(),
-    WeatherPaneView.SetupTitle, WeatherPaneView.SetupRoute);

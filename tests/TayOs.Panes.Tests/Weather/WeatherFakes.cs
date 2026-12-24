@@ -59,7 +59,7 @@ internal static class WeatherFakes
         new(Now, current ?? Estimate, forecast ?? Forecast) { Credit = OpenMeteo };
 }
 
-internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWeatherPaneInputs
+internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWeatherPaneInputs, IWeatherSettingsInputs
 {
     public List<SavedWeatherPlace> Places { get; } = [..saved];
     public List<long> Reads { get; } = [];
@@ -81,7 +81,7 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
     {
         if (ListGate is { } gate) await gate();
-        return Places.ToList();
+        return Places.OrderByDescending(place => place.IsDefault).ToList();
     }
 
     public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
@@ -99,7 +99,8 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public Task<bool> RenameAsync(long id, string label, CancellationToken ct)
     {
         var index = Places.FindIndex(place => place.Location.Id == id);
-        Places[index] = Places[index] with { Label = label };
+        if (index < 0) return Task.FromResult(false);
+        Places[index] = Places[index] with { Label = label.Length > 0 ? label : null };
         return Task.FromResult(true);
     }
 

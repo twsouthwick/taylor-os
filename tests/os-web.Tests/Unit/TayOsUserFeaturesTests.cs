@@ -89,9 +89,9 @@ public sealed class TayOsUserFeaturesTests
     }
 
     [Theory]
-    [InlineData("account")]
-    [InlineData("feed")]
-    public async Task ChangesInvalidateOnlyTheAffectedOwnersUser(string kind)
+    [InlineData(null)]
+    [InlineData("alias")]
+    public async Task ChangesInvalidateOnlyTheAffectedOwnersUser(string? alias)
     {
         var alice = Guid.NewGuid();
         var bob = Guid.NewGuid();
@@ -107,10 +107,17 @@ public sealed class TayOsUserFeaturesTests
         Assert.Equal(alice, aliceUser.Features.Get<TestFeature>()!.Owner);
         Assert.Equal(bob, bobUser.Features.Get<TestFeature>()!.Owner);
         var changes = host.Services.GetRequiredService<IOwnerChangePublisher>();
-        changes.Publish(alice, kind == "account" ? ChangeTopic.Account("alias") : ChangeTopic.FeedSources);
+        var topic = new ChangeTopic("test.feature", alias);
+        var aliceToken = aliceUser.ChangeToken;
+        var bobToken = bobUser.ChangeToken;
+        changes.Publish(alice, topic);
 
-        Assert.True(aliceUser.ChangeToken.HasChanged);
-        Assert.False(bobUser.ChangeToken.HasChanged);
+        Assert.True(aliceToken.HasChanged);
+        Assert.False(bobToken.HasChanged);
+        var nextToken = aliceUser.ChangeToken;
+        Assert.False(nextToken.HasChanged);
+        changes.Publish(alice, topic);
+        Assert.True(nextToken.HasChanged);
     }
 
     [Fact]
@@ -302,6 +309,7 @@ public sealed class TayOsUserFeaturesTests
         public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
         {
             log.Ran.Add(nameof(Provider));
+            context.Watch(new("test.feature"));
             context.Host.Features.Set(new TestFeature(context.Host.Id, "provider"));
             context.Host.Features.Set(new RemovedFeature());
             return ValueTask.CompletedTask;

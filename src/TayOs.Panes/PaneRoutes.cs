@@ -38,6 +38,23 @@ public sealed class PaneDetailRoute
 
     public static PaneDetailRoute ForSection(string section) => new(section);
 
+    internal PaneDetailRoute WithinSection(string section) => new(section,
+        [(section, null), .. Segments], Section);
+
+    private PaneDetailRoute(string section, (string, PaneRouteParameter?)[] segments, string? detail)
+    {
+        Section = section;
+        Segments = segments;
+        Detail = detail;
+    }
+
+    private string? Detail { get; }
+
+    internal PaneDestination Complete(PaneDestination destination) =>
+        Section is { } section
+            ? destination with { Section = section, ItemId = Detail ?? destination.ItemId }
+            : destination;
+
     public PaneDetailRoute(string template, params PaneRouteParameter[] parameters)
     {
         var byName = parameters.ToDictionary(parameter => $"{{{parameter.Name}}}", StringComparer.Ordinal);
@@ -96,7 +113,7 @@ public sealed class PaneRoutes
 
         var destination = new PaneDestination(pane.Id);
         if (segments.Length == 1)
-            return pane.Group == PaneGroup.RouteOnly ? null : destination;
+            return pane.HasRootRoute ? destination : null;
         foreach (var detail in pane.DetailRoutes)
             if (Bind(detail, segments.AsSpan(1), destination) is { } bound)
                 return bound;
@@ -106,6 +123,9 @@ public sealed class PaneRoutes
 
     public AccountSetupIntent? FindAccountSetupIntent(string? key) =>
         key is not null && _byId.TryGetValue(key, out var pane) ? pane.AccountSetup : null;
+
+    public string? LandingHref(string paneId) =>
+        _byId.TryGetValue(paneId, out var pane) ? Href(pane.LandingDestination) : null;
 
     public string? Href(PaneDestination destination)
     {
@@ -121,7 +141,7 @@ public sealed class PaneRoutes
         }
 
         // A view or section without an item opens the pane's canonical path; the shell keeps the destination in memory.
-        return pane.Group != PaneGroup.RouteOnly && (pane.DetailRoutes.Count == 0 || destination.ItemId is null)
+        return pane.HasRootRoute && (pane.DetailRoutes.Count == 0 || destination.ItemId is null)
             ? $"./{pane.RouteSegment}"
             : null;
     }
@@ -133,7 +153,7 @@ public sealed class PaneRoutes
         {
             if (parts.Count == 0 || parts[0] is { } segment && !SameSegment(segment, pane.RouteSegment))
                 continue;
-            if ((parts.Count == 1 && (pane.Group != PaneGroup.RouteOnly || prefix)) || pane.DetailRoutes.Any(route =>
+            if ((parts.Count == 1 && (pane.HasRootRoute || prefix)) || pane.DetailRoutes.Any(route =>
                 (prefix ? route.Segments.Length >= parts.Count - 1 : route.Segments.Length == parts.Count - 1)
                 && parts.Skip(1).Select((part, i) => part is null || route.Segments[i].Parameter is not null
                     || SameSegment(part, route.Segments[i].Literal)).All(matches => matches)))
@@ -172,6 +192,6 @@ public sealed class PaneRoutes
                 return null;
             }
         }
-        return route.Section is { } section ? destination with { Section = section } : destination;
+        return route.Complete(destination);
     }
 }

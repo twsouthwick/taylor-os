@@ -4,10 +4,12 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Playwright;
 using NSubstitute;
 using TayOs.Components;
@@ -51,7 +53,9 @@ public sealed class AccountSetupBrowserTests
         await CancelAsync(page, origin, "/#dashboard-heading");
 
         accounts.Accounts = [Saved("first", Other), Saved("second", Source)];
-        await page.GotoAsync(new Uri(origin, "/accounts").AbsoluteUri);
+        await page.GotoAsync(new Uri(origin, "/settings/accounts").AbsoluteUri);
+        await Expect(page.Locator(".pane-sidebar").GetByRole(AriaRole.Link, new() { Name = "Accounts", Exact = true, IncludeHidden = true }))
+            .ToHaveCountAsync(0);
         await EnterSetupAsync(page, "Add account");
         await Expect(page.Locator(".account-card")).ToHaveCountAsync(2);
         await page.Keyboard.PressAsync("Tab");
@@ -62,7 +66,7 @@ public sealed class AccountSetupBrowserTests
         Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
         Assert.True(await page.Locator("#add-account").EvaluateAsync<bool>(
             "element => element.getBoundingClientRect().width >= element.parentElement.clientWidth - 1"));
-        await CancelAsync(page, origin, "/accounts#dashboard-heading");
+        await CancelAsync(page, origin, "/settings/accounts#dashboard-heading");
 
         await page.GotoAsync(new Uri(origin, "/calendar").AbsoluteUri);
         await EnterSetupAsync(page, "Connect an account");
@@ -72,10 +76,10 @@ public sealed class AccountSetupBrowserTests
         await CancelAsync(page, origin, "/calendar#dashboard-heading");
 
         accounts.Providers = [];
-        await page.GotoAsync(new Uri(origin, "/accounts/add").AbsoluteUri);
+        await page.GotoAsync(new Uri(origin, "/settings/accounts/add").AbsoluteUri);
         await Expect(page.Locator("#add-account [role=status]")).ToContainTextAsync("No account providers are configured");
         await Expect(page.Locator("#add-account form")).ToHaveCountAsync(0);
-        await CancelAsync(page, origin, "/accounts#dashboard-heading");
+        await CancelAsync(page, origin, "/settings/accounts#dashboard-heading");
     }
 
     private static async Task EnterSetupAsync(IPage page, string label)
@@ -112,10 +116,12 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
-        builder.Services.AddCascadingValue<ICurrentUser>(_ => new FixtureUser());
+        builder.Services.AddScoped<FixtureUser>();
+        builder.Services.AddScoped<ITayOsUser>(services => services.GetRequiredService<FixtureUser>());
+        builder.Services.AddCascadingValue<ICurrentUser>(services => services.GetRequiredService<FixtureUser>());
         builder.Services.AddPaneNotifications()
-            .AddPaneView<TodayPaneView>().AddPaneView<CalendarPaneView>().AddPaneView<AccountsPaneView>();
-        builder.Services.AddScoped<ITodaySetupSource, AccountsTodaySetup>();
+            .AddPaneView<TodayPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
+            .AddSettingsSection<AccountsSection>();
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CalendarAccount>());
         var changes = Substitute.For<IOwnerChanges>();
@@ -152,11 +158,23 @@ public sealed class AccountSetupBrowserTests
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
     }
 
-    // Today reads the owner's setup sources only for the circuit's current user.
-    private sealed class FixtureUser : ICurrentUser
+    // Keep the originating pane visible to test an intent when the fixture has no calendar grants.
+    private sealed class FixtureCalendarView : ControlPaneView<CalendarTab>, IPaneView
+    {
+        private readonly CalendarPaneView _calendar = new();
+        public override string Id => _calendar.Id;
+        public override string Title => _calendar.Title;
+        public override string Icon => _calendar.Icon;
+        public AccountSetupIntent AccountSetup => _calendar.AccountSetup;
+    }
+
+    private sealed class FixtureUser : ICurrentUser, ITayOsUser
     {
         public TayOsUser User { get; } = TayOsUser.FromAuthenticatedPrincipal(new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(TayOsUser.OwnerClaimType, FixtureAuthentication.Owner)], "fixture")))!;
+        public Guid Id => User.Id;
+        public IFeatureCollection Features { get; } = new FeatureCollection();
+        public IChangeToken ChangeToken => NullChangeToken.Singleton;
     }
 
     private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)

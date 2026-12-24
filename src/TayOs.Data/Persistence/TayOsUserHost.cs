@@ -33,9 +33,7 @@ internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser curr
     private async Task BuildCoreAsync(CancellationToken ct)
     {
         var id = current.User.Id;
-        // Watch before the links read, so a change that commits while the user is built still fires the token.
-        var changed = new CompositeChangeToken([changes.Watch(ChangeTopic.Account()), changes.Watch(ChangeTopic.FeedSources)]);
-        var user = new BuiltUser(id, new FeatureCollection(), changed);
+        var user = new BuiltUser(id, changes);
         if (services.GetService<IFeatureChain<IUserFeatureContext>>() is { } chain)
         {
             await chain.AddFeaturesAsync(new Context(user, services), ct);
@@ -43,9 +41,36 @@ internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser curr
         Volatile.Write(ref _user, user);
     }
 
-    private sealed record BuiltUser(Guid Id, IFeatureCollection Features, IChangeToken ChangeToken) : ITayOsUser;
+    private sealed class BuiltUser(Guid id, IOwnerChanges changes) : ITayOsUser
+    {
+        private readonly Lock _gate = new();
+        private readonly HashSet<ChangeTopic> _topics = [];
 
-    private sealed record Context(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext;
+        public Guid Id => id;
+        public IFeatureCollection Features { get; } = new FeatureCollection();
+
+        public IChangeToken ChangeToken
+        {
+            get
+            {
+                lock (_gate)
+                    return new CompositeChangeToken([.. _topics.Select(changes.Watch)]);
+            }
+        }
+
+        public void Watch(ChangeTopic topic)
+        {
+            lock (_gate)
+                _topics.Add(topic);
+        }
+    }
+
+    private sealed class Context(BuiltUser user, IServiceProvider services) : IUserFeatureContext
+    {
+        public ITayOsUser Host => user;
+        public IServiceProvider Services => services;
+        public void Watch(ChangeTopic topic) => user.Watch(topic);
+    }
 }
 
 internal static class TayOsUserHostExtensions

@@ -17,14 +17,4 @@
             }
         }
     </PaneRailSection>
-    <PaneRailSection Title="Manage">
-        <PaneRailItem Text="Subscriptions" Count="@Model.Feeds.Count" Selected="@(Model.View.Kind == NewsViewKind.Subscriptions)"
-                      OnSelected="() => Model.ViewChanged.InvokeAsync(new(NewsViewKind.Subscriptions))" />
-        @* ShowPublishers keeps Publishers visible when the list is empty, so the owner can add one. *@
-        @if (Model.ShowPublishers || Model.PublisherCount > 0)
-        {
-            <PaneRailItem Text="Publishers" Count="@Model.PublisherCount" Selected="@(Model.View.Kind == NewsViewKind.Publishers)"
-                          OnSelected="() => Model.ViewChanged.InvokeAsync(new(NewsViewKind.Publishers))" />
-        }
-    </PaneRailSection>
 </PaneRail>

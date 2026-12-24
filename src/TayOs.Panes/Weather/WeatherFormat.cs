@@ -45,6 +45,10 @@ public static class WeatherFormat
 
     public static string UnitLabel(TemperatureUnit unit) => unit == TemperatureUnit.Fahrenheit ? "°F" : "°C";
 
+    internal static string PlaceName(WeatherLocation location) => string.Join(", ",
+        new[] { location.City, location.Region, location.Country }
+            .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase));
+
     private static string Number(double value, string format, string unit)
     {
         var text = value.ToString(format, CultureInfo.InvariantCulture);

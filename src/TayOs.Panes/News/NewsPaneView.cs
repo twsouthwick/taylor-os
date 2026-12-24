@@ -1,18 +1,16 @@
+using TayOs.Feeds;
+using TayOs.Services;
+
 namespace TayOs.Components.Panes.News;
 
 public sealed class NewsPaneView : ControlPaneView<NewsTab>, IPaneView
 {
     internal const string PaneId = "news";
-    internal const string SetupTitle = "Follow news sources";
-    private const string SetupSection = "setup";
-    public static PaneDestination Setup { get; } = new(PaneId, Section: SetupSection);
-    internal static PaneDetailRoute SetupRoute { get; } = PaneDetailRoute.ForSection(SetupSection);
 
     public override string Id => PaneId;
     public override string Title => "News";
     public override string Icon => "▤";
-    public IReadOnlyList<PaneDetailRoute> DetailRoutes { get; } = [SetupRoute];
-}
+    public PaneVisibility Visibility { get; } = PaneVisibility.WhenUserHas<IFeedSource>(RefreshFeedsAsync);
 
-public sealed class NewsSetupUnavailableView() : UnavailableSetupView(new NewsPaneView(),
-    NewsPaneView.SetupTitle, NewsPaneView.SetupRoute);
+    internal static Task RefreshFeedsAsync(ITayOsUser user, CancellationToken ct) => user.ReadFeedsAsync(ct);
+}

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.AgentRuns;
+using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
@@ -18,6 +19,7 @@ internal static class PaneViewExtensions
     {
         return services.AddSharedPaneInputs()
             .AddTodayPaneInputs().AddPaneView<TodayPaneView>()
+            .AddAccountsPaneInputs()
             .AddWeatherPaneInputs()
             .AddCalendarPaneInputs()
             .AddTasksPaneInputs()
@@ -28,6 +30,7 @@ internal static class PaneViewExtensions
             .AddCopilotSessionsPaneInputs()
             .AddPaneView<CopilotSessionsPaneView>()
             .AddPaneView<Workstreams.TasksPaneView>()
-            .AddAccountsPaneInputs();
+            .AddAppearancePaneInputs()
+            .AddPaneView<SettingsPaneView>();
     }
 }

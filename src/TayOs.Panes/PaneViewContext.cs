@@ -53,17 +53,27 @@ public abstract class PaneComponent : ComponentBase, IDisposable
     protected void Watch(IReadOnlyCollection<ChangeTopic> topics, Func<Task> reload)
     {
         if (_disposed || Context.OwnerId is null || topics.Count == 0)
+            return;
+        var changes = Services.GetRequiredService<IOwnerChanges>();
+        WatchTokens(topics.Distinct().Select(topic => (Func<IChangeToken>)(() => changes.Watch(topic))), reload);
+    }
+
+    protected void WatchUserFeatures(ITayOsUser user, Func<Task> reload) =>
+        WatchTokens([() => user.ChangeToken], reload);
+
+    private void WatchTokens(IEnumerable<Func<IChangeToken>> tokens, Func<Task> reload)
+    {
+        if (_disposed || Context.OwnerId is null)
         {
             return;
         }
 
-        var changes = Services.GetRequiredService<IOwnerChanges>();
         var scheduled = 0;
         var running = false;
         var again = false;
-        foreach (var topic in topics.Distinct())
+        foreach (var token in tokens)
         {
-            _watches.Add(ChangeToken.OnChange(() => changes.Watch(topic), Changed));
+            _watches.Add(ChangeToken.OnChange(token, Changed));
         }
 
         // Token callbacks can run on any thread. Changes before a scheduled reload starts are covered by its read.

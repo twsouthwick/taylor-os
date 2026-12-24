@@ -14,7 +14,7 @@
             <AuthorizeView Policy="@Services.OwnerIdentity.Policy">
                 <Authorized>
                     @{ var name = context.User.Identity?.Name; }
-                    <a class="masthead-settings" href="settings" title="Settings"
+                    <a class="masthead-settings" href="@PaneRoutes.LandingHref(SettingsPaneView.PaneId)" title="Settings"
                        aria-label="@(string.IsNullOrWhiteSpace(name) ? "Settings" : $"{name}, Settings")">
                         @(string.IsNullOrWhiteSpace(name) ? "Settings" : name)
                     </a>

@@ -26,7 +26,7 @@ public sealed class MessagesTabTests
         var tab = Render(context);
 
         Assert.Equal(OwnerId, Assert.Single(source.RequestedOwners));
-        Assert.Equal("./accounts/add?intent=messages&returnTo=messages", tab.Find("[data-state=no-account] a").GetAttribute("href"));
+        Assert.Equal("./settings/accounts/add?intent=messages&returnTo=messages", tab.Find("[data-state=no-account] a").GetAttribute("href"));
         Assert.Empty(tab.FindAll("[data-state=empty]"));
         Assert.Empty(tab.FindAll(".thread-row"));
         Assert.Empty(tab.FindAll(".pane-rail"));

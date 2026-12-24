@@ -251,8 +251,7 @@ public sealed class AccountsComponentTests
             [new("personal", "Personal mail", "Gmail", null, "/fake/remove/personal", ConnectedAccountAccess.MailRead),
              new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.MailRead)]));
 
-        var routes = new PaneRoutes([new AccountsPaneView()]);
-        var tab = AccountsTabTests.Render(context, setup: AccountSetupContext.Read(routes, null, null));
+        var tab = AccountsTabTests.Render(context, setup: new(null, null, null, null));
 
         Assert.Equal("2 connected", tab.Find(".pane-command-bar__badge").TextContent);
         Assert.Empty(tab.FindAll(".pane-command-bar form"));

@@ -26,7 +26,7 @@ working hours (9 AM–5 PM). Today doesn't book or change events.
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
-Inbox and see its last successful sync. Choose which calendars to use in **Accounts** or in
+Inbox and see its last successful sync. Choose which calendars to use in **Settings → Accounts** or in
 Calendar's **Calendars** drawer. Unselected calendars don't appear in Calendar, Today or agent runs.
 Today refreshes calendars in the background every 15 minutes and keeps the last good agenda while
 it is cached for up to an hour.
@@ -152,7 +152,7 @@ Restarting Taylor OS revokes its locally stored sign-in sessions, which signs ou
 The dashboard opens on **Today**, which shows your schedule and Inbox when those features are enabled,
 plus jobs that need attention and up to three recommendations. The other dashboard tabs are
 **Weather**, **Calendar**, **Tasks**, **Mail**, **News**, and **Messages**, subject to the enabled
-features. Below the divider are **Agent activity**, **Queue**, and **Accounts**. In **Agent activity**, you can switch between
+features. Below the divider are **Agent activity**, **Queue**, and **Settings**. In **Agent activity**, you can switch between
 **Agent runs** and **Copilot sessions**.
 
 In **Tasks**, pick an account and list to browse or refresh its tasks. To create, edit, complete, or

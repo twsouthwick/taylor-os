@@ -1,4 +1,5 @@
 @inherits PaneControlComponent<TodaySetupData>
+@inject PaneRoutes Routes
 
 <TodayOverviewLayout />
 @if (Model.Welcome)
@@ -10,16 +11,19 @@
             <div class="today-setup__actions">
                 @foreach (var (choice, index) in Model.Choices.Select((choice, index) => (choice, index)))
                 {
-                    <PaneControlButton @key="choice.Href" Button="@Button(choice, index == 0)" />
+                    <PaneControlSlot @key="choice" Control="@AsWelcomeAction(choice, index)" Context="Context" />
                 }
             </div>
         }
         else
         {
-            <p data-state="today-setup-unavailable">No sources can be set up on this Taylor OS server yet. Accounts shows what's available.</p>
-            <div class="today-setup__actions">
-                <PaneControlButton Button="@(new("Open Accounts", default) { Href = "./" + AccountSetupLinks.AccountsPath, SameTab = true })" />
-            </div>
+            <p data-state="today-setup-unavailable">No sources can be set up on this Taylor OS server yet.</p>
+            @if (Routes.LandingHref(SettingsPaneView.PaneId) is { } href)
+            {
+                <div class="today-setup__actions">
+                    <PaneControlButton Button="@(new("Open Settings", default) { Href = href, SameTab = true })" />
+                </div>
+            }
         }
     </PaneCard>
 }
@@ -30,7 +34,16 @@ else
         <ul aria-label="Add sources">
             @foreach (var choice in Model.Choices)
             {
-                <li @key="choice.Href"><a href="@choice.Href">@choice.Label</a></li>
+                <li @key="choice">
+                    @if (choice is PaneButtonControl { Button: { Href: { } href, Busy: false, Disabled: false } button })
+                    {
+                        <a href="@href">@button.Text</a>
+                    }
+                    else
+                    {
+                        <PaneControlSlot Control="choice" Context="Context" />
+                    }
+                </li>
             }
         </ul>
     </details>
@@ -38,10 +51,8 @@ else
 
 @code {
     // The first choice leads, so there is always one clear next step even when accounts aren't available.
-    private static PaneButton Button(TodaySetupChoice choice, bool first) => new(choice.Label, default)
-    {
-        Href = choice.Href,
-        SameTab = true,
-        Kind = first ? PaneActionKind.Primary : PaneActionKind.Secondary,
-    };
+    private static PaneControl AsWelcomeAction(PaneControl action, int index) =>
+        action is PaneButtonControl button
+            ? button with { Button = button.Button with { Kind = index == 0 ? PaneActionKind.Primary : PaneActionKind.Secondary } }
+            : action;
 }

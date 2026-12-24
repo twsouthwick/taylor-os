@@ -12,6 +12,7 @@ internal sealed class WeatherPlaceUserLink : IFeatureProvider<IUserFeatureContex
 {
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
     {
+        context.Watch(WeatherPlaceStore.PlacesChanged);
         context.Host.Features.Set<IUserWeatherPlaces>(new UserWeatherPlaces(context.Host, context.Services));
         return ValueTask.CompletedTask;
     }

@@ -18,17 +18,17 @@ public sealed class NewsComponentTests
         "Excerpt", ArticleAvailability.FeedExcerptOnly, "The publisher requires sign-in or a subscription.");
 
     [Fact]
-    public async Task RailCountsStoriesPerFeedAndHidesEmptyFeedsAndPublishers()
+    public async Task RailCountsStoriesPerFeedAndHidesEmptyFeeds()
     {
         await using var ui = new BunitContext();
         NewsView? chosen = null;
 
         var rail = ui.Render<NewsRail>(parameters => parameters.Add(r => r.Model,
-            new([Daily, Other], [Story], 0, false, NewsView.AllStories, Callback<NewsView>(view => chosen = view))));
+            new([Daily, Other], [Story], NewsView.AllStories, Callback<NewsView>(view => chosen = view))));
 
-        Assert.Equal(["Grouped digest", "All stories", "Daily feed", "Subscriptions"],
+        Assert.Equal(["Grouped digest", "All stories", "Daily feed"],
             rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
-        Assert.Equal(["1", "1", "2"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent));
+        Assert.Equal(["1", "1"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent));
         Assert.Equal("All stories", rail.Find("[aria-current=page] .pane-rail-item__text").TextContent);
 
         await rail.InvokeAsync(() => rail.FindAll(".pane-rail-item")[2].Click());

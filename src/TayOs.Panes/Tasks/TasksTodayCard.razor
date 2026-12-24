@@ -42,7 +42,7 @@
                         @notice.Text
                         @if (notice.Reconnect)
                         {
-                            <text> </text><a href="@PaneRoutes.Href(new("accounts"))">Open Accounts settings</a>
+                            <text> </text><a href="@PaneRoutes.Href(SettingsPaneView.Destination(AccountSetupLinks.Section))">Open Accounts settings</a>
                         }
                     </li>
                 }

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using TayOs.Accounts;
 using TayOs.Feeds;
+using TayOs.Models;
 
 namespace TayOs.Services;
 
@@ -22,7 +23,11 @@ public sealed record AccountProviderUnavailable(string Alias, string ProviderId,
 /// The setup a user is built with. Links registered with <c>AddFeatureProvider&lt;IUserFeatureContext, T&gt;</c> run
 /// when the user's scope opens and change <c>Host.Features</c>.
 /// </summary>
-public interface IUserFeatureContext : IFeatureContext<ITayOsUser>;
+public interface IUserFeatureContext : IFeatureContext<ITayOsUser>
+{
+    /// <summary>Includes an owner topic in the user's change token without loading the associated features.</summary>
+    void Watch(ChangeTopic topic);
+}
 
 public static class TayOsUserExtensions
 {
