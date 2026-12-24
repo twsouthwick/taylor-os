@@ -8,6 +8,7 @@
     }
     else
     {
+    @Refresh
     <p>@(Mailbox.LastSuccessAtUtc is { } synced ? $"Last successful Inbox refresh: {Time.Format(synced, "g")}" : "Inbox not yet synced.")</p>
     @if (Mailbox.LastError is { } error)
     {
@@ -18,6 +19,8 @@
 
 @code {
     [Parameter, EditorRequired] public PaneInboxMailbox Mailbox { get; set; } = default!;
+
+    [Parameter] public RenderFragment? Refresh { get; set; }
 
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
 }

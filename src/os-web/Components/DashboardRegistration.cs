@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
+using TayOs.Cards;
 using TayOs.Components.Panes;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
@@ -70,6 +71,7 @@ internal static class DashboardRegistration
             app.MapConnectedAccounts();
             app.MapCopilotSessionExport(OwnerIdentity.Policy);
             app.MapRadarImages();
+            app.MapCardImages();
             app.MapRazorComponents<App>()
                 .AddInteractiveServerRenderMode(options =>
                     options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)
@@ -94,6 +96,26 @@ internal static class DashboardRegistration
             context.Response.Headers.CacheControl = "private, no-cache";
             context.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.Bytes(png, "image/png", entityTag: new EntityTagHeaderValue($"\"{key:D}\""));
+        }).RequireAuthorization(OwnerIdentity.Policy).WithMetadata(new SkipStatusCodePagesAttribute());
+    }
+
+    internal static void MapCardImages(this IEndpointRouteBuilder endpoints)
+    {
+        if (!endpoints.ServiceProvider.GetRequiredService<IServiceProviderIsService>().IsService(typeof(CardImageCache)))
+            return;
+
+        endpoints.MapGet($"{ICardImageStore.RoutePrefix}/{{key:guid}}", (Guid key, HttpContext context, CardImageCache images) =>
+        {
+            if (OwnerIdentity.GetOwnerId(context.User) is not Guid owner || images.Read(key, owner) is not { } image)
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.NotFound();
+            }
+
+            context.Response.Headers.CacheControl = "private, no-cache";
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+            return Results.Bytes(image.Bytes, image.ContentType, entityTag: new EntityTagHeaderValue($"\"{key:D}\""));
         }).RequireAuthorization(OwnerIdentity.Policy).WithMetadata(new SkipStatusCodePagesAttribute());
     }
 

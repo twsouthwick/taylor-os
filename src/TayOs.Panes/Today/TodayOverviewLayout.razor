@@ -28,6 +28,9 @@
 
     .pane-controls .today-highlights h3 { font-size: 1.25rem; }
 
+    .pane-controls .today-sources-toggle { align-self: start; }
+    .pane-controls:has(.today-highlights) h3[id] { scroll-margin-block-start: 5rem; }
+
     @@container today-overview (min-width: 53rem) {
         .pane-controls:has(.today-highlights) {
             display: grid;

@@ -18,7 +18,7 @@ public sealed class WeatherTab : ControlPane
 
     private IReadOnlyList<SavedWeatherPlace>? _places;
     private readonly Dictionary<long, PlaceWeather> _weather = [];
-    private long? _selectedId, _preferredId;
+    private long? _selectedId, _preferredId, _rememberedId;
     private int _loadVersion;
     private bool _restored, _loadFailed, _writing, _searching, _searchFailed, _unitSaving;
     private string? _writeError, _notice;
@@ -104,7 +104,7 @@ public sealed class WeatherTab : ControlPane
 
         if (_places is { Count: > 0 } tabs)
             yield return PaneControl.For<WeatherPlaceTabs, WeatherTabsControl>("weather-places", PaneRegion.Top,
-                new([.. tabs.Select(place => Tab(place, tabs))], _selectedId, Handle<long>(SelectTabAsync)));
+                new([.. tabs.Select(place => Tab(place, tabs))], _selectedId, Handle<long>(SelectTabAsync), Handle(ShowOverviewAsync)));
         if (_loadFailed)
             yield return new PaneStateControl("weather-saved-unavailable", PaneRegion.Top, PaneStateKind.Error,
                 "Saved places are temporarily unavailable.", new("Try again", Handle(LoadSavedAsync)));
@@ -121,14 +121,15 @@ public sealed class WeatherTab : ControlPane
         if (_places is { Count: 0 })
             yield return new PaneStateControl("weather-saved-empty", PaneRegion.Main, PaneStateKind.Empty,
                 "No saved places yet. Search for a city or postal code to add one.");
-        if (_places is { Count: > 0 } available && !available.Any(place => place.IsDefault))
-            yield return new PaneStateControl("weather-choose-default", PaneRegion.Main, PaneStateKind.Notice,
-                "No default place is set. Choose a place and select Set as default.");
-
         if (Selected is { } selected && _weather.TryGetValue(selected.Location.Id, out var weather))
         {
             foreach (var control in PlaceControls(selected, weather))
                 yield return control;
+        }
+        else if (_places is { Count: > 0 } available)
+        {
+            yield return PaneControl.For<WeatherOverview, WeatherOverviewControl>("weather-overview", PaneRegion.Main,
+                new([.. available.Select(place => OverviewPlace(place, available))], Handle<long>(SelectTabAsync)));
         }
 
         foreach (var control in SettingsControls())
@@ -284,14 +285,28 @@ public sealed class WeatherTab : ControlPane
     {
         var active = _weather.TryGetValue(place.Location.Id, out var weather)
             ? ActiveAlerts(weather.Alerts, Clock.GetUtcNow()) : [];
-        return new(place.Location.Id, TabName(place, places), place.Label is { } label ? $"{label} ({PlaceName(place.Location)})" : PlaceName(place.Location),
+        return new(place.Location.Id, TabName(place, places), FullName(place),
             place.IsDefault, active.Count, active.Count > 0 ? active.Max(alert => alert.Severity) : null);
+    }
+
+    private WeatherOverviewPlace OverviewPlace(SavedWeatherPlace place, IReadOnlyList<SavedWeatherPlace> places)
+    {
+        var weather = _weather[place.Location.Id];
+        var now = Clock.GetUtcNow();
+        var current = weather.Report?.Current;
+        var active = ActiveAlerts(weather.Alerts, now);
+        return new(place.Location, TabName(place, places), FullName(place), WeatherFormat.Temperature(current?.Temperature, _unit),
+            current?.Temperature is not null && now - current.ModelTime >= StaleAfter,
+            active.Count > 0 ? active[0].Severity : null, weather.Report?.Credit);
     }
 
     private static IReadOnlyList<WeatherAlert> ActiveAlerts(AlertReport? report, DateTimeOffset now) =>
         report is null ? [] : [.. report.Alerts.Where(alert => alert.IsActive(now)).OrderByDescending(alert => alert.Severity)];
 
     private static string Name(SavedWeatherPlace place) => place.Label ?? PlaceName(place.Location);
+
+    private static string FullName(SavedWeatherPlace place) =>
+        place.Label is { } label ? $"{label} ({PlaceName(place.Location)})" : PlaceName(place.Location);
 
     // Tabs show the city alone and add the region only when another unlabeled place has the same city name.
     private static string TabName(SavedWeatherPlace place, IReadOnlyList<SavedWeatherPlace> places)
@@ -348,6 +363,7 @@ public sealed class WeatherTab : ControlPane
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
 
             _unit = unit;
+            var selectDefault = _places is null || _selectedId is not null;
             var previous = Selected;
             _places = places;
             _loadFailed = false;
@@ -359,9 +375,12 @@ public sealed class WeatherTab : ControlPane
             foreach (var place in places)
                 _weather.TryAdd(place.Location.Id, new());
 
+            // Without a default place, Weather opens on the Overview rather than a remembered place.
+            var remembered = places.Any(place => place.IsDefault) ? _rememberedId : null;
             var next = places.FirstOrDefault(place => place.Location.Id == _preferredId) ?? Selected
-                ?? places.FirstOrDefault(place => place.IsDefault) ?? places.FirstOrDefault();
-            _preferredId = null;
+                ?? places.FirstOrDefault(place => place.Location.Id == remembered)
+                ?? (selectDefault ? places.FirstOrDefault(place => place.IsDefault) : null);
+            _preferredId = _rememberedId = null;
             if (_selectedId != next?.Location.Id)
                 Show(next);
             else if (_label == (previous?.Label ?? ""))
@@ -446,6 +465,12 @@ public sealed class WeatherTab : ControlPane
         await SaveLastViewedAsync(id);
     }
 
+    private Task ShowOverviewAsync()
+    {
+        if (_selectedId is not null) Show(null);
+        return Task.CompletedTask;
+    }
+
     /// <summary>
     /// Reads the place's forecast, alerts and radar directly when it has no reading of that kind yet. Each renders when it
     /// arrives; none delays the others.
@@ -472,8 +497,9 @@ public sealed class WeatherTab : ControlPane
             {
                 // Saved places may still be loading; the load then selects the remembered place.
                 if (_places is null)
-                    _preferredId ??= id;
-                else if (_places.FirstOrDefault(place => place.Location.Id == id) is { } place && id != _selectedId)
+                    _rememberedId ??= id;
+                else if (_places.Any(place => place.IsDefault)
+                    && _places.FirstOrDefault(place => place.Location.Id == id) is { } place && id != _selectedId)
                     Show(place);
             }
         }
