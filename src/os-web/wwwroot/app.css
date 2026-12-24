@@ -25,7 +25,7 @@ body {
     }
 }
 
-@media screen and (max-width: 56rem) {
+@media screen and (width < 56rem) {
     body:has(> .app-shell .dashboard-shell) > .app-shell {
         --pane-nav-offset: calc(3.5rem + env(safe-area-inset-top));
         scroll-padding-block-start: var(--pane-nav-offset);
