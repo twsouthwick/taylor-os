@@ -25,7 +25,7 @@ unset.
 | Sign-in (OIDC) | `TAYOS_OIDC_AUTHORITY`, `TAYOS_OIDC_ISSUER`, `TAYOS_OIDC_CLIENT_ID`, `TAYOS_OIDC_CLIENT_SECRET` | Signing in; every data surface is per signed-in owner | The app starts with sign-in and data surfaces disabled. |
 | Redis cache | `ConnectionStrings__cache` | A shared second-level cache for content Taylor OS can fetch again | In-memory cache only. See [Cache (Redis)](../README.md#cache-redis). |
 | Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Accounts**: selectable mail, calendar and Microsoft To Do read/write access | Outlook can't be connected; existing connections can still be removed. |
-| Gmail and Google Calendar | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Gmail: selectable mail read/move and calendar read access | Gmail can't be connected. |
+| Gmail, Google Calendar and Google Tasks | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Gmail: selectable mail read/move, calendar read and tasks read/change access | Gmail can't be connected. |
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../DEVELOPER.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
@@ -48,7 +48,7 @@ and [Copilot job handlers](../src/os-web/Data/README.md#copilot-job-handlers).
 |---|---|---|
 | Sign-in provider (confidential client, authorization code with PKCE) | `https://<taylor host>/signin-oidc` | `openid`, `email`, `profile`. Use a tenant-specific issuer. |
 | Microsoft Entra **Web** application | `https://<taylor host>/auth/accounts/graph/callback` | Selectable delegated `Mail.Read`, `Mail.ReadWrite`, `Calendars.Read`, `Calendars.ReadWrite`, `Tasks.Read`, and `Tasks.ReadWrite`; always `openid`, `profile`, `email`, `offline_access`. Microsoft To Do is opt-in for both work/school and personal accounts. Your tenant may require admin consent. |
-| Google **Web application** OAuth client | `https://<taylor host>/auth/accounts/google/callback` | Selectable `gmail.readonly` and `gmail.modify` (restricted) and `calendar.readonly` (sensitive); always `openid`, `profile`, `email`. Enable the Gmail and Google Calendar APIs. Public production use needs Google's restricted- and sensitive-scope verification. |
+| Google **Web application** OAuth client | `https://<taylor host>/auth/accounts/google/callback` | Selectable `gmail.readonly` and `gmail.modify` (restricted), `calendar.readonly` (sensitive), and `tasks.readonly` and `tasks` (sensitive); always `openid`, `profile`, `email`. Enable the Gmail, Google Calendar and Google Tasks APIs. Public production use needs Google's restricted- and sensitive-scope verification. |
 
 The callback origin must match `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` exactly, including any
 non-default port. Exclude callback query strings from proxy and access logs. The
@@ -401,7 +401,7 @@ Outbound, allow only what the enabled providers need:
 |---|---|
 | Sign-in | The OIDC authority (in this stack, Authelia through Caddy's internal alias) |
 | Outlook | `login.microsoftonline.com`, `graph.microsoft.com` |
-| Gmail and Google Calendar | `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com`, `gmail.googleapis.com`, `www.googleapis.com` |
+| Gmail, Google Calendar and Google Tasks | `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com`, `gmail.googleapis.com`, `tasks.googleapis.com`, `www.googleapis.com` |
 | Copilot | GitHub and the GitHub Copilot service, as required for the token's account |
 | Embeddings | The host in `EMBEDDINGS_ENDPOINT` |
 | News | Any public HTTP(S) site the owners subscribe to, plus configured private feed addresses |

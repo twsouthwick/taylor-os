@@ -42,11 +42,15 @@ public interface IMessagesPaneSource
     Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(IReadOnlyCollection<string> keys, CancellationToken ct);
 
     /// <summary>
-    /// Reads one conversation's saved messages, oldest first, from Taylor OS's copy only. Null when the owner has no such
-    /// conversation.
+    /// Reads one of the owner's conversations with its saved messages, oldest first, from Taylor OS's copy only, whether
+    /// or not it's listed. Null when the owner has no such conversation, including another owner's key.
     /// </summary>
-    Task<IReadOnlyList<PaneThreadMessage>?> ReadMessagesAsync(string key, CancellationToken ct);
+    Task<PaneThreadDetail?> ReadThreadAsync(string key, CancellationToken ct);
 }
+
+/// <summary>One conversation read by its key, with its connection and saved messages, oldest first.</summary>
+public sealed record PaneThreadDetail(PaneMessageThread Thread, PaneMessageConnection Connection,
+    IReadOnlyList<PaneThreadMessage> Messages);
 
 /// <summary>A generated summary of one conversation. Subject and summary are untrusted and shown apart from messages.</summary>
 public sealed record PaneDigestThread(string Key, string Subject, string Summary, bool NeedsYou, DateTimeOffset LatestActivity);

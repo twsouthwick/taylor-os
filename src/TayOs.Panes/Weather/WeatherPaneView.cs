@@ -1,3 +1,4 @@
+using System.Globalization;
 using TayOs.Models;
 
 namespace TayOs.Components.Panes.Weather;
@@ -17,6 +18,24 @@ public sealed class WeatherPaneView : ControlPaneView<WeatherTab>, IPaneView
     public static string RefreshTitle => TayOs.Weather.WeatherRefreshRequest.Title;
 
     public const string PaneId = "weather";
+
+    private static readonly PaneDetailRoute[] Routes =
+    [
+        new("places/{placeId}", PaneRouteParameter.Create<long>("placeId", TryParsePlaceId,
+            (destination, id) => destination with { ItemId = FormatPlaceId(id) },
+            destination => destination.ItemId))
+    ];
+
+    public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
+
+    /// <summary>Opens a saved place by its stable ID, which survives renaming and reordering.</summary>
+    public static PaneDestination Place(long placeId) => new(PaneId, ItemId: FormatPlaceId(placeId));
+
+    // Only the canonical decimal form is accepted, so each place has exactly one URL.
+    internal static bool TryParsePlaceId(string segment, out long id) =>
+        long.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out id) && FormatPlaceId(id) == segment;
+
+    private static string FormatPlaceId(long id) => id.ToString(CultureInfo.InvariantCulture);
 
     public override string Id => PaneId;
     public override string Title => "Weather";
