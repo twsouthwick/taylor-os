@@ -1156,6 +1156,9 @@ binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` 
 the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
 A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
 survive a restart; the pane then reads live as before.
+`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with the frame time overlaid on the map and
+a short hold on the latest frame. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
+and stops the loop while the card is off screen or the tab is hidden.
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.
 Curated editions stay in job results. The paper learns which calendar accounts lack read access through

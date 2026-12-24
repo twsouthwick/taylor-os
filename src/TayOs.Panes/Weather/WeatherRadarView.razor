@@ -1,95 +1,122 @@
 @using System.Globalization
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
 @inherits PaneControlComponent<WeatherRadarControl>
+@inject TimeProvider Clock
+@inject IJSRuntime JS
+@inject ILogger<WeatherRadarView> Logger
 
 @{ var report = Model.Report; }
 
 <PaneCard Title="Radar" HeadingId="weather-radar-title">
-    <p class="weather-radar__source">
-        @if (Latest is { } latest)
-        {
-            <span>Latest frame captured <time datetime="@Iso(latest.CapturedAt)">@Format(latest.CapturedAt, "ddd d MMM HH:mm")@(Model.TimeZone is null ? "" : " place time")</time></span>
-        }
-        @if (Model.IsStale)
-        {
-            <StatusChip Tone="StatusTone.Warning">Delayed</StatusChip>
-        }
-    </p>
-
-    @if (Frames.Count == 0)
-    {
-        <p data-state="weather-radar-no-frames">No recent radar frames are available.</p>
-    }
-    else
-    {
-        <div class="weather-radar__map" role="img" aria-label="@MapLabel">
-            @if (Model.Report.BaseMap is { } baseMap && !_failedImages.Contains(baseMap))
+    <div @ref="_root" class="weather-radar">
+        <p class="weather-radar__source">
+            @if (Latest is { } latest)
             {
-                <img @key="baseMap" class="weather-radar__layer" src="@baseMap" alt="" width="@RadarReport.Width" height="@RadarReport.Height"
-                     @onerror="() => ImageFailed(report, baseMap)" />
+                <span>Latest frame captured <time datetime="@Iso(latest.CapturedAt)">@Format(latest.CapturedAt, "ddd d MMM HH:mm")@(Model.TimeZone is null ? "" : " place time")</time></span>
             }
-            @for (var index = 0; index < Frames.Count; index++)
+            @if (Model.IsStale)
             {
-                var frame = Frames[index];
-                @if (frame.Image is { } image && !_failedImages.Contains(image))
-                {
-                    <img @key="(frame.CapturedAt, image)" class="weather-radar__layer weather-radar__frame" src="@image" alt=""
-                         width="@RadarReport.Width" height="@RadarReport.Height" hidden="@(index != Current)"
-                         @onerror="() => ImageFailed(report, image)" />
-                }
+                <StatusChip Tone="StatusTone.Warning">Delayed</StatusChip>
             }
-            <span class="weather-radar__marker" aria-hidden="true"></span>
-            @switch (State(Frames[Current]))
-            {
-                case RadarFrameState.Unavailable:
-                    <p class="weather-radar__overlay" data-state="weather-radar-frame-unavailable">This radar frame is temporarily unavailable.</p>
-                    break;
-                case RadarFrameState.NoPrecipitation:
-                    <p class="weather-radar__overlay" data-state="weather-radar-no-precipitation">No precipitation detected in this area.</p>
-                    break;
-            }
-        </div>
-        @if (Model.Report.BaseMap is not { } map || _failedImages.Contains(map))
-        {
-            <p class="weather-radar__note" data-state="weather-radar-no-base-map">The base map is temporarily unavailable.</p>
-        }
-
-        <p class="weather-radar__frame-time" aria-live="@(Model.Playing ? "off" : "polite")">
-            Showing <time datetime="@Iso(Frames[Current].CapturedAt)">@Format(Frames[Current].CapturedAt, "HH:mm")</time>
-            (frame @(Current + 1) of @Frames.Count)
         </p>
-        <div class="weather-radar__controls">
-            <button type="button" class="button-secondary" disabled="@(Frames.Count < 2)" @onclick="Model.TogglePlayback">
-                @(Model.Playing ? "Pause" : "Play")
-            </button>
-            <ol class="weather-radar__frames" aria-label="Radar frames">
-                @for (var index = 0; index < Frames.Count; index++)
-                {
-                    var frameIndex = index;
-                    var frame = Frames[index];
-                    <li @key="frame.CapturedAt">
-                        <button type="button" class="weather-radar__frame-button" aria-current="@(index == Current ? "true" : null)"
-                                aria-label="@FrameLabel(frame)" data-frame-state="@State(frame)"
-                                @onclick="() => Model.SelectFrame.InvokeAsync(frameIndex)">
-                            @Format(frame.CapturedAt, "HH:mm")
-                        </button>
-                    </li>
-                }
-            </ol>
-        </div>
 
-        <figure class="weather-radar__legend">
-            <figcaption>Precipitation intensity (base reflectivity)</figcaption>
-            <span class="weather-radar__ramp" aria-hidden="true"></span>
-            <span class="weather-radar__ramp-labels"><span>Light</span><span>Moderate</span><span>Heavy</span></span>
-        </figure>
-    }
+        @if (Frames.Count == 0)
+        {
+            <p data-state="weather-radar-no-frames">No recent radar frames are available.</p>
+        }
+        else
+        {
+            <div class="weather-radar__view">
+                <div class="weather-radar__map" role="img" aria-label="@MapLabel">
+                    @if (Model.Report.BaseMap is { } baseMap && !_failedImages.Contains(baseMap))
+                    {
+                        <img @key="baseMap" class="weather-radar__layer" src="@baseMap" alt="" width="@RadarReport.Width" height="@RadarReport.Height"
+                             @onerror="() => ImageFailed(report, baseMap)" />
+                    }
+                    @for (var index = 0; index < Frames.Count; index++)
+                    {
+                        var frame = Frames[index];
+                        @if (frame.Image is { } image && !_failedImages.Contains(image))
+                        {
+                            <img @key="(frame.CapturedAt, image)" class="weather-radar__layer weather-radar__frame" src="@image" alt=""
+                                 width="@RadarReport.Width" height="@RadarReport.Height" hidden="@(index != Current)"
+                                 @onerror="() => ImageFailed(report, image)" />
+                        }
+                    }
+                    <span class="weather-radar__marker" aria-hidden="true"></span>
+                    @switch (State(Frames[Current]))
+                    {
+                        case RadarFrameState.Unavailable:
+                            <p class="weather-radar__overlay" data-state="weather-radar-frame-unavailable">This radar frame is temporarily unavailable.</p>
+                            break;
+                        case RadarFrameState.NoPrecipitation:
+                            <p class="weather-radar__overlay" data-state="weather-radar-no-precipitation">No precipitation detected in this area.</p>
+                            break;
+                    }
+                </div>
+                <p class="weather-radar__time" aria-live="@(Looping ? "off" : "polite")" data-latest="@(Current == Frames.Count - 1 ? "true" : null)">
+                    <span class="visually-hidden">Radar at </span><time datetime="@Iso(Frames[Current].CapturedAt)">@Format(Frames[Current].CapturedAt, "HH:mm")</time>
+                    @if (Current == Frames.Count - 1)
+                    {
+                        <span class="weather-radar__latest">Latest</span>
+                    }
+                    <span class="visually-hidden">, frame @(Current + 1) of @Frames.Count</span>
+                </p>
+            </div>
+            @if (Model.Report.BaseMap is not { } map || _failedImages.Contains(map))
+            {
+                <p class="weather-radar__note" data-state="weather-radar-no-base-map">The base map is temporarily unavailable.</p>
+            }
+
+            <div class="weather-radar__controls">
+                <button type="button" class="button-secondary" disabled="@(Frames.Count < 2)" @onclick="TogglePlayback">
+                    @(Looping ? "Pause" : "Play")
+                </button>
+                <ol class="weather-radar__frames" aria-label="Radar frames">
+                    @for (var index = 0; index < Frames.Count; index++)
+                    {
+                        var frameIndex = index;
+                        var frame = Frames[index];
+                        <li @key="frame.CapturedAt">
+                            <button type="button" class="weather-radar__frame-button" aria-current="@(index == Current ? "true" : null)"
+                                    aria-label="@FrameLabel(frame)" data-frame-state="@State(frame)"
+                                    @onclick="() => SelectFrame(frameIndex)">
+                                @Format(frame.CapturedAt, "HH:mm")
+                            </button>
+                        </li>
+                    }
+                </ol>
+            </div>
+
+            <figure class="weather-radar__legend">
+                <figcaption>Precipitation intensity (base reflectivity)</figcaption>
+                <span class="weather-radar__ramp" aria-hidden="true"></span>
+                <span class="weather-radar__ramp-labels"><span>Light</span><span>Moderate</span><span>Heavy</span></span>
+            </figure>
+        }
+    </div>
 </PaneCard>
 
 @code {
+    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(700);
+    private static readonly TimeSpan LatestHold = TimeSpan.FromSeconds(2);
+    private const string Module = "./_content/TayOs.Panes/weather/radar.js";
+
     private readonly HashSet<string> _failedImages = new(StringComparer.Ordinal);
     private RadarReport? _imageReport;
+    private string? _place;
+    private int _frame;
+    // Paused until the browser confirms the user doesn't prefer reduced motion.
+    private bool _paused = true, _reducedMotion = true, _visible = true, _chosen, _disposed;
+    private CancellationTokenSource? _loop;
+    private ElementReference _root;
+    private DotNetObjectReference<WeatherRadarView>? _self;
+    private IJSObjectReference? _observer;
 
     private IReadOnlyList<RadarFrame> Frames => Model.Report.Frames;
+
+    private bool Looping => !_paused && Frames.Count > 1;
 
     protected override void OnParametersSet()
     {
@@ -97,6 +124,138 @@
         {
             _imageReport = Model.Report;
             _failedImages.Clear();
+            _frame = Math.Max(0, Frames.Count - 1);
+            StopLoop();
+        }
+        if (_place != Model.Place)
+        {
+            _place = Model.Place;
+            _paused = _reducedMotion;
+        }
+        UpdateLoop();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", Module);
+            var reducedMotion = await module.InvokeAsync<bool>("prefersReducedMotion");
+            if (_disposed) return;
+            _self = DotNetObjectReference.Create(this);
+            _observer = await module.InvokeAsync<IJSObjectReference>("observe", _root, _self);
+            if (_disposed)
+            {
+                await DisposeObserverAsync();
+                return;
+            }
+            _reducedMotion = reducedMotion;
+            if (!_chosen) _paused = reducedMotion;
+            UpdateLoop();
+            StateHasChanged();
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException
+            or OperationCanceledException or TaskCanceledException)
+        {
+            // Without the browser's preferences the radar stays paused on the latest frame; Play still works.
+            Logger.LogDebug("Could not start radar playback ({FailureType}).", ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Called by the browser when the radar scrolls in or out of view or the tab is hidden or shown.</summary>
+    [JSInvokable]
+    public Task SetVisible(bool visible) => InvokeAsync(() =>
+    {
+        if (_disposed || _visible == visible) return;
+        _visible = visible;
+        UpdateLoop();
+    });
+
+    private void TogglePlayback()
+    {
+        _chosen = true;
+        _paused = Looping;
+        UpdateLoop();
+    }
+
+    private void SelectFrame(int frame)
+    {
+        _chosen = true;
+        _paused = true;
+        if (frame >= 0 && frame < Frames.Count) _frame = frame;
+        UpdateLoop();
+    }
+
+    private void UpdateLoop()
+    {
+        var play = !_disposed && !_paused && _visible && Frames.Count > 1;
+        if (play && _loop is null)
+        {
+            _loop = new CancellationTokenSource();
+            _ = PlayAsync(_loop.Token);
+        }
+        else if (!play)
+        {
+            StopLoop();
+        }
+    }
+
+    private void StopLoop()
+    {
+        _loop?.Cancel();
+        _loop?.Dispose();
+        _loop = null;
+    }
+
+    // Steps through the frames and holds the latest one briefly before starting again from the oldest. Each wait starts
+    // before the frame it follows renders, so a rendered frame is always already timed.
+    private async Task PlayAsync(CancellationToken ct)
+    {
+        var wait = NextFrameAsync(ct);
+        try
+        {
+            while (true)
+            {
+                await wait;
+                await InvokeAsync(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    _frame = (Current + 1) % Frames.Count;
+                    wait = NextFrameAsync(ct);
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private Task NextFrameAsync(CancellationToken ct) =>
+        Task.Delay(Current >= Frames.Count - 1 ? LatestHold : FrameInterval, Clock, ct);
+
+    protected override void Dispose(bool disposing)
+    {
+        _disposed = true;
+        UpdateLoop();
+        _ = DisposeObserverAsync();
+    }
+
+    private async Task DisposeObserverAsync()
+    {
+        try
+        {
+            if (_observer is { } observer)
+            {
+                _observer = null;
+                await observer.InvokeVoidAsync("dispose");
+                await observer.DisposeAsync();
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException) { }
+        finally
+        {
+            _self?.Dispose();
+            _self = null;
         }
     }
 
@@ -109,8 +268,7 @@
     private RadarFrameState State(RadarFrame frame) =>
         frame.Image is { } image && _failedImages.Contains(image) ? RadarFrameState.Unavailable : frame.State;
 
-    private int Current => Math.Clamp(Model.Frame, 0, Math.Max(0, Frames.Count - 1));
-
+    private int Current => Math.Clamp(_frame, 0, Math.Max(0, Frames.Count - 1));
     private RadarFrame? Latest => Frames.Count > 0 ? Frames[^1] : null;
 
     private string MapLabel => $"Precipitation radar around {Model.Place} at {Format(Frames[Current].CapturedAt, "HH:mm")}";

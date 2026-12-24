@@ -25,9 +25,6 @@ public sealed class WeatherTab : ControlPane
     private string _query = "", _label = "";
     private IReadOnlyList<WeatherLocation>? _results;
     private TemperatureUnit _unit;
-    private CancellationTokenSource? _playback;
-    private int _radarFrame;
-    private RadarReport? _radarShown;
     private WorkItemProgress? _queuedRefresh;
     private string? _refreshFingerprint;
     private PaneDestination? _destination;
@@ -43,7 +40,6 @@ public sealed class WeatherTab : ControlPane
 
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
     internal static readonly TimeSpan RadarDelayedAfter = TimeSpan.FromMinutes(30);
-    internal static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(700);
 
     /// <summary>One saved place's latest readings and the live reads in flight for it.</summary>
     private sealed class PlaceWeather
@@ -303,15 +299,9 @@ public sealed class WeatherTab : ControlPane
             yield break;
         }
 
-        if (!ReferenceEquals(_radarShown, radar))
-        {
-            StopPlayback();
-            _radarShown = radar;
-            _radarFrame = Math.Max(0, radar.Frames.Count - 1);
-        }
         var latest = radar.Frames.Count > 0 ? radar.Frames[^1].CapturedAt : (DateTimeOffset?)null;
         yield return PaneControl.For<WeatherRadarView, WeatherRadarControl>("weather-radar", PaneRegion.Main,
-            new(Name(selected), radar, _radarFrame, _playback is not null, Handle(TogglePlaybackAsync), Handle<int>(SelectFrameAsync))
+            new(Name(selected), radar)
             {
                 TimeZone = zone,
                 IsStale = latest is { } time && Clock.GetUtcNow() - time >= RadarDelayedAfter,
@@ -487,8 +477,6 @@ public sealed class WeatherTab : ControlPane
 
     private void Show(SavedWeatherPlace? place)
     {
-        StopPlayback();
-        _radarShown = null;
         _selectedId = place?.Location.Id;
         _label = place?.Label ?? "";
     }
@@ -661,47 +649,6 @@ public sealed class WeatherTab : ControlPane
         {
             if (ReferenceEquals(current(), request)) track(null);
         }
-    }
-
-    private Task TogglePlaybackAsync()
-    {
-        if (_playback is not null)
-            StopPlayback();
-        else if (_radarShown is { Frames.Count: > 1 })
-        {
-            _playback = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
-            _ = PlayAsync(_playback.Token);
-        }
-        return Task.CompletedTask;
-    }
-
-    private Task SelectFrameAsync(int frame)
-    {
-        StopPlayback();
-        if (_radarShown is { } radar && frame >= 0 && frame < radar.Frames.Count) _radarFrame = frame;
-        return Task.CompletedTask;
-    }
-
-    private void StopPlayback()
-    {
-        _playback?.Cancel();
-        _playback = null;
-    }
-
-    private async Task PlayAsync(CancellationToken ct)
-    {
-        using var timer = new PeriodicTimer(FrameInterval, Clock);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(ct))
-                await InvokeAsync(() =>
-                {
-                    if (ct.IsCancellationRequested || _radarShown is not { Frames.Count: > 1 } radar) return;
-                    _radarFrame = (_radarFrame + 1) % radar.Frames.Count;
-                    StateHasChanged();
-                });
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private async Task SearchAsync()

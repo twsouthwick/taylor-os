@@ -23,7 +23,8 @@ public sealed class WeatherTabTests
     private static readonly WeatherLocation Leeds = WeatherFakes.Leeds;
     private static readonly WeatherLocation Anchorage = WeatherFakes.Anchorage;
     private static readonly CurrentWeather Estimate = WeatherFakes.Estimate;
-    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(700);
+    private static readonly TimeSpan RadarFrameInterval = TimeSpan.FromMilliseconds(700);
+    private static readonly TimeSpan RadarLatestHold = TimeSpan.FromSeconds(2);
     private static readonly string LastViewedKey = $"tayos.weather.place.{OwnerId:N}";
 
     [Fact]
@@ -539,11 +540,10 @@ public sealed class WeatherTabTests
         await using var context = CreateContext(inputs, clock);
         var tab = Render(context);
         var radar = () => tab.Find("[aria-labelledby=weather-radar-title]");
-        string? Shown() => radar().QuerySelector(".weather-radar__frame:not([hidden])")?.GetAttribute("src");
 
         Assert.Contains("Latest frame captured Tue 22 Dec 07:50 place time", radar().TextContent);
         Assert.Equal(Now.AddMinutes(-10).ToString("O"), radar().QuerySelector(".weather-radar__source time")?.GetAttribute("datetime"));
-        Assert.Equal("/weather/radar/images/frame2", Shown());
+        Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab));
         Assert.Equal("/weather/radar/images/base", radar().QuerySelector("img:not(.weather-radar__frame)")?.GetAttribute("src"));
         Assert.Equal(["07:40", "07:45", "07:50"], radar().QuerySelectorAll(".weather-radar__frames button").Select(b => b.TextContent.Trim()));
         Assert.Equal("true", radar().QuerySelector("button[aria-label='Show radar at 07:50']")?.GetAttribute("aria-current"));
@@ -551,24 +551,146 @@ public sealed class WeatherTabTests
         Assert.Empty(radar().QuerySelectorAll("[data-state]"));
 
         await tab.Find("button[aria-label='Show radar at 07:45, no precipitation']").ClickAsync(new());
-        Assert.Equal("/weather/radar/images/frame1", Shown());
+        Assert.Equal("/weather/radar/images/frame1", ShownFrame(tab));
         Assert.NotNull(radar().QuerySelector("[data-state=weather-radar-no-precipitation]"));
 
         await Button(tab, "Play");
-        clock.Advance(FrameInterval);
-        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame2", Shown()));
-        clock.Advance(FrameInterval);
-        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame0", Shown()));
+        clock.Advance(RadarFrameInterval);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab)));
+        clock.Advance(RadarLatestHold);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab)));
 
         await Button(tab, "Pause");
-        clock.Advance(FrameInterval * 3);
-        Assert.Equal("/weather/radar/images/frame0", Shown());
+        clock.Advance(RadarLatestHold * 3);
+        Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab));
         Assert.DoesNotContain("Delayed", radar().TextContent);
 
         clock.Advance(TimeSpan.FromMinutes(20));
         tab.WaitForAssertion(() => Assert.Contains("Delayed", radar().TextContent));
         Assert.Single(inputs.RadarReads);
     }
+
+    [Fact]
+    public async Task RadarLoopsByItselfWithTheFrameTimeOnTheMapAndPausesOnTheLatestFrame()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var context = CreateContext(new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)), clock);
+        var tab = Render(context);
+        var badge = () => tab.Find(".weather-radar__view > .weather-radar__time");
+
+        tab.WaitForAssertion(() => Assert.Equal("Pause", PlaybackButton(tab).TextContent.Trim()));
+        Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab));
+        Assert.Equal("07:50", badge().QuerySelector("time")!.TextContent);
+        Assert.Equal(Now.AddMinutes(-10).ToString("O"), badge().QuerySelector("time")!.GetAttribute("datetime"));
+        Assert.Equal("Latest", badge().QuerySelector(".weather-radar__latest")?.TextContent);
+        Assert.Contains("frame 3 of 3", badge().TextContent);
+        Assert.Equal("off", badge().GetAttribute("aria-live"));
+
+        // The latest frame holds for longer than the others before the loop restarts.
+        clock.Advance(RadarFrameInterval);
+        Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab));
+        clock.Advance(RadarLatestHold - RadarFrameInterval);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab)));
+        Assert.Equal("07:40", badge().QuerySelector("time")!.TextContent);
+        Assert.Null(badge().QuerySelector(".weather-radar__latest"));
+        Assert.Contains("frame 1 of 3", badge().TextContent);
+
+        clock.Advance(RadarFrameInterval);
+        tab.WaitForAssertion(() => Assert.Equal("07:45", badge().QuerySelector("time")!.TextContent));
+        clock.Advance(RadarFrameInterval);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab)));
+        Assert.Equal("Latest", badge().QuerySelector(".weather-radar__latest")?.TextContent);
+        clock.Advance(RadarLatestHold);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab)));
+
+        await Button(tab, "Pause");
+        Assert.Equal("polite", badge().GetAttribute("aria-live"));
+        clock.Advance(RadarLatestHold * 3);
+        Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab));
+
+        await Button(tab, "Play");
+        clock.Advance(RadarFrameInterval);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame1", ShownFrame(tab)));
+    }
+
+    [Fact]
+    public async Task SelectingARadarFrameStopsTheLoopUntilPlay()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var context = CreateContext(new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)), clock);
+        var tab = Render(context);
+        tab.WaitForAssertion(() => Assert.Equal("Pause", PlaybackButton(tab).TextContent.Trim()));
+
+        await tab.Find("button[aria-label='Show radar at 07:40']").ClickAsync(new());
+        Assert.Equal("Play", PlaybackButton(tab).TextContent.Trim());
+        Assert.Equal("07:40", tab.Find(".weather-radar__time time").TextContent);
+        clock.Advance(RadarLatestHold * 3);
+        Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab));
+
+        await Button(tab, "Play");
+        clock.Advance(RadarFrameInterval);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame1", ShownFrame(tab)));
+    }
+
+    [Fact]
+    public async Task RadarStartsPausedOnTheLatestFrameWhenTheUserPrefersReducedMotion()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var context = CreateContext(new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)), clock);
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/radar.js");
+        module.Mode = JSRuntimeMode.Loose;
+        module.Setup<bool>("prefersReducedMotion").SetResult(true);
+        var tab = Render(context);
+
+        tab.WaitForAssertion(() => Assert.Single(module.Invocations["observe"]));
+        Assert.Equal("Play", PlaybackButton(tab).TextContent.Trim());
+        clock.Advance(RadarLatestHold * 3);
+        Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab));
+        Assert.Equal("polite", tab.Find(".weather-radar__time").GetAttribute("aria-live"));
+
+        await Button(tab, "Play");
+        clock.Advance(RadarLatestHold);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab)));
+    }
+
+    [Fact]
+    public async Task RadarStopsWhileOffScreenOrInAHiddenTabAndResumesWhenShown()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var context = CreateContext(new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)), clock);
+        var tab = Render(context);
+        tab.WaitForAssertion(() => Assert.Equal("Pause", PlaybackButton(tab).TextContent.Trim()));
+        var view = tab.FindComponent<WeatherRadarView>().Instance;
+
+        await view.SetVisible(false);
+        clock.Advance(RadarLatestHold * 3);
+        Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab));
+
+        await view.SetVisible(true);
+        clock.Advance(RadarLatestHold);
+        tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab)));
+    }
+
+    [Fact]
+    public async Task ASingleRadarFrameDoesNotPlay()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)) { Radar = WeatherFakes.Radar(RadarFrameState.Precipitation) };
+        await using var context = CreateContext(inputs, clock);
+        var tab = Render(context);
+
+        tab.WaitForAssertion(() => Assert.True(PlaybackButton(tab).HasAttribute("disabled")));
+        Assert.Equal("Play", PlaybackButton(tab).TextContent.Trim());
+        Assert.Equal("Latest", tab.Find(".weather-radar__time .weather-radar__latest").TextContent);
+        Assert.Equal("polite", tab.Find(".weather-radar__time").GetAttribute("aria-live"));
+        clock.Advance(RadarLatestHold * 3);
+        Assert.Equal("/weather/radar/images/frame0", ShownFrame(tab));
+    }
+
+    private static string? ShownFrame(IRenderedComponent<WeatherTab> tab) =>
+        tab.Find("[aria-labelledby=weather-radar-title]").QuerySelector(".weather-radar__frame:not([hidden])")?.GetAttribute("src");
+
+    private static IElement PlaybackButton(IRenderedComponent<WeatherTab> tab) => tab.Find(".weather-radar__controls > button");
 
     [Fact]
     public async Task RadarImageErrorsShowUnavailableStatesAndARefreshRetriesTheSameUrls()

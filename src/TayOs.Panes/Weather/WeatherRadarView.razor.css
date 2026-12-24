@@ -57,8 +57,7 @@
     font-size: 0.9rem;
 }
 
-.weather-radar__note,
-.weather-radar__frame-time {
+.weather-radar__note {
     margin: 0.5rem 0;
 }
 
@@ -123,4 +122,47 @@
     display: flex;
     justify-content: space-between;
     color: var(--text-muted);
+}
+
+.weather-radar__view {
+    position: relative;
+    max-width: 600px;
+}
+
+.weather-radar__time {
+    position: absolute;
+    top: 0.5rem;
+    left: 0.5rem;
+    display: flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0.2rem 0.5rem;
+    border-radius: 0.35rem;
+    background: rgb(17 17 17 / 0.82);
+    color: #fff;
+    font-size: 0.95rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+
+.weather-radar__latest {
+    padding: 0 0.35rem;
+    border-radius: 0.25rem;
+    background: #fff;
+    color: #111;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
