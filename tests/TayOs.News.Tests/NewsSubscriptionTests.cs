@@ -78,6 +78,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
 
         await using var context = new BunitContext();
+        context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         NewsRefreshTests.AddQueueServices(context.Services, factory);
         context.Services.AddSingleton(fetcher);
         context.Services.AddNewsPane();
