@@ -94,7 +94,10 @@ public sealed class WeatherTabTests
         Assert.NotNull(tab.Find("[data-state=weather-loading]"));
 
         await SelectTab(tab, "Portland, Maine");
+        // The late read resumes on the renderer after SetResult returns, so wait for its render before using the DOM.
+        var renders = tab.RenderCount;
         await tab.InvokeAsync(() => late.SetResult(WeatherFakes.Report(Estimate with { Temperature = 15 })));
+        tab.WaitForState(() => tab.RenderCount > renders);
 
         var detail = tab.Find("[aria-labelledby=weather-conditions-title]");
         Assert.Contains("Portland, Maine", detail.TextContent);
