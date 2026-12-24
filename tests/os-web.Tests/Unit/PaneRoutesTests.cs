@@ -60,6 +60,7 @@ public sealed class PaneRoutesTests
         Assert.Equal(new PaneDestination("mail"), _routes.Match("mail"));
     }
 
+    [Theory]
     [InlineData($"agent-runs/runs/{Id}", Id)]
     [InlineData($"AGENT-RUNS/RUNS/{Id}?view=history", Id)]
     [InlineData("agent-runs", null)]
