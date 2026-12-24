@@ -1,4 +1,5 @@
-﻿@inherits LayoutComponentBase
+﻿@using Microsoft.AspNetCore.Components.Sections
+@inherits LayoutComponentBase
 
 <div class="app-shell">
     <header class="masthead">
@@ -25,6 +26,8 @@
         @Body
     </div>
 </div>
+
+<SectionOutlet SectionName="@nameof(DashboardToasts)" />
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.

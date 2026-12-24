@@ -1,5 +1,6 @@
 @using TayOs.Models
 @using TayOs.Components.Panes
+@using Microsoft.AspNetCore.Components.Sections
 @implements IAsyncDisposable
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
@@ -17,31 +18,42 @@ else
 {
     <div class="dashboard-shell @(_compact ? "compact" : null) @(_navigationReady ? "navigation-ready" : null)">
         <header class="dashboard-header">
-            <h1 tabindex="-1" @ref="_heading">Dashboard</h1>
-            <div class="header-status">
-                <span class="status-dot" aria-hidden="true"></span>
-                @StatusText
-            </div>
+            <h1 tabindex="-1" @ref="_heading" aria-label="@($"Dashboard: {CurrentTab?.Title}")">Dashboard</h1>
+            @if (Tabs.FirstOrDefault(tab => tab.ShowsWorkQueue) is { } queue)
+            {
+                <a class="header-status" href="@GetPaneHref(queue)">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span>@StatusText</span>
+                    <span class="status-destination">View @queue.Title</span>
+                </a>
+            }
+            else
+            {
+                <span class="header-status"><span class="status-dot" aria-hidden="true"></span>@StatusText</span>
+            }
         </header>
 
-        <div class="pane-sidebar" @onkeydown="HandleNavigationKey">
-            <button type="button" class="pane-list-toggle" @ref="_toggle" aria-expanded="@(Expanded ? "true" : "false")"
-                    aria-controls="pane-list" aria-label="@ToggleLabel" title="@ToggleLabel" disabled="@(!_navigationReady)"
-                    @onclick="TogglePaneList">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
-                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                    @if (_narrow)
-                    {
+        <div class="pane-sidebar" @ref="_sidebar" @onkeydown="HandleNavigationKey">
+            <div class="pane-nav-bar">
+                <span id="active-pane-name" class="active-pane-name">@CurrentTab?.Title</span>
+                <button type="button" class="pane-list-toggle" @ref="_toggle" aria-expanded="@(Expanded ? "true" : "false")"
+                        aria-controls="pane-list" aria-label="@(_narrow ? null : ToggleLabel)"
+                        aria-describedby="@(_narrow ? "active-pane-name" : null)"
+                        title="@(_narrow ? null : ToggleLabel)" disabled="@(!_navigationReady)"
+                        @onclick="TogglePaneList">
+                    <svg class="drawer-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                         stroke-linecap="round" aria-hidden="true" focusable="false">
                         <path d="M4 6h16M4 12h16M4 18h16" />
-                    }
-                    else
-                    {
+                    </svg>
+                    <span class="drawer-label">Switch pane</span>
+                    <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                         <rect x="3" y="4" width="18" height="16" rx="2" />
                         <path d="M9 4v16" />
                         <path d="@(_compact ? "m13 9 3 3-3 3" : "m16 9-3 3 3 3")" />
-                    }
-                </svg>
-            </button>
+                    </svg>
+                </button>
+            </div>
             <nav id="pane-list" class="tab-bar" aria-label="Dashboard navigation"
                  hidden="@(_narrow && !_drawerOpen)">
                 @{
@@ -96,7 +108,9 @@ else
     </div>
 }
 
-<DashboardToasts OnNavigate="SelectDestination" OwnerKey="@ActivePaneKey" />
+<SectionContent SectionName="@nameof(DashboardToasts)">
+    <DashboardToasts OnNavigate="NavigateFromToast" OnLastDismissed="FocusAfterToasts" OwnerKey="@ActivePaneKey" />
+</SectionContent>
 
 @code {
     [Parameter]
@@ -115,9 +129,11 @@ else
     public bool ShowActivePane { get; set; } = true;
 
     private object? _activePaneKey;
+    private string? _location;
     private string? _requestedTabId;
     private PaneDestination _destination = new(string.Empty);
     private ElementReference _heading;
+    private ElementReference _sidebar;
     private ElementReference _toggle;
     private bool _collapsed;
     private bool _compact => !_narrow && _collapsed;
@@ -125,13 +141,12 @@ else
     private bool _drawerOpen;
     private bool _navigationReady;
     private bool _focusHeading;
+    private bool _scrollToStart;
     private bool _disposed;
     private IJSObjectReference? _browser;
     private DotNetObjectReference<DashboardShell>? _browserCallback;
     private bool Expanded => _narrow ? _drawerOpen : !_collapsed;
-    private string ToggleLabel => _narrow
-        ? (_drawerOpen ? "Close pane list" : "Open pane list")
-        : (_collapsed ? "Expand pane list" : "Collapse pane list");
+    private string ToggleLabel => _collapsed ? "Expand pane list" : "Collapse pane list";
 
     private string? CompactLabel(string label) => _compact ? label : null;
 
@@ -164,6 +179,10 @@ else
 
     protected override void OnParametersSet()
     {
+        var previousTab = SelectedTabId;
+        var locationChanged = _location is not null && _location != Navigation.Uri;
+        _location = Navigation.Uri;
+
         if (_activePaneKey != ActivePaneKey)
         {
             _activePaneKey = ActivePaneKey;
@@ -184,14 +203,33 @@ else
         {
             _destination = new(Tabs.FirstOrDefault()?.Id ?? string.Empty);
         }
+
+        if (locationChanged)
+        {
+            CloseDrawerForNavigation();
+        }
+
+        if (previousTab.Length > 0 && SelectedTabId != previousTab)
+        {
+            OnPaneChanged();
+        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_focusHeading && Tabs.Count > 0)
+        if (Tabs.Count > 0)
         {
-            _focusHeading = false;
-            await _heading.FocusAsync();
+            if (_focusHeading)
+            {
+                _focusHeading = false;
+                _scrollToStart = false;
+                await _heading.FocusAsync();
+            }
+            else if (_scrollToStart && _browser is { } browser)
+            {
+                _scrollToStart = false;
+                await browser.InvokeVoidAsync("scrollToStart", _heading);
+            }
         }
 
         if (!_disposed && _browserCallback is null && Tabs.Count > 0)
@@ -200,7 +238,7 @@ else
             try
             {
                 await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-navigation.js");
-                _browser = await module.InvokeAsync<IJSObjectReference>("connect", _browserCallback);
+                _browser = await module.InvokeAsync<IJSObjectReference>("connect", _browserCallback, _sidebar);
                 if (_disposed)
                 {
                     await DisposeAsync();
@@ -229,6 +267,16 @@ else
         if (narrow && focusWasInList)
         {
             await _toggle.FocusAsync();
+        }
+    });
+
+    [JSInvokable]
+    public Task CloseDrawer() => InvokeAsync(() =>
+    {
+        if (_drawerOpen)
+        {
+            _drawerOpen = false;
+            StateHasChanged();
         }
     });
 
@@ -264,6 +312,16 @@ else
         }
     }
 
+    private async Task FocusAfterToasts()
+    {
+        if (_navigationReady && Tabs.Count > 0)
+        {
+            await _toggle.FocusAsync();
+        }
+    }
+
+    private void NavigateFromToast(PaneDestination destination) => SelectDestination(destination, focusHeading: true);
+
     private void CloseDrawerForNavigation()
     {
         if (_drawerOpen)
@@ -273,12 +331,25 @@ else
         }
     }
 
-    private void SelectDestination(PaneDestination destination)
+    private void OnPaneChanged()
+    {
+        _focusHeading |= _narrow;
+        _scrollToStart = true;
+    }
+
+    private void SelectDestination(PaneDestination destination) => SelectDestination(destination, focusHeading: false);
+
+    private void SelectDestination(PaneDestination destination, bool focusHeading)
     {
         destination = NormalizeDestination(destination);
         if (Tabs.FirstOrDefault(tab => tab.Id == destination.PaneId) is { } tab)
         {
             CloseDrawerForNavigation();
+            _focusHeading |= focusHeading;
+            if (SelectedTabId != tab.Id)
+            {
+                OnPaneChanged();
+            }
             _destination = destination;
             var href = GetPaneHref(tab);
             if (Navigation.ToAbsoluteUri(href).AbsoluteUri != Navigation.Uri)

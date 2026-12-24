@@ -12,6 +12,7 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             TabGroup = pane.TabGroup,
             NavigationAlias = pane.NavigationAlias,
             LinkId = pane.LinkId,
+            ShowsWorkQueue = pane.ShowsWorkQueue,
             ControlPage = new(pane.ControlPaneType, context)
         }).ToArray();
 

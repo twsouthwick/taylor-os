@@ -11,6 +11,27 @@ body {
     font: 1rem/1.5 system-ui, sans-serif;
 }
 
+@media screen {
+    body:has(> .app-shell .dashboard-shell) {
+        display: grid;
+        grid-template-rows: minmax(0, 1fr) auto;
+        block-size: 100dvh;
+    }
+
+    body:has(> .app-shell .dashboard-shell) > .app-shell {
+        min-block-size: 0;
+        overflow-y: auto;
+        container-type: size;
+    }
+}
+
+@media screen and (max-width: 56rem) {
+    body:has(> .app-shell .dashboard-shell) > .app-shell {
+        --pane-nav-offset: calc(3.5rem + env(safe-area-inset-top));
+        scroll-padding-block-start: var(--pane-nav-offset);
+    }
+}
+
 h1, h2, h3, h4, h5, p {
     margin: 0;
 }

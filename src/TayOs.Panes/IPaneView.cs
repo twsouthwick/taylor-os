@@ -11,6 +11,7 @@ public interface IPaneView
     string? TabGroup => null;
     string? NavigationAlias => null;
     string? LinkId => null;
+    bool ShowsWorkQueue => false;
     Type ControlPaneType { get; }
 
     /// <summary>Controls this pane contributes to Today, in declaration order.</summary>

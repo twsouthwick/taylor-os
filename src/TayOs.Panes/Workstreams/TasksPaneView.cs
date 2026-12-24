@@ -8,4 +8,5 @@ public sealed class TasksPaneView : ControlPaneView<TasksTab>, IPaneView
     public PaneGroup Group => PaneGroup.Manage;
     public string NavigationAlias => "queue";
     public string LinkId => NavigationAlias;
+    public bool ShowsWorkQueue => true;
 }

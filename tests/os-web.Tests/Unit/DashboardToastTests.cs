@@ -17,8 +17,10 @@ public sealed class DashboardToastTests
         await using var ui = new BunitContext();
         var time = new FakeTimeProvider();
         var notifications = new PaneNotifications();
+        var focus = ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
         ui.Services.AddSingleton<TimeProvider>(time).AddSingleton(notifications);
-        var view = ui.Render<DashboardToasts>();
+        var lastDismissed = false;
+        var view = ui.Render<DashboardToasts>(p => p.Add(c => c.OnLastDismissed, () => lastDismissed = true));
 
         foreach (var message in new[] { "First", "Second", "First", "Third", "Fourth", "Fourth" })
         {
@@ -35,6 +37,12 @@ public sealed class DashboardToastTests
         Assert.Equal(["Second", "Third", "Fourth"], VisibleMessages());
         await view.Find("button[aria-label='Dismiss notification: Second']").ClickAsync(new());
         Assert.Equal(["Third", "Fourth"], VisibleMessages());
+
+        await view.Find("button[aria-label='Dismiss notification: Third']").ClickAsync(new());
+        Assert.Equal(3, focus.Invocations.Count);
+        Assert.False(lastDismissed);
+        await view.Find("button[aria-label='Dismiss notification: Fourth']").ClickAsync(new());
+        Assert.True(lastDismissed);
 
         string[] VisibleMessages() => view.FindAll(".toast > span").Select(e => e.TextContent).ToArray();
     }

@@ -1,13 +1,35 @@
 const storageKey = "tayos.dashboard.pane-list-collapsed";
 
-export function connect(dotnet) {
+export function connect(dotnet, sidebar) {
     const media = matchMedia("(max-width: 56rem)");
-    const list = document.getElementById("pane-list");
+    const list = sidebar.querySelector(".tab-bar");
     const onChange = (event) => {
         dotnet.invokeMethodAsync("SetNarrowLayout", event.matches, list.contains(document.activeElement))
             .catch(error => console.warn("Could not update pane navigation.", error));
     };
+    const closeOutsideDrawer = (event) => {
+        if (media.matches && !list.hidden && !sidebar.contains(event.target)) {
+            dotnet.invokeMethodAsync("CloseDrawer")
+                .catch(error => console.warn("Could not close the pane drawer.", error));
+        }
+    };
+    const scrollport = sidebar.closest(".app-shell");
+    let bottom = scrollport.getBoundingClientRect().bottom;
+    const keepFocusVisible = new ResizeObserver(() => {
+        const nextBottom = scrollport.getBoundingClientRect().bottom;
+        const focused = document.activeElement;
+        if (focused && scrollport.contains(focused) && nextBottom < bottom) {
+            const bounds = focused.getBoundingClientRect();
+            if (bounds.bottom <= bottom && bounds.bottom > nextBottom) {
+                focused.scrollIntoView({ block: "nearest" });
+            }
+        }
+        bottom = nextBottom;
+    });
+    keepFocusVisible.observe(scrollport);
     media.addEventListener("change", onChange);
+    document.addEventListener("focusin", closeOutsideDrawer);
+    document.addEventListener("pointerdown", closeOutsideDrawer);
 
     return {
         read() {
@@ -26,8 +48,17 @@ export function connect(dotnet) {
                 console.warn("Could not save the pane list preference.", error);
             }
         },
+        scrollToStart(heading) {
+            scrollport.scrollTop = 0;
+            if (document.activeElement === document.body) {
+                heading.focus({ preventScroll: true });
+            }
+        },
         disconnect() {
             media.removeEventListener("change", onChange);
+            document.removeEventListener("focusin", closeOutsideDrawer);
+            document.removeEventListener("pointerdown", closeOutsideDrawer);
+            keepFocusVisible.disconnect();
         }
     };
 }
