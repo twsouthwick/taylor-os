@@ -80,8 +80,8 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         Assert.DoesNotContain(Squash("Legal print preview"), all);
         Assert.DoesNotContain(Squash("Curate with Copilot"), all);
         Assert.Equal(Squash(PaperPrint.Weather(edition)!), Assert.Single(await PrintedAsync(page, sheet, ".print-weather")));
-        Assert.Equal(Squash("Weather data by Open-Meteo.com (open-meteo.com) · CC BY 4.0 (creativecommons.org/licenses/by/4.0)"),
-            Assert.Single(await PrintedAsync(page, sheet, ".print-weather-credit")));
+        Assert.DoesNotContain(Squash("Weather data by"), all);
+        Assert.DoesNotContain(Squash("CC BY"), all);
 
         // Required content is checked block by block against the words the PDF actually printed inside each block.
         if (edition.Lead is PaperCorrespondence lead)
@@ -297,8 +297,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     private static TodayPaperEdition Sample(string sample, PaperLayout layout)
     {
         var curation = new PaperCuration(Now, "Proofs are due before the 9 AM handoff, and the studio closes early today.", layout);
-        var forecast = new DailyWeather("Home", DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, Pacific).DateTime), 54, 41, 40, true, Now,
-            new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"));
+        var forecast = new DailyWeather("Home", DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, Pacific).DateTime), 54, 41, 40, true, Now);
         return (sample switch
         {
             "sparse" => new(Now, Pacific, null,

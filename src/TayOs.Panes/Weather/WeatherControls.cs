@@ -18,19 +18,17 @@ public sealed record WeatherTabsControl(IReadOnlyList<WeatherPlaceTab> Places, l
 public sealed record WeatherOverviewControl(IReadOnlyList<WeatherOverviewPlace> Places, EventCallback<long> Select);
 
 public sealed record WeatherOverviewPlace(WeatherLocation Location, string Name, string FullName, string Temperature,
-    bool IsStale, AlertSeverity? AlertSeverity, WeatherCredit? Credit);
+    bool IsStale, AlertSeverity? AlertSeverity);
 
 public sealed record WeatherConditionsControl(string Place, CurrentWeather? Current, bool IsStale)
 {
     public TemperatureUnit Unit { get; init; }
     public TimeZoneInfo? TimeZone { get; init; }
-    public WeatherCredit? Credit { get; init; }
 }
 
-public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOffset RetrievedAt, bool IsStale, TemperatureUnit Unit)
-{
-    public WeatherCredit? Credit { get; init; }
-}
+public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOffset RetrievedAt, bool IsStale, TemperatureUnit Unit);
+
+public sealed record WeatherCreditsControl(IReadOnlyList<WeatherCredit> Forecasts, bool Alerts, bool Radar, bool PlaceSearch);
 
 /// <summary>
 /// The alerts still active at <paramref name="Now"/>, most severe first; <paramref name="Alerts"/> excludes any that have

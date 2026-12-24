@@ -1,0 +1,40 @@
+@inherits PaneControlComponent<WeatherCreditsControl>
+
+<section class="weather-credits" aria-labelledby="weather-credits-title">
+    <h3 id="weather-credits-title">Data sources</h3>
+    <ul>
+        @foreach (var credit in Model.Forecasts)
+        {
+            <li><a href="@credit.SourceUrl">Weather data by @credit.Source</a> · <a href="@credit.LicenceUrl">@credit.Licence</a></li>
+        }
+        @if (Model.Alerts)
+        {
+            <li><a href="https://www.weather.gov/documentation/services-web-api">Alerts from the National Weather Service</a></li>
+        }
+        @if (Model.Radar)
+        {
+            <li><a href="https://www.weather.gov/gis/cloudgiswebservices">Radar and base map from NOAA/NWS</a> · MRMS base reflectivity, United States and territories only</li>
+        }
+        @if (Model.PlaceSearch)
+        {
+            var geocoding = Model.Forecasts.Any(credit => credit.SourceUrl == "https://open-meteo.com/")
+                ? "Geocoding API" : "Open-Meteo Geocoding API";
+            <li>
+                Place search: <a href="https://open-meteo.com/en/docs/geocoding-api">@geocoding</a>
+                · Location data from <a href="https://www.geonames.org/">GeoNames</a>
+                @if (Model.Forecasts is [{ LicenceUrl: GeoNamesLicence }])
+                {
+                    <span> · same licence as the forecast</span>
+                }
+                else
+                {
+                    <span> · <a href="@GeoNamesLicence">CC BY 4.0</a></span>
+                }
+            </li>
+        }
+    </ul>
+</section>
+
+@code {
+    private const string GeoNamesLicence = "https://creativecommons.org/licenses/by/4.0/";
+}

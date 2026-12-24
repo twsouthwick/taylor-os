@@ -1,7 +1,0 @@
-@media (max-width: 56rem), (pointer: coarse) {
-    .weather-credit a {
-        display: inline-flex;
-        align-items: center;
-        min-block-size: 44px;
-    }
-}

@@ -35,7 +35,7 @@
 .weather-today__facts dt { font-size: 0.8rem; color: var(--text-muted); }
 .weather-today__facts dd { margin: 0; font-weight: 600; }
 
-.weather-today__source {
+.weather-today__updated {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
@@ -69,5 +69,10 @@
 }
 
 @media (max-width: 56rem), (pointer: coarse) {
-    .weather-today__actions button { min-inline-size: 44px; min-block-size: 44px; }
+    .weather-today h3 a {
+        display: inline-flex;
+        align-items: center;
+        min-inline-size: 44px;
+        min-block-size: 44px;
+    }
 }

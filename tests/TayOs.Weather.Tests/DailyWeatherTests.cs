@@ -26,7 +26,7 @@ public sealed class DailyWeatherTests
 
         var weather = await (await DailyAsync(places, forecast)).ReadAsync(Day, default);
 
-        Assert.Equal(new DailyWeather("Home", Day, 50, 41, 40, true, Retrieved, Credit), weather);
+        Assert.Equal(new DailyWeather("Home", Day, 50, 41, 40, true, Retrieved), weather);
         Assert.Equal((Seattle.Latitude, Seattle.Longitude), forecast.Requested);
     }
 

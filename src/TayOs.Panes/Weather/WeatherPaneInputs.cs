@@ -54,7 +54,7 @@ public enum TemperatureUnit
 
 /// <summary>
 /// Current conditions and the forecast from one provider response, retrieved at <paramref name="RetrievedAt"/>. Show
-/// <see cref="Credit"/>, the attribution the provider's terms require, wherever the report appears.
+/// <see cref="Credit"/>, the attribution the provider's terms require, in the Weather pane.
 /// </summary>
 public sealed record WeatherReport(DateTimeOffset RetrievedAt, CurrentWeather? Current, WeatherForecast? Forecast)
 {

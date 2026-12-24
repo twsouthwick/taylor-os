@@ -7,7 +7,7 @@
 @inject ILogger<WeatherTodayCard> Logger
 
 <section class="weather-today" aria-labelledby="weather-today-title">
-    <h3 id="weather-today-title">Weather</h3>
+    <h3 id="weather-today-title"><a href="./?pane=@WeatherPaneView.PaneId">Weather</a></h3>
     @if (_loading)
     {
         <TodaySkeleton Label="Loading weather" />
@@ -50,10 +50,9 @@
             {
                 <p class="weather-today__now">
                     <span class="weather-today__temperature">@WeatherFormat.Temperature(current.Temperature, _unit, whole: true)</span>
-                    <span>model estimate</span>
                     @if (Clock.GetUtcNow() - current.ModelTime >= WeatherTab.StaleAfter)
                     {
-                        <StatusChip Tone="StatusTone.Warning">Stale estimate</StatusChip>
+                        <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
                     }
                 </p>
             }
@@ -76,13 +75,9 @@
         }
         @if (_report is { } report)
         {
-            <p class="weather-today__source">
+            <p class="weather-today__updated">
                 <small>
                     Updated <time datetime="@report.RetrievedAt.ToString("O", CultureInfo.InvariantCulture)">@Retrieved(report)</time>
-                    @if (report.Credit is { } credit)
-                    {
-                        <span> · <a href="@credit.SourceUrl">Weather data by @credit.Source</a></span>
-                    }
                 </small>
                 @if (Clock.GetUtcNow() - report.RetrievedAt >= WeatherTab.StaleAfter)
                 {
@@ -91,9 +86,6 @@
             </p>
         }
     }
-    <div class="weather-today__actions">
-        <button type="button" class="button-secondary" @onclick="OpenWeatherAsync">Open Weather</button>
-    </div>
 </section>
 
 @code {
@@ -102,9 +94,14 @@
     private bool _loading = true, _hasPlaces, _weatherUnavailable;
     private string? _failure;
     private SavedWeatherPlace? _place;
-    private WeatherReport? _report;
+    private Summary? _report;
     private AlertReport? _alerts;
     private TemperatureUnit _unit;
+
+    private sealed record Summary(DateTimeOffset RetrievedAt, CurrentWeather? Current, WeatherForecast? Forecast)
+    {
+        public Summary(WeatherReport report) : this(report.RetrievedAt, report.Current, report.Forecast) { }
+    }
 
     private IReadOnlyList<WeatherAlert> ActiveAlerts => _alerts?.Alerts.Where(alert => alert.IsActive(Clock.GetUtcNow()))
         .OrderByDescending(alert => alert.Severity).ToArray() ?? [];
@@ -157,13 +154,13 @@
             // Only a new default place reads live, once. Later changes reuse what it has and take refresh readings, and a
             // read the refresh job already failed isn't retried here.
             var tried = place is not null && _place?.Location == place.Location;
-            WeatherReport? report = null;
+            Summary? report = null;
             AlertReport? alerts = null;
             var weatherUnavailable = false;
             if (place is not null)
             {
                 if (latest.Weather is { } fresh)
-                    report = fresh;
+                    report = new(fresh);
                 else if (tried)
                     (report, weatherUnavailable) = (_report, _weatherUnavailable || latest.WeatherFailed && _report is null);
                 else if (latest.WeatherFailed)
@@ -172,7 +169,7 @@
                 {
                     try
                     {
-                        report = await Inputs.ReadWeatherAsync(place.Location, ct);
+                        report = new(await Inputs.ReadWeatherAsync(place.Location, ct));
                     }
                     catch (WeatherUnavailableException) when (!ct.IsCancellationRequested)
                     {
@@ -227,12 +224,9 @@
         ? WeatherFormat.Time(time, forecast.TimeZone, "ddd HH:mm")
         : time.ToUniversalTime().ToString("ddd HH:mm 'UTC'", CultureInfo.InvariantCulture);
 
-    private static string Retrieved(WeatherReport report) => report.Forecast is { } forecast
+    private static string Retrieved(Summary report) => report.Forecast is { } forecast
         ? WeatherFormat.Time(report.RetrievedAt, forecast.TimeZone) + " place time"
         : report.RetrievedAt.ToString("HH:mm 'UTC'", CultureInfo.InvariantCulture);
-
-    private Task OpenWeatherAsync() =>
-        Navigation?.Navigate.InvokeAsync(new PaneDestination(WeatherPaneView.PaneId)) ?? Task.CompletedTask;
 
     protected override void Dispose(bool disposing)
     {
