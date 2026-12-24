@@ -9,7 +9,10 @@ public sealed record MailFiltersData(IReadOnlyList<PaneInboxMailbox> Mailboxes, 
 
 public sealed record MailRailData(PaneInboxOverview Overview, bool ShowFolders, MailView View, PaneInboxGroup Folder,
     EventCallback<PaneInboxGroup> OnOpenFolder, EventCallback<MailView> OnShowView, IReadOnlyList<MailboxCardData> Mailboxes,
-    IReadOnlyList<WatchedFolderRoute> WatchedFolders, MailFolderKey? ActiveFolder, EventCallback<MailFolderKey> OnOpenWatched);
+    IReadOnlyList<WatchedFolderRoute> WatchedFolders, MailFolderKey? ActiveFolder, EventCallback<MailFolderKey> OnOpenWatched)
+{
+    public MailFiltersData? Filters { get; init; }
+}
 
 public sealed record MailboxCardData(PaneInboxMailbox Mailbox, string Freshness, bool Syncing, bool Classifying,
     bool RequestPending, EventCallback OnSync, EventCallback OnClassify);

@@ -1,5 +1,6 @@
 @inherits PaneControlComponent<DigestTopicsData>
 
+<DigestStatus Model="Model.Status" Context="Context">
 <CopilotOutput>
     <Meta><span class="digest-freshness">Updated @MessagesText.Ago(Model.Now, Model.Digest.GeneratedAtUtc)</span></Meta>
     <ChildContent>
@@ -42,3 +43,4 @@
         </div>
     </ChildContent>
 </CopilotOutput>
+</DigestStatus>

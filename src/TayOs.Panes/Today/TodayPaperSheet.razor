@@ -15,10 +15,6 @@
                 <span class="print-weather">@weather</span>
             }
         </p>
-        @if (PaperPrint.WeatherCredit(Edition) is { } credit)
-        {
-            <p class="print-note print-weather-credit">Weather data by @credit.Source (@PaperPrint.PrintedLink(credit.SourceUrl)) · @credit.Licence (@PaperPrint.PrintedLink(credit.LicenceUrl))</p>
-        }
         @foreach (var weatherNotice in PaperPrint.WeatherNotices(Edition))
         {
             <p class="print-source-note">@weatherNotice.Text</p>

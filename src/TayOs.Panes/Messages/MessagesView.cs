@@ -22,4 +22,13 @@ public enum MessagesView
 public static class MessagesViews
 {
     public static bool IsConversations(this MessagesView view) => view is MessagesView.Recent or MessagesView.NeedsYou or MessagesView.Older;
+
+    internal static string Label(this MessagesView view) => view switch
+    {
+        MessagesView.NeedsYou => "Needs you",
+        MessagesView.Older => "Older in digest",
+        MessagesView.ActionItems => "Action items",
+        MessagesView.Digest => "Digest",
+        _ => "Recent",
+    };
 }

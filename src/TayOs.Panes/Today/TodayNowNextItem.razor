@@ -45,6 +45,7 @@
         <p class="pane-card__empty">No calendar highlights available.</p>
     }
     <nav class="now-next__links" aria-label="Today shortcuts">
+        <a href="#today-agenda-heading" @onclick="FocusAgendaAsync">Agenda</a>
         @if (Model.ShowNeedsYou)
         {
             <a href="#today-needs-you-heading" @onclick="FocusNeedsYouAsync">Needs you · @(Model.NeedsYouCount?.ToString() ?? "—")</a>
@@ -54,6 +55,7 @@
 </PaneCard>
 
 @code {
+    private Task FocusAgendaAsync(MouseEventArgs args) => FocusShortcutAsync(args, "today-agenda-heading");
     private Task FocusNeedsYouAsync(MouseEventArgs args) => FocusShortcutAsync(args, "today-needs-you-heading");
     private Task FocusWeekAsync(MouseEventArgs args) => FocusShortcutAsync(args, "today-week-heading");
 

@@ -3,20 +3,20 @@
 <PaneRail Label="Messages navigation">
     <ChildContent>
         <PaneRailSection Title="Conversations">
-            <PaneRailItem Text="Recent" Count="@Model.RecentCount" Selected="@(Model.View == MessagesView.Recent)"
+            <PaneRailItem Text="@MessagesView.Recent.Label()" Count="@Model.RecentCount" Selected="@(Model.View == MessagesView.Recent)"
                           OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.Recent)" />
-            <PaneRailItem Text="Needs you" Count="@Model.NeedsYouCount" Selected="@(Model.View == MessagesView.NeedsYou)"
+            <PaneRailItem Text="@MessagesView.NeedsYou.Label()" Count="@Model.NeedsYouCount" Selected="@(Model.View == MessagesView.NeedsYou)"
                           OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.NeedsYou)" />
             @if (Model.OlderCount > 0)
             {
-                <PaneRailItem Text="Older in digest" Count="@Model.OlderCount" Selected="@(Model.View == MessagesView.Older)"
+                <PaneRailItem Text="@MessagesView.Older.Label()" Count="@Model.OlderCount" Selected="@(Model.View == MessagesView.Older)"
                               OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.Older)" />
             }
         </PaneRailSection>
         <PaneRailSection Title="Copilot">
-            <PaneRailItem Text="Action items" Count="@Model.OpenActionCount" Selected="@(Model.View == MessagesView.ActionItems)"
+            <PaneRailItem Text="@MessagesView.ActionItems.Label()" Count="@Model.OpenActionCount" Selected="@(Model.View == MessagesView.ActionItems)"
                           OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.ActionItems)" />
-            <PaneRailItem Text="Digest" Count="@Model.TopicCount" Selected="@(Model.View == MessagesView.Digest)"
+            <PaneRailItem Text="@MessagesView.Digest.Label()" Count="@Model.TopicCount" Selected="@(Model.View == MessagesView.Digest)"
                           OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.Digest)" />
         </PaneRailSection>
     </ChildContent>

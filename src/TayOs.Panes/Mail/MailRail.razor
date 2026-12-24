@@ -1,7 +1,14 @@
 @inherits PaneControlComponent<MailRailData>
 
+<div class="mail-rail">
 <PaneRail Label="Mail navigation">
     <ChildContent>
+        @if (Model.Filters is { } filters)
+        {
+            <PaneRailSection Title="Filters">
+                <li><MailFilters Model="filters" Context="Context" /></li>
+            </PaneRailSection>
+        }
         @if (Model.ShowFolders)
         {
             <PaneRailSection Title="Folders">
@@ -53,3 +60,4 @@
         </details>
     </Footer>
 </PaneRail>
+</div>

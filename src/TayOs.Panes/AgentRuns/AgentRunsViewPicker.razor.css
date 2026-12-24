@@ -1,0 +1,12 @@
+.agent-view-picker {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    max-inline-size: 100%;
+    color: var(--text-muted);
+}
+
+.agent-view-picker select {
+    min-inline-size: 0;
+    min-block-size: 2.75rem;
+}

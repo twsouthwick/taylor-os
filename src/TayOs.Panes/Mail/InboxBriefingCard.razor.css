@@ -14,12 +14,20 @@
     gap: 0.5rem;
 }
 
-.briefing-title { display: flex; align-items: center; gap: 0.5rem; margin-inline-end: auto; }
+.briefing-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
+.briefing-scope select { max-inline-size: 100%; }
 .inbox-briefing h3 { font-size: 1rem; margin: 0; }
 .inbox-briefing h4 { font-size: 0.9rem; margin: 1rem 0 0.35rem; }
 .inbox-briefing p { margin: 0.5rem 0; }
 .inbox-briefing details { border-top: 1px solid var(--line); }
 .inbox-briefing summary { padding: 0.45rem 0; cursor: pointer; }
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .inbox-briefing summary, .inbox-briefing select {
+        min-block-size: 44px;
+        align-content: center;
+    }
+}
 .briefing-details { padding: 0 0 0.5rem 1rem; }
 .briefing-action { display: block; margin: 0.35rem 0; }
 

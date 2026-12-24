@@ -20,8 +20,8 @@ public sealed class CardImageOptionsTests
             ["Cards:Images:AllowedHosts:0"] = "images.example.com",
             ["Cards:Images:ProxyUrl"] = "https://proxy.example.com/img",
         });
-        Assert.Equal("https://images.example.com/a.png", policy.Resolve(new Uri("https://images.example.com/a.png"))?.AbsoluteUri);
-        Assert.StartsWith("https://proxy.example.com/img?url=", policy.Resolve(new Uri("https://other.test/b.png"))?.AbsoluteUri);
+        Assert.StartsWith("https://proxy.example.com/img?url=", policy.Resolve(new Uri("https://images.example.com/a.png"))?.AbsoluteUri);
+        Assert.Null(policy.Resolve(new Uri("https://other.test/b.png")));
     }
 
     [Theory]

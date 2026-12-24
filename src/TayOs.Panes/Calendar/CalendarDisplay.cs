@@ -7,9 +7,13 @@ public sealed record CalendarKey(string Account, string Id);
 public sealed record CalendarDevice(string TimeZone, bool Narrow);
 public sealed record CalendarGroup(string Name, CalendarSnapshot Snapshot, CalendarSource[] Calendars);
 public sealed record CalendarSource(CalendarKey Key, ProviderCalendar Calendar, int Color);
+public sealed record CalendarSelectionGroup(string Name, CalendarSource[] Calendars);
+public sealed record CalendarSelection(CalendarKey Key, bool Included);
 public sealed record CalendarEntry(CalendarEvent Event, CalendarSource Source, string AccountName,
     DateTimeOffset Start, DateTimeOffset End, DateOnly FirstDay, DateOnly LastDay, bool AllDay)
 {
+    public string Key => $"{Source.Key.Account}\0{Source.Key.Id}\0{Event.Id}";
+
     public string TimeLabel => Event.AllDayStart is not null
         ? FirstDay == LastDay ? $"All day · {FirstDay:MMM d}" : $"All day · {FirstDay:MMM d} – {LastDay:MMM d}"
         : Event.HasUnknownAllDayDates || FirstDay != LastDay
@@ -23,13 +27,21 @@ public sealed record CalendarEntry(CalendarEvent Event, CalendarSource Source, s
 public sealed record CalendarSlot(CalendarEntry Entry, int Start, int End, int Column, int Columns);
 public sealed record CalendarDay(DateOnly Date, CalendarEntry[] AllDay, CalendarSlot[] Timed);
 public sealed record CalendarDrawerData(CalendarGroup[] Groups, string? Synced, string? Refreshing,
-    bool RefreshDisabled, EventCallback Refresh, EventCallback OpenAccounts, IReadOnlyList<PaneAccessGap> MissingAccess);
+    bool RefreshDisabled, EventCallback Refresh, EventCallback OpenAccounts, IReadOnlyList<PaneAccessGap> MissingAccess,
+    CalendarSelectionGroup[] SelectionGroups, EventCallback<CalendarSelection> ToggleCalendar, bool SelectionDisabled,
+    string? SelectionError);
 public enum CalendarEmptyKind { NoAccounts, NotSynced, NoneSelected }
 public sealed record CalendarEmptyData(CalendarEmptyKind Kind, CalendarDrawerData Drawer);
+
+/// <summary>Day and Week show the hour grid; Agenda lists the week's events in full, for grids too dense to read.</summary>
+public enum CalendarView { Day, Week, Agenda }
+
 public sealed record CalendarScheduleData(CalendarDrawerData Drawer, CalendarDay[] Days, DateTimeOffset Now,
-    TimeZoneInfo Zone, bool Week, bool HasCoverage, CalendarEntry? Selected, EventCallback Previous, EventCallback Next,
-    EventCallback Today, EventCallback ShowDay, EventCallback ShowWeek, EventCallback<DateOnly> OpenDay,
-    EventCallback<CalendarEntry> Select);
+    TimeZoneInfo Zone, CalendarView View, bool HasCoverage, CalendarEntry? Selected, EventCallback Previous, EventCallback Next,
+    EventCallback Today, EventCallback<CalendarView> Show, EventCallback<DateOnly> OpenDay, EventCallback<CalendarEntry> Select)
+{
+    public bool Week => View != CalendarView.Day;
+}
 
 internal static class CalendarDisplay
 {
@@ -47,6 +59,12 @@ internal static class CalendarDisplay
             .Where(item => item.Included is { Calendars.Length: > 0 })
             .Select(item => new CalendarGroup(item.account.Name, item.Included!, [.. item.Included!.Calendars.Select(calendar =>
                 new CalendarSource(new(item.account.Id, calendar.Id), calendar, CalendarColors.Of(item.account.Id, calendar.Id)))]))];
+
+    internal static CalendarSelectionGroup[] SelectionGroups(CalendarAccount[] accounts) =>
+        [.. accounts.Where(account => account.Snapshot is not null)
+            .Select(account => new CalendarSelectionGroup(account.Name,
+                [.. account.Snapshot!.Calendars.Select(calendar =>
+                    new CalendarSource(new(account.Id, calendar.Id), calendar, CalendarColors.Of(account.Id, calendar.Id)))]))];
 
     internal static CalendarDay[] Days(CalendarGroup[] groups, DateOnly start, int count, TimeZoneInfo zone)
     {

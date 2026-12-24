@@ -11,7 +11,6 @@
             <button type="button" aria-pressed="@(_desk ? "true" : "false")" @onclick="() => _chosen = PaperLayout.DeskEdition">Desk Edition</button>
         </div>
         <button type="button" class="paper-preview-toggle" aria-pressed="@(_preview ? "true" : "false")" @onclick="() => _preview = !_preview">Legal print preview</button>
-        @Toolbar
     </div>
 
     @if (_preview)
@@ -73,14 +72,6 @@
                     <span class="paper-weather">@weather</span>
                 }
             </div>
-            @if (PaperPrint.WeatherCredit(Edition) is { } credit)
-            {
-                <p class="paper-note paper-weather-credit">
-                    @if (WebUrl(credit.SourceUrl) is { } source) { <a href="@source">Weather data by @credit.Source</a> } else { <span>Weather data by @credit.Source</span> }
-                    <span> · </span>
-                    @if (WebUrl(credit.LicenceUrl) is { } licence) { <a href="@licence">@credit.Licence</a> } else { <span>@credit.Licence</span> }
-                </p>
-            }
             @foreach (var weatherNotice in PaperPrint.WeatherNotices(Edition))
             {
                 <p class="paper-zone-note">@weatherNotice.Text</p>
@@ -174,21 +165,35 @@
         <div class="paper-print-source" hidden>
             <TodayPaperSheet Edition="Edition" Desk="_desk" />
         </div>
-        <div class="paper-print-frame">
-            <div class="paper-print-sheet" role="region" aria-label="One-sheet US Legal print preview" aria-hidden="@(_preview ? "false" : "true")"></div>
+        @if (_preview)
+        {
+            <p class="paper-print-scroll-hint">Scroll the preview sideways to see the full Legal sheet.</p>
+        }
+        <div class="paper-print-frame" tabindex="@(_preview ? "0" : null)"
+             role="@(_preview ? "region" : null)" aria-label="@(_preview ? "One-sheet US Legal print preview" : null)">
+            <div class="paper-print-sheet" aria-hidden="@(_preview ? "false" : "true")"></div>
         </div>
+
         <div class="paper-print-blocked">
             <p>The Today Paper can't be printed on one US Legal sheet right now.</p>
             <p data-fit-reason></p>
             <p>Open the Legal print preview in Taylor OS to see what fits, or read the full edition on screen.</p>
         </div>
     </div>
+
+    @if (Toolbar is not null && !_preview)
+    {
+        <section class="paper-edition-tools" aria-labelledby="paper-edition-tools-title">
+            <h2 id="paper-edition-tools-title">Edition tools</h2>
+            @Toolbar
+        </section>
+    }
 </main>
 
 @code {
     [Parameter, EditorRequired] public TodayPaperEdition Edition { get; set; } = default!;
 
-    /// <summary>Edition actions and status shown beside the layout switch.</summary>
+    /// <summary>Edition maintenance actions and status, separate from the reading and print controls.</summary>
     [Parameter] public RenderFragment? Toolbar { get; set; }
 
     // The reader's choice outlasts new editions; until they choose, a curated edition's recommendation applies.

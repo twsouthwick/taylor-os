@@ -8,9 +8,9 @@
 <section class="inbox-digest" aria-labelledby="inbox-digest-title">
     <div class="digest-title">
         <h3 id="inbox-digest-title">Inbox digest</h3>
-        @if (!_loading && _alias is not null && (_triage?.Enabled == true || _digest?.Automatic != true))
+        @if (!_loading && CanRefreshBriefing)
         {
-            <PaneRefreshButton Label="@(_triage?.Enabled == true ? "Sync Inbox" : "Refresh briefing")"
+            <PaneRefreshButton Label="Refresh briefing"
                                Tooltip="@(Active ? "Refreshing briefing…" : null)" Busy="Active" Disabled="_busy" OnClick="RefreshAsync" />
         }
     </div>
@@ -37,7 +37,7 @@
         {
             @if (status.WaitingForSync)
             {
-                <p role="status">Automatic triage is waiting for the first full Inbox sync.</p>
+                <p role="status">Automatic triage is waiting for the first full Inbox sync. To sync, use Sources above.</p>
             }
             else if (status.InProgress)
             {
@@ -159,8 +159,9 @@
     private bool _reloadPending;
 
     private PaneInboxMailbox? SelectedMailbox => _mailboxes.FirstOrDefault(m => m.Alias == _alias);
+    private bool CanRefreshBriefing => _alias is not null && _triage?.Enabled != true && _digest?.Automatic != true;
     private WorkItemProgress? LatestRefresh => Context.WorkItems
-        .Where(j => j.Kind == (_triage?.Enabled == true ? MailJobKinds.TriageInbox : MailJobKinds.DigestInboxBriefing) && j.ConnectionAlias == _alias)
+        .Where(j => j.Kind == MailJobKinds.DigestInboxBriefing && j.ConnectionAlias == _alias)
         .OrderBy(j => j.IsTerminal).ThenByDescending(j => j.UpdatedAt).FirstOrDefault();
     private bool Active => LatestRefresh is { IsTerminal: false };
 
@@ -262,10 +263,9 @@
 
     private Task RefreshAsync() => RunAsync(async ct =>
     {
-        if (_alias is not { } alias || Active) return;
-        var job = await Jobs.QueueAsync(_triage?.Enabled == true
-            ? new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias)
-            : new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing", Kind: MailJobKinds.DigestInboxBriefing, ConnectionAlias: alias), ct);
+        if (!CanRefreshBriefing || _alias is not { } alias || Active) return;
+        var job = await Jobs.QueueAsync(
+            new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing", Kind: MailJobKinds.DigestInboxBriefing, ConnectionAlias: alias), ct);
         ct.ThrowIfCancellationRequested();
         _notice = job.Message;
         await Context.JobsChanged.InvokeAsync();

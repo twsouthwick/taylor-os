@@ -4,7 +4,10 @@
 {
     <PaneCard Title="Conversation digest" HeadingId="messages-digest-title">
         <HeaderActions><PaneControlButton Button="refresh" /></HeaderActions>
-        <ChildContent>@Status</ChildContent>
+        <ChildContent>
+            @Status
+            @ChildContent
+        </ChildContent>
     </PaneCard>
 }
 else
@@ -13,6 +16,8 @@ else
 }
 
 @code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
     private RenderFragment Status => @<text>
 @if (Model.Job is { } job)
 {

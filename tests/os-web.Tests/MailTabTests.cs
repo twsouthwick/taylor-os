@@ -80,6 +80,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
             ("b", MailCategory.None, MailSuggestion.Archive));
 
         await using var context = new BunitContext();
+        context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
         AddMail(context, test);

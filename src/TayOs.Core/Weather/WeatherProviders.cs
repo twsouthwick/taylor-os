@@ -26,7 +26,7 @@ public interface IWeatherPlaceFeatureContext : IFeatureContext<IWeatherPlace>;
 /// <summary>The place's current conditions and forecast, from a forecast provider such as <c>TayOs.Weather.OpenMeteo</c>.</summary>
 public interface IForecastFeature
 {
-    /// <summary>The attribution the provider's terms require wherever its forecast is shown.</summary>
+    /// <summary>The attribution the provider's terms require, shown in the Weather pane.</summary>
     WeatherCredit Credit { get; }
 
     /// <exception cref="WeatherUnavailableException">The provider is unavailable.</exception>

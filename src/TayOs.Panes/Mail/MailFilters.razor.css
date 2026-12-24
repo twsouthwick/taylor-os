@@ -1,20 +1,30 @@
 .inbox-filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 0.75rem;
+    display: grid;
+    gap: 0.5rem;
     font-size: 0.875rem;
 }
 
-.inbox-filters label {
-    display: inline-flex;
+.inbox-filters label:not(.unread-filter) {
+    display: grid;
+    gap: 0.35rem;
+}
+
+.inbox-filters input[type="search"],
+.inbox-filters select {
+    min-inline-size: 0;
+    inline-size: 100%;
+}
+
+.unread-filter {
+    display: flex;
     align-items: center;
     gap: 0.35rem;
 }
 
 @media (max-width: 56rem), (pointer: coarse) {
+    .inbox-filters input[type="search"],
+    .inbox-filters select,
     .unread-filter {
         min-block-size: 44px;
-        min-inline-size: 44px;
     }
 }
