@@ -749,16 +749,17 @@ public sealed class WeatherTabTests
     private static string? SelectedTab(IRenderedComponent<WeatherTab> tab) =>
         tab.FindAll(".weather-tabs__tab[aria-current=true] .weather-tabs__name").SingleOrDefault()?.TextContent;
 
-    private static Task SelectTab(IRenderedComponent<WeatherTab> tab, string name) =>
+    // Find and click on the renderer's dispatcher, so a pending async render can't replace the handler in between.
+    private static Task SelectTab(IRenderedComponent<WeatherTab> tab, string name) => tab.InvokeAsync(() =>
         tab.FindAll(".weather-tabs__tab").Single(button => button.GetAttribute("aria-label")!.StartsWith(name, StringComparison.Ordinal))
-            .ClickAsync(new());
+            .ClickAsync(new()));
 
     private static string[][] Rows(IElement forecast, string heading) =>
         forecast.QuerySelectorAll($"[aria-labelledby={heading}] tbody tr")
             .Select(row => row.Children.Select(cell => cell.TextContent.Trim()).ToArray()).ToArray();
 
-    private static Task Button(IRenderedComponent<WeatherTab> tab, string name) =>
-        tab.FindAll("button").Single(button => button.TextContent.Trim() == name).ClickAsync(new());
+    private static Task Button(IRenderedComponent<WeatherTab> tab, string name) => tab.InvokeAsync(() =>
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == name).ClickAsync(new()));
 
     private static IRenderedComponent<WeatherTab> Render(BunitContext context) => context.Render<WeatherTab>(parameters => parameters
         .Add(tab => tab.Title, "Weather")
