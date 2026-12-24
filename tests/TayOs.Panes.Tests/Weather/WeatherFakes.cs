@@ -25,7 +25,7 @@ internal static class WeatherFakes
         states = states.Length > 0 ? states : [RadarFrameState.Precipitation, RadarFrameState.NoPrecipitation, RadarFrameState.Precipitation];
         var first = Now.AddMinutes(-10 - 5 * (states.Length - 1));
         return new(Now, RadarCoverage.Covered, states.Select((state, index) => new RadarFrame(first.AddMinutes(5 * index), state,
-            state == RadarFrameState.Unavailable ? null : $"data:image/png;base64,frame{index}")).ToArray(), "data:image/png;base64,base");
+            state == RadarFrameState.Unavailable ? null : $"/weather/radar/images/frame{index}")).ToArray(), "/weather/radar/images/base");
     }
 
     public static WeatherAlert Alert(string id, AlertSeverity severity, DateTimeOffset? expires, DateTimeOffset? ends = null) =>

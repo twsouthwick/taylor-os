@@ -18,6 +18,14 @@ public interface IRadarProvider
     Task<RadarReport> ReadRadarAsync(double latitude, double longitude, CancellationToken ct);
 }
 
+/// <summary>Reads provider-validated PNGs from the radar cache without fetching on a miss.</summary>
+public interface IRadarImageReader
+{
+    const string RoutePrefix = "/weather/radar/images";
+
+    ReadOnlyMemory<byte>? ReadCachedPng(Guid key);
+}
+
 /// <summary>Active official alerts. Implemented by an alert provider such as <c>TayOs.Weather.Noaa</c>.</summary>
 public interface IAlertProvider
 {
@@ -54,12 +62,12 @@ public enum RadarFrameState
     Unavailable,
 }
 
-/// <summary>One radar frame captured at <paramref name="CapturedAt"/>. <paramref name="Image"/> is set unless the frame is unavailable.</summary>
+/// <summary>One radar frame captured at <paramref name="CapturedAt"/>. <paramref name="Image"/> is the cached image URL, or null if unavailable.</summary>
 public sealed record RadarFrame(DateTimeOffset CapturedAt, RadarFrameState State, string? Image);
 
 /// <summary>
 /// Recent precipitation radar centered on a place, oldest frame first. Images are
-/// <see cref="Width"/> × <see cref="Height"/> pixels and share the optional <paramref name="BaseMap"/>.
+/// <see cref="Width"/> × <see cref="Height"/> pixels and share the optional <paramref name="BaseMap"/> image URL.
 /// </summary>
 public sealed record RadarReport(DateTimeOffset RetrievedAt, RadarCoverage Coverage, IReadOnlyList<RadarFrame> Frames, string? BaseMap)
 {

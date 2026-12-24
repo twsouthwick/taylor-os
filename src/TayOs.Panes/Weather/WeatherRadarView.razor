@@ -23,21 +23,23 @@
     else
     {
         <div class="weather-radar__map" role="img" aria-label="@MapLabel">
-            @if (Model.Report.BaseMap is { } baseMap)
+            @if (Model.Report.BaseMap is { } baseMap && !_failedImages.Contains(baseMap))
             {
-                <img class="weather-radar__layer" src="@baseMap" alt="" width="@RadarReport.Width" height="@RadarReport.Height" />
+                <img @key="baseMap" class="weather-radar__layer" src="@baseMap" alt="" width="@RadarReport.Width" height="@RadarReport.Height"
+                     @onerror="() => ImageFailed(baseMap)" />
             }
             @for (var index = 0; index < Frames.Count; index++)
             {
                 var frame = Frames[index];
-                @if (frame.Image is { } image)
+                @if (frame.Image is { } image && !_failedImages.Contains(image))
                 {
-                    <img @key="frame.CapturedAt" class="weather-radar__layer weather-radar__frame" src="@image" alt=""
-                         width="@RadarReport.Width" height="@RadarReport.Height" hidden="@(index != Current)" />
+                    <img @key="(frame.CapturedAt, image)" class="weather-radar__layer weather-radar__frame" src="@image" alt=""
+                         width="@RadarReport.Width" height="@RadarReport.Height" hidden="@(index != Current)"
+                         @onerror="() => ImageFailed(image)" />
                 }
             }
             <span class="weather-radar__marker" aria-hidden="true"></span>
-            @switch (Frames[Current].State)
+            @switch (State(Frames[Current]))
             {
                 case RadarFrameState.Unavailable:
                     <p class="weather-radar__overlay" data-state="weather-radar-frame-unavailable">This radar frame is temporarily unavailable.</p>
@@ -47,7 +49,7 @@
                     break;
             }
         </div>
-        @if (Model.Report.BaseMap is null)
+        @if (Model.Report.BaseMap is not { } map || _failedImages.Contains(map))
         {
             <p class="weather-radar__note" data-state="weather-radar-no-base-map">The base map is temporarily unavailable.</p>
         }
@@ -67,7 +69,7 @@
                     var frame = Frames[index];
                     <li @key="frame.CapturedAt">
                         <button type="button" class="weather-radar__frame-button" aria-current="@(index == Current ? "true" : null)"
-                                aria-label="@FrameLabel(frame)" data-frame-state="@frame.State"
+                                aria-label="@FrameLabel(frame)" data-frame-state="@State(frame)"
                                 @onclick="() => Model.SelectFrame.InvokeAsync(frameIndex)">
                             @Format(frame.CapturedAt, "HH:mm")
                         </button>
@@ -89,7 +91,25 @@
 </PaneCard>
 
 @code {
+    private readonly HashSet<string> _failedImages = new(StringComparer.Ordinal);
+
     private IReadOnlyList<RadarFrame> Frames => Model.Report.Frames;
+
+    protected override void OnParametersSet()
+    {
+        _failedImages.RemoveWhere(url => !IsInReport(url));
+    }
+
+    private bool IsInReport(string url) => url == Model.Report.BaseMap || Frames.Any(frame => frame.Image == url);
+
+    private void ImageFailed(string url)
+    {
+        if (IsInReport(url))
+            _failedImages.Add(url);
+    }
+
+    private RadarFrameState State(RadarFrame frame) =>
+        frame.Image is { } image && _failedImages.Contains(image) ? RadarFrameState.Unavailable : frame.State;
 
     private int Current => Math.Clamp(Model.Frame, 0, Math.Max(0, Frames.Count - 1));
 
@@ -97,7 +117,7 @@
 
     private string MapLabel => $"Precipitation radar around {Model.Place} at {Format(Frames[Current].CapturedAt, "HH:mm")}";
 
-    private string FrameLabel(RadarFrame frame) => $"Show radar at {Format(frame.CapturedAt, "HH:mm")}" + frame.State switch
+    private string FrameLabel(RadarFrame frame) => $"Show radar at {Format(frame.CapturedAt, "HH:mm")}" + State(frame) switch
     {
         RadarFrameState.Unavailable => ", unavailable",
         RadarFrameState.NoPrecipitation => ", no precipitation",
