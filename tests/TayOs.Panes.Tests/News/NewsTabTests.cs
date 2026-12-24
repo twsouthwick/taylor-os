@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
@@ -397,6 +398,68 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task DirectSetupKeepsReadingContentAndOnlyConfirmsNewSubscriptions()
+    {
+        var store = new FakeSubscriptions([], []);
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(store, orchestrator);
+        var destinations = new List<PaneDestination>();
+        var root = context.Render<CascadingValue<PaneNavigation>>(parameters => parameters
+            .Add(cascade => cascade.Value, new PaneNavigation(NewsPaneView.Setup,
+                EventCallback.Factory.Create<PaneDestination>(this, destinations.Add)))
+            .AddChildContent<NewsTab>(child => child.Add(tab => tab.Title, "News").Add(tab => tab.Context, PaneContext())));
+        var tab = root.FindComponent<NewsTab>();
+        Assert.Equal("./", tab.Find("a.pane-setup-link").GetAttribute("href"));
+        Assert.Empty(tab.FindAll(".pane-rail-item, .feed-row, .story-row"));
+        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
+
+        async Task Add(string url)
+        {
+            await tab.Find(".news-add-form input[type=url]").ChangeAsync(url);
+            await tab.Find(".news-add-form").SubmitAsync();
+        }
+
+        await Add("https://feeds.example/daily.xml?token=fixture");
+        var result = tab.Find("[data-state=news-source-saved]");
+        Assert.Contains("feeds.example/daily.xml", result.TextContent);
+        Assert.Contains("when feeds refresh", result.TextContent);
+        Assert.DoesNotContain("token", result.TextContent);
+        await Button(tab, "Read News").ClickAsync(new());
+        Assert.Equal(new PaneDestination("news"), Assert.Single(destinations));
+        Assert.Empty(orchestrator.Requests);
+
+        await Add("https://feeds.example/additional.xml");
+        Assert.Contains("additional.xml", tab.Find("[data-state=news-source-saved]").TextContent);
+        Assert.Equal(2, store.Feeds.Count);
+        await Add("https://feeds.example/additional.xml");
+        Assert.Contains("You already follow this feed.", Text(tab));
+        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
+
+        store.AddFailure = new FeedInputException("Enter a publicly available feed URL.");
+        await Add("https://feeds.example/unavailable.xml");
+        Assert.Contains("Enter a publicly available feed URL.", tab.Find("[role=alert]").TextContent);
+        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
+        Assert.Equal(2, store.Feeds.Count);
+
+        store.Preview = new NewsImportPreview(OwnerId,
+        [
+            new(1, Daily.FeedUrl, null, ImportDisposition.New, "Ready to import.",
+                new ValidatedFeed(Daily.FeedUrl, new FeedMetadata(Daily.Title, null)))
+        ]);
+        tab.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText("<opml/>", "reading.opml"));
+        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
+        await Button(tab, "Cancel import").ClickAsync(new());
+        Assert.Empty(store.Confirmed);
+        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
+
+        await tab.Find("#news-opml-url").ChangeAsync("https://lists.example/reading.opml");
+        await tab.Find(".news-opml-form").SubmitAsync();
+        Assert.Contains("List followed from lists.example/reading.opml", tab.Find("[data-state=news-source-saved]").TextContent);
+        Assert.Equal(NewsJobKinds.RefreshNews, Assert.Single(orchestrator.Requests).Request.Kind);
+        Assert.All(store.Owners, owner => Assert.Equal(OwnerId, owner));
+    }
+
+    [Fact]
     public async Task OpmlPreviewSavesNothingUntilConfirmed()
     {
         var store = new FakeSubscriptions([], []);
@@ -751,6 +814,7 @@ public sealed class NewsTabTests
         context.Services.AddSingleton<INewsDigestRuns>(digestRuns ?? new FakeDigestRuns());
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddSingleton<INewsPreferenceSettings>(new FakePreferences());
+        context.Services.AddSingleton(new PaneRoutes([new NewsPaneView()]));
         context.Services.AddLogging();
         var auth = context.AddAuthorization().SetAuthorized("alice");
         if (owner)

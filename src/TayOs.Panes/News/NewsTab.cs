@@ -27,12 +27,16 @@ public sealed class NewsTab : ControlPane
     private NewsView _view = NewsView.AllStories;
     private (Guid Feed, string Key)? _story;
     private Guid? _feed;
+    private bool _inSetup;
+
+    private static readonly PaneDestination Reader = new(NewsPaneView.PaneId);
+    private bool HasSavedSources => _state.Feeds is { Count: > 0 } || _state.OpmlLists.Count > 0;
 
     // Created when the grouped digest opens and disposed when it closes, so each visit reloads the saved digest.
     private GroupedNewsDigestState? _digest;
     private int _preferenceFormKey;
 
-    protected override string? Badge => _state.Digest is { Count: > 0 } digest ? $"{digest.Count} stories" : null;
+    protected override string? Badge => !_inSetup && _state.Digest is { Count: > 0 } digest ? $"{digest.Count} stories" : null;
 
     protected override string? RailSummary => _state.Owner is null ? null : _view.Kind switch
     {
@@ -49,6 +53,7 @@ public sealed class NewsTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
+        _inSetup = Navigation?.Current == NewsPaneView.Setup;
         _state = new NewsPaneState(Subscriptions, Credentials, PublisherSettings, Orchestrator, DigestRuns, Failures, Logger);
         // Feed refreshes publish this when they save stories.
         Watch(ChangeTopic.News, _state.ReloadChangedAsync);
@@ -61,6 +66,12 @@ public sealed class NewsTab : ControlPane
         {
             return;
         }
+        var inSetup = Navigation?.Current == NewsPaneView.Setup;
+        if (_inSetup != inSetup)
+        {
+            _inSetup = inSetup;
+            _state.ClearSetupResult();
+        }
         await _state.SyncJobsAsync(Context.WorkItems);
         await UpdateDigestAsync();
     }
@@ -68,11 +79,14 @@ public sealed class NewsTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         var owner = _state.Owner;
+        if (_inSetup)
+            yield return PaneControl.For<PaneSetupHeader, string>("news-setup", PaneRegion.Intro, NewsPaneView.SetupTitle);
         // Feed refresh progress belongs with stories and subscriptions; the grouped digest reports its own refresh.
-        var feedRefresh = owner is not null && _view.Kind is NewsViewKind.Stories or NewsViewKind.Subscriptions;
-        var notices = new NewsNoticesData(_state.Status, _state.Error, feedRefresh ? _state.ActiveRefresh : null,
+        var feedRefresh = owner is not null && (_inSetup || _view.Kind is NewsViewKind.Stories or NewsViewKind.Subscriptions);
+        var status = _inSetup && _state.SetupResult is not null ? null : _state.Status;
+        var notices = new NewsNoticesData(status, _state.Error, feedRefresh ? _state.ActiveRefresh : null,
             feedRefresh ? _state.LatestRefresh : null);
-        var noticeRegion = _view.Kind == NewsViewKind.Subscriptions ? PaneRegion.CommandInfo : PaneRegion.Top;
+        var noticeRegion = !_inSetup && _view.Kind == NewsViewKind.Subscriptions ? PaneRegion.CommandInfo : PaneRegion.Top;
         yield return PaneControl.For<NewsNotices, NewsNoticesData>("news-notices", noticeRegion, notices) with
         {
             Visible = notices is not { Status: null, Error: null, ActiveRefresh: null, LatestRefresh: null },
@@ -82,9 +96,24 @@ public sealed class NewsTab : ControlPane
             yield break;
         }
 
-        yield return PaneControl.For<NewsRail, NewsRailData>("news-views", PaneRegion.Rail,
-            new(_state.Feeds ?? [], _state.Digest ?? [], _state.Publishers.Count,
-                _state.Publishers.Count > 0 || _state.CanAddPublishers, _view, Handle<NewsView>(SelectViewAsync)));
+        if (_inSetup)
+        {
+            if (_state.SetupResult is { } result)
+                yield return new PaneStateControl("news-source-saved", PaneRegion.Top, PaneStateKind.Notice, result,
+                    new("Read News", Handle(OpenStoriesAsync)));
+            if (!_state.Busy && HasSavedSources && (_state.SetupResult is null || _view != NewsView.AllStories))
+                yield return PaneControl.For<PaneDestinationLink, (string, PaneDestination?)>("news-return", PaneRegion.Intro,
+                    ("Back to News", Reader));
+        }
+        else
+        {
+            if (Navigation is not null)
+                yield return PaneControl.For<PaneDestinationLink, (string, PaneDestination?)>("news-follow-sources", PaneRegion.CommandActions,
+                    (NewsPaneView.SetupTitle, NewsPaneView.Setup));
+            yield return PaneControl.For<NewsRail, NewsRailData>("news-views", PaneRegion.Rail,
+                new(_state.Feeds ?? [], _state.Digest ?? [], _state.Publishers.Count,
+                    _state.Publishers.Count > 0 || _state.CanAddPublishers, _view, Handle<NewsView>(SelectViewAsync)));
+        }
 
         if (_state.Feeds is not { } feeds)
         {
@@ -95,7 +124,7 @@ public sealed class NewsTab : ControlPane
             yield break;
         }
 
-        var controls = _view.Kind switch
+        var controls = _inSetup ? SubscriptionSetupControls(setupOnly: true) : _view.Kind switch
         {
             NewsViewKind.GroupedDigest => GroupedDigestControls(owner.Value),
             NewsViewKind.Stories => StoryControls(),
@@ -134,23 +163,25 @@ public sealed class NewsTab : ControlPane
             : _state.Digest is null
                 ? new PaneStateControl("loading-stories", PaneRegion.Main, PaneStateKind.Loading, "Loading stories…")
                 : new PaneStateControl("no-stories", PaneRegion.Main, PaneStateKind.Empty,
-                    "No saved news entries yet. Follow a feed in Subscriptions, then choose Refresh feeds there.",
+                    HasSavedSources
+                        ? "No saved news entries yet. Open Subscriptions to check refresh status or refresh your feeds."
+                        : "No saved news entries yet. Follow a feed in Subscriptions, then choose Refresh feeds there.",
                     new("Open Subscriptions", Handle(() => SelectViewAsync(new(NewsViewKind.Subscriptions)))));
         var selected = stories.FirstOrDefault(entry => (entry.SubscriptionId, entry.Key) == _story);
         yield return PaneControl.For<StoryDetail, StoryDetailData>("story-detail", PaneRegion.Detail,
             new(selected, selected is not null && _state.AllowsArticleText(selected)));
     }
 
-    private IEnumerable<PaneControl> SubscriptionControls(IReadOnlyList<NewsSubscriptionView> feeds)
+    private IEnumerable<PaneControl> SubscriptionSetupControls(bool setupOnly)
     {
         var busy = _state.Busy;
         yield return PaneControl.For<SubscriptionTools, SubscriptionToolsData>("subscription-tools", PaneRegion.Main,
             new(busy, _state.Preview is not null, _state.AddFormKey, _state.FileInputKey, Handle<string>(_state.AddAsync),
-                Handle(() => Run(() => _state.StartCredential(null, NewsCredentialUse.Feed))), 
+                Handle(() => Run(() => _state.StartCredential(null, NewsCredentialUse.Feed))),
                 Handle<InputFileChangeEventArgs>(_state.PreviewAsync)));
         // Re-keying the control clears the list URL after a successful follow.
         yield return PaneControl.For<OpmlLists, OpmlListsData>($"opml-lists-{_state.OpmlFormKey}", PaneRegion.Main,
-            new(_state.OpmlLists, busy, _state.Unfollowing, Handle<string>(_state.FollowOpmlAsync),
+            new(setupOnly ? [] : _state.OpmlLists, busy, _state.Unfollowing, Handle<string>(_state.FollowOpmlAsync),
                 Handle<NewsOpmlListView>(list => Run(() => _state.StartUnfollow(list))), Handle<NewsOpmlListView>(_state.UnfollowOpmlAsync),
                 Handle(() => Run(_state.CancelUnfollow))));
         if (_state.CredentialSubscription is null && CredentialForm() is { } privateFeed)
@@ -163,6 +194,14 @@ public sealed class NewsTab : ControlPane
             yield return PaneControl.For<OpmlPreview, OpmlPreviewData>("opml-preview", PaneRegion.Main,
                 new(preview, busy, Handle(_state.ConfirmImportAsync), Handle(() => Run(_state.CancelImport))));
         }
+    }
+
+    private IEnumerable<PaneControl> SubscriptionControls(IReadOnlyList<NewsSubscriptionView> feeds)
+    {
+        foreach (var control in SubscriptionSetupControls(setupOnly: false))
+            yield return control;
+
+        var busy = _state.Busy;
         yield return PaneControl.For<FeedList, FeedListData>("feeds", PaneRegion.Main,
             new(feeds, _feed, Handle<NewsSubscriptionView>(feed => Run(() =>
                 {
@@ -232,6 +271,13 @@ public sealed class NewsTab : ControlPane
             CloseDigest();
         }
         return UpdateDigestAsync();
+    }
+
+    private async Task OpenStoriesAsync()
+    {
+        await SelectViewAsync(NewsView.AllStories);
+        if (Navigation is { } navigation)
+            await navigation.Navigate.InvokeAsync(Reader);
     }
 
     private Task UpdateDigestAsync() =>

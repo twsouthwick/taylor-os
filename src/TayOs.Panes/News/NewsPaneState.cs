@@ -33,6 +33,7 @@ public sealed class NewsPaneState(
     public NewsImportPreview? Preview { get; private set; }
     public string? Status { get; private set; }
     public string? Error { get; private set; }
+    internal string? SetupResult { get; private set; }
     public bool Busy { get; private set; }
 
     /// <summary>The feed being edited or confirmed for removal.</summary>
@@ -138,6 +139,8 @@ public sealed class NewsPaneState(
     public Task AddAsync(string url) => RunAsync(async (owner, ct) =>
     {
         var added = await subscriptions.AddAsync(url, ct);
+        if (added && !ct.IsCancellationRequested)
+            SetupResult = $"Feed saved from {SourceName(url)}. Stories are added when feeds refresh.";
         Status = added ? "Feed added." : "You already follow this feed.";
         AddFormKey++;
         await ReloadAsync(owner, ct);
@@ -149,11 +152,15 @@ public sealed class NewsPaneState(
         OpmlFormKey++;
         if (followed)
         {
+            if (!ct.IsCancellationRequested)
+                SetupResult = $"List followed from {SourceName(url)}.";
             var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
                 NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
             Status = job.IsTerminal
                 ? "Following the list. Its feeds will be added on the next refresh."
                 : "Following the list. Its feeds will be added when news refreshes; see Queue for details.";
+            if (!ct.IsCancellationRequested && SetupResult is { } result)
+                SetupResult = $"{result} Its feeds are added by refresh.";
         }
         else
         {
@@ -199,8 +206,18 @@ public sealed class NewsPaneState(
         Preview = null;
         var skipped = preview.Rows.Count(row => row.Disposition == ImportDisposition.New) - saved;
         Status = skipped == 0 ? $"Imported {saved} feeds." : $"Imported {saved} feeds; skipped {skipped} already followed.";
+        if (saved > 0 && !ct.IsCancellationRequested)
+            SetupResult = $"{Status} Stories are added when feeds refresh.";
         await ReloadAsync(owner, ct);
     }) : Task.CompletedTask;
+
+    internal void ClearSetupResult() => SetupResult = null;
+
+    // Don't echo credentials, query strings, or fragments in an outcome.
+    private static string SourceName(string url) =>
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && uri.Host.Length > 0
+            ? $"{uri.Authority}{uri.AbsolutePath}"
+            : "the submitted address";
 
     public void CancelImport()
     {
@@ -265,6 +282,7 @@ public sealed class NewsPaneState(
 
     public Task SaveCredentialAsync(CredentialSubmission submission) => CredentialUse is { } use ? RunAsync(async (owner, ct) =>
     {
+        var addingFeed = CredentialSubscription is null && use == NewsCredentialUse.Feed;
         // Re-keying the form drops the typed secret; the target and scheme stay so a failed save can be retried.
         CredentialTarget = submission.Target;
         CredentialScheme = submission.Input.Scheme;
@@ -275,6 +293,8 @@ public sealed class NewsPaneState(
         }
         CloseCredential();
         Status = "Credentials saved. Refresh feeds to check access.";
+        if (addingFeed && !ct.IsCancellationRequested)
+            SetupResult = $"Private feed saved from {SourceName(submission.Target)}. Refresh feeds to check access.";
         Digest = null;
         await ReloadAsync(owner, ct);
     }) : Task.CompletedTask;
@@ -375,6 +395,7 @@ public sealed class NewsPaneState(
         if (!preserveNotice)
         {
             Status = null;
+            ClearSetupResult();
         }
         var ct = _lifetime.Token;
         try
@@ -397,7 +418,7 @@ public sealed class NewsPaneState(
         catch (Exception ex) when (failures.IsSavedDataUnavailable(ex))
         {
             logger.LogWarning(ex, "Unable to access saved News data");
-            Error = savedDataError ?? (Status is null
+            Error = savedDataError ?? (Status is null && SetupResult is null
                 ? "Unable to access subscriptions. Try again."
                 : "Unable to reload subscriptions. Reopen News to see the latest list.");
         }

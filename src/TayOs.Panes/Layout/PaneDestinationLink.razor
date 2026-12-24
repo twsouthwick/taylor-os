@@ -1,0 +1,7 @@
+@inherits PaneControlComponent<(string Label, PaneDestination? Destination)>
+@inject PaneRoutes Routes
+
+@if ((Model.Destination is { } destination ? Routes.Href(destination) : "./") is { } href)
+{
+    <a class="pane-setup-link" href="@href">@Model.Label</a>
+}

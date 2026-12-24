@@ -271,7 +271,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         await using var user = await app.Services.CreateUserScopeAsync(seed.Owner);
         var services = user.ServiceProvider;
-        var panes = services.GetServices<IPaneView>().Select(pane => pane.Id).ToArray();
+        var panes = services.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id).ToArray();
         Assert.Equal(mail, panes.Contains("mail"));
         Assert.Equal(mail, panes.Contains("messages"));
         Assert.Equal(calendar, panes.Contains("calendar"));

@@ -30,6 +30,8 @@ public sealed class WeatherTab : ControlPane
     private PaneDestination? _destination;
     private bool _routeApplied, _routed, _overviewRequested;
     private long? _routeId;
+    private WeatherLocation? _setupSaved;
+    private PaneDestination? _setupReturn;
 
     private SavedWeatherPlace? Selected => _places?.FirstOrDefault(place => place.Location.Id == _selectedId);
 
@@ -37,6 +39,7 @@ public sealed class WeatherTab : ControlPane
     private bool RouteUnavailable => _routed && _places is not null && Selected is null && !_overviewRequested;
 
     private PaneNavigation? Navigator => Navigation is { Navigate.HasDelegate: true } navigation ? navigation : null;
+    private bool IsSetup => _destination == WeatherPaneView.Setup;
 
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
     internal static readonly TimeSpan RadarDelayedAfter = TimeSpan.FromMinutes(30);
@@ -75,11 +78,12 @@ public sealed class WeatherTab : ControlPane
 
     protected override async Task OnParametersSetAsync()
     {
+        var wasSetup = IsSetup;
         ApplyRoute();
         // A refresh that changes state may have updated places this scope didn't hear about, such as after a reconnect.
         if (_queuedRefresh is { } queued && Context.WorkItems.Any(job => job.Id == queued.Id)) _queuedRefresh = null;
         var fingerprint = RefreshFingerprint();
-        if (fingerprint == _refreshFingerprint) return;
+        if (fingerprint == _refreshFingerprint && (!wasSetup || IsSetup)) return;
         _refreshFingerprint = fingerprint;
         if (_places is not null) await LoadReadingsAsync();
     }
@@ -93,6 +97,33 @@ public sealed class WeatherTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
+        if (IsSetup)
+        {
+            yield return PaneControl.For<PaneSetupHeader, string>("weather-setup", PaneRegion.Intro, WeatherPaneView.SetupTitle);
+            if (_setupSaved is { } added)
+            {
+                yield return new PaneStateControl("weather-place-saved", PaneRegion.Top, PaneStateKind.Notice,
+                    $"Saved {PlaceName(added)}. Open Weather to load the forecast.");
+                yield return SetupLink("weather-read", PaneRegion.Top, $"Open weather for {PlaceName(added)}",
+                    WeatherPaneView.Place(added.Id));
+            }
+            if (!_writing && _places is { Count: > 0 } && (_setupSaved is null || _setupReturn is not null))
+            {
+                yield return SetupLink("weather-return", PaneRegion.Intro, "Back to saved weather",
+                    _setupReturn ?? new(WeatherPaneView.PaneId));
+            }
+            if (_places is null && !_loadFailed)
+                yield return new PaneStateControl("weather-saved-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading saved places…");
+            foreach (var control in Notices())
+                yield return control;
+            foreach (var control in SearchControls())
+                yield return control;
+            if (HasSearchCredit)
+                yield return PaneControl.For<WeatherCredits, WeatherCreditsControl>("weather-credits", PaneRegion.Main,
+                    new([], false, false, true));
+            yield break;
+        }
+
         var refresh = ActiveRefresh;
         if (refresh is not null)
             yield return new PaneTextControl("weather-refresh-progress", PaneRegion.CommandActions,
@@ -107,6 +138,8 @@ public sealed class WeatherTab : ControlPane
                     Kind = PaneActionKind.Refresh,
                     Busy = refresh is not null,
                 });
+        if (Navigation is not null)
+            yield return SetupLink("weather-add-place", PaneRegion.CommandActions, WeatherPaneView.SetupTitle, WeatherPaneView.Setup);
 
         if (_places is { Count: > 0 } tabs)
             yield return PaneControl.For<WeatherPlaceTabs, WeatherTabsControl>("weather-places", PaneRegion.Top,
@@ -114,13 +147,8 @@ public sealed class WeatherTab : ControlPane
                 {
                     NoneSelected = RouteUnavailable,
                 });
-        if (_loadFailed)
-            yield return new PaneStateControl("weather-saved-unavailable", PaneRegion.Top, PaneStateKind.Error,
-                "Saved places are temporarily unavailable.", new("Try again", Handle(LoadSavedAsync)));
-        if (_writeError is { } error)
-            yield return new PaneStateControl("weather-write-error", PaneRegion.Top, PaneStateKind.Error, error);
-        if (_notice is { } notice)
-            yield return new PaneStateControl("weather-write-notice", PaneRegion.Top, PaneStateKind.Notice, notice);
+        foreach (var control in Notices())
+            yield return control;
         if (refresh is null && LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Reconnect } failed)
             yield return new PaneStateControl("weather-refresh-failed", PaneRegion.Top, PaneStateKind.Error,
                 $"Couldn't refresh weather. {failed.Message}".TrimEnd());
@@ -162,12 +190,29 @@ public sealed class WeatherTab : ControlPane
             showAlertsCredit = available.Any(place => ActiveAlerts(_weather[place.Location.Id].Alerts, now).Count > 0);
         }
 
-        foreach (var control in SettingsControls())
+        yield return PaneControl.For<WeatherUnitPicker, WeatherUnitControl>("weather-units", PaneRegion.Main,
+            new(_unit, _unitSaving || _places is null, Handle<TemperatureUnit>(SetUnitAsync)));
+        foreach (var control in SearchControls())
             yield return control;
-        var showSearchCredit = !_searching && !_searchFailed && _results is { Count: > 0 };
-        if (forecasts.Length > 0 || showAlertsCredit || showRadarCredit || showSearchCredit)
+        if (forecasts.Length > 0 || showAlertsCredit || showRadarCredit || HasSearchCredit)
             yield return PaneControl.For<WeatherCredits, WeatherCreditsControl>("weather-credits", PaneRegion.Main,
-                new(forecasts, showAlertsCredit, showRadarCredit, showSearchCredit));
+                new(forecasts, showAlertsCredit, showRadarCredit, HasSearchCredit));
+    }
+
+    private bool HasSearchCredit => !_searching && !_searchFailed && _results is { Count: > 0 };
+
+    private static PaneControl SetupLink(string id, PaneRegion region, string label, PaneDestination destination) =>
+        PaneControl.For<PaneDestinationLink, (string, PaneDestination?)>(id, region, (label, destination));
+
+    private IEnumerable<PaneControl> Notices()
+    {
+        if (_loadFailed)
+            yield return new PaneStateControl("weather-saved-unavailable", PaneRegion.Top, PaneStateKind.Error,
+                "Saved places are temporarily unavailable.", new("Try again", Handle(LoadSavedAsync)));
+        if (_writeError is { } error)
+            yield return new PaneStateControl("weather-write-error", PaneRegion.Top, PaneStateKind.Error, error);
+        if (_notice is { } notice)
+            yield return new PaneStateControl("weather-write-notice", PaneRegion.Top, PaneStateKind.Notice, notice);
     }
 
     private IEnumerable<PaneControl> PlaceControls(SavedWeatherPlace selected, PlaceWeather weather, IReadOnlyList<WeatherAlert> active,
@@ -214,10 +259,8 @@ public sealed class WeatherTab : ControlPane
                 Bind(selected, RemoveAsync)));
     }
 
-    private IEnumerable<PaneControl> SettingsControls()
+    private IEnumerable<PaneControl> SearchControls()
     {
-        yield return PaneControl.For<WeatherUnitPicker, WeatherUnitControl>("weather-units", PaneRegion.Main,
-            new(_unit, _unitSaving || _places is null, Handle<TemperatureUnit>(SetUnitAsync)));
         yield return PaneControl.For<WeatherPlaceSearch, WeatherSearchControl>("weather-search", PaneRegion.Main,
             new(_query, _searching, Handle<string>(query => { _query = query; return Task.CompletedTask; }), Handle(SearchAsync)));
         if (_searchFailed)
@@ -237,7 +280,7 @@ public sealed class WeatherTab : ControlPane
                         [new(saved ? "Saved" : "Save place", Bind(location, SaveAsync))
                         {
                             AccessibleLabel = saved ? $"{PlaceName(location)} is saved" : $"Save {PlaceName(location)}",
-                            Disabled = _writing || saved || _places is null,
+                            Disabled = _writing || saved || _places is null || _loadFailed,
                         }]);
                 }).ToArray());
     }
@@ -426,7 +469,7 @@ public sealed class WeatherTab : ControlPane
     /// <summary>Applies each place's latest readings, then reads the selected place directly for whatever it still lacks.</summary>
     private async Task LoadReadingsAsync()
     {
-        if (_places is not { } places) return;
+        if (IsSetup || _places is not { } places) return;
         foreach (var place in places)
         {
             PlaceReadings latest;
@@ -511,9 +554,26 @@ public sealed class WeatherTab : ControlPane
         if (_routeApplied && destination == _destination) return;
         var arrival = _routeApplied;
         var overview = _overviewRequested;
+        var previous = _destination;
+        var wasSetup = IsSetup;
         _routeApplied = true;
         _destination = destination;
         _overviewRequested = false;
+        if (IsSetup)
+        {
+            _setupReturn = previous;
+            _setupSaved = null;
+            _notice = _writeError = null;
+            _results = null;
+            _searchFailed = false;
+            return;
+        }
+        if (wasSetup)
+        {
+            _notice = _writeError = null;
+            _results = null;
+            _searchFailed = false;
+        }
 
         SavedWeatherPlace? next;
         if (destination?.ItemId is { } item)
@@ -542,7 +602,7 @@ public sealed class WeatherTab : ControlPane
     /// </summary>
     private void ReadMissing(SavedWeatherPlace place)
     {
-        if (!_restored || !_weather.TryGetValue(place.Location.Id, out var weather)) return;
+        if (IsSetup || !_restored || !_weather.TryGetValue(place.Location.Id, out var weather)) return;
         if (weather.Report is null && weather.WeatherRequest is null && !weather.WeatherFailed)
             _ = ReadInBackgroundAsync(() => ReadWeatherAsync(place, weather));
         if (weather.Alerts is null && weather.AlertsRequest is null && !weather.AlertsFailed)
@@ -654,7 +714,9 @@ public sealed class WeatherTab : ControlPane
 
     private async Task SearchAsync()
     {
-        if (_searching) return;
+        if (_searching || _writing) return;
+        _setupSaved = null;
+        _writeError = null;
         var query = _query.Trim();
         _results = null;
         _searchFailed = false;
@@ -685,14 +747,24 @@ public sealed class WeatherTab : ControlPane
     private async Task SaveAsync(WeatherLocation location)
     {
         var origin = _destination;
+        var fromSetup = IsSetup;
         var saved = false;
         await WriteAsync(async () =>
         {
+            _setupSaved = null;
             switch (await Inputs.SaveAsync(location, Lifetime))
             {
                 case SaveWeatherPlaceResult.Saved:
-                    _preferredId = location.Id;
-                    _notice = "Place saved.";
+                    if (fromSetup)
+                    {
+                        if (!Lifetime.IsCancellationRequested && _destination == origin)
+                            _setupSaved = location;
+                    }
+                    else
+                    {
+                        _preferredId = location.Id;
+                        _notice = "Place saved.";
+                    }
                     saved = true;
                     break;
                 case SaveWeatherPlaceResult.AlreadySaved:
@@ -704,7 +776,7 @@ public sealed class WeatherTab : ControlPane
             }
         });
         // The new place is shown, so its link replaces the one in the address bar.
-        if (saved && _selectedId == location.Id)
+        if (!fromSetup && saved && _selectedId == location.Id)
             await NavigateFromAsync(origin, WeatherPaneView.Place(location.Id));
     }
 

@@ -659,6 +659,12 @@ Resolve selections independently of filters and list pages through the pane's ow
 inputs. Treat a missing or inaccessible item identically, cancel obsolete reads, and never run
 actions from a route.
 
+Weather and News own `/weather/setup` and `/news/setup` through their descriptors' literal
+section routes. These destinations show the existing search or subscription controls without
+opening the reader. When a module is disabled, its route-only descriptor serves a labeled
+fallback with a link back to Today. Keep those routes resolvable separately from which reader
+links are visible in navigation.
+
   ```csharp
   protected override IEnumerable<PaneControl> DescribeControls()
   {

@@ -1,0 +1,22 @@
+@using Microsoft.JSInterop
+@inherits PaneControlComponent<string>
+
+<h3 tabindex="-1" @ref="_heading">@Model</h3>
+<PaneDestinationLink Model="@( ("Back to Today", (PaneDestination?)null) )" Context="Context" />
+
+@code {
+    private ElementReference _heading;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await _heading.FocusAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser closed before it could receive focus.
+        }
+    }
+}

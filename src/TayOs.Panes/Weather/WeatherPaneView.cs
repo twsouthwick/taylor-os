@@ -18,9 +18,14 @@ public sealed class WeatherPaneView : ControlPaneView<WeatherTab>, IPaneView
     public static string RefreshTitle => TayOs.Weather.WeatherRefreshRequest.Title;
 
     public const string PaneId = "weather";
+    internal const string SetupTitle = "Add a weather place";
+    private const string SetupSection = "setup";
+    public static PaneDestination Setup { get; } = new(PaneId, Section: SetupSection);
+    internal static PaneDetailRoute SetupRoute { get; } = PaneDetailRoute.ForSection(SetupSection);
 
     private static readonly PaneDetailRoute[] Routes =
     [
+        SetupRoute,
         new("places/{placeId}", PaneRouteParameter.Create<long>("placeId", TryParsePlaceId,
             (destination, id) => destination with { ItemId = FormatPlaceId(id) },
             destination => destination.ItemId))
@@ -43,3 +48,6 @@ public sealed class WeatherPaneView : ControlPaneView<WeatherTab>, IPaneView
 
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<WeatherTodayCard>("weather-today", PaneRegion.Side)];
 }
+
+public sealed class WeatherSetupUnavailableView() : UnavailableSetupView(new WeatherPaneView(),
+    WeatherPaneView.SetupTitle, WeatherPaneView.SetupRoute);

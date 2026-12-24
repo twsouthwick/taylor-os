@@ -58,6 +58,48 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
+    public async Task DirectSetupSavesFirstAndAdditionalPlacesWithoutOpeningOrRefreshingTheReader()
+    {
+        var inputs = new WeatherInputsFake { Unit = TemperatureUnit.Fahrenheit };
+        await using var context = CreateContext(inputs);
+        var routed = new RoutedWeather(context, WeatherPaneView.Setup);
+        var tab = routed.Tab;
+        context.JSInterop.VerifyInvoke("Blazor._internal.domWrapper.focus");
+        Assert.Equal("./", tab.Find("a.pane-setup-link").GetAttribute("href"));
+        Assert.Empty(tab.FindAll(".weather-tabs, [data-state=weather-saved-empty]"));
+        Assert.Empty(tab.FindAll("a[href^='./weather/places/']"));
+
+        await tab.Find("#weather-query").InputAsync("P");
+        await tab.Find("form").SubmitAsync();
+        Assert.Contains("Enter a city or postal code", tab.Find("[data-state=weather-write-notice]").TextContent);
+        Assert.Empty(inputs.Places);
+
+        await tab.Find("#weather-query").InputAsync("Portland");
+        await tab.Find("form").SubmitAsync();
+        await tab.Find("button[aria-label='Save Portland, Oregon, United States']").ClickAsync(new());
+        Assert.Contains("Saved Portland, Oregon, United States", tab.Find("[data-state=weather-place-saved]").TextContent);
+        Assert.Equal($"./weather/places/{Oregon.Id}", tab.Find("a[href^='./weather/places/']").GetAttribute("href"));
+        Assert.Empty(inputs.Reads);
+        Assert.Empty(routed.Navigations);
+        Assert.False(Assert.Single(inputs.Places).IsDefault);
+
+        routed.Go(WeatherPaneView.Place(Oregon.Id));
+        Assert.Single(inputs.Reads);
+        await inputs.SetDefaultAsync(Oregon.Id, default);
+        Assert.Equal("./weather/setup", tab.Find("a[href='./weather/setup']").GetAttribute("href"));
+        routed.Go(WeatherPaneView.Setup);
+        Assert.Equal($"./weather/places/{Oregon.Id}", tab.Find("a[href^='./weather/places/']").GetAttribute("href"));
+        Assert.Empty(tab.FindAll("[data-state=weather-place-saved]"));
+
+        await tab.Find("form").SubmitAsync();
+        await tab.Find("button[aria-label='Save Portland, Maine, United States']").ClickAsync(new());
+        Assert.Contains("Saved Portland, Maine, United States", tab.Find("[data-state=weather-place-saved]").TextContent);
+        Assert.Equal(Oregon.Id, Assert.Single(inputs.Places, place => place.IsDefault).Location.Id);
+        Assert.Equal(TemperatureUnit.Fahrenheit, inputs.Unit);
+        Assert.Equal([Oregon.Id], inputs.Reads);
+    }
+
+    [Fact]
     public async Task PlacesAreTabsWithTheDefaultFirstAndSwitchingShowsEachPlacesOwnWeather()
     {
         var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false), new(Leeds, null, false), new(Anchorage, null, false))
@@ -1109,6 +1151,7 @@ public sealed class WeatherTabTests
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
             .AddSingleton<TimeProvider>(clock ?? new(Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton(orchestrator ?? Substitute.For<IAgentOrchestratorService>())
+            .AddSingleton(new PaneRoutes([new WeatherPaneView()]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         return context;
     }
