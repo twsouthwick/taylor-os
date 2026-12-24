@@ -395,7 +395,7 @@ internal sealed class ConnectedAccountOAuthHandler(
         var target = properties.GetString(ConnectedAccountOAuth.ConnectionKey) is { } id
             ? new ReconnectTarget(id, Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.RevisionKey)!, "N")) : null;
         var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.Provider.ClientId);
-        await using var scope = await serviceScopes.CreateUserScopeAsync(user);
+        await using var scope = await serviceScopes.CreateUserScopeAsync(user, ct);
         var store = scope.ServiceProvider.GetRequiredKeyedService<IProviderAccountStore>(registration.ProviderId);
         var (outcome, _) = await store.SaveGrantAsync(target, profile, tokens, ct, granted);
         if (granted != selected && outcome is "connected" or "reconnected")

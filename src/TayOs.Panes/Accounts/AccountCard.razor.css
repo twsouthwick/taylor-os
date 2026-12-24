@@ -85,12 +85,6 @@
 .account-card__sections {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    gap: 0.6rem;
-}
-
-@container accounts (min-width: 48rem) {
-    .account-card__sections:has(> :nth-child(2)) {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
 }

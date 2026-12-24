@@ -66,7 +66,7 @@ internal sealed class NewsRefreshScheduler(
         {
             try
             {
-                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId);
+                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId, ct);
                 await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
                     .QueueAsync(ScheduledRefresh(slot, dueBefore), ct);
             }

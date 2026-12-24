@@ -42,7 +42,7 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
             builder.TayOs.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(NewsJobKinds.DigestNews,
                 replaySafe: true, lane: ":news", coalescing: JobCoalescing.SameKind, connection: JobConnection.None)))
         {
-            await using var scope = legacy.CreateUserScope(owner);
+            await using var scope = await legacy.CreateUserScopeAsync(owner);
             await scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new("legacy", "news",
                 "Refresh News digest", Kind: NewsJobKinds.DigestNews));
         }
@@ -57,7 +57,7 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
             builder.TayOs.AddNews().AddAgents();
             builder.Services.AddNewsPaneInputs();
         });
-        await using var ownerScope = services.CreateUserScope(owner);
+        await using var ownerScope = await services.CreateUserScopeAsync(owner);
         var pane = ownerScope.ServiceProvider.GetRequiredService<INewsDigestRuns>();
         var history = ownerScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
 
@@ -110,7 +110,7 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         }
         var digest = await ownerScope.ServiceProvider.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(default);
         Assert.Equal(url, Assert.Single(Assert.Single(digest!.Developments).Sources).Url);
-        await using var otherScope = services.CreateUserScope(other);
+        await using var otherScope = await services.CreateUserScopeAsync(other);
         var otherHistory = otherScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
         Assert.Empty((await otherHistory.ListAsync(null, default)).Runs);
         Assert.False(await otherHistory.CancelAsync(Guid.Parse(run.Id), default));

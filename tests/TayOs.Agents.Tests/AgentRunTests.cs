@@ -31,8 +31,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var access = new ToolAccess(alice, feed);
         var agent = new FakeAgent();
         await using var services = BuildServices(factory, agent, access);
-        await using var aliceScope = services.CreateUserScope(alice);
-        await using var bobScope = services.CreateUserScope(bob);
+        await using var aliceScope = await services.CreateUserScopeAsync(alice);
+        await using var bobScope = await services.CreateUserScopeAsync(bob);
         var runs = aliceScope.ServiceProvider.GetRequiredService<AgentRunService>();
         var otherRuns = bobScope.ServiceProvider.GetRequiredService<AgentRunService>();
         var jobs = aliceScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
@@ -104,7 +104,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             }
         };
         await using var services = BuildServices(factory, agent, access, allowHostedInference: scenario != "disabled");
-        await using var scope = services.CreateUserScope(owner);
+        await using var scope = await services.CreateUserScopeAsync(owner);
         var runs = scope.ServiceProvider.GetRequiredService<AgentRunService>();
         var jobs = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var id = await runs.StartAsync("scenario", new("test.agent", "v1", "Summarize the selected feed.",
@@ -157,8 +157,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var builtIn = new BuiltInAgentDefinition("test.read", "1", "Read feed", "Synthetic agent.", "Original instructions.",
             [new(TestAgentTools.Feed, true), new(TestAgentTools.Mail, false)]);
         await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(builtIn));
-        await using var aliceScope = services.CreateUserScope(alice);
-        await using var bobScope = services.CreateUserScope(bob);
+        await using var aliceScope = await services.CreateUserScopeAsync(alice);
+        await using var bobScope = await services.CreateUserScopeAsync(bob);
         var owner = aliceScope.ServiceProvider;
         var other = bobScope.ServiceProvider;
         var agents = owner.GetRequiredService<IPrivateAgents>();
@@ -210,7 +210,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
                 service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, TestAgentTools.Mail)));
         }))
         {
-            await using var missingScope = withoutOptionalTool.CreateUserScope(alice);
+            await using var missingScope = await withoutOptionalTool.CreateUserScopeAsync(alice);
             var missingTool = await missingScope.ServiceProvider.GetRequiredService<IPrivateAgents>().LoadAsync(default);
             Assert.DoesNotContain(missingTool.Tools, tool => tool.Id == TestAgentTools.Mail);
             Assert.Empty(Assert.Single(missingTool.Agents).UnavailableTools);
@@ -287,7 +287,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             builder.TayOs.AddAgentWorkflow(workflow).AddJob<JsonElement, TestWorkflowHandler>(workflow.Kind, replaySafe: true,
                 connection: JobConnection.None);
         });
-        await using var scope = services.CreateUserScope(owner);
+        await using var scope = await services.CreateUserScopeAsync(owner);
         var definition = scope.ServiceProvider.GetRequiredService<BuiltInAgentCatalog>().Snapshot("test.workflow", "1", []);
         var queued = await scope.ServiceProvider.GetRequiredService<AgentRunService>().QueueAsync("workflow-run", definition,
             AgentRunTrigger.EntryPoint, allowHostedInference: true, default);
@@ -344,8 +344,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var access = new ToolAccess(alice, feed);
         var agent = new FakeAgent();
         await using var services = BuildServices(factory, agent, access);
-        await using var aliceScope = services.CreateUserScope(alice);
-        await using var bobScope = services.CreateUserScope(bob);
+        await using var aliceScope = await services.CreateUserScopeAsync(alice);
+        await using var bobScope = await services.CreateUserScopeAsync(bob);
         var runs = aliceScope.ServiceProvider.GetRequiredService<AgentRunService>();
         var history = aliceScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
         var otherHistory = bobScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
@@ -441,8 +441,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var agent = new FakeAgent();
         await using var services = BuildServices(factory, agent, new(alice, new AgentFeedTarget(Guid.NewGuid())));
-        await using var aliceScope = services.CreateUserScope(alice);
-        await using var bobScope = services.CreateUserScope(bob);
+        await using var aliceScope = await services.CreateUserScopeAsync(alice);
+        await using var bobScope = await services.CreateUserScopeAsync(bob);
         var runs = aliceScope.ServiceProvider.GetRequiredService<AgentRunService>();
         var history = aliceScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
         var bobHistory = bobScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();

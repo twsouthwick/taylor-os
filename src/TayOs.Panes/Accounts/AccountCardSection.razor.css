@@ -2,9 +2,10 @@
     display: grid;
     align-content: start;
     min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-small);
-    background: var(--surface);
+}
+
+.account-section + .account-section {
+    border-top: 1px solid var(--line);
 }
 
 .account-section__heading {
@@ -14,17 +15,27 @@
 
 .account-section__header {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 0.6rem;
     inline-size: 100%;
     min-height: 2.75rem;
     padding: 0.35rem 0.4rem 0.35rem 0.75rem;
     border: 0;
-    border-radius: var(--radius-small);
+    border-radius: 0;
     background: transparent;
     color: var(--text);
     text-align: start;
+}
+
+.account-section:first-child .account-section__header {
+    border-start-start-radius: calc(var(--radius-small) - 1px);
+    border-start-end-radius: calc(var(--radius-small) - 1px);
+}
+
+.account-section:last-child .account-section__header[aria-expanded="false"] {
+    border-end-start-radius: calc(var(--radius-small) - 1px);
+    border-end-end-radius: calc(var(--radius-small) - 1px);
 }
 
 .account-section__header:enabled:hover {
@@ -36,18 +47,23 @@
     cursor: default;
 }
 
+.account-section__label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.1rem 0.6rem;
+    min-width: 0;
+}
+
 .account-section__title {
     font-size: 0.9375rem;
     font-weight: 650;
 }
 
 .account-section__summary {
-    overflow: hidden;
     color: var(--text-muted);
     font-size: 0.8125rem;
     font-weight: 400;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .account-section__chevron {
@@ -75,5 +91,5 @@
     display: grid;
     gap: 0.6rem;
     padding: 0.25rem 0.75rem 0.75rem;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }

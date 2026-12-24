@@ -212,7 +212,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public async Task<JobOutcome> ExecuteAsync(JobSnapshot job, CancellationToken ct = default)
     {
         var entry = Assert.Single(Services.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
-        await using var scope = Services.CreateUserScope(job.OwnerId);
+        await using var scope = await Services.CreateUserScopeAsync(job.OwnerId);
         return await entry.RunAsync(scope.ServiceProvider, job.Payload,
             TestUsers.ExecutionIn(scope.ServiceProvider, entry, job, System.GetRequiredService<IJobLeaseStore>()), ct);
     }

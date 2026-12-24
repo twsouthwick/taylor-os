@@ -2,7 +2,9 @@ using AngleSharp.Dom;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
+using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
+using TayOs.Services;
 using Xunit;
 
 namespace TayOs.Panes.Tests.Accounts;
@@ -40,6 +42,39 @@ public sealed class AccountFoldersTests
         Assert.Collection(tab.FindAll("[role=treeitem]"),
             row => Assert.Equal("Projects", row.GetAttribute("aria-label")),
             row => Assert.Equal("Builds", row.GetAttribute("aria-label")));
+    }
+
+    [Fact]
+    public async Task AccountSectionsFormOneOrderedSetThatOpensIndependently()
+    {
+        var folders = new FakeFolders();
+        await using var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([], [
+            new("personal", "Personal mail", "Outlook", "/fake/reconnect/personal", "/fake/remove/personal",
+                ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead, AccountsTabTests.Outlook)
+        ]));
+        context.Services.AddSingleton<IMailFolderSelection>(folders);
+        context.Services.AddSingleton<IAccountFolderTree>(folders);
+        context.Services.AddSingleton<ICalendarPaneSource>(new AccountsTabTests.FakeCalendars(
+            [new CalendarAccount("personal", "Personal mail", null, [], null)]));
+        var tab = AccountsTabTests.Render(context);
+
+        Assert.Equal(["access", "calendars", "folders"], Sections(tab).Select(section => section.GetAttribute("data-section")));
+        Assert.Equal(["Change access", "Calendars", "Folders"],
+            Sections(tab).Select(section => section.QuerySelector(".account-section__title")?.TextContent));
+        Assert.Equal(3, tab.FindAll(".account-card > .account-card__sections > .account-section").Count);
+        Assert.Equal([false, false, false], Expanded(tab));
+
+        await tab.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
+        Assert.Equal([false, true, false], Expanded(tab));
+        Assert.Equal(["access", "calendars", "folders"], Sections(tab).Select(section => section.GetAttribute("data-section")));
+
+        await OpenAsync(tab);
+        Assert.Equal([false, true, true], Expanded(tab));
+
+        await tab.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
+        Assert.Equal([false, false, true], Expanded(tab));
+        Assert.True(tab.Find("[data-section=calendars] .account-section__body").HasAttribute("hidden"));
+        Assert.False(tab.Find("[data-section=folders] .account-section__body").HasAttribute("hidden"));
     }
 
     [Fact]
@@ -149,6 +184,11 @@ public sealed class AccountFoldersTests
         context.Services.AddSingleton<IAccountFolderTree>(folders);
         return context;
     }
+
+    private static IReadOnlyList<IElement> Sections(IRenderedComponent<AccountsTab> tab) => tab.FindAll(".account-section");
+
+    private static bool[] Expanded(IRenderedComponent<AccountsTab> tab) =>
+        [.. Sections(tab).Select(section => section.QuerySelector(".account-section__header")?.GetAttribute("aria-expanded") == "true")];
 
     private static string Summary(IRenderedComponent<AccountsTab> tab) =>
         tab.Find("[data-section=folders] .account-section__summary").TextContent;

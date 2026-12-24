@@ -802,6 +802,14 @@ stores in `TayOs.Data` use the internal `CreatePlatformDbContextAsync()` to get 
 `TayOsDbContext`. Use resource keys such as a connection alias or job ID within that scope;
 don't add an owner parameter to a normal store API or bypass those filters.
 
+Inject `ITayOsUser` for the current owner's features, such as `user.Accounts` and `user.Feeds`. The
+platform builds it once per scope by running the `IUserFeatureContext` chain when the scope binds its
+owner: `CreateUserScopeAsync` (jobs, schedulers and other system-to-user hops), the HTTP request
+middleware, and the Blazor circuit handler before the circuit's components run. A circuit keeps the
+same user for its lifetime. The chain never runs in a DI factory, so resolving `ITayOsUser` in a scope
+that hasn't built it, such as a system scope, throws `InvalidOperationException`. Add user features
+with a link; see [Feature hosts and feature chains](#feature-hosts-and-feature-chains).
+
 Cross-owner work such as claiming jobs or retention starts a separate, explicit system scope
 with `CreateSystemScopeAsync()` and resolves the relevant system service there. A system scope
 has no `TayOsUser` and can't open a user context. When a scheduler finds work for one owner,
@@ -1145,7 +1153,7 @@ Links run in ascending order, preserving registration order for ties. The first 
 of a context/provider pair wins. Providers bind at `0`. Use a positive order for an override
 or decorator: read the earlier feature with `Features.Get<T>()`, then replace it with
 `Features.Set<T>(replacement)` or remove it with `Features.Set<T>(null)`. The platform grant
-scope filter runs last when account binding moves to the chain.
+scope filter runs after every account link.
 
 `AddKeyed<T>(key, item)` adds an entry by feature type and ordinal string key and rejects
 duplicates. Use `TryAddKeyed<T>` to leave an existing entry alone, `RemoveKeyed<T>` to remove
@@ -1338,12 +1346,13 @@ Provider extensions compose at three levels:
    and distinct. Providers with a special returned-scope format register an `AddAccountScopeNormalizer`
    callback. The host only counts grants inside the current selection.
    Feed providers use `AddFeedProvider` and can register their own database model plugins.
-2. **User:** The platform builds an `ITayOsUser` from the current owner in each request, circuit or
-   job scope. Register `IUserFeatureContributor` implementations with `AddUserFeatureContributor<T>`.
-   Add factories with `ITayOsUserBuilder.AddFeature<T>`; they're called on first read, not during
-   user construction. The platform exposes the user's accounts (`user.Accounts`, including
-   `ListAsync` and lookup by alias) and feed sources (`user.Feeds`) as read-only features. The user's
-   one-shot change token observes both account and feed changes.
+2. **User:** The platform builds an `ITayOsUser` from the current owner when each user scope, request
+   or circuit binds its owner (see [Current user and persistence](#current-user-and-persistence)). Add
+   or change user features with an `IFeatureProvider<IUserFeatureContext>` link registered through
+   `AddFeatureProvider<IUserFeatureContext, T>()`; the user's `Features` is writable, so a later link can
+   replace or remove what an earlier one set. The platform link exposes the user's accounts
+   (`user.Accounts`, including `ListAsync` and lookup by alias) and feed sources (`user.Feeds`). The
+   user's one-shot change token observes both account and feed changes.
 3. **Account:** Implement the provider's account link. Return at once unless
    `context.ProviderRow<TRow>()` is the provider's own row, then set each feature with
    `context.Bind<TFeature>(create)`, which sets it only when the grant allows it. Features capture the

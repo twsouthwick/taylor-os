@@ -180,7 +180,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         client.DefaultRequestHeaders.Add(OwnerHeader, owner.ToString());
         Assert.Contains("<title>Dashboard</title>", await client.GetStringAsync("/", ct), StringComparison.Ordinal);
 
-        await using var user = app.Services.CreateUserScope(owner);
+        await using var user = await app.Services.CreateUserScopeAsync(owner);
         var services = user.ServiceProvider;
         Assert.Empty(services.GetRequiredService<ConnectedAccountSettings>().Diagnostics);
         string[] expectedAccountProviders = provider is ConnectedAccountProviders.Google or ConnectedAccountProviders.Graph
@@ -267,7 +267,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         client.DefaultRequestHeaders.Add(OwnerHeader, seed.Owner.ToString());
         Assert.Contains("<title>Dashboard</title>", await client.GetStringAsync("/", ct), StringComparison.Ordinal);
 
-        await using var user = app.Services.CreateUserScope(seed.Owner);
+        await using var user = await app.Services.CreateUserScopeAsync(seed.Owner);
         var services = user.ServiceProvider;
         var panes = services.GetServices<IPaneView>().Select(pane => pane.Id).ToArray();
         Assert.Equal(mail, panes.Contains("mail"));
@@ -417,7 +417,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Owner = await services.GetRequiredService<AppUserStore>().ResolveAsync("https://issuer.example.test", "module-owner", null, ct);
             if (!provider)
                 return;
-            await using var scope = services.CreateUserScope(Owner);
+            await using var scope = await services.CreateUserScopeAsync(Owner);
             var accounts = scope.ServiceProvider.GetRequiredService<AccountConnections>();
             Assert.Equal("connected", await accounts.SaveAsync(SyncProvider.ProviderKind.Id, null,
                 new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",

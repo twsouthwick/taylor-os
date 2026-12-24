@@ -147,12 +147,6 @@ public static class TayOsBuilderExtensions
             .Select(service => service.ImplementationInstance)
             .OfType<ProviderHttpClient>();
 
-        public ITayOsBuilder AddUserFeatureContributor<TContributor>() where TContributor : class, IUserFeatureContributor
-        {
-            tayOs.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IUserFeatureContributor, TContributor>());
-            return tayOs;
-        }
-
         public ITayOsBuilder AddFeedProvider(FeedSourceKind kind, Func<IServiceProvider, IFeedProvider> factory)
         {
             tayOs.Builder.Services.TryAddKeyedScoped<IFeedProvider>(kind.Id, (services, _) => factory(services));

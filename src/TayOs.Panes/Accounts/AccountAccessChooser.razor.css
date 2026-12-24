@@ -5,8 +5,8 @@
 
 .account-access__choices {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-    gap: 0.5rem 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 0.6rem 1rem;
 }
 
 .account-access__choices label {
@@ -15,17 +15,41 @@
     align-content: start;
     align-items: baseline;
     column-gap: 0.4rem;
-    overflow-wrap: anywhere;
+    row-gap: 0.15rem;
 }
 
 .account-access__choices input {
     margin: 0;
 }
 
-.account-access__choices code {
+.account-access__label {
+    font-weight: 600;
+}
+
+.account-access__choices .account-access__scopes {
     grid-column: 2;
 }
 
-.account-access code {
-    overflow-wrap: anywhere;
+.account-access__sign-in {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.5rem;
+    margin-block: 0.75rem 0;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.account-access__scopes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.35rem;
+    min-width: 0;
+}
+
+.account-access__scopes code {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    overflow-wrap: normal;
+    word-break: normal;
 }

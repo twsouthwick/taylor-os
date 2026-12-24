@@ -42,17 +42,6 @@ public static class AccountAccessText
         + $"Calendar: {access.Describe(ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "read and change")}"
         + string.Concat(AdditionalLabels(access, areas).Select(label => $" · {label}"));
 
-    /// <summary>A short summary such as "Mail read + move · Calendar read".</summary>
-    public static string Compact(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas = null)
-    {
-        string? Part(string name, ConnectedAccountAccess read, ConnectedAccountAccess write, string writeLabel) =>
-            access.HasFlag(write) ? $"{name} read + {writeLabel}" : access.HasFlag(read) ? $"{name} read" : null;
-        string[] parts = [.. new[] { Part("Mail", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "move"),
-            Part("Calendar", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "change") }.OfType<string>(),
-            .. AdditionalLabels(access, areas)];
-        return parts.Length == 0 ? "No access" : string.Join(" · ", parts);
-    }
-
     private static IEnumerable<string> AdditionalLabels(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas) =>
         (areas ?? []).Where(area => access.HasFlag(area.Access)).Select(area => area.Label).OfType<string>();
 
