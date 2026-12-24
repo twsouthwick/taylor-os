@@ -863,6 +863,8 @@ generates it. For a non-isolated run, find `Parameters:authelia-password` with
 `dotnet user-secrets list --project src/TayOs.AppHost` (this also prints other AppHost secrets).
 To replace the default account, configure `Authelia:Users` entries with `Username`,
 `DisplayName`, and `Email`. These local accounts share the `authelia-password` parameter.
+The sign-in name in the dashboard masthead opens personal Settings, where you can change
+the browser-local theme or sign out. The dashboard's Manage panes stay in the dashboard.
 The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 

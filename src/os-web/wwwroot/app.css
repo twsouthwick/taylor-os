@@ -144,15 +144,6 @@ theme-picker label {
 }
 
 @media (max-width: 36rem) {
-    .theme-picker-caption {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        clip-path: inset(50%);
-        overflow: hidden;
-        white-space: nowrap;
-    }
-
     select,
     input,
     textarea {

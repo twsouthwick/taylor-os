@@ -1,0 +1,15 @@
+@page "/settings"
+@attribute [Authorize(Policy = OwnerIdentity.Policy)]
+@using TayOs.Services
+
+<PageTitle>Settings | Taylor OS</PageTitle>
+
+<main class="settings">
+    <a href="./">Back to dashboard</a>
+    <h1 tabindex="-1">Settings</h1>
+    <theme-picker></theme-picker>
+    <form method="post" action="auth/sign-out">
+        <AntiforgeryToken />
+        <button type="submit">Sign out</button>
+    </form>
+</main>
