@@ -100,13 +100,9 @@ else
             @if (ShowActivePane && CurrentTab is { } activeTab)
             {
                 var page = activeTab.ControlPage;
-                <CascadingValue @key="ActivePaneKey" Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
-                    <DynamicComponent @key="(activeTab.Id, page.Context.OwnerId)" Type="page.ControllerType"
-                                      Parameters="@(new Dictionary<string, object>
-                                      {
-                                          [nameof(ControlPane.Title)] = activeTab.Title,
-                                          [nameof(PaneComponent.Context)] = page.Context
-                                      })" />
+                <CascadingValue @key="(ActivePaneKey, activeTab.Id, page.Context.OwnerId)"
+                                Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
+                    @(page.Content(page.Context))
                 </CascadingValue>
             }
         </main>

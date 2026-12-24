@@ -13,7 +13,8 @@ internal static class AccountsPaneInputs
         services.TryAddSingleton<ConnectedAccountScopes>();
         services.TryAddScoped<IAccountsPaneSource, AccountsPaneSource>();
         services.TryAddScoped<IAccountFolderTree, AccountFolderTree>();
-        return services;
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITodaySetupSource, AccountsTodaySetup>());
+        return services.AddPaneView<AccountsPaneView>();
     }
 
     private sealed class AccountsPaneSource(ConnectedAccountSettings settings, ConnectedAccountScopes scopes, ITayOsUser user) : IAccountsPaneSource

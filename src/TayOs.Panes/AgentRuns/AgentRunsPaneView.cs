@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace TayOs.Components.Panes.AgentRuns;
 
 public sealed class AgentRunsPaneView : ControlPaneView<AgentRunsTab>, IPaneView
@@ -21,7 +19,4 @@ public sealed class AgentRunsPaneView : ControlPaneView<AgentRunsTab>, IPaneView
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
 
     public static PaneDestination Run(Guid id) => new(PaneId, ItemId: id.ToString("D"));
-
-    public static bool ShouldRegister(IServiceCollection services) =>
-        services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IAgentRunHistory));
 }

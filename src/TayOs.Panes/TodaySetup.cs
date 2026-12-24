@@ -5,7 +5,7 @@ namespace TayOs.Components.Panes;
 /// <summary>
 /// A kind of source an owner can add, contributed by the pane that owns it. Today uses these to show a welcome area while
 /// the owner has no sources, and a compact way to add more once it does. Register it from the pane's
-/// <see cref="IPaneView.RegisterServices"/> with <c>TryAddEnumerable</c>; registration order is the order of its choices.
+/// <c>Add&lt;Pane&gt;PaneInputs()</c> extension with <c>TryAddEnumerable</c>; registration order is the order of its choices.
 /// </summary>
 public interface ITodaySetupSource
 {

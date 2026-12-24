@@ -11,7 +11,7 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             Group = pane.Group,
             TabGroup = pane.TabGroup,
             ShowsWorkQueue = pane.ShowsWorkQueue,
-            ControlPage = new(pane.ControlPaneType, context)
+            ControlPage = new(pane.Content, context)
         }).ToArray();
 
     public IEnumerable<PaneControl> TodayControls() => panes.SelectMany(pane => pane.TodayControls);

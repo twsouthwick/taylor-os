@@ -1,6 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-
 namespace TayOs.Components.Panes.Accounts;
 
 public sealed class AccountsPaneView : ControlPaneView<AccountsTab>, IPaneView
@@ -19,7 +16,4 @@ public sealed class AccountsPaneView : ControlPaneView<AccountsTab>, IPaneView
     public override string Icon => "◉";
     public PaneGroup Group => PaneGroup.Manage;
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
-
-    public static void RegisterServices(IServiceCollection services) =>
-        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITodaySetupSource, AccountsTodaySetup>());
 }

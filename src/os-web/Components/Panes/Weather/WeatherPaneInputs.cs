@@ -212,6 +212,7 @@ internal static class WeatherPaneInputs
         if (options?.ImplementationInstance is not Module.WeatherOptions { Enabled: true })
             return services.AddPaneView<WeatherSetupUnavailableView>();
         services.TryAddScoped<IWeatherPaneInputs, WeatherPaneSource>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITodaySetupSource, WeatherTodaySetup>());
         return services.AddPaneView<WeatherPaneView>();
     }
 }

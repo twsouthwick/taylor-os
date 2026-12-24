@@ -123,28 +123,18 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(tasks, services.Any(descriptor => descriptor.ServiceType == typeof(ITasksPaneInputs)));
         Assert.Equal(news, context.Services.GetRequiredService<TodayPaneFeatures>().News);
 
-        List<Type> expectedControllers = [typeof(TodayTab)];
-        if (weather) expectedControllers.Add(typeof(WeatherTab));
-        if (calendar) expectedControllers.Add(typeof(CalendarTab));
-        if (tasks) expectedControllers.Add(typeof(TasksTab));
-        if (mail) expectedControllers.Add(typeof(MailTab));
-        if (news) expectedControllers.Add(typeof(NewsTab));
-        if (mail) expectedControllers.Add(typeof(MessagesTab));
-        if (agents) expectedControllers.Add(typeof(AgentRunsTab));
-        expectedControllers.AddRange([typeof(CopilotSessionsTab), typeof(QueueTab), typeof(AccountsTab)]);
-        Assert.Equal(expectedControllers, tabs.Where(tab => tab.Group != PaneGroup.RouteOnly).Select(tab => tab.ControlPage.ControllerType));
         List<(string, PaneRegion)> expectedToday = [];
         if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
         if (tasks) expectedToday.Add(("tasks-today", PaneRegion.Side));
         if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
 
-        List<string> expectedSetup = [];
-        if (weather) expectedSetup.Add("WeatherTodaySetup");
-        if (news) expectedSetup.Add("NewsTodaySetup");
-        expectedSetup.Add("AccountsTodaySetup");
+        List<Type> expectedSetup = [];
+        if (weather) expectedSetup.Add(typeof(WeatherTodaySetup));
+        if (news) expectedSetup.Add(typeof(NewsTodaySetup));
+        expectedSetup.Add(typeof(AccountsTodaySetup));
         Assert.Equal(expectedSetup, services.Where(descriptor => descriptor.ServiceType == typeof(ITodaySetupSource))
-            .Select(descriptor => descriptor.ImplementationType!.Name));
+            .Select(descriptor => descriptor.ImplementationType));
     }
 
     [Theory]
@@ -169,6 +159,40 @@ public sealed class PaneViewRegistrationTests
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
         Assert.Equal(expectedWeather ? ["today", "weather", "copilot-sessions", "workstreams", "accounts"]
             : new[] { "today", "copilot-sessions", "workstreams", "accounts" }, panes);
+    }
+
+    [Fact]
+    public async Task ComposedPagesRenderTheirRegisteredPanes()
+    {
+        await using var context = new BunitContext();
+        AddModuleInputs(context.Services, mail: true, calendar: true, news: true, agents: true, tasks: true);
+        context.Services.AddSingleton(new WeatherOptions { Enabled = true }).AddPaneViews();
+
+        // Stub the controllers so this test exercises descriptor binding without starting pane-specific data loads.
+        (string Id, Type Controller)[] expected =
+        [
+            ("today", typeof(TodayTab)),
+            ("weather", typeof(WeatherTab)),
+            ("calendar", typeof(CalendarTab)),
+            ("tasks", typeof(TasksTab)),
+            ("mail", typeof(MailTab)),
+            ("news", typeof(NewsTab)),
+            ("messages", typeof(MessagesTab)),
+            ("agent-runs", typeof(AgentRunsTab)),
+            ("copilot-sessions", typeof(CopilotSessionsTab)),
+            ("workstreams", typeof(QueueTab)),
+            ("accounts", typeof(AccountsTab)),
+        ];
+        foreach (var (id, controller) in expected)
+            context.ComponentFactories.AddStub(type => type == controller, $"<p data-pane='{id}'></p>");
+
+        var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+        Assert.Equal(expected.Select(pane => pane.Id), tabs.Select(tab => tab.Id));
+        foreach (var tab in tabs)
+        {
+            var page = tab.ControlPage;
+            Assert.Single(context.Render(page.Content(page.Context)).FindAll($"[data-pane='{tab.Id}']"));
+        }
     }
 
     [Theory]

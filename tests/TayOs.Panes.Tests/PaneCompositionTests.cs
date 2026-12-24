@@ -2,7 +2,6 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
@@ -17,6 +16,7 @@ public sealed class PaneCompositionTests
     public void RegistrationIsOrderedIdempotentAndScoped()
     {
         var services = new ServiceCollection()
+            .AddSingleton(new PaneInput("Cancel"))
             .AddPaneView<SecondPane>()
             .AddPaneView<FirstPane>()
             .AddPaneView<SecondPane>();
@@ -37,7 +37,7 @@ public sealed class PaneCompositionTests
     public async Task ComposedControlsUseTheRegisteredInputAndInvokeTheSuppliedJobCallback()
     {
         await using var ui = new BunitContext();
-        ui.Services.AddPaneView<FirstPane>();
+        ui.Services.AddSingleton(new PaneInput("Cancel")).AddPaneView<FirstPane>();
         var job = new WorkItemProgress("sample", "test", "Synthetic job", WorkItemStatus.Running, 25, "",
             DateTimeOffset.UnixEpoch, [], []);
         WorkItemProgress? selected = null;
@@ -46,13 +46,8 @@ public sealed class PaneCompositionTests
 
         var tab = Assert.Single(ui.Services.GetRequiredService<PaneViewManager>().Compose(context));
         var page = tab.ControlPage;
-        var rendered = ui.Render<DynamicComponent>(parameters => parameters
-            .Add(component => component.Type, page.ControllerType)
-            .Add(component => component.Parameters, new Dictionary<string, object>
-            {
-                [nameof(ControlPane.Title)] = tab.Title,
-                [nameof(ControlPane.Context)] = page.Context
-            }));
+        var rendered = ui.Render(page.Content(page.Context));
+        Assert.Equal("First", rendered.Find("h2").TextContent.Trim());
         Assert.Equal("Cancel Synthetic job", rendered.Find("button").TextContent);
         await rendered.Find("button").ClickAsync(new MouseEventArgs());
         Assert.Same(job, selected);
@@ -98,7 +93,6 @@ public sealed class PaneCompositionTests
         public override string Id => "first";
         public override string Title => "First";
         public override string Icon => "1";
-        public static void RegisterServices(IServiceCollection services) => services.TryAddSingleton(new PaneInput("Cancel"));
     }
 
     public sealed class SecondPane : ControlPaneView<FakePane>, IPaneView

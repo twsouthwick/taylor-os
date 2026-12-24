@@ -8,13 +8,8 @@ public static class PaneServiceCollectionExtensions
     public static IServiceCollection AddPaneView<TPane>(this IServiceCollection services)
         where TPane : class, IPaneView
     {
-        if (!TPane.ShouldRegister(services))
-        {
-            return services;
-        }
         services.TryAddScoped<PaneViewManager>();
         services.TryAddScoped<PaneRoutes>();
-        TPane.RegisterServices(services);
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IPaneView, TPane>());
         return services;
     }

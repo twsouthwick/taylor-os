@@ -115,6 +115,7 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddCascadingValue<ICurrentUser>(_ => new FixtureUser());
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<CalendarPaneView>().AddPaneView<AccountsPaneView>();
+        builder.Services.AddScoped<ITodaySetupSource, AccountsTodaySetup>();
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CalendarAccount>());
         var changes = Substitute.For<IOwnerChanges>();

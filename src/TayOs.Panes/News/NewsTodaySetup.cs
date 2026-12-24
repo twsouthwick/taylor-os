@@ -3,7 +3,7 @@ using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
 
-internal sealed class NewsTodaySetup(INewsSubscriptionStore subscriptions, PaneRoutes routes) : ITodaySetupSource
+public sealed class NewsTodaySetup(INewsSubscriptionStore subscriptions, PaneRoutes routes) : ITodaySetupSource
 {
     public TodaySetupChoice? Choice => routes.Href(NewsPaneView.Setup) is { } href ? new("Follow a feed", href) : null;
 

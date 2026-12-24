@@ -1,4 +1,4 @@
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.Components;
 
 namespace TayOs.Components.Panes;
 
@@ -13,14 +13,11 @@ public interface IPaneView
     bool IsDefaultRoute => false;
     IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     bool ShowsWorkQueue => false;
-    Type ControlPaneType { get; }
+    RenderFragment<PaneViewContext> Content { get; }
 
     /// <summary>Optional read-access guidance for this pane's account setup link.</summary>
     AccountSetupIntent? AccountSetup => null;
 
     /// <summary>Controls this pane contributes to Today, in declaration order.</summary>
     IEnumerable<PaneControl> TodayControls => [];
-
-    static virtual void RegisterServices(IServiceCollection services) { }
-    static virtual bool ShouldRegister(IServiceCollection services) => true;
 }

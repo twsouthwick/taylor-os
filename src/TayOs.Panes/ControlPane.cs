@@ -6,14 +6,21 @@ using TayOs.Components.Panes.Layout;
 
 namespace TayOs.Components.Panes;
 
-public sealed record PaneControlPage(Type ControllerType, PaneViewContext Context);
+public sealed record PaneControlPage(RenderFragment<PaneViewContext> Content, PaneViewContext Context);
 
 public abstract class ControlPaneView<TPane> where TPane : ControlPane
 {
     public abstract string Id { get; }
     public abstract string Title { get; }
     public abstract string Icon { get; }
-    public Type ControlPaneType => typeof(TPane);
+
+    public RenderFragment<PaneViewContext> Content => context => builder =>
+    {
+        builder.OpenComponent<TPane>(0);
+        builder.AddComponentParameter(1, nameof(ControlPane.Title), Title);
+        builder.AddComponentParameter(2, nameof(PaneComponent.Context), context);
+        builder.CloseComponent();
+    };
 }
 
 /// <summary>Owns a pane's feature state and typed handlers, but delegates layout and rendering to the shared shell.</summary>
