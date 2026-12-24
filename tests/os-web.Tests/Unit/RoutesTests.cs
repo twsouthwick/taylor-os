@@ -29,6 +29,22 @@ public sealed class RoutesTests
     }
 
     [Fact]
+    public async Task SignedOutDeepLinkIsCarriedToSignIn()
+    {
+        await using var ui = CreateContext();
+        ui.AddAuthorization();
+        ui.Services.AddSingleton(new OidcSignIn("https://login.example.test", "https://login.example.test", "test-client", "synthetic"));
+        var navigation = ui.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("queue/jobs/7f3c?view=detail");
+
+        var routes = ui.Render<Routes>();
+
+        routes.WaitForAssertion(() => Assert.Equal(
+            new Uri(new Uri(navigation.BaseUri), "auth/sign-in?ReturnUrl=%2Fqueue%2Fjobs%2F7f3c%3Fview%3Ddetail").AbsoluteUri,
+            navigation.Uri));
+    }
+
+    [Fact]
     public async Task SignedInVisitorWithoutAccessIsNotRedirected()
     {
         await using var ui = CreateContext();
