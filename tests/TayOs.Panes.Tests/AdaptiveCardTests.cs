@@ -239,25 +239,81 @@ public sealed class AdaptiveCardTests
     }
 
     [Fact]
-    public void AllowedAndProxiedImagesLoadAndBrokenOnesFallBackToAltText()
+    public void ApprovedImagesLoadOnlyFromTheTaylorOsCacheAndFailuresFallBackToAltText()
     {
         using var ui = new BunitContext();
-        ui.Services.AddSingleton(new CardImagePolicy(["images.test"], new Uri("https://proxy.test/img")));
+        var store = new FakeImageStore();
+        ui.Services.AddSingleton(new CardImagePolicy(["images.test", "other.test"], new Uri("https://proxy.test/img")));
+        ui.Services.AddSingleton<ICardImageStore>(store);
         var rendered = RenderPane(ui,
             Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed", ImageSize.Small)
-                .Image(new Uri("https://other.test/b.png"), "Proxied").Build());
+                .Image(new Uri("https://other.test/b.png"), "Proxied")
+                .Image(new Uri("https://images.test/missing.png"), "Missing").Build());
 
+        Assert.Equal(["https://images.test/a.png", "https://other.test/b.png", "https://images.test/missing.png"],
+            store.Requests.Select(uri => uri.AbsoluteUri));
         var images = rendered.FindAll("img.card-image");
-        Assert.Equal(("https://images.test/a.png", "Allowed", "no-referrer"),
+        Assert.Equal(("/cards/images/a", "Allowed", "no-referrer"),
             (images[0].GetAttribute("src"), images[0].GetAttribute("alt"), images[0].GetAttribute("referrerpolicy")));
         Assert.Contains("card-image--small", images[0].ClassList);
-        Assert.Equal("https://proxy.test/img?url=https%3A%2F%2Fother.test%2Fb.png", images[1].GetAttribute("src"));
+        Assert.Equal("/cards/images/b", images[1].GetAttribute("src"));
+        Assert.DoesNotContain("images.test", rendered.Markup);
+        Assert.DoesNotContain("proxy.test", rendered.Markup);
+        var missing = rendered.Find(".card-image-alt");
+        Assert.Equal(("Missing", "failed"), (missing.TextContent, missing.GetAttribute("data-state")));
 
         images[0].TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
 
         Assert.Equal("Proxied", Assert.Single(rendered.FindAll("img")).GetAttribute("alt"));
-        var alt = rendered.Find(".card-image-alt");
-        Assert.Equal(("Allowed", "failed"), (alt.TextContent, alt.GetAttribute("data-state")));
+        Assert.Equal(["Allowed", "Missing"], rendered.FindAll(".card-image-alt[data-state=failed]").Select(alt => alt.TextContent));
+        Assert.Equal(4, store.Requests.Count);
+    }
+
+    [Fact]
+    public void AnExpiredLazyImageGetsOneFreshUrlBeforeFallingBack()
+    {
+        using var ui = new BunitContext();
+        var store = new FakeImageStore();
+        ui.Services.AddSingleton(new CardImagePolicy(["images.test"]));
+        ui.Services.AddSingleton<ICardImageStore>(store);
+        var rendered = RenderPane(ui, Card.Create().Image(new Uri("https://images.test/fresh.png"), "Radar").Build());
+
+        Assert.Equal("/cards/images/fresh-1", rendered.Find("img").GetAttribute("src"));
+        rendered.Find("img").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+        Assert.Equal("/cards/images/fresh-2", rendered.Find("img").GetAttribute("src"));
+        rendered.Find("img").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+
+        Assert.Empty(rendered.FindAll("img"));
+        Assert.Equal("failed", rendered.Find(".card-image-alt").GetAttribute("data-state"));
+        Assert.Equal(2, store.Requests.Count);
+    }
+
+    [Fact]
+    public void ImagesStayBlockedWithoutAnImageStore()
+    {
+        using var ui = new BunitContext();
+        ui.Services.AddSingleton(new CardImagePolicy(["images.test"]));
+        var rendered = RenderPane(ui, Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed").Build());
+
+        Assert.Empty(rendered.FindAll("img"));
+        Assert.Equal("blocked", rendered.Find(".card-image-alt").GetAttribute("data-state"));
+    }
+
+    private sealed class FakeImageStore : ICardImageStore
+    {
+        public List<Uri> Requests { get; } = [];
+
+        public ValueTask<string?> LoadAsync(Uri source, CancellationToken ct)
+        {
+            Requests.Add(source);
+            return ValueTask.FromResult(source.AbsolutePath switch
+            {
+                "/a.png" => "/cards/images/a",
+                "/b.png" => "/cards/images/b",
+                "/fresh.png" => $"/cards/images/fresh-{Requests.Count}",
+                _ => (string?)null,
+            });
+        }
     }
 
     private static RecordingHandler AddHandler(BunitContext ui, Guid owner, bool wait = false)

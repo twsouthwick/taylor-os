@@ -1,29 +1,86 @@
+@implements IDisposable
 @inject IServiceProvider Services
 
-@if (_source is { } source && !_failed)
+@if (_state == ImageState.Loaded && _source is { } source)
 {
-    <img class="card-image card-image--@Image.Size.ToString().ToLowerInvariant()" src="@source.AbsoluteUri" alt="@Image.AltText"
-         loading="lazy" decoding="async" referrerpolicy="no-referrer" @onerror="() => _failed = true" />
+    <img class="card-image card-image--@Image.Size.ToString().ToLowerInvariant()" src="@source" alt="@Image.AltText"
+         loading="lazy" decoding="async" referrerpolicy="no-referrer" @onerror="RecoverAsync" />
 }
 else
 {
-    <p class="card-image-alt" data-state="@(_source is null ? "blocked" : "failed")">@Image.AltText</p>
+    <p class="card-image-alt" data-state="@_state.ToString().ToLowerInvariant()">@Image.AltText</p>
 }
 
 @code {
     [Parameter, EditorRequired] public Image Image { get; set; } = default!;
 
-    private Uri? _source;
-    private Uri? _resolvedFrom;
-    private bool _failed;
+    private enum ImageState { Blocked, Loading, Loaded, Failed }
 
-    protected override void OnParametersSet()
+    private string? _source;
+    private Uri? _resolvedFrom;
+    private ImageState _state = ImageState.Blocked;
+    private CancellationTokenSource? _loading;
+    private bool _recovered;
+
+    protected override async Task OnParametersSetAsync()
     {
         if (_resolvedFrom == Image.Url)
             return;
 
-        // Without a configured policy, no image loads.
+        (_source, _resolvedFrom, _recovered) = (null, Image.Url, false);
+        await LoadAsync();
+    }
+
+    // A lazy image can be requested after its cache entry expired. Ask once for a fresh URL before showing alt text.
+    private async Task RecoverAsync()
+    {
+        var failed = _source;
+        if (_recovered)
+        {
+            _state = ImageState.Failed;
+            return;
+        }
+
+        _recovered = true;
+        await LoadAsync();
+        if (_state == ImageState.Loaded && _source == failed)
+            _state = ImageState.Failed;
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading?.Cancel();
+        _loading?.Dispose();
+        _loading = null;
+
+        // Without a configured policy and image store, no image loads. The browser only loads the store's same-origin copy.
         var policy = Services.GetService(typeof(CardImagePolicy)) as CardImagePolicy ?? CardImagePolicy.BlockAll;
-        (_source, _resolvedFrom, _failed) = (policy.Resolve(Image.Url), Image.Url, false);
+        if (policy.Resolve(Image.Url) is null || Services.GetService(typeof(ICardImageStore)) is not ICardImageStore store)
+        {
+            _state = ImageState.Blocked;
+            return;
+        }
+
+        _state = ImageState.Loading;
+        _source = null;
+        var loading = _loading = new CancellationTokenSource();
+        var url = Image.Url;
+        try
+        {
+            var source = await store.LoadAsync(url, loading.Token);
+            if (loading.IsCancellationRequested || _resolvedFrom != url)
+                return;
+            (_source, _state) = (source, source is null ? ImageState.Failed : ImageState.Loaded);
+        }
+        catch (OperationCanceledException) when (loading.IsCancellationRequested)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        _loading?.Cancel();
+        _loading?.Dispose();
+        _loading = null;
     }
 }

@@ -1,5 +1,4 @@
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -24,20 +23,20 @@ public sealed class WeatherTodayCardTests
             Unit = TemperatureUnit.Fahrenheit,
         };
         await using var context = CreateContext(inputs);
-        PaneDestination? destination = null;
-        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
-            new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
         var card = Render(context);
 
         Assert.Equal([WeatherFakes.Oregon.Id], inputs.Reads);
         Assert.Contains("Home", card.Find(".weather-today__place").TextContent);
         Assert.Contains("50 °F", card.Find(".weather-today__now").TextContent);
         Assert.Equal(["54 °F", "39 °F", "60 %"], card.FindAll(".weather-today__facts dd").Select(dd => dd.TextContent));
-        Assert.Contains("08:00 place time", card.Find(".weather-today__source").TextContent);
-        Assert.NotNull(card.Find("a[href='https://open-meteo.com/']"));
-
-        await card.FindAll("button").Single(button => button.TextContent == "Open Weather").ClickAsync(new());
-        Assert.Equal(new PaneDestination("weather"), destination);
+        Assert.Contains("Updated 08:00 place time", card.Find(".weather-today__updated").TextContent.Trim());
+        Assert.DoesNotContain("model estimate", card.Markup, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Open-Meteo", card.Markup);
+        Assert.DoesNotContain("CC BY", card.Markup);
+        Assert.Empty(card.FindAll("button"));
+        var link = Assert.Single(card.FindAll("a"));
+        Assert.Equal("Weather", link.TextContent);
+        Assert.Equal("./?pane=weather", link.GetAttribute("href"));
     }
 
     [Theory]
@@ -83,7 +82,7 @@ public sealed class WeatherTodayCardTests
         inputs.ReadOverride = null;
         await using var later = CreateContext(inputs, clock: new FakeTimeProvider(WeatherFakes.Now.AddDays(2)));
         var card = Render(later);
-        Assert.Contains("Stale", card.Find(".weather-today__source").TextContent);
+        Assert.Contains("Stale", card.Find(".weather-today__updated").TextContent);
         Assert.Contains("Today's forecast is unavailable", card.Find("[data-state=weather-today-no-forecast]").TextContent);
     }
 
@@ -98,10 +97,10 @@ public sealed class WeatherTodayCardTests
 
         // The estimate is 45 minutes old when loaded, so it ages first; the retrieval follows an hour after loading.
         clock.Advance(TimeSpan.FromMinutes(15));
-        card.WaitForAssertion(() => Assert.Contains("Stale estimate", card.Find(".weather-today__now").TextContent));
-        Assert.DoesNotContain("Stale", card.Find(".weather-today__source").TextContent);
+        card.WaitForAssertion(() => Assert.Equal("Stale", card.Find(".weather-today__now .status-chip").TextContent));
+        Assert.DoesNotContain("Stale", card.Find(".weather-today__updated").TextContent);
         clock.Advance(TimeSpan.FromMinutes(45));
-        card.WaitForAssertion(() => Assert.Contains("Stale", card.Find(".weather-today__source").TextContent));
+        card.WaitForAssertion(() => Assert.Contains("Stale", card.Find(".weather-today__updated").TextContent));
         Assert.Equal("12 °C", card.FindAll(".weather-today__facts dd")[0].TextContent);
 
         // Past midnight in Portland, the fake forecast's next day has no low or precipitation chance.

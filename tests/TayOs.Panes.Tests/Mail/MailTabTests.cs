@@ -70,6 +70,7 @@ public sealed class MailTabTests
         Assert.Contains("does not save full bodies or prompts", digest.Find("details").TextContent);
         await digest.FindAll("button").Single(b => b.TextContent == "Enable automatic triage").ClickAsync(new());
         Assert.Contains("waiting for the first full Inbox sync", digest.Markup);
+        Assert.Empty(digest.FindAll(".digest-title button"));
 
         inputs.Briefing = inputs.Briefing with
         {

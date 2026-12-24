@@ -264,6 +264,12 @@ a.tab-button {
 }
 
 @media (max-width: 56rem) {
+    .pane-switcher .tab-button {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 2.75rem;
+    }
+
     .dashboard-shell,
     .dashboard-shell.compact {
         grid-template-columns: minmax(0, 1fr);

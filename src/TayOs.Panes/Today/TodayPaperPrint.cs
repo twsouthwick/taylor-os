@@ -1,5 +1,4 @@
 using System.Globalization;
-using TayOs.Services.Weather;
 using TayOs.Today;
 
 namespace TayOs.Components.Panes.Today;
@@ -26,7 +25,10 @@ public sealed record PaperPrintFit(string State, IReadOnlyList<string> Dropped, 
 /// </summary>
 public static class PaperPrint
 {
-    /// <summary>The masthead's forecast, such as "Seattle · High 12°C · Low 6°C · 40% chance of precipitation", or null without one.</summary>
+    /// <summary>
+    /// The masthead's forecast, such as "Seattle · High 12°C · Low 6°C · 40% chance of precipitation", or null without one.
+    /// The provider's credit is shown in the Weather pane.
+    /// </summary>
     public static string? Weather(TodayPaperEdition edition)
     {
         if (edition.Weather.Items is not [var day, ..])
@@ -39,15 +41,6 @@ public static class PaperPrint
         if (day.PrecipitationChance is { } chance) parts.Add($"{Whole(chance)}% chance of precipitation");
         return string.Join(" · ", parts);
     }
-
-    /// <summary>The forecast provider's required credit, printed wherever its forecast is.</summary>
-    public static WeatherCredit? WeatherCredit(TodayPaperEdition edition) =>
-        edition.Weather.Items is [var day, ..] ? day.Credit : null;
-
-    /// <summary>A credit link as it prints on paper, without its scheme, such as "open-meteo.com".</summary>
-    public static string PrintedLink(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        ? (uri.Host + uri.AbsolutePath).TrimEnd('/')
-        : url;
 
     /// <summary>
     /// Why the masthead has no forecast, when one was expected. A Weather module that isn't added or an owner without a

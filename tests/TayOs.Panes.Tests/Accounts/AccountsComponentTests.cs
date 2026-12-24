@@ -94,8 +94,6 @@ public sealed class AccountsComponentTests
     public async Task CardHeaderShowsTheNameProviderAndAccessAboveCollapsedSections()
     {
         await using var context = CreateContext();
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/accounts.js");
-        module.SetupVoid("observeOverflow", _ => true).SetVoidResult();
 
         var card = RenderCard(context, new("work", "taylor@contoso.example.com", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
             ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite | ConnectedAccountAccess.CalendarRead, AccountsTabTests.Outlook));
@@ -120,7 +118,22 @@ public sealed class AccountsComponentTests
                 Assert.Equal("1 of 2 calendars", calendars.QuerySelector(".account-section__summary")?.TextContent);
                 Assert.True(calendars.QuerySelector(".account-section__body")?.HasAttribute("hidden"));
             });
-        card.WaitForAssertion(() => Assert.Single(module.Invocations, call => call.Identifier == "observeOverflow"));
+    }
+
+    [Fact]
+    public async Task CardKeepsLongAccountIdentityFullyReadableWithoutATooltip()
+    {
+        await using var context = CreateContext();
+        const string name = "taylor.southwick+long-identifier@contoso-example-organization.onmicrosoft.example";
+
+        var card = RenderCard(context, new("work", name, "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+            ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead, AccountsTabTests.Outlook));
+
+        var header = card.Find(".account-card__header");
+        Assert.Equal(name, header.QuerySelector(".account-card__name")?.TextContent);
+        Assert.Null(header.QuerySelector(".account-card__name")?.GetAttribute("title"));
+        Assert.Equal("Outlook", header.QuerySelector(".account-card__provider")?.TextContent);
+        Assert.Equal("Mail: read · Calendar: read", header.QuerySelector(".account-card__summary")?.TextContent);
     }
 
     [Fact]

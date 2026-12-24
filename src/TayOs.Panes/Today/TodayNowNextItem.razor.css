@@ -16,4 +16,16 @@
 .now-next__label { color: var(--text-muted); font-size: 0.875rem; font-weight: 600; }
 .now-next p { margin: 0.25rem 0 0; }
 .now-next__overlap { color: var(--warning); font-size: 0.875rem; }
-.now-next__links { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; font-size: 0.875rem; }
+.now-next__links { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; font-size: 0.875rem; }
+
+.now-next__links a {
+    display: inline-flex;
+    align-items: center;
+    padding-inline: 0.5rem;
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .now-next { gap: 0.5rem; }
+    .now-next > div { padding: 0.5rem 0.75rem; }
+    .now-next__links a { min-inline-size: 44px; min-block-size: 44px; }
+}

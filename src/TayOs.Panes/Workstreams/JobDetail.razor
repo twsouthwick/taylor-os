@@ -9,6 +9,14 @@
         {
             <p class="job-detail__steps">@item.SuccessfulSteps succeeded · @item.FailedSteps failed</p>
         }
+        @if (item.CanCancel)
+        {
+            <PaneActionConfirmation @key="@((item.Id, nameof(PaneActionConfirmation)))" Label="Cancel job" AccessibleLabel="@($"Cancel job: {item.Title}")"
+                                    Prompt="@($"Request cancellation of {item.Title}?")">
+                <PaneControlButton Button="@(new("Confirm cancellation", EventCallback.Factory.Create(this, () => Model.OnCancel.InvokeAsync(item)))
+                    { Kind = PaneActionKind.Destructive })" />
+            </PaneActionConfirmation>
+        }
         @if (_cards.Read(item.ResultCardJson) is { } resultCard)
         {
             <section class="job-detail__section" aria-label="Result">
@@ -52,14 +60,6 @@
         @if (Model.ReadJobLog is { } read)
         {
             <JobLog @key="item.Id" Item="item" Read="read" />
-        }
-        @if (item.CanCancel)
-        {
-            <PaneActionConfirmation @key="@((item.Id, nameof(PaneActionConfirmation)))" Label="Cancel job" AccessibleLabel="@($"Cancel job: {item.Title}")"
-                                    Prompt="@($"Request cancellation of {item.Title}?")">
-                <PaneControlButton Button="@(new("Confirm cancellation", EventCallback.Factory.Create(this, () => Model.OnCancel.InvokeAsync(item)))
-                    { Kind = PaneActionKind.Destructive })" />
-            </PaneActionConfirmation>
         }
     }
 </PaneDetail>

@@ -99,12 +99,6 @@
         min-inline-size: 44px;
         min-block-size: 44px;
     }
-
-    .weather-radar__credit a {
-        display: inline-flex;
-        align-items: center;
-        min-block-size: 44px;
-    }
 }
 
 .weather-radar__frame-button[data-frame-state="Unavailable"] {

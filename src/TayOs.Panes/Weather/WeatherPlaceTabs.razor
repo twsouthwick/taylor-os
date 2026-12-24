@@ -2,6 +2,12 @@
 
 <nav class="weather-tabs" aria-label="Saved places">
     <ul class="weather-tabs__list">
+        <li>
+            <button type="button" class="weather-tabs__tab" aria-current="@(Model.Selected is null ? "true" : null)"
+                    aria-label="Overview" @onclick="Model.ShowOverview">
+                <span class="weather-tabs__name">Overview</span>
+            </button>
+        </li>
         @foreach (var place in Model.Places)
         {
             var selected = place.Id == Model.Selected;
