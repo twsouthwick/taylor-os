@@ -128,7 +128,7 @@ internal sealed class JobWorker(
 
             try
             {
-                await using var userScope = await scopes.CreateOwnerScopeAsync(job.OwnerId);
+                await using var userScope = await scopes.CreateOwnerScopeAsync(job.OwnerId, execution.Token);
                 services = userScope.ServiceProvider;
                 log = services.GetService<JobLogStore>()?.StartAttempt(job, stoppingToken);
                 var registration = _handlers[job.Kind];

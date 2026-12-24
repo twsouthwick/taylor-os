@@ -67,7 +67,7 @@ internal sealed class CopilotSessionAttempt(CopilotSessionJournal journal, Guid 
         {
             if (_store is null)
             {
-                var scope = await journal.Scopes.CreateOwnerScopeAsync(ownerId);
+                var scope = await journal.Scopes.CreateOwnerScopeAsync(ownerId, ct);
                 _scope = scope;
                 _store = scope.ServiceProvider.GetRequiredService<ICopilotSessionStore>();
             }

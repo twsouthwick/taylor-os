@@ -17,8 +17,8 @@ internal static class ExecutionScopes
     {
         public ValueTask<AsyncServiceScope> CreateSystemScopeAsync() => scopes.CreateSystemScopeAsync();
 
-        public ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId) =>
-            scopes.CreateUserScopeAsync(TayOsUser.FromDatabaseOwner(ownerId));
+        public ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId, CancellationToken ct) =>
+            scopes.CreateUserScopeAsync(TayOsUser.FromDatabaseOwner(ownerId), ct);
     }
 
     internal static IServiceScope CreateSystemScope(this IServiceScopeFactory scopes)
@@ -51,28 +51,21 @@ internal static class ExecutionScopes
         }
     }
 
-    /// <summary>Creates a scope for one user, for work that starts outside a request, circuit or job scope.</summary>
-    internal static IServiceScope CreateUserScope(this IServiceScopeFactory scopes, TayOsUser user)
-    {
-        var scope = scopes.CreateScope();
-        try
-        {
-            scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(user);
-            return scope;
-        }
-        catch
-        {
-            scope.Dispose();
-            throw;
-        }
-    }
-
-    internal static async ValueTask<AsyncServiceScope> CreateUserScopeAsync(this IServiceScopeFactory scopes, TayOsUser user)
+    /// <summary>
+    /// Creates a scope for one user, for work that starts outside a request or circuit, and builds the user's features
+    /// before returning it.
+    /// </summary>
+    internal static async ValueTask<AsyncServiceScope> CreateUserScopeAsync(this IServiceScopeFactory scopes, TayOsUser user,
+        CancellationToken ct = default)
     {
         var scope = scopes.CreateAsyncScope();
         try
         {
             scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(user);
+            if (scope.ServiceProvider.GetService<TayOsUserHost>() is { } host)
+            {
+                await host.BuildAsync(ct);
+            }
             return scope;
         }
         catch
