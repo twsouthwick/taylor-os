@@ -643,7 +643,8 @@ Each pane's canonical URL is `/{RouteSegment}` (`Id` by default). Today is the d
 and its links use `/today`. Declare detail paths in `IPaneView.DetailRoutes`, relative to the pane
 segment, and bind each placeholder with a typed `PaneRouteParameter`. For example,
 [`TasksPaneView`](src/TayOs.Panes/Workstreams/TasksPaneView.cs) binds `jobs/{jobId}` to a GUID in
-`PaneDestination.ItemId`. Use `PaneNavigation.Navigate` for interactive selection or
+`PaneDestination.ItemId`, and [`AgentRunsPaneView`](src/TayOs.Panes/AgentRuns/AgentRunsPaneView.cs)
+binds `runs/{runId}` the same way. Use `PaneNavigation.Navigate` for interactive selection or
 `PaneRoutes.Href` for an app-relative anchor; don't build detail URLs by concatenation or use
 query parameters for selection. Route shapes may not overlap each other or host endpoints.
 Resolve selections independently of filters and list pages through the pane's owner-scoped read
