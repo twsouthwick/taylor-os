@@ -1,37 +1,111 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
-using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using TayOs.Testing.Plugin;
 using Xunit;
 
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class PostgresAgentOrchestratorTests
+public sealed class PostgresAgentOrchestratorTests : IDisposable
 {
     private readonly IJobQueue _queue = Substitute.For<IJobQueue>();
+    private readonly IDataProtector _protector = Substitute.For<IDataProtector>();
     private readonly Guid _owner = Guid.NewGuid();
     private readonly FakeTimeProvider _time = new();
+    private readonly ProtectedJobData _jobData;
+    private JobSnapshot[] _listedJobs = [];
 
-    private AgentOrchestrator Orchestrator => new(_queue,
+    public PostgresAgentOrchestratorTests()
+    {
+        var protector = new EphemeralDataProtectionProvider().CreateProtector("dashboard-test");
+        _protector.CreateProtector(Arg.Any<string>()).Returns(_protector);
+        _protector.Protect(Arg.Any<byte[]>()).Returns(call => protector.Protect(call.Arg<byte[]>()));
+        _protector.Unprotect(Arg.Any<byte[]>()).Returns(call => protector.Unprotect(call.Arg<byte[]>()));
+        _jobData = new(_protector, _time);
+        _queue.ListAsync(Arg.Any<Func<JobSnapshot, WorkItemProgress>>(), default)
+            .Returns(call => _listedJobs.Select(call.Arg<Func<JobSnapshot, WorkItemProgress>>()).ToList());
+    }
+
+    private AgentOrchestrator Orchestrator => ForOwner(_owner);
+
+    private AgentOrchestrator ForOwner(Guid owner) => new(_queue, new TestCurrentUser(owner), _jobData,
         [JobRegistration.For<DashboardJobPayload>(MailJobKinds.ApplyCleanupPlan, replaySafe: true)]);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshDecodesOnlyJobsWhoseVersionChanged(bool newExecution)
+    {
+        var unchanged = WithResult(Job("Unchanged") with { Status = WorkItemStatus.Completed }, "Unchanged");
+        var updated = WithResult(Job("Updated") with { Status = WorkItemStatus.Running, ReplaySafe = true }, "Original");
+        SetListedJobs(unchanged, updated);
+        var orchestrator = Orchestrator;
+
+        Assert.Equal(2, (await orchestrator.GetAllAsync()).Count);
+        var repeated = await orchestrator.GetAllAsync();
+        _protector.Received(2).Unprotect(Arg.Any<byte[]>());
+        Assert.Equal(["Unchanged", "Original"], repeated.Select(job => Assert.Single(job.Summaries).Value));
+        Assert.True(repeated[1].CanCancel);
+
+        updated = updated with { Status = WorkItemStatus.Failed };
+        updated = WithResult(newExecution ? updated with { ExecutionId = Guid.NewGuid() }
+            : updated with { UpdatedAt = updated.UpdatedAt.AddSeconds(1) }, "Updated");
+        SetListedJobs(updated, unchanged);
+        var changed = await Orchestrator.GetAllAsync();
+
+        _protector.Received(3).Unprotect(Arg.Any<byte[]>());
+        Assert.Equal(["Updated", "Unchanged"], changed.Select(job => Assert.Single(job.Summaries).Value));
+        Assert.False(changed[0].CanCancel);
+        Assert.True(changed[0].CanRetry);
+    }
+
+    [Fact]
+    public async Task CachedProgressCannotBeReadByAnotherOwner()
+    {
+        var alice = WithResult(Job("Alice"), "Alice's result");
+        SetListedJobs(alice);
+        await Orchestrator.GetAllAsync();
+        var bobId = Guid.NewGuid();
+        var bobOrchestrator = ForOwner(bobId);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => bobOrchestrator.GetAllAsync());
+        SetListedJobs(WithResult(alice with { OwnerId = bobId }, "Bob's result"));
+        Assert.Equal("Bob's result", Assert.Single(Assert.Single(await bobOrchestrator.GetAllAsync()).Summaries).Value);
+
+        SetListedJobs(alice);
+        Assert.Equal("Alice's result", Assert.Single(Assert.Single(await Orchestrator.GetAllAsync()).Summaries).Value);
+        _protector.Received(2).Unprotect(Arg.Any<byte[]>());
+    }
+
+    [Fact]
+    public async Task CachedProgressExpiresUsingTheInjectedClock()
+    {
+        SetListedJobs(WithResult(Job("Done") with { Status = WorkItemStatus.Completed }, "Saved"));
+        var orchestrator = Orchestrator;
+        await orchestrator.GetAllAsync();
+        _time.Advance(TimeSpan.FromMinutes(6));
+
+        var progress = Assert.Single(await orchestrator.GetAllAsync());
+
+        Assert.Equal("Saved", Assert.Single(progress.Summaries).Value);
+        _protector.Received(2).Unprotect(Arg.Any<byte[]>());
+    }
 
     [Fact]
     public async Task AnUnreadableResultDoesNotHideTheJobOrTheRestOfTheOwnersJobs()
     {
-        var unreadable = Job("Broken") with { Progress = 50, Message = "Saved partial progress." };
-        var healthy = Job("Healthy") with { Status = WorkItemStatus.Completed };
-        SetListedJobs(unreadable, healthy);
-        var result = new JobResult([new("sample", "Read", "Synthetic summary")], [], 1, 0) { CardJson = "{\"type\":\"AdaptiveCard\"}" };
-        _queue.TryReadResult(healthy, out Arg.Any<JobResult?>()).Returns(call =>
+        var unreadable = Job("Broken") with
         {
-            call[1] = result;
-            return true;
-        });
+            Progress = 50, Message = "Saved partial progress.", Result = "\"not protected\""
+        };
+        var healthy = WithResult(Job("Healthy") with { Status = WorkItemStatus.Completed }, "Synthetic summary");
+        SetListedJobs(unreadable, healthy);
 
         var listed = await Orchestrator.GetAllAsync();
 
@@ -47,8 +121,13 @@ public sealed class PostgresAgentOrchestratorTests
             Assert.Equal("Healthy", completed.Title);
             Assert.Equal(1, completed.SuccessfulSteps);
             Assert.Equal("Synthetic summary", Assert.Single(completed.Summaries).Value);
-            Assert.Equal(result.CardJson, completed.ResultCardJson);
+            Assert.Equal("""{"type":"AdaptiveCard"}""", completed.ResultCardJson);
         });
+
+        SetListedJobs(WithResult(unreadable, "Result recovered"), healthy);
+        var recovered = (await Orchestrator.GetAllAsync())[0];
+        Assert.Equal(unreadable.Message, recovered.Message);
+        Assert.Equal("Result recovered", Assert.Single(recovered.Summaries).Value);
     }
 
     [Fact]
@@ -74,9 +153,10 @@ public sealed class PostgresAgentOrchestratorTests
     {
         var module = Job("unused") with
         {
-            Kind = TestModuleJobHandler.Kind, Payload = JsonSerializer.Serialize(new TestModulePayload("module", "Module digest", "Note"))
+            Kind = TestModuleJobHandler.Kind,
+            Payload = """{"Source":"discarded","Sour\u0063e":"module","Title":"Module digest","Nested":{"Title":"not the title"}}"""
         };
-        var unlabeled = module with { Id = Guid.NewGuid(), Payload = """{"Count":1}""" };
+        var unlabeled = module with { Id = Guid.NewGuid(), Payload = """{"Source":"","Title":"discarded","Title":[1]}""" };
         SetListedJobs(module, unlabeled);
 
         var listed = await Orchestrator.GetAllAsync();
@@ -84,13 +164,19 @@ public sealed class PostgresAgentOrchestratorTests
         Assert.Equal([("module", "Module digest"), ("TestModule.Digest", "TestModule.Digest")], listed.Select(job => (job.Source, job.Title)));
     }
 
-    private void SetListedJobs(params JobSnapshot[] jobs) =>
-        _queue.ListAsync(Arg.Any<Func<JobSnapshot, WorkItemProgress>>(), default)
-            .Returns(call => jobs.Select(call.Arg<Func<JobSnapshot, WorkItemProgress>>()).ToList());
+    private JobSnapshot WithResult(JobSnapshot job, string summary) => job with
+    {
+        Result = _jobData.SealResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(
+            new JobResult([new("sample", "Read", summary)], [], 1, 0) { CardJson = """{"type":"AdaptiveCard"}""" }))
+    };
+
+    private void SetListedJobs(params JobSnapshot[] jobs) => _listedJobs = jobs;
 
     private JobSnapshot Job(string title) => new()
     {
-        Id = Guid.NewGuid(), OwnerId = _owner, UpdatedAt = _time.GetUtcNow(), Status = WorkItemStatus.Queued,
+        Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), OwnerId = _owner, UpdatedAt = _time.GetUtcNow(), Status = WorkItemStatus.Queued,
         Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", title, null))
     };
+
+    public void Dispose() => _jobData.Dispose();
 }
