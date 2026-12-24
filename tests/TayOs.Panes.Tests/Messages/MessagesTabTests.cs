@@ -740,11 +740,6 @@ public sealed class MessagesTabTests
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
         PaneDestination current = new(MessagesPaneView.PaneId);
         IRenderedComponent<CascadingValue<PaneNavigation>> tab = null!;
-        var navigate = EventCallback.Factory.Create<PaneDestination>(this, destination =>
-        {
-            current = destination;
-            tab.Render(Parameters);
-        });
         tab = context.Render<CascadingValue<PaneNavigation>>(Parameters);
         await tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Digest")).ClickAsync(new());
 
@@ -767,8 +762,14 @@ public sealed class MessagesTabTests
         Assert.Equal("Dana needs budget approval by Friday.", tab.Find(".pane-detail .digest-summary").TextContent);
 
         void Parameters(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters) =>
-            parameters.Add(c => c.Value, new PaneNavigation(current, navigate))
+            parameters.Add(c => c.Value, new PaneNavigation(current, EventCallback.Factory.Create<PaneDestination>(this, Navigate)))
                 .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+
+        void Navigate(PaneDestination destination)
+        {
+            current = destination;
+            tab.Render(Parameters);
+        }
     }
 
     private static Task Navigate(IRenderedComponent<MessagesTab> tab, string text) =>
