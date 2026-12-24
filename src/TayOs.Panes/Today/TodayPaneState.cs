@@ -117,7 +117,7 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
     public static WorkItemProgress? LatestSync(IReadOnlyList<WorkItemProgress> jobs, JobKind kind, string account) =>
         SourceRefresh.LatestSync(jobs, kind, account);
 
-    /// <summary>Every loaded calendar account and mailbox that the command bar's Refresh updates.</summary>
+    /// <summary>Every loaded calendar account and readable mailbox shown in Sources.</summary>
     public IReadOnlyList<RefreshSource> RefreshSources =>
         [.. (Accounts ?? []).Select(RefreshSource.Calendar),
             .. (Inbox?.Mailboxes ?? []).Where(mailbox => mailbox.CanReadMail).Select(RefreshSource.Mailbox)];

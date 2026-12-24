@@ -15,6 +15,7 @@
 .weather-today__now {
     display: flex;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: 0.4rem;
 }
 
@@ -65,4 +66,8 @@
 
 .weather-today__alert[data-severity="Moderate"] {
     --alert-tone: var(--warning);
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .weather-today__actions button { min-inline-size: 44px; min-block-size: 44px; }
 }
