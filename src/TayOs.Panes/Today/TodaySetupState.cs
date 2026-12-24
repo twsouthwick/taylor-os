@@ -21,8 +21,8 @@ internal sealed class TodaySetupState(IReadOnlyList<ITodaySetupSource> sources, 
     /// <summary>The owner has no sources of any kind, so Today leads with the welcome area.</summary>
     public bool Welcome => sources.Count > 0 && Loaded && _hasSources.All(has => has == false);
 
-    /// <summary>Whether to hold content that depends on the owner having sources until they're known.</summary>
-    public bool Pending => sources.Count > 0 && _owner is not null && !Loaded;
+    /// <summary>Whether at least one source confirmed that the owner has a source of its kind.</summary>
+    public bool Confirmed => _hasSources.Any(has => has == true);
 
     /// <summary>The choices this server supports, primary first and otherwise in registration order.</summary>
     public IReadOnlyList<TodaySetupChoice> Choices() =>

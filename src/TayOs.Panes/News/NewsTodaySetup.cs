@@ -9,7 +9,5 @@ internal sealed class NewsTodaySetup(INewsSubscriptionStore subscriptions, PaneR
 
     public IReadOnlyList<ChangeTopic> Topics { get; } = [ChangeTopic.FeedSources];
 
-    // Paused feeds, feeds that need sign-in and followed lists still count: they can be repaired in News.
-    public async Task<bool> HasSourcesAsync(CancellationToken ct) =>
-        (await subscriptions.ListAsync(ct)).Count > 0 || (await subscriptions.ListOpmlAsync(ct)).Count > 0;
+    public Task<bool> HasSourcesAsync(CancellationToken ct) => subscriptions.HasSourcesAsync(ct);
 }

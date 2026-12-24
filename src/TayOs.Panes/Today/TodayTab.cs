@@ -126,8 +126,8 @@ public sealed class TodayTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        // The Paper keeps its URL, but Today only promotes it once the owner has something it can print.
-        if (!_setup.Pending && !_setup.Welcome)
+        // The Paper keeps its URL, but Today only promotes it once a source confirms the owner has something to print.
+        if (_setup.Sources.Count == 0 || _setup.Confirmed)
             yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
                 new("Open The Today Paper", default) { Href = "today/paper", SameTab = true, Kind = PaneActionKind.Primary });
 

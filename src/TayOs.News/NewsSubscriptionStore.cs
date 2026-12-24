@@ -14,6 +14,8 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwn
                 feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version,
                 feed.FeedSignInRequired, feed.OpmlListId)).ToListAsync(ct));
 
+    public Task<bool> AnyAsync(CancellationToken ct) => WithDatabaseAsync(ct, db => db.NewsSubscriptions.AnyAsync(ct));
+
     public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) =>
         WithDatabaseAsync<IReadOnlyList<NewsDigestEntry>>(ct, async db => await db.NewsEntries.AsNoTracking()
             .OrderByDescending(entry => entry.FirstSeenAtUtc)
@@ -151,6 +153,8 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwn
         db.NewsSubscriptions.AddRange(newFeeds);
         await db.SaveChangesAsync(ct);
         await locked.CommitAsync(ct);
+        if (newFeeds.Length != 0)
+            changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
         return newFeeds.Length;
     });
 }

@@ -178,6 +178,7 @@ public sealed class TodaySetupBrowserTests
             .Returns(Task.FromException<AlertReport>(new AlertsUnavailableException()));
         var news = Substitute.For<INewsSubscriptionStore>();
         news.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<NewsSubscriptionView>)fixture.Feeds);
+        news.HasSourcesAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Feeds.Length > 0);
         news.ListOpmlAsync(Arg.Any<CancellationToken>()).Returns([]);
         news.ReadDigestAsync(Arg.Any<CancellationToken>()).Returns([]);
         var changes = Substitute.For<IOwnerChanges>();

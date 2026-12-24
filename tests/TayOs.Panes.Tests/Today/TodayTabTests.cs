@@ -208,7 +208,7 @@ public sealed class TodayTabTests
 
         var tab = Render(context, OwnerContext());
 
-        Assert.Empty(tab.FindAll("#today-setup-heading"));
+        Assert.Empty(tab.FindAll("#today-setup-heading, a[href='today/paper']"));
         Assert.Equal(3, tab.FindAll(".today-add-sources a").Count);
     }
 

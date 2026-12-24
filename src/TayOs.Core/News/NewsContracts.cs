@@ -14,6 +14,9 @@ public interface INewsSubscriptionStore
     const int MaxOpmlBytes = 1024 * 1024;
 
     Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default);
+
+    /// <summary>Whether the owner follows any feed or OPML list, including paused feeds and feeds that need sign-in.</summary>
+    Task<bool> HasSourcesAsync(CancellationToken ct = default);
     Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct);
     Task<bool> AddAsync(string url, CancellationToken ct = default);
     Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default);
