@@ -1,14 +1,20 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Services;
 
 namespace TayOs.Jobs;
 
 internal sealed class AgentOrchestrator(
     IJobQueue queue,
+    ICurrentUser currentUser,
+    ProtectedJobData jobData,
     IEnumerable<JobRegistration> handlers,
     IEnumerable<AgentWorkflow>? workflows = null) : IAgentOrchestratorService
 {
+    private static readonly Encoding PayloadEncoding = new UTF8Encoding(false, true);
     private readonly IReadOnlyDictionary<JobKind, JobRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
 
     // An agent workflow's payload is a snapshot reference, so its labels come from the workflow.
@@ -49,35 +55,88 @@ internal sealed class AgentOrchestrator(
 
     private WorkItemProgress ToProgress(JobSnapshot job)
     {
+        if (job.OwnerId != currentUser.User.Id)
+        {
+            throw new UnauthorizedAccessException("The job does not belong to the current user.");
+        }
+
+        if (jobData.TryGetProgress(job, out var cached))
+        {
+            return cached;
+        }
+
         var registration = _handlers.GetValueOrDefault(job.Kind);
         var (source, title) = registration?.Labels is { } labels ? (labels.Source, labels.Title)
             : _workflows.TryGetValue(job.Kind, out var workflow) ? (workflow.Source, workflow.ActionTitle)
-            : Labels();
+            : ReadLabels(job);
         // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.
-        var message = queue.TryReadResult(job, out var result) ? job.Message : $"{job.Message} {UnreadableResultMessage}";
+        var readable = jobData.TryReadResult(job, out var result);
+        var message = readable ? job.Message : $"{job.Message} {UnreadableResultMessage}";
         var progress = new WorkItemProgress(job.Id.ToString(), source, title, job.Status, job.Progress, message,
             job.UpdatedAt, result?.Summaries ?? [], result?.Recommendations ?? [], job.Kind, job.ConnectionAlias,
             job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0)
         {
             ResultCardJson = result?.CardJson
         };
-        return registration?.Progress is { } project ? project(progress, job.Payload, result) : progress;
-
-        // A module's payload is its own type; show its Source and Title when it has them, and otherwise the kind.
-        (string Source, string Title) Labels()
+        if (registration?.Progress is { } project)
         {
-            using var payload = JsonDocument.Parse(job.Payload);
-            if (payload.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                throw new JsonException($"Job {job.Id} has no payload object.");
-            }
-            var root = payload.RootElement;
-            return (Text(nameof(DashboardJobPayload.Source)), Text(nameof(DashboardJobPayload.Title)));
-
-            string Text(string name) =>
-                root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
-                    ? text : job.Kind.Name;
+            progress = project(progress, job.Payload, result);
         }
+
+        // A temporarily unavailable protection key shouldn't cache an unreadable result.
+        if (readable)
+        {
+            jobData.CacheProgress(job, progress);
+        }
+        return progress;
+    }
+
+    private static (string Source, string Title) ReadLabels(JobSnapshot job)
+    {
+        var capacity = PayloadEncoding.GetMaxByteCount(job.Payload.Length);
+        if (capacity > 64 * 1024)
+        {
+            return ReadLabels(PayloadEncoding.GetBytes(job.Payload), job);
+        }
+
+        byte[]? rented = null;
+        Span<byte> buffer = capacity <= 512 ? stackalloc byte[capacity] : (rented = ArrayPool<byte>.Shared.Rent(capacity));
+        try
+        {
+            return ReadLabels(buffer[..PayloadEncoding.GetBytes(job.Payload, buffer)], job);
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
+    // Read only the top-level labels; duplicate properties use the last value, as JsonDocument did.
+    private static (string Source, string Title) ReadLabels(ReadOnlySpan<byte> payload, JobSnapshot job)
+    {
+        var reader = new Utf8JsonReader(payload);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            throw new JsonException($"Job {job.Id} has no payload object.");
+
+        Utf8JsonReader source = default, title = default;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            var isSource = reader.ValueTextEquals("Source"u8);
+            var isTitle = reader.ValueTextEquals("Title"u8);
+            reader.Read();
+            if (isSource)
+                source = reader;
+            else if (isTitle)
+                title = reader;
+            reader.Skip();
+        }
+        reader.Read(); // Validate trailing content too.
+
+        return (ReadText(source, job.Kind.Name), ReadText(title, job.Kind.Name));
+
+        static string ReadText(Utf8JsonReader value, string fallback) =>
+            value.TokenType == JsonTokenType.String && value.GetString() is { Length: > 0 } text ? text : fallback;
     }
 
     internal const string UnreadableResultMessage = "Its saved result can't be read.";
