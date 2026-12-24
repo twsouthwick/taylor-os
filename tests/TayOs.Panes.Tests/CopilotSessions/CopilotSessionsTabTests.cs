@@ -61,6 +61,34 @@ public sealed class CopilotSessionsTabTests
     }
 
     [Fact]
+    public async Task NarrowDetailReturnsToTheSelectedSessionAndFilter()
+    {
+        var source = new FakeSessions();
+        source.Add(Alice, Session("done", CopilotSessionState.Completed, Now.AddMinutes(-5), Now));
+        source.Add(Alice, Session("failed", CopilotSessionState.Failed, Now.AddMinutes(-3), Now));
+        await using var ui = CreateContext(source, out _);
+        var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        layout.Setup<bool>("openDetail", _ => true).SetResult(true);
+        layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        var tab = Render(ui);
+
+        tab.FindAll("nav.pane-rail button").Single(button => button.TextContent.Contains("Failed")).Click();
+        tab.Find(".copilot-session-row").Click();
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Contains("Job failed", tab.Find(".pane-layout__detail").TextContent);
+        Assert.Single(layout.Invocations, call => call.Identifier == "focusDetail");
+
+        var back = tab.Find(".pane-layout__back");
+        Assert.Equal("Back to sessions", back.TextContent);
+        back.Click();
+
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("Failed", tab.Find(".pane-layout__rail-summary").TextContent);
+        Assert.Equal("true", tab.Find(".copilot-session-row").GetAttribute("aria-current"));
+        Assert.Single(layout.Invocations, call => call.Identifier == "restoreList");
+    }
+
+    [Fact]
     public async Task SelectingASessionShowsItsEventsInOrderWithEncodedContent()
     {
         var source = new FakeSessions();
