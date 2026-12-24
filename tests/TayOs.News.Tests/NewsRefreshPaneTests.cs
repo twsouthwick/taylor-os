@@ -88,6 +88,8 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             Assert.Contains("Saved headline", news.Markup);
             Assert.Contains("Refresh running", news.Markup);
 
+            // A wide pane keeps the job list beside its detail.
+            context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
             var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Title, "Queue").Add(p => p.Context, activePane));
             await tasks.InvokeAsync(() => tasks.FindAll(".job-row")
                 .Single(row => row.QuerySelector(".status-chip")!.TextContent == "Running")
