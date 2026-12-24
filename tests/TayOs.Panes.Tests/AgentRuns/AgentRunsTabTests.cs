@@ -398,6 +398,29 @@ public sealed class AgentRunsTabTests
         await source.Received(1).ListAsync(null, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task ChoosingTheLinkedRunAfterSwitchingViewsReopensItsDetail()
+    {
+        var owner = Guid.NewGuid();
+        var run = Run(WorkItemStatus.Completed);
+        var source = Substitute.For<IAgentRunHistory>();
+        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([run], null));
+        source.ReadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(run, null, null));
+        var navigated = new List<PaneDestination>();
+        await using var ui = CreateContext(source, owner, out _, narrow: true);
+        var tab = RenderAt(ui, owner, AgentRunsPaneView.Run(run.Id), navigated);
+        var controller = tab.FindComponent<AgentRunsTab>();
+
+        Show(controller, "Built-in agents");
+        Show(controller, "Run history");
+        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+
+        tab.Find("[data-run-id]").Click();
+        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Empty(navigated);
+        await source.Received(1).ReadAsync(run.Id, Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -100,9 +100,15 @@ public sealed class AgentRunsTab : ControlPane
             new(history.Page, history.Cursor is null, history.Selected,
                 Handle<Guid>(id =>
                 {
-                    if (Navigates)
+                    // The route already selects this run, so only reopen its detail, such as after switching views.
+                    if (Navigates && history.Selected != id)
                     {
                         return Navigation!.Navigate.InvokeAsync(AgentRunsPaneView.Run(id));
+                    }
+                    if (history.Selected == id)
+                    {
+                        ShowDetail();
+                        return Task.CompletedTask;
                     }
                     ShowDetail();
                     return history.SelectAsync(id);
