@@ -36,6 +36,8 @@ public static class AccountAccessText
         ConnectedAccountAccess.MailWrite => "Move mail",
         ConnectedAccountAccess.CalendarRead => "Read calendar",
         ConnectedAccountAccess.CalendarWrite => "Change calendar",
+        ConnectedAccountAccess.TasksRead => "Read tasks",
+        ConnectedAccountAccess.TasksWrite => "Change tasks",
         _ => throw new ArgumentOutOfRangeException(nameof(access))
     };
 

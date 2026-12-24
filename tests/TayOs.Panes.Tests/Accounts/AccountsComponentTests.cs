@@ -32,6 +32,25 @@ public sealed class AccountsComponentTests
     }
 
     [Fact]
+    public async Task AccessChooserNamesTasksScopesInTheTechnicalDetails()
+    {
+        await using var context = CreateContext();
+        var provider = AccountsTabTests.Gmail with
+        {
+            Areas = [.. AccountsTabTests.Gmail.Areas, new(ConnectedAccountAccess.TasksRead, ["tasks.readonly"]),
+                new(ConnectedAccountAccess.TasksWrite, ["tasks"])]
+        };
+        var chooser = context.Render<AccountAccessChooser>(parameters => parameters
+            .Add(form => form.Provider, provider)
+            .Add(form => form.Action, "/fake/connect")
+            .Add(form => form.Initial, ConnectedAccountAccess.MailRead));
+
+        var labels = chooser.FindAll("details th").Select(header => header.TextContent).ToArray();
+        Assert.Contains("Read tasks", labels);
+        Assert.Contains("Change tasks", labels);
+    }
+
+    [Fact]
     public async Task AccessChooserKeepsLabelsPrimaryAndScopesWhole()
     {
         await using var context = CreateContext();
