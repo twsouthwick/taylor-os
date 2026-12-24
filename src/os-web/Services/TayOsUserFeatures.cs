@@ -18,7 +18,7 @@ internal static class TayOsUserFeatures
         }
     }
 
-    /// <summary>Adds the user's connected accounts and feed sources until they become keyed entries on the user.</summary>
+    /// <summary>Adds the user's connected accounts until they become keyed entries on the user.</summary>
     private sealed class PlatformFeatures : IFeatureProvider<IUserFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
@@ -27,10 +27,6 @@ internal static class TayOsUserFeatures
             if (context.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ConnectedAccountResolver)))
             {
                 features.Set<IUserAccounts>(new UserAccounts(context.Services));
-            }
-            if (context.Services.GetService<IUserFeeds>() is { } feeds)
-            {
-                features.Set(feeds);
             }
             return ValueTask.CompletedTask;
         }

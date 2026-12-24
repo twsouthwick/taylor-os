@@ -108,6 +108,52 @@ public sealed class TayOsUserFeaturesTests
         Assert.False(bobUser.ChangeToken.HasChanged);
     }
 
+    [Fact]
+    public async Task RefreshRebuildsTheSameUserOnlyAfterItsChangeTokenFires()
+    {
+        var owner = Guid.NewGuid();
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
+        using var host = builder.Build();
+        await using var scope = await host.Services.CreateUserScopeAsync(owner);
+        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var refresh = scope.ServiceProvider.GetRequiredService<ITayOsUserRefresh>();
+        var log = scope.ServiceProvider.GetRequiredService<LinkLog>();
+
+        await refresh.RefreshAsync(default);
+        Assert.Equal([nameof(Provider)], log.Ran);
+
+        user.Features.Set(new TestFeature(owner, "stale"));
+        host.Services.GetRequiredService<IOwnerChangePublisher>().Publish(owner, ChangeTopic.FeedSources);
+        await refresh.RefreshAsync(default);
+
+        Assert.Same(user, scope.ServiceProvider.GetRequiredService<ITayOsUser>());
+        Assert.Equal([nameof(Provider), nameof(Provider)], log.Ran);
+        Assert.Equal(new TestFeature(owner, "provider"), user.Features.Get<TestFeature>());
+        Assert.False(user.ChangeToken.HasChanged);
+        host.Services.GetRequiredService<IOwnerChangePublisher>().Publish(owner, ChangeTopic.FeedSources);
+        Assert.True(user.ChangeToken.HasChanged);
+    }
+
+    [Fact]
+    public async Task RefreshRemovesFeaturesTheRebuiltChainNoLongerAdds()
+    {
+        var owner = Guid.NewGuid();
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>()
+            .AddFeatureProvider<IUserFeatureContext, RemoveAfterFirstBuild>(order: 10);
+        using var host = builder.Build();
+        await using var scope = await host.Services.CreateUserScopeAsync(owner);
+        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        Assert.NotNull(user.Features.Get<RemovedFeature>());
+
+        host.Services.GetRequiredService<IOwnerChangePublisher>().Publish(owner, ChangeTopic.Account("work"));
+        await scope.ServiceProvider.GetRequiredService<ITayOsUserRefresh>().RefreshAsync(default);
+
+        Assert.Null(user.Features.Get<RemovedFeature>());
+        Assert.NotNull(user.Features.Get<TestFeature>());
+    }
+
     private static HostApplicationBuilder NewBuilder()
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
@@ -146,6 +192,18 @@ public sealed class TayOsUserFeaturesTests
             log.Ran.Add(nameof(Override));
             var earlier = context.Host.Features.Get<TestFeature>()!;
             context.Host.Features.Set(earlier with { Source = $"override of {earlier.Source}" });
+        }
+    }
+
+    private sealed class RemoveAfterFirstBuild(LinkLog log) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+        {
+            if (log.Ran.Count(link => link == nameof(Provider)) > 1)
+            {
+                context.Host.Features.Set<RemovedFeature>(null);
+            }
+            return ValueTask.CompletedTask;
         }
     }
 

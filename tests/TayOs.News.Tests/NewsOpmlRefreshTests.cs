@@ -146,8 +146,8 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             Assert.Equal(2, (await subscriptions(owner).ListAsync()).Count);
             Assert.NotNull(Assert.Single(await subscriptions(owner).ListOpmlAsync()).SyncError);
 
-            var source = Assert.IsAssignableFrom<IFeedSource>(
-                await ownerScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>().GetAsync(list.Id, default));
+            await ownerScope.ServiceProvider.GetRequiredService<ITayOsUserRefresh>().RefreshAsync(default);
+            var source = Assert.IsAssignableFrom<IFeedSource>(ownerScope.ServiceProvider.GetRequiredService<ITayOsUser>().Feed(list.Id));
             Assert.NotNull(source.Features.Get<IFeedListFeature>());
             Assert.Null(source.Features.Get<IFeedEntriesFeature>());
             Assert.True(await subscriptions(owner).UnfollowOpmlAsync(list.Id));

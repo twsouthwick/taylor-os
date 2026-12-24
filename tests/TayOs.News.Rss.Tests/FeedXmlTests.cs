@@ -98,18 +98,55 @@ public sealed partial class FeedXmlTests
         builder.Services.AddSingleton<IUserDbContextFactory, UnavailableContextFactory>();
         await using var services = builder.Services.BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
-        var provider = scope.ServiceProvider.GetRequiredKeyedService<IFeedProvider>(kind.Id);
-        var binding = new FeedBinding(Guid.NewGuid(), null, kind, FeedUrl, Guid.Empty, false, null, (validators, _) =>
-        {
-            Assert.Null(validators);
-            return Task.FromResult(new FeedResponse(FeedUrl, FeedUrl, xml, charset, new FeedValidators(FeedUrl.AbsoluteUri, null, null)));
-        });
         var features = new FeatureCollection();
-        provider.BindFeatures(binding, features);
+        var context = new TestFeedContext(new TestFeedSource(Guid.Empty, kind, FeedUrl, features), scope.ServiceProvider,
+            Guid.NewGuid(), (validators, _) =>
+            {
+                Assert.Null(validators);
+                return Task.FromResult(new FeedResponse(FeedUrl, FeedUrl, xml, charset, new FeedValidators(FeedUrl.AbsoluteUri, null, null)));
+            });
+        await scope.ServiceProvider.GetRequiredService<IFeatureChain<IFeedFeatureContext>>().AddFeaturesAsync(context, default);
         return await read(Assert.IsAssignableFrom<TFeature>(features.Get<TFeature>()));
     }
 
     private static byte[] Xml(string value) => Encoding.UTF8.GetBytes(value);
+
+    [Fact]
+    public async Task ASourceWhoseRequiredCredentialIsMissingOrOfAnotherKindBindsNoReadFeature()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.TayOs.AddRss();
+        builder.Services.AddSingleton<IUserDbContextFactory, UnavailableContextFactory>();
+        await using var services = builder.Services.BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var chain = scope.ServiceProvider.GetRequiredService<IFeatureChain<IFeedFeatureContext>>();
+
+        var signedOut = new FeatureCollection();
+        await chain.AddFeaturesAsync(new TestFeedContext(new TestFeedSource(Guid.NewGuid(), FeedSourceKind.Feed, FeedUrl, signedOut),
+            scope.ServiceProvider, Guid.NewGuid(), (_, _) => throw new InvalidOperationException("Nothing reads."))
+        { CredentialRequired = true }, default);
+        var other = new FeatureCollection();
+        await chain.AddFeaturesAsync(new TestFeedContext(new TestFeedSource(Guid.NewGuid(), new("other", "Other"), FeedUrl, other),
+            scope.ServiceProvider, Guid.NewGuid(), (_, _) => throw new InvalidOperationException("Nothing reads.")), default);
+
+        Assert.Empty(signedOut);
+        Assert.Empty(other);
+    }
+
+    private sealed record TestFeedSource(Guid Id, FeedSourceKind Kind, Uri Url, IFeatureCollection Features) : IFeedSource
+    {
+        public string Title => Url.Host;
+        public Microsoft.Extensions.Primitives.IChangeToken ChangeToken => Microsoft.Extensions.FileProviders.NullChangeToken.Singleton;
+    }
+
+    private sealed record TestFeedContext(IFeedSource Host, IServiceProvider Services, Guid OwnerId,
+        Func<FeedValidators?, CancellationToken, Task<FeedResponse>> Fetch) : IFeedFeatureContext
+    {
+        public Guid CredentialRevision => Guid.Empty;
+        public bool CredentialRequired { get; init; }
+        public IFeedCredential? Credential => null;
+        public Task<FeedResponse> FetchAsync(FeedValidators? validators, CancellationToken ct) => Fetch(validators, ct);
+    }
 
     private sealed class UnavailableContextFactory : IUserDbContextFactory
     {

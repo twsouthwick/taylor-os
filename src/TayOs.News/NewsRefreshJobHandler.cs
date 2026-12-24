@@ -4,14 +4,14 @@ namespace TayOs.News;
 
 internal sealed class NewsRefreshJobHandler(
     INewsRefreshStore store,
-    IFeedSourceResolver sources,
     IArticleReader articleReader,
     ILogger<NewsRefreshJobHandler> logger,
     INewsFetchCredentials credentials,
     NewsFetchCancellation cancellation,
     ITransientFailureDetector failures,
     NewsOpmlSync? opmlSync = null,
-    NewsPublisherCatalog? publishers = null) : IJobHandler<NewsRefreshPayload>
+    NewsPublisherCatalog? publishers = null,
+    ITayOsUserRefresh? userRefresh = null) : IJobHandler<NewsRefreshPayload>
 {
     internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
 
@@ -25,8 +25,6 @@ internal sealed class NewsRefreshJobHandler(
         services.TryAddScoped<INewsOpmlSyncStore>(sp => sp.GetRequiredService<NewsOpmlListStore>());
         services.TryAddScoped<NewsOpmlSync>();
         services.TryAddScoped<FeedSourceBinder>();
-        services.TryAddScoped<IUserFeeds, FeedSourceResolver>();
-        services.TryAddScoped<IFeedSourceResolver>(sp => sp.GetRequiredService<IUserFeeds>());
         services.TryAddScoped<NewsPublisherStore>();
         services.TryAddScoped<INewsPublisherEntries>(sp => sp.GetRequiredService<NewsPublisherStore>());
         services.TryAddScoped<NewsPublisherCatalog>();
@@ -62,6 +60,11 @@ internal sealed class NewsRefreshJobHandler(
                         : result with { FailedSteps = result.FailedSteps + 1 };
                 }
                 ids = ids.Concat(listed).Distinct().ToArray();
+                // Rebind the user's sources, so the feeds the lists just followed are on the user.
+                if (userRefresh is not null)
+                {
+                    await userRefresh.RefreshAsync(ct);
+                }
                 await context.ReportAsync(context.Checkpoint + 1, Math.Max(context.Progress, 10),
                     $"Checked {lists.Length} OPML {(lists.Length == 1 ? "list" : "lists")}; {result.FailedSteps} failed.", result, ct);
             }
@@ -146,7 +149,7 @@ internal sealed class NewsRefreshJobHandler(
         var feedOrigin = previous.FeedAccess?.Origin;
         try
         {
-            var source = await sources.GetAsync(id, ct);
+            var source = context.User.Feed(id);
             if (source is null || source.Features.Get<PausedFeedSource>() is not null)
             {
                 return null;

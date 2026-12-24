@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
 using TayOs.Data;
+using TayOs.Feeds;
 using TayOs.Jobs;
 using TayOs.Models;
 using TayOs.Services;
@@ -37,13 +38,16 @@ internal static class TestUsers
         IJobLeaseStore leases, ILogger? logger = null) =>
         new(job, scope.GetRequiredService<ITayOsUser>(), registration.Connection, leases, logger);
 
-    /// <summary>A user with <paramref name="owner"/>'s ID whose features are the given accounts and feeds.</summary>
-    public static ITayOsUser Features(Guid owner, IUserAccounts? accounts = null, IUserFeeds? feeds = null)
+    /// <summary>A user with <paramref name="owner"/>'s ID whose features are the given accounts and feed sources.</summary>
+    public static ITayOsUser Features(Guid owner, IUserAccounts? accounts = null, IEnumerable<IFeedSource>? feeds = null)
     {
         var user = Substitute.For<ITayOsUser>();
         var features = new FeatureCollection();
         features.Set(accounts ?? Substitute.For<IUserAccounts>());
-        features.Set(feeds ?? Substitute.For<IUserFeeds>());
+        foreach (var feed in feeds ?? [])
+        {
+            features.AddFeed(feed);
+        }
         user.Id.Returns(owner);
         user.Features.Returns(features);
         user.ChangeToken.Returns(new CancellationChangeToken(CancellationToken.None));

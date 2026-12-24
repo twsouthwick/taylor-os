@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.FileProviders;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
@@ -108,10 +109,10 @@ public sealed class NewsOpmlSyncTests
         var features = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
         features.Set(feature);
         source.Features.Returns(features);
-        var resolver = Substitute.For<IFeedSourceResolver>();
-        resolver.GetAsync(test.ListId, Arg.Any<CancellationToken>()).Returns(source);
+        source.Id.Returns(test.ListId);
+        var execution = TestUsers.Execution(test.Job, test.Queue, user: TestUsers.Features(test.Job.OwnerId, feeds: [source]));
 
-        await new NewsOpmlSync(test.Store, resolver, null!).SyncAsync(test.ListId, test.Execution, default);
+        await new NewsOpmlSync(test.Store, null!).SyncAsync(test.ListId, execution, default);
 
         await test.Store.Received(1).SaveAsync(test.Execution.Job.Lease, test.ListId,
             NewsOpmlSyncResult.Unchanged(update),
@@ -131,16 +132,23 @@ public sealed class NewsOpmlSyncTests
             : Ok(Rss));
         using var services = TestFeedSources.Services();
         var binder = TestFeedSources.Binder(test.Job.OwnerId, fetcher, services);
-        var resolver = test.Resolver(binder);
-        var handler = new NewsRefreshJobHandler(refresh, resolver, Substitute.For<IArticleReader>(),
+        var execution = await test.ExecutionAsync(binder);
+        var refreshUser = Substitute.For<ITayOsUserRefresh>();
+        var handler = new NewsRefreshJobHandler(refresh, Substitute.For<IArticleReader>(),
             Substitute.For<Microsoft.Extensions.Logging.ILogger<NewsRefreshJobHandler>>(), Substitute.For<INewsFetchCredentials>(),
             new NewsFetchCancellation(), Substitute.For<ITransientFailureDetector>(),
-            new NewsOpmlSync(test.Store, resolver, binder));
+            new NewsOpmlSync(test.Store, binder), userRefresh: refreshUser);
 
-        await handler.RunAsync(new NewsRefreshPayload([], [test.ListId]), test.Execution, default);
+        await handler.RunAsync(new NewsRefreshPayload([], [test.ListId]), execution, default);
         var incomplete = JsonSerializer.Deserialize<NewsRefreshPayload>($$"""{"SubscriptionIds":["{{listed}}"]}""")!;
-        await Assert.ThrowsAsync<JobFailedException>(() => handler.RunAsync(incomplete, test.Execution, default));
+        await Assert.ThrowsAsync<JobFailedException>(() => handler.RunAsync(incomplete, execution, default));
 
+        Received.InOrder(() =>
+        {
+            test.Store.SaveAsync(test.Execution.Job.Lease, test.ListId, Arg.Any<NewsOpmlSyncResult>(), Arg.Any<CancellationToken>());
+            refreshUser.RefreshAsync(Arg.Any<CancellationToken>());
+            refresh.ReadAsync(listed, Arg.Any<CancellationToken>());
+        });
         await refresh.Received(1).ReadAsync(listed, Arg.Any<CancellationToken>());
         await test.Store.Received(1).ReadForSyncAsync(test.ListId, Arg.Any<CancellationToken>());
     }
@@ -156,29 +164,29 @@ public sealed class NewsOpmlSyncTests
             OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = NewsJobKinds.RefreshNews
         };
         public JobContext Execution { get; }
+        public IJobLeaseStore Queue { get; } = Substitute.For<IJobLeaseStore>();
 
         public Harness(Func<NewsOpmlSyncState, NewsOpmlSyncState>? configure = null)
         {
-            var queue = Substitute.For<IJobLeaseStore>();
-            queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
-            Execution = TestUsers.Execution(Job, queue);
+            Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
+            Execution = TestUsers.Execution(Job, Queue);
             var state = new NewsOpmlSyncState(new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
             Store.ReadForSyncAsync(ListId, Arg.Any<CancellationToken>()).Returns(configure?.Invoke(state) ?? state);
         }
 
-        public IFeedSourceResolver Resolver(FeedSourceBinder binder)
+        /// <summary>The job's context for a user who follows the list, bound without stored provider state.</summary>
+        public async Task<JobContext> ExecutionAsync(FeedSourceBinder binder)
         {
-            var resolver = Substitute.For<IFeedSourceResolver>();
-            resolver.GetAsync(ListId, Arg.Any<CancellationToken>())
-                .Returns(binder.Bind(FeedSourceKind.Opml, new Uri(ListUrl), title: "Reading list"));
-            return resolver;
+            var list = await binder.BindAsync(FeedSourceKind.Opml, new Uri(ListUrl), Guid.Empty, "Reading list",
+                NullChangeToken.Singleton, default);
+            return TestUsers.Execution(Job, Queue, user: TestUsers.Features(Job.OwnerId, feeds: [TestFeedSources.As(ListId, list)]));
         }
 
         public async Task<(Guid[] Feeds, string? Error, bool ErrorIsTransient)> SyncAsync(PublicHttpFetcher fetcher)
         {
             using var services = TestFeedSources.Services();
             var binder = TestFeedSources.Binder(Job.OwnerId, fetcher, services);
-            return await new NewsOpmlSync(Store, Resolver(binder), binder).SyncAsync(ListId, Execution, default);
+            return await new NewsOpmlSync(Store, binder).SyncAsync(ListId, await ExecutionAsync(binder), default);
         }
     }
 }

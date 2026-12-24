@@ -6,7 +6,8 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 /// <summary>
-/// Binds the circuit to its signed-in owner and builds the circuit's user once, before its components run.
+/// Binds the circuit to its signed-in owner and builds the circuit's user before its components run. The user is rebuilt
+/// before the next inbound activity after its change token fires.
 /// </summary>
 internal sealed class CircuitCurrentUser(AuthenticationStateProvider authentication, CurrentUserScope scope,
     IServiceProvider services) : CircuitHandler, IDisposable
@@ -43,6 +44,11 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
         if (Volatile.Read(ref _built) is { } built)
         {
             await built;
+            // Rebind the user's entries, such as feed sources, once their change token has fired.
+            if (services.GetService<TayOsUserHost>() is { } host)
+            {
+                await host.RefreshAsync(CancellationToken.None);
+            }
         }
 
         await next(activity);

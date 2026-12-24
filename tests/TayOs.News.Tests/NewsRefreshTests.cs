@@ -173,8 +173,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
             .CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var resolver = ownerScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
-        var source = Assert.IsAssignableFrom<IFeedSource>(await resolver.GetAsync(subscription, default));
+        var source = Assert.IsAssignableFrom<IFeedSource>(ownerScope.ServiceProvider.GetRequiredService<ITayOsUser>().Feed(subscription));
         var read = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
@@ -246,7 +245,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         {
             var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
             await handler.RunAsync(JsonSerializer.Deserialize<NewsRefreshPayload>(firstAttempt.Payload)!,
-                TestUsers.Execution(firstAttempt, claimScope.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
+                TestUsers.Execution(firstAttempt, claimScope.ServiceProvider.GetRequiredService<IJobLeaseStore>(),
+                    user: scope.ServiceProvider.GetRequiredService<ITayOsUser>()), default);
         }
 
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);

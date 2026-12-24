@@ -187,7 +187,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             ? [provider] : [];
         Assert.Equal(expectedAccountProviders.Select(id => $"/auth/accounts/{id}/connect"),
             services.GetRequiredService<IAccountsPaneSource>().EnabledProviders.Select(account => account.ConnectAction));
-        Assert.Equal(provider == "rss", services.GetKeyedService<IFeedProvider>(FeedSourceKind.Feed.Id) is not null);
+        Assert.Equal(provider == "rss", services.GetServices<IDbFeedStateCleanup>().Any());
+        Assert.Empty(services.GetRequiredService<ITayOsUser>().Feeds);
         // News starts and reads the owner's sources whether or not a feed provider is installed.
         Assert.Empty(await services.GetRequiredService<INewsSubscriptionStore>().ListAsync(ct));
         Assert.Empty(await services.GetRequiredKeyedService<AgentToolScopeProvider>(typeof(AgentFeedResource)).ListAsync(ct));

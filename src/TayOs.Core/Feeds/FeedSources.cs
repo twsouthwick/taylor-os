@@ -10,19 +10,42 @@ public sealed record FeedSourceKind(string Id, string Label)
     public static FeedSourceKind Opml { get; } = new("opml", "OPML list");
 }
 
-/// <summary>One owner's followed feed or list, with the features its provider and saved access allow.</summary>
+/// <summary>
+/// One owner's followed feed or list, with the features its <see cref="IFeedFeatureContext"/> links bound. Followed
+/// sources are keyed entries on the user (<c>user.Feeds</c> and <c>user.Feed(id)</c>).
+/// </summary>
 public interface IFeedSource : IFeatureHost
 {
+    /// <summary>The followed source's ID, or <see cref="Guid.Empty"/> for an unsaved preview.</summary>
     Guid Id { get; }
     FeedSourceKind Kind { get; }
     Uri Url { get; }
     string Title { get; }
 }
 
-public interface IFeedSourceResolver
+/// <summary>
+/// The setup a feed source is bound with. Links registered with <c>AddFeatureProvider&lt;IFeedFeatureContext, T&gt;</c>
+/// change only <c>Host.Features</c>; the source never exposes its credential or transport.
+/// </summary>
+public interface IFeedFeatureContext : IFeatureContext<IFeedSource>
 {
-    /// <summary>Resolves the current user's source, or returns null if they do not follow it.</summary>
-    Task<IFeedSource?> GetAsync(Guid id, CancellationToken ct);
+    Guid OwnerId { get; }
+
+    /// <summary>
+    /// An unsaved preview, such as a URL being validated or an uploaded OPML file. Links must not read or write stored
+    /// provider state for a preview.
+    /// </summary>
+    bool IsPreview => Host.Id == Guid.Empty;
+
+    Guid CredentialRevision { get; }
+
+    /// <summary>The source needs a credential. A required credential that couldn't be read is null.</summary>
+    bool CredentialRequired { get; }
+
+    IFeedCredential? Credential { get; }
+
+    /// <summary>Fetches the source under the platform's SSRF policy, with the current credential when there is one.</summary>
+    Task<FeedResponse> FetchAsync(FeedValidators? validators, CancellationToken ct);
 }
 
 public interface IFeedEntriesFeature
@@ -50,23 +73,6 @@ public sealed record OpmlEntry(string? Url, string? Group);
 
 /// <summary>An opaque provider update whose persistence is supplied by the platform's database plugin contracts.</summary>
 public interface IFeedStateUpdate { }
-
-public interface IFeedProvider
-{
-    FeedSourceKind Kind { get; }
-    bool CanRead(FeedBinding binding);
-    void BindFeatures(FeedBinding binding, IFeatureCollection features);
-}
-
-/// <summary>
-/// The platform binds transport to this owner, URL and current credential. A null source ID is an unsaved preview;
-/// previews must not read or write stored provider state.
-/// </summary>
-public sealed record FeedBinding(Guid OwnerId, Guid? SourceId, FeedSourceKind Kind, Uri Url, Guid CredentialRevision,
-    bool CredentialRequired, IFeedCredential? Credential, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> FetchAsync)
-{
-    public override string ToString() => $"{nameof(FeedBinding)} {{ {Kind.Label} }}";
-}
 
 /// <summary>Checks decoded feed data for credential reflection without exposing the credential to the parser.</summary>
 public interface IFeedCredential

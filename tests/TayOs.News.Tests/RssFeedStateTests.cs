@@ -27,8 +27,9 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         using var fetcher = NewsFeedTests.FakeFetcher(_ => RssResponse("Headline", "Excerpt"));
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         await using var user = await services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(TestUsers.User(owner).User);
-        var resolver = user.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
-        var source = Assert.IsAssignableFrom<IFeedSource>(await resolver.GetAsync(id, default));
+        var owned = user.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var source = Assert.IsAssignableFrom<IFeedSource>(owned.Feed(id));
+        Assert.Same(source, Assert.Single(owned.Feeds));
         Assert.Equal((id, FeedSourceKind.Feed, "reader"), (source.Id, source.Kind, source.Title));
         var read = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         var entry = Assert.Single(read.Entries!);
@@ -52,24 +53,27 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         await using var otherDb = contexts.CreateDbContext(other);
         Assert.Empty(await ReadRssStatesAsync(otherDb));
         await using var otherScope = await services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(TestUsers.User(other).User);
-        var otherResolver = otherScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
-        Assert.Null(await otherResolver.GetAsync(id, default));
-        var otherProvider = otherScope.ServiceProvider.GetRequiredKeyedService<IFeedProvider>(FeedSourceKind.Feed.Id);
+        Assert.Null(otherScope.ServiceProvider.GetRequiredService<ITayOsUser>().Feed(id));
         var otherFeatures = new FeatureCollection();
-        otherProvider.BindFeatures(new(other, id, source.Kind, source.Url, Guid.Empty, false, null, async (validators, ct) =>
-        {
-            Assert.Null(validators);
-            using var response = RssResponse("Headline", "Excerpt");
-            return new(source.Url, source.Url, await response.Content.ReadAsByteArrayAsync(ct), null,
-                new(source.Url.AbsoluteUri, response.Headers.ETag?.Tag, response.Content.Headers.LastModified));
-        }), otherFeatures);
+        await otherScope.ServiceProvider.GetRequiredService<IFeatureChain<IFeedFeatureContext>>().AddFeaturesAsync(
+            new OtherOwnerContext(new OtherOwnerSource(id, source.Kind, source.Url, otherFeatures), otherScope.ServiceProvider,
+                other, async (validators, ct) =>
+                {
+                    Assert.Null(validators);
+                    using var response = RssResponse("Headline", "Excerpt");
+                    return new(source.Url, source.Url, await response.Content.ReadAsByteArrayAsync(ct), null,
+                        new(source.Url.AbsoluteUri, response.Headers.ETag?.Tag, response.Content.Headers.LastModified));
+                }), default);
         Assert.False((await otherFeatures.Get<IFeedEntriesFeature>()!.ReadAsync(default)).NotModified);
         var subscriptions = new NewsSubscriptionStore(contexts.For(owner),
             services.GetRequiredService<IOwnerChangePublisher>(), services.GetServices<IDbFeedStateCleanup>());
         Assert.True(await subscriptions.RemoveAsync(id));
         Assert.Empty(await ReadRssStatesAsync(db));
         Assert.Single(await db.NewsEntries.ToListAsync());
-        Assert.Null(await resolver.GetAsync(id, default));
+        Assert.True(source.ChangeToken.HasChanged);
+        await user.ServiceProvider.GetRequiredService<ITayOsUserRefresh>().RefreshAsync(default);
+        Assert.Null(owned.Feed(id));
+        Assert.Empty(owned.Feeds);
 
         Task<NewsRefreshOutcome?> SaveAsync(FeedItem item) => store.SaveAsync(new(owner, job.Id, job.LeaseToken),
             job.ExecutionId, id, read.StateUpdate, [item], new Dictionary<string, SourceArticle>(), null, false, default);
@@ -102,7 +106,6 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         });
         await using var services = JobServices(factory, fetcher).AddSingleton<TimeProvider>(clock).BuildServiceProvider();
         await using var user = await services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(TestUsers.User(owner).User);
-        var resolver = user.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
         var source = await ResolveAsync();
         var initial = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         Assert.False(initial.NotModified);
@@ -145,6 +148,25 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         Assert.Null(blocked.Features.Get<IFeedEntriesFeature>());
         Assert.Equal(4, calls);
 
-        async Task<IFeedSource> ResolveAsync() => Assert.IsAssignableFrom<IFeedSource>(await resolver.GetAsync(id, default));
+        async Task<IFeedSource> ResolveAsync()
+        {
+            await user.ServiceProvider.GetRequiredService<ITayOsUserRefresh>().RefreshAsync(default);
+            return Assert.IsAssignableFrom<IFeedSource>(user.ServiceProvider.GetRequiredService<ITayOsUser>().Feed(id));
+        }
+    }
+
+    private sealed record OtherOwnerSource(Guid Id, FeedSourceKind Kind, Uri Url, IFeatureCollection Features) : IFeedSource
+    {
+        public string Title => Url.Host;
+        public Microsoft.Extensions.Primitives.IChangeToken ChangeToken => Microsoft.Extensions.FileProviders.NullChangeToken.Singleton;
+    }
+
+    private sealed record OtherOwnerContext(IFeedSource Host, IServiceProvider Services, Guid OwnerId,
+        Func<FeedValidators?, CancellationToken, Task<FeedResponse>> Fetch) : IFeedFeatureContext
+    {
+        public Guid CredentialRevision => Guid.Empty;
+        public bool CredentialRequired => false;
+        public IFeedCredential? Credential => null;
+        public Task<FeedResponse> FetchAsync(FeedValidators? validators, CancellationToken ct) => Fetch(validators, ct);
     }
 }

@@ -75,12 +75,19 @@ public sealed class CurrentUserTests
         Assert.Same(built, circuitScope.ServiceProvider.GetRequiredService<ITayOsUser>());
         Assert.Equal(1, circuitScope.ServiceProvider.GetRequiredService<BuildCount>().Value);
 
+        // A feed-source change rebinds the same user's entries before the next inbound activity.
+        services.GetRequiredService<IOwnerChangePublisher>().Publish(owner, ChangeTopic.FeedSources);
+        await dispatch(null!);
+        Assert.Same(built, circuitScope.ServiceProvider.GetRequiredService<ITayOsUser>());
+        Assert.False(built.ChangeToken.HasChanged);
+        Assert.Equal(2, circuitScope.ServiceProvider.GetRequiredService<BuildCount>().Value);
+
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(Guid.NewGuid()))));
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(owner))));
         Assert.Throws<UnauthorizedAccessException>(() => scope.User);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => dispatch(null!));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => circuit.OnConnectionUpAsync(null!, default));
-        Assert.Equal(1, calls);
+        Assert.Equal(2, calls);
     }
 
     [Fact]

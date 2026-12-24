@@ -5,7 +5,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using TayOs.Accounts;
 using TayOs.Data;
-using TayOs.Feeds;
 using TayOs.Services;
 
 namespace TayOs.Plugins;
@@ -146,12 +145,6 @@ public static class TayOsBuilderExtensions
             .Where(service => !service.IsKeyedService && service.ServiceType == typeof(ProviderHttpClient))
             .Select(service => service.ImplementationInstance)
             .OfType<ProviderHttpClient>();
-
-        public ITayOsBuilder AddFeedProvider(FeedSourceKind kind, Func<IServiceProvider, IFeedProvider> factory)
-        {
-            tayOs.Builder.Services.TryAddKeyedScoped<IFeedProvider>(kind.Id, (services, _) => factory(services));
-            return tayOs;
-        }
 
         public ITayOsBuilder AddDbModelPlugin<TPlugin>() where TPlugin : class, IDbModelBuilderPlugin, new()
         {

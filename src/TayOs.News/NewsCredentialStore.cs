@@ -129,10 +129,11 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
         await using var db = await contexts.CreateDbContextAsync(ct);
         var ciphertext = await Active(db, subscription, revision, use, origin)
             .Select(row => row.ProtectedCredential).SingleOrDefaultAsync(ct);
-        if (ciphertext is null)
-        {
-            return null;
-        }
+        return ciphertext is null ? null : Unprotect(subscription, use, origin, ciphertext);
+    }
+
+    private NewsCredentialInput? Unprotect(Guid subscription, NewsCredentialUse use, string origin, byte[] ciphertext)
+    {
         try
         {
             return JsonSerializer.Deserialize<NewsCredentialInput>(Protector(subscription, use, origin).Unprotect(ciphertext));
@@ -141,6 +142,35 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
         {
             return null; // The fetch worker treats an unreadable grant as sign-in required.
         }
+    }
+
+    /// <summary>
+    /// Reads the connected feed credentials of these sources in one query. A credential that isn't connected for the
+    /// source's current revision and origin, or can't be read, is left out, so the source needs sign-in.
+    /// </summary>
+    internal async Task<Dictionary<Guid, NewsCredentialInput>> ReadFeedCredentialsAsync(
+        IReadOnlyCollection<(Guid Subscription, Guid Revision, string Origin)> sources, CancellationToken ct)
+    {
+        var ids = sources.Select(source => source.Subscription).ToArray();
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var rows = await db.NewsCredentials.Where(row => ids.Contains(row.SubscriptionId) && row.Use == NewsCredentialUse.Feed
+                && row.Status == NewsCredentialStatus.Connected && row.ProtectedCredential != null)
+            .Join(db.Set<NewsSubscription>().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired),
+                row => row.SubscriptionId, feed => feed.Id,
+                (row, feed) => new { row.SubscriptionId, row.Origin, row.ProtectedCredential, feed.CredentialRevision })
+            .ToListAsync(ct);
+        var expected = sources.ToDictionary(source => source.Subscription);
+        var inputs = new Dictionary<Guid, NewsCredentialInput>();
+        foreach (var row in rows)
+        {
+            if (expected.TryGetValue(row.SubscriptionId, out var source) && source.Revision == row.CredentialRevision
+                && source.Origin == row.Origin && Unprotect(row.SubscriptionId, NewsCredentialUse.Feed, row.Origin,
+                    row.ProtectedCredential!) is { } input)
+            {
+                inputs[row.SubscriptionId] = input;
+            }
+        }
+        return inputs;
     }
 
     public async Task<bool> IsCurrentAsync(Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct)

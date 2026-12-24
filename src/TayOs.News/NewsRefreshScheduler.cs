@@ -133,6 +133,7 @@ public static class NewsModule
                 .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "NewsRefresh interval must be at least one minute.")
                 .ValidateOnStart();
             tayOs.AddNewsModel();
+            tayOs.AddNewsFeedSources();
             tayOs.AddNewsAgentTools();
             tayOs.AddTodayPaperContributor<NewsPaperContributor>();
             services.TryAddSingleton(TimeProvider.System);
