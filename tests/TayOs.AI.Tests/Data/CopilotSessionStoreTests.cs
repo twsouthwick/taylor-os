@@ -156,7 +156,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
         await accounts.SaveGrantAsync(null, new ProviderAccount("first", "first@example.test"), tokens, default);
         await accounts.SaveGrantAsync(null, new ProviderAccount("second", "second@example.test"), tokens, default);
-        var connections = (await accounts.ListAsync(default)).Select(a => a.Alias).ToList();
+        var connections = (await accounts.LoadAllAsync(default)).Select(a => a.ConnectionId).ToList();
         var removed = await AddSessionAsync(contexts, alice,
             await AddJobAsync(contexts, alice, WorkItemStatus.Completed, 1, connections[0]), 1, CopilotSessionStatus.Completed, Now);
         var kept = await AddSessionAsync(contexts, alice,
