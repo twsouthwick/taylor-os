@@ -633,6 +633,23 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
+    public async Task RenamingThePlaceKeepsRadarPaused()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var context = CreateContext(new WeatherInputsFake(new SavedWeatherPlace(Oregon, "Home", true)), clock);
+        var tab = Render(context);
+        tab.WaitForAssertion(() => Assert.Equal("Pause", PlaybackButton(tab).TextContent.Trim()));
+        await Button(tab, "Pause");
+
+        await tab.Find("#weather-place-label").InputAsync("West coast");
+        await tab.Find("[aria-labelledby=weather-manage-title] form").SubmitAsync();
+        Assert.Equal("West coast", TabNames(tab)[1]);
+        Assert.Equal("Play", PlaybackButton(tab).TextContent.Trim());
+        clock.Advance(RadarLatestHold * 3);
+        Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab));
+    }
+
+    [Fact]
     public async Task RadarStartsPausedOnTheLatestFrameWhenTheUserPrefersReducedMotion()
     {
         var clock = new FakeTimeProvider(Now);

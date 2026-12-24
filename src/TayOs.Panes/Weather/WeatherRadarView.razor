@@ -105,7 +105,7 @@
 
     private readonly HashSet<string> _failedImages = new(StringComparer.Ordinal);
     private RadarReport? _imageReport;
-    private string? _place;
+    private long? _placeId;
     private int _frame;
     // Paused until the browser confirms the user doesn't prefer reduced motion.
     private bool _paused = true, _reducedMotion = true, _visible = true, _chosen, _disposed;
@@ -127,9 +127,9 @@
             _frame = Math.Max(0, Frames.Count - 1);
             StopLoop();
         }
-        if (_place != Model.Place)
+        if (_placeId != Model.PlaceId)
         {
-            _place = Model.Place;
+            _placeId = Model.PlaceId;
             _paused = _reducedMotion;
         }
         UpdateLoop();

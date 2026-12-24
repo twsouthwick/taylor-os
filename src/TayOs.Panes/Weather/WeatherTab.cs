@@ -301,7 +301,7 @@ public sealed class WeatherTab : ControlPane
 
         var latest = radar.Frames.Count > 0 ? radar.Frames[^1].CapturedAt : (DateTimeOffset?)null;
         yield return PaneControl.For<WeatherRadarView, WeatherRadarControl>("weather-radar", PaneRegion.Main,
-            new(Name(selected), radar)
+            new(selected.Location.Id, Name(selected), radar)
             {
                 TimeZone = zone,
                 IsStale = latest is { } time && Clock.GetUtcNow() - time >= RadarDelayedAfter,
