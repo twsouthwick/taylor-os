@@ -1092,11 +1092,11 @@ requires a fresh read, never a replay. Date-only values never shift; classify ti
 no due date, but never sent as a timed write.
 
 Google Tasks binds both features from `GoogleAccountFeatures`, covered by `tasks.readonly` (read) and
-`tasks` (write). Reads page through every list and task, skip deleted and hidden tasks, and read `due`
+`tasks` (write). Reads page through every list and task, including tasks assigned from Docs or Chat, skip deleted and hidden tasks, and read `due`
 as the date it names, since Google keeps no time of day. Edits patch only the changed title, notes or
 due date (completion sets `status`), so subtasks, links, assignment, deadlines and position stay as
 Google has them, and send the task's etag as `If-Match`. A 409 or 412 returns the task as Google has it
-now as a conflict; a 401 needs a reconnect and a 403 means the grant lacks Tasks write access.
+now as a conflict; a 401 needs a reconnect and a 403 means the grant lacks Tasks write access, including when the conflict re-read is rejected.
 
 `TayOs.Mail` owns the Inbox, triage, cleanup, digest, embedding, mail settings and mailbox tool
 tables in the `mail` schema, with its own `mail.__ef_migrations_mail` history. Its `InitialCreate`

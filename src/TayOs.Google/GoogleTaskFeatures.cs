@@ -51,6 +51,8 @@ internal sealed class GoogleTaskReadFeature(IAccountFeatureContext context, Http
                 request.ShowCompleted = true;
                 request.ShowDeleted = false;
                 request.ShowHidden = false;
+                // Tasks assigned from Docs or Chat are excluded by default; without them a complete read would be partial.
+                request.ShowAssigned = true;
                 request.PageToken = pageToken;
                 request.Fields = $"items({GoogleTasks.ItemFields}),nextPageToken";
                 return request;
@@ -233,31 +235,36 @@ internal sealed class GoogleTaskWrite(HttpClient client, string alias, string ac
                 var task = GoogleSdkSession.Decode<GoogleTask>(GoogleSdkSession.Tasks, json.RootElement.GetRawText());
                 return GoogleTasks.ToItem(list, task);
             }
-            var error = InboxReaderHttp.ErrorText(json);
-            return status switch
-            {
-                HttpStatusCode.Unauthorized => new TaskAccessLost(Reconnect: true),
-                HttpStatusCode.Forbidden when GoogleTasks.IsRateLimit(error) => throw new AccountProviderException(AccountProviderFailure.Throttled),
-                HttpStatusCode.Forbidden => new TaskAccessLost(Reconnect: false),
-                HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed when current is not null =>
-                    new TaskConflict(await ReadCurrentAsync(current, ct)),
-                _ => throw new AccountProviderException(AccountProviderFailure.Transient)
-            };
+            return status is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed && current is not null
+                ? await ReadCurrentAsync(current, ct)
+                : AccessLost(status, InboxReaderHttp.ErrorText(json)) ?? throw new AccountProviderException(AccountProviderFailure.Transient);
         }
     }
 
     // A rejected precondition changed nothing. Read the task as Google has it now so the owner can review it.
-    private async Task<TaskItem> ReadCurrentAsync(TaskItem stale, CancellationToken ct)
+    private async Task<TaskWriteResult> ReadCurrentAsync(TaskItem stale, CancellationToken ct)
     {
         var request = GoogleSdkSession.Tasks.Tasks.Get(stale.Key.List.ListId, stale.Key.TaskId);
         request.Fields = GoogleTasks.ItemFields;
-        var (_, body, _) = await GoogleSdkSession.GetAsync(client, request, accessToken, ct);
-        if (body is null || body.Deleted == true || body.Hidden == true)
+        var (status, body, error) = await GoogleSdkSession.GetAsync(client, request, accessToken, ct);
+        if (body is null)
+        {
+            return AccessLost(status, error) ?? throw new AccountProviderException(AccountProviderFailure.NotFound);
+        }
+        if (body.Deleted == true || body.Hidden == true)
         {
             throw new AccountProviderException(AccountProviderFailure.NotFound);
         }
-        return GoogleTasks.ToItem(stale.Key.List, body);
+        return new TaskConflict(GoogleTasks.ToItem(stale.Key.List, body));
     }
+
+    private static TaskAccessLost? AccessLost(HttpStatusCode status, string error) => status switch
+    {
+        HttpStatusCode.Unauthorized => new TaskAccessLost(Reconnect: true),
+        HttpStatusCode.Forbidden when GoogleTasks.IsRateLimit(error) => throw new AccountProviderException(AccountProviderFailure.Throttled),
+        HttpStatusCode.Forbidden => new TaskAccessLost(Reconnect: false),
+        _ => null
+    };
 
     private void Validate(TaskListKey list)
     {

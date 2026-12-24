@@ -48,7 +48,8 @@ public sealed class GoogleTaskFeaturesTests
         Assert.Equal("lists2", QueryHelpers.ParseQuery(requests[1].Query)["pageToken"].ToString());
         Assert.Equal("/tasks/v1/lists/list-1/tasks", requests[2].AbsolutePath);
         var query = QueryHelpers.ParseQuery(requests[2].Query);
-        Assert.Equal(("false", "false", "true"), (query["showDeleted"].ToString(), query["showHidden"].ToString(), query["showCompleted"].ToString()));
+        Assert.Equal(("false", "false", "true", "true"), (query["showDeleted"].ToString(), query["showHidden"].ToString(),
+            query["showCompleted"].ToString(), query["showAssigned"].ToString()));
         Assert.Equal("tasks2", QueryHelpers.ParseQuery(requests[3].Query)["pageToken"].ToString());
         Assert.Equal(
             [
@@ -211,6 +212,22 @@ public sealed class GoogleTaskFeaturesTests
         Assert.Equal([HttpMethod.Patch, HttpMethod.Get], requests);
         Assert.True(result is TaskConflict conflict && conflict.Current ==
             new TaskItem(new(List, "t"), new("Changed elsewhere", null, null), false, "\"e9\""));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, true)]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    public async Task AConflictWhoseReReadIsRejectedLosesAccess(HttpStatusCode status, bool reconnect)
+    {
+        using var writes = new StubTransport(request => request.Method == HttpMethod.Get
+            ? (status, """{"error":{"errors":[{"reason":"authError"}]}}""")
+            : (HttpStatusCode.PreconditionFailed, "{}"));
+        using var host = Host(Unexpected(), writes);
+        var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
+
+        var result = await write.SetCompletedAsync(Current(), true, default);
+
+        Assert.True(result is TaskAccessLost lost && lost.Reconnect == reconnect);
     }
 
     [Theory]
