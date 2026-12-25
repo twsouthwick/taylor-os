@@ -126,8 +126,8 @@ internal sealed class NewsRefresh(
         var previous = await store.ReadAsync(id, ct);
         if (previous is null)
         {
-            var local = await context.User.ReadFeedAsync(id, ct);
-            return local is not null && NewsLocalFeeds.IsLocal(local)
+            // Only provider-contributed sources already bound in this job scope need local reauthorization.
+            return context.User.Feed(id) is { } local && NewsLocalFeeds.IsLocal(local)
                 ? await store.RefreshLocalAsync(context, id, ct) : null;
         }
         if (previous.FeedSignInRequired)
