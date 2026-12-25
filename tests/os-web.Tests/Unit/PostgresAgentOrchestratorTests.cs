@@ -34,7 +34,7 @@ public sealed class PostgresAgentOrchestratorTests : IDisposable
 
     private AgentOrchestrator Orchestrator => ForOwner(_owner);
 
-    private AgentOrchestrator ForOwner(Guid owner) => new(_queue, new TestCurrentUser(owner), _jobData,
+    private AgentOrchestrator ForOwner(Guid owner) => new(TestUsers.Features(owner), _queue, _jobData,
         [JobRegistration.For<DashboardJobPayload>(MailJobKinds.ApplyCleanupPlan, replaySafe: true)]);
 
     [Theory]

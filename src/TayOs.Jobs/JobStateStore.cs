@@ -7,8 +7,16 @@ using TayOs.Plugins;
 
 namespace TayOs.Jobs;
 
-internal sealed class JobStateStore(IUserDbContextFactory contexts, ProtectedJobData cache) : IJobStateStore, IJobLifecycleStore
+/// <summary>
+/// Job state for module queries on a caller's context, and the platform's job lifecycle. This shared store is
+/// owner-agnostic; an owner's latest-job reads come from <see cref="UserJobStateStore"/>, the user's <c>user.JobStates</c>.
+/// </summary>
+internal class JobStateStore(ProtectedJobData cache) : IJobStateStore, IJobLifecycleStore
 {
+    /// <summary>The contexts the owner's latest-job reads use.</summary>
+    private protected virtual IUserDbContextFactory OwnerData => throw new InvalidOperationException(
+        "Read an owner's latest jobs through the user's JobStates.");
+
     public Task<JobLeaseState> LockLeaseAsync(TayOsDbContextBase db, JobLease lease, CancellationToken ct)
     {
         if (db.Database.CurrentTransaction is null)
@@ -30,7 +38,7 @@ internal sealed class JobStateStore(IUserDbContextFactory contexts, ProtectedJob
 
     public async Task<JobState?> ReadLatestAsync(JobKind kind, WorkItemStatus? status, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await OwnerData.CreateDbContextAsync(ct);
         var jobs = Query(db).Where(job => job.Kind == kind);
         if (status is { } required)
         {
@@ -42,7 +50,7 @@ internal sealed class JobStateStore(IUserDbContextFactory contexts, ProtectedJob
 
     public async Task<IReadOnlyList<JobSourceStatus>> ReadLatestTerminalStatusesAsync(JobKind kind, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await OwnerData.CreateDbContextAsync(ct);
         var terminal = Query(db).Where(job => job.Kind == kind
             && job.Status != WorkItemStatus.Queued && job.Status != WorkItemStatus.Running);
         var latest = terminal.GroupBy(job => job.ConnectionAlias).Select(group => group.Max(job => job.Sequence));
@@ -119,15 +127,32 @@ internal sealed class JobStateStore(IUserDbContextFactory contexts, ProtectedJob
     }
 }
 
+/// <summary>One user's job state, created for the user by <see cref="UserJobsLink"/>.</summary>
+internal sealed class UserJobStateStore(ITayOsUser user, ProtectedJobData cache) : JobStateStore(cache)
+{
+    private protected override IUserDbContextFactory OwnerData => user.Data;
+}
+
+/// <summary>
+/// The scope's job state, for modules that still take <see cref="IJobStateStore"/> from DI. Only the latest-job reads use
+/// the scope's user, and only when called, so owner-agnostic scopes and the user feature chain can still resolve it.
+/// </summary>
+internal sealed class ScopedJobStateStore(IServiceProvider services, ProtectedJobData cache) : JobStateStore(cache)
+{
+    private protected override IUserDbContextFactory OwnerData => services.GetRequiredService<ITayOsUser>().Data;
+}
+
 internal static class JobStateStoreRegistration
 {
     extension(ITayOsBuilder builder)
     {
         internal ITayOsBuilder AddJobStateStore()
         {
-            builder.Builder.Services.TryAddScoped<JobStateStore>();
-            builder.Builder.Services.TryAddScoped<IJobStateStore>(services => services.GetRequiredService<JobStateStore>());
-            builder.Builder.Services.TryAddScoped<IJobLifecycleStore>(services => services.GetRequiredService<JobStateStore>());
+            var services = builder.Builder.Services;
+            services.TryAddSingleton<ProtectedJobData>();
+            services.TryAddSingleton<JobStateStore>();
+            services.TryAddSingleton<IJobLifecycleStore>(provider => provider.GetRequiredService<JobStateStore>());
+            services.TryAddScoped<IJobStateStore, ScopedJobStateStore>();
             return builder;
         }
     }

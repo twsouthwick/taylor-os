@@ -34,16 +34,13 @@ public static class JobsModule
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<JobSignals>();
             services.TryAddSingleton<ProtectedJobData>();
-            services.TryAddScoped<JobQueue>();
-            services.TryAddScoped<IJobQueue>(provider => provider.GetRequiredService<JobQueue>());
-            services.TryAddScoped<IAgentOrchestratorService, AgentOrchestrator>();
             services.TryAddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
             builder.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(JobKind.AnalyzeDashboard, replaySafe: true,
                 connection: JobConnection.Optional);
-            services.TryAddScoped<JobLogStore>();
-            services.TryAddScoped<IJobLogReader>(provider => provider.GetRequiredService<JobLogStore>());
+            services.TryAddSingleton<JobLogStore>();
             services.AddJobSystemStore();
             builder.AddJobStateStore();
+            builder.AddUserJobs();
             builder.AddUserPresence<OwnerJobs, OwnerJobsLink>();
             services.AddHostedService<JobWorker>();
             services.AddAccountSyncScheduler();

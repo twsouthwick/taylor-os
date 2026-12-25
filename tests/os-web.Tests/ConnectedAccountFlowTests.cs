@@ -86,7 +86,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var contexts = new OwnerContexts(factory);
         var store = await PostgresTestDatabase.CreateAccountStoreAsync(ConnectedAccountProviders.Google, ownerId,
-            contexts.For(ownerId), protection, clock, changes, new JobStateStore(contexts.For(ownerId), new ProtectedJobData(protection)));
+            contexts.For(ownerId), protection, clock, changes, new UserJobStateStore(contexts.User(ownerId), new ProtectedJobData(protection)));
         await using var host = await ConnectedAccountTestHost.StartAsync(
             owner => owner == ownerId ? store : throw new InvalidOperationException("Only the signed-in owner has a store."),
             clock, inMemory: false);

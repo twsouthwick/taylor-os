@@ -455,8 +455,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
 
         public JobQueue QueueFor(Guid ownerId, IEnumerable<JobRegistration>? registrations = null)
         {
-            var user = new TestCurrentUser(ownerId);
-            return new(new UserDbContextFactory(user, Factory), user, _signals, JobData, Changes,
+            return new(new OwnerContexts(Factory).User(ownerId), _signals, JobData, Changes,
                 registrations: registrations ?? TestJobRegistrations.Platform);
         }
 

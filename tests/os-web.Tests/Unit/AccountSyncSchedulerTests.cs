@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
@@ -37,28 +38,21 @@ public sealed class AccountSyncSchedulerTests : IDisposable
     };
     private readonly ServiceProvider _services;
     private readonly List<Guid> _openedOwners = [];
+    private readonly List<Guid> _disposedOwners = [];
     private Action<ITayOsUser>? _configureUser;
 
     public AccountSyncSchedulerTests()
     {
         var services = new ServiceCollection().AddSingleton(_store);
+        services.AddSingleton<TayOsUsers>(new FakeUsers(this));
         services.AddTaylorOsExecutionScopes();
-        services.AddScoped(sp => _orchestrators[sp.GetRequiredService<ICurrentUser>().User.Id]);
-        services.AddScoped(sp =>
-        {
-            var owner = sp.GetRequiredService<ICurrentUser>().User.Id;
-            _openedOwners.Add(owner);
-            var user = TestUsers.Features(owner, _accounts[owner].Select(account => CreateAccount(account.Key, account.Value)));
-            _configureUser?.Invoke(user);
-            return user;
-        });
         _services = services.BuildServiceProvider(validateScopes: true);
     }
 
     public void Dispose() => _services.Dispose();
 
     [Fact]
-    public async Task OnlyDueAccountsWithTheFeatureAreQueuedInTheirOwnersScopeOncePerSlot()
+    public async Task OnlyDueAccountsWithTheFeatureAreQueuedAsTheirOpenedOwnerOncePerSlot()
     {
         _store.ListDueAsync(default, default, default).ReturnsForAnyArgs(
             [(Alice, "mail"), (Bob, "mail"), (Alice, "calendar-only")]);
@@ -66,6 +60,7 @@ public sealed class AccountSyncSchedulerTests : IDisposable
 
         Assert.Equal(1, await scheduler.EnqueueDueAsync(Inbox, default));
         Assert.Equal([Alice, Bob], _openedOwners);
+        Assert.Equal([Alice, Bob], _disposedOwners);
 
         await _store.Received(1).ListDueAsync(MailJobKinds.SyncInbox, _time.GetUtcNow() - Inbox.Interval, Arg.Any<CancellationToken>());
         var slot = _time.GetUtcNow().UtcTicks / Inbox.Interval.Ticks;
@@ -184,5 +179,32 @@ public sealed class AccountSyncSchedulerTests : IDisposable
             features[feature] = Substitute.For([feature], []);
         }
         return new ConnectedAccount(alias, new("synthetic", "Synthetic"), alias, features, NullChangeToken.Singleton);
+    }
+
+    /// <summary>Opens each owner's fake user with its accounts and work items, as the platform's user chain would.</summary>
+    private sealed class FakeUsers(AccountSyncSchedulerTests test) : TayOsUsers
+    {
+        public override ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
+        {
+            test._openedOwners.Add(owner.Id);
+            var user = TestUsers.Features(owner.Id,
+                test._accounts[owner.Id].Select(account => CreateAccount(account.Key, account.Value)));
+            user.Features.Set(test._orchestrators[owner.Id]);
+            test._configureUser?.Invoke(user);
+            return ValueTask.FromResult<IOpenTayOsUser>(new OpenedUser(user, () => test._disposedOwners.Add(owner.Id)));
+        }
+    }
+
+    private sealed class OpenedUser(ITayOsUser user, Action disposed) : IOpenTayOsUser
+    {
+        public Guid Id => user.Id;
+        public IFeatureCollection Features => user.Features;
+        public IChangeToken ChangeToken => user.ChangeToken;
+
+        public ValueTask DisposeAsync()
+        {
+            disposed();
+            return ValueTask.CompletedTask;
+        }
     }
 }

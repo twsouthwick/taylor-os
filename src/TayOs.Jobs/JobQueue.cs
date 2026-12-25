@@ -32,28 +32,27 @@ internal interface IJobQueue
 }
 
 /// <summary>
-/// The durable, owner-scoped job queue. This file admits work: under the owner lock, enqueue and retry check the request
+/// One user's durable job queue, created for the user by <see cref="UserJobsLink"/>. This file admits work: under the owner lock, enqueue and retry check the request
 /// (<see cref="JobAdmission"/> for rules that need no data), coalesce it with active work, and record an idempotency key
 /// or request alias so a replayed request returns the same job. <see cref="JobSystemStore"/> owns claims,
 /// lease operations and cross-owner scheduling reads.
 /// </summary>
 internal sealed partial class JobQueue(
-    IUserDbContextFactory contexts,
-    ICurrentUser currentUser,
+    ITayOsUser user,
     JobSignals signals,
     ProtectedJobData cache,
     IOwnerChangePublisher changes,
-    TimeProvider? time = null,
     IEnumerable<JobRegistration>? registrations = null,
-    IEnumerable<IJobAdmissionPolicy>? admissionPolicies = null) : IJobQueue
+    Func<IEnumerable<IJobAdmissionPolicy>>? admissionPolicies = null) : IJobQueue
 {
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private IUserData contexts => user.Data;
 
     // Kinds without a registration are admitted with the defaults: the connection's lane and no coalescing.
     private readonly IReadOnlyDictionary<JobKind, JobRegistration> _registrations =
         (registrations ?? []).GroupBy(registration => registration.Kind).ToDictionary(group => group.Key, group => group.First());
-    private readonly IReadOnlyDictionary<JobKind, IJobAdmissionPolicy> _admissionPolicies =
-        (admissionPolicies ?? []).ToDictionary(policy => policy.Kind);
+    // Policies come from the user's scope when admission first needs them, so opening a user doesn't build them.
+    private readonly Lazy<IReadOnlyDictionary<JobKind, IJobAdmissionPolicy>> _admissionPolicies = new(() =>
+        (admissionPolicies?.Invoke() ?? []).ToDictionary(policy => policy.Kind));
 
     private JobRegistration? Registration(JobKind kind) => _registrations.GetValueOrDefault(kind);
 
@@ -62,8 +61,8 @@ internal sealed partial class JobQueue(
 
     public bool TryReadResult(JobSnapshot job, out JobResult? result) => cache.TryReadResult(RequireOwnedResult(job), out result);
 
-    private JobSnapshot RequireOwnedResult(JobSnapshot job) => job.OwnerId == currentUser.User.Id
-        ? job : throw new UnauthorizedAccessException("The job does not belong to the current user.");
+    private JobSnapshot RequireOwnedResult(JobSnapshot job) => job.OwnerId == user.Id
+        ? job : throw new UnauthorizedAccessException("The job does not belong to this user.");
 
     public Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct) => ListAsync(static job => job, ct);
 
@@ -129,7 +128,7 @@ internal sealed partial class JobQueue(
         var ownerId = locked.OwnerId;
 
         var registration = Registration(request.Kind);
-        var policy = _admissionPolicies.GetValueOrDefault(request.Kind);
+        var policy = _admissionPolicies.Value.GetValueOrDefault(request.Kind);
         if (policy is not null)
         {
             replaySafe = (registration ?? throw new InvalidOperationException($"No handler is registered for {request.Kind}.")).ReplaySafe;
@@ -248,7 +247,7 @@ internal sealed partial class JobQueue(
             return existing.ToSnapshot();
         }
 
-        if (_admissionPolicies.GetValueOrDefault(original.Kind) is IJobRetryPolicy retryPolicy
+        if (_admissionPolicies.Value.GetValueOrDefault(original.Kind) is IJobRetryPolicy retryPolicy
             && !await retryPolicy.CanRetryAsync(original.Id, db, ct))
         {
             return null;
@@ -316,7 +315,7 @@ internal sealed partial class JobQueue(
     public async Task<bool> CancelAsync(Guid id, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        var ownerId = currentUser.User.Id;
+        var ownerId = user.Id;
         var updated = await db.JobOperations.CancelAsync(db, ownerId, id, ct);
         if (updated)
         {
