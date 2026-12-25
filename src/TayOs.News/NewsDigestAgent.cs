@@ -40,7 +40,6 @@ internal static class NewsDigestAgent
         {
             var services = builder.Builder.Services;
             services.TryAddScoped<DigestNewsJobHandler>();
-            services.TryAddScoped<INewsGroupedDigestStore, NewsGroupedDigestStore>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, NewsDigestAdmission>());
             return builder.AddAgentWorkflow(Workflow)
                 .AddJob<JsonElement, NewsDigestDispatch>(NewsJobKinds.DigestNews, replaySafe: true,

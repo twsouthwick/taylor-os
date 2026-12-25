@@ -58,7 +58,7 @@ internal static class NewsModelRegistration
         internal DbSet<NewsPreferenceRecord> NewsPreferences => db.Set<NewsPreferenceRecord>();
     }
 
-    extension(IUserDbContextFactory contexts)
+    extension(IUserData contexts)
     {
         /// <summary>Opens the current owner's context in a transaction that holds the owner lock.</summary>
         internal async Task<OwnerLockedDb> CreateOwnerLockedAsync(CancellationToken ct)

@@ -27,7 +27,7 @@ internal interface INewsOpmlSyncStore
     Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult result, CancellationToken ct);
 }
 
-internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProvider time,
+internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
     IOwnerChangePublisher? changes = null, IJobStateStore? jobs = null, IEnumerable<IDbFeedStateCleanup>? feedState = null)
     : INewsOpmlSyncStore
 {

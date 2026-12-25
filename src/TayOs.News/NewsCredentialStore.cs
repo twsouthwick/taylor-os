@@ -11,8 +11,8 @@ internal interface INewsFetchCredentials
     Task<bool> IsCurrentAsync(Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct);
 }
 
-internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection,
-    IOwnerChangePublisher? changes = null) : INewsFetchCredentials
+internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvider protection,
+    IOwnerChangePublisher? changes = null) : INewsFetchCredentials, INewsCredentialReader
 {
     internal const string SignInReason = "Sign-in required. Reconnect this source to resume fetching.";
     internal const string RevokedReason = "Access revoked. Reconnect this source to resume fetching.";
@@ -22,7 +22,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
     public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync<IReadOnlyList<NewsCredentialView>>(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await user.Data.CreateDbContextAsync(ct);
             return await db.NewsCredentials.Select(row => new NewsCredentialView(
                 row.SubscriptionId, row.Use, row.Origin, row.Status, row.AllowRemoteArticleText)).ToListAsync(ct);
         });
@@ -126,7 +126,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
     public async Task<NewsCredentialInput?> ReadForFetchAsync(Guid subscription, Guid revision,
         NewsCredentialUse use, string origin, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ciphertext = await Active(db, subscription, revision, use, origin)
             .Select(row => row.ProtectedCredential).SingleOrDefaultAsync(ct);
         return ciphertext is null ? null : Unprotect(subscription, use, origin, ciphertext);
@@ -152,7 +152,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
         IReadOnlyCollection<(Guid Subscription, Guid Revision, string Origin)> sources, CancellationToken ct)
     {
         var ids = sources.Select(source => source.Subscription).ToArray();
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var rows = await db.NewsCredentials.Where(row => ids.Contains(row.SubscriptionId) && row.Use == NewsCredentialUse.Feed
                 && row.Status == NewsCredentialStatus.Connected && row.ProtectedCredential != null)
             .Join(db.Set<NewsSubscription>().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired),
@@ -175,7 +175,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
 
     public async Task<bool> IsCurrentAsync(Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await Active(db, subscription, revision, use, origin).AnyAsync(ct);
     }
 
@@ -220,7 +220,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
     }
 
     private IDataProtector Protector(Guid subscription, NewsCredentialUse use, string origin) =>
-        protection.CreateProtector("TaylorOS.NewsCredential.v1", currentUser.User.Id.ToString("N"), subscription.ToString("N"), use.ToString(), origin);
+        protection.CreateProtector("TaylorOS.NewsCredential.v1", user.Id.ToString("N"), subscription.ToString("N"), use.ToString(), origin);
 
     private static IQueryable<NewsCredential> Find(TayOsDbContextBase db, Guid subscription, NewsCredentialUse use) =>
         db.NewsCredentials.Where(row => row.SubscriptionId == subscription && row.Use == use);
@@ -228,7 +228,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
     private Task<bool> ChangeAsync(Func<TayOsDbContextBase, Task<bool>> change, CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(ct);
+            await using var db = await user.Data.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);
             if (!await change(db))

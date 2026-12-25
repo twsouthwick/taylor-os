@@ -26,7 +26,7 @@ internal interface INewsGroupedDigestStore
     Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct);
 }
 
-internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, IJobStateStore jobs) : INewsGroupedDigestStore
+internal sealed class NewsGroupedDigestStore(IUserData contexts, IJobStateStore jobs) : INewsGroupedDigestStore
 {
     public Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(DateTimeOffset start, DateTimeOffset end,
         string[] excludedFeeds, int limit, CancellationToken ct) =>

@@ -524,7 +524,7 @@ internal static class NewsFetchingExtensions
     {
         /// <summary>
         /// Registers what news refresh and the News pane both use to fetch feeds and articles: the safe public HTTP
-        /// fetcher, its per-owner internal feed routes, feed credentials and fetch cancellation.
+        /// fetcher, its per-owner internal feed routes and fetch cancellation.
         /// </summary>
         internal IServiceCollection AddNewsFetching()
         {
@@ -534,8 +534,6 @@ internal static class NewsFetchingExtensions
             }
 
             services.AddSingleton<NewsFetchingRegistration>();
-            services.TryAddScoped<NewsCredentialStore>();
-            services.TryAddScoped<INewsFetchCredentials>(sp => sp.GetRequiredService<NewsCredentialStore>());
             services.TryAddSingleton<NewsFetchCancellation>();
             services.AddOptions<InternalFeedsOptions>().BindConfiguration("News")
                 .Validate(InternalFeeds.IsValid, "News:InternalFeeds requires an owner ID, a unique feed hostname URL without a query, and a private LAN address.")

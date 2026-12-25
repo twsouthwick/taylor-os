@@ -66,9 +66,8 @@ internal sealed class NewsRefreshScheduler(
         {
             try
             {
-                await using var userScope = await scopes.CreateOwnerScopeAsync(ownerId, ct);
-                await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
-                    .QueueAsync(ScheduledRefresh(slot, dueBefore), ct);
+                await using var user = await scopes.OpenUserAsync(ownerId, ct);
+                await user.Jobs.QueueAsync(ScheduledRefresh(slot, dueBefore), ct);
             }
             catch (InvalidOperationException)
             {
@@ -138,7 +137,6 @@ public static class NewsModule
             tayOs.AddTodayPaperContributor<NewsPaperContributor>();
             services.TryAddSingleton(TimeProvider.System);
             services.AddNewsFetching();
-            services.TryAddScoped<INewsRefreshStore, NewsRefreshStore>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, NewsRefreshAdmission>());
             services.TryAddSingleton<IArticleReader, ArticleReader>();
             NewsRefreshJobHandler.AddServices(services);

@@ -6,7 +6,7 @@ namespace TayOs.News;
 /// Groups the owner's eligible saved articles through <see cref="IChatClient"/>. Article text is untrusted input, and every
 /// statement and citation in the reply is validated before the digest is saved.
 /// </summary>
-internal sealed class DigestNewsJobHandler(IChatClient chat, INewsGroupedDigestStore store, InternalFeeds internalFeeds,
+internal sealed class DigestNewsJobHandler(IChatClient chat, InternalFeeds internalFeeds,
     TimeProvider time, ITransientFailureDetector failures)
 {
     private const string AgentName = "tayos-news-digest";
@@ -39,7 +39,10 @@ internal sealed class DigestNewsJobHandler(IChatClient chat, INewsGroupedDigestS
                   "text":{"type":"string"},"articleIds":{"type":"array","items":{"type":"string"}}}}}}}}}}
         """);
 
-    internal async Task<JobOutcome> RunAsync(string instructions, JobContext context, Func<CancellationToken, Task> authorize,
+    internal Task<JobOutcome> RunAsync(string instructions, JobContext context, Func<CancellationToken, Task> authorize,
+        CancellationToken ct) => RunAsync(UserNews.Of(context.User).DigestStore, instructions, context, authorize, ct);
+
+    internal async Task<JobOutcome> RunAsync(INewsGroupedDigestStore store, string instructions, JobContext context, Func<CancellationToken, Task> authorize,
         CancellationToken ct)
     {
         var ownerId = context.User.Id;

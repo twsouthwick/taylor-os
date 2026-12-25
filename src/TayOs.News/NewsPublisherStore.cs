@@ -20,7 +20,7 @@ internal interface INewsPublisherEntries
 /// Owner-scoped publishers added at runtime. Callers validate entries with the same rules as configured publishers
 /// before saving them.
 /// </summary>
-internal sealed class NewsPublisherStore(IUserDbContextFactory contexts, TimeProvider time) : INewsPublisherEntries
+internal sealed class NewsPublisherStore(IUserData contexts, TimeProvider time) : INewsPublisherEntries
 {
     internal const int MaxPublishers = 25;
 

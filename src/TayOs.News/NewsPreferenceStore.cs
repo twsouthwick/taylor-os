@@ -2,7 +2,7 @@
 namespace TayOs.News;
 
 /// <summary>Owner-scoped News topic and source preferences. They change how What matters ranks, not what refreshes.</summary>
-internal sealed class NewsPreferenceStore(IUserDbContextFactory contexts, TimeProvider time)
+internal sealed class NewsPreferenceStore(IUserData contexts, TimeProvider time)
 {
     public Task<List<NewsPreference>> ListAsync(CancellationToken ct) => WithDatabaseAsync(ct, db =>
         db.NewsPreferences.AsNoTracking().OrderBy(preference => preference.Kind).ThenBy(preference => preference.Value)
