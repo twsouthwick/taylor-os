@@ -23,6 +23,7 @@ using TayOs.Feeds;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
 
@@ -215,12 +216,12 @@ public sealed class TodaySetupBrowserTests
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
-        builder.Services.AddCascadingValue<ICurrentUser>(_ => new FixtureUser());
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<WeatherPaneView>().AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
             .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<AppearanceSection>();
         builder.Services.AddScoped<ITayOsUser>(_ => fixture.CreateUser());
+        builder.Services.AddFixtureUsers(fixture.CreateUser);
 
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
@@ -256,6 +257,7 @@ public sealed class TodaySetupBrowserTests
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseFixtureUser();
         app.UseAntiforgery();
         app.MapStaticAssets();
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
@@ -325,12 +327,6 @@ public sealed class TodaySetupBrowserTests
         public PaneAccount[] Accounts { get; set; } = [];
         public IReadOnlyList<AccountProvider> EnabledProviders => Providers;
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
-    }
-
-    private sealed class FixtureUser : ICurrentUser
-    {
-        public TayOsUser User { get; } = TayOsUser.FromAuthenticatedPrincipal(new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(TayOsUser.OwnerClaimType, FixtureAuthentication.Owner)], "fixture")))!;
     }
 
     private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)

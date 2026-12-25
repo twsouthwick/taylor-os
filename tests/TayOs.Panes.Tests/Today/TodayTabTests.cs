@@ -189,10 +189,9 @@ public sealed class TodayTabTests
         }
 
         await using var nothing = CreateContext();
-        nothing.AddCurrentUser(OwnerId);
         var changes = new FakeOwnerChanges(OwnerId);
         nothing.Services.AddSingleton<IOwnerChanges>(changes)
-            .AddSingleton<ITayOsUser>(new FakeFeatureUser(changes))
+            .AddCascadingValue<ITayOsUser>(_ => new FakeFeatureUser(changes))
             .AddSingleton<ISettingsSection>(new FakeSetupSection<AccountSource>("accounts", null))
             .AddPaneView<SettingsPaneView>();
         var empty = Render(nothing, OwnerContext());
@@ -310,6 +309,7 @@ public sealed class TodayTabTests
             _ => Task.FromResult<Card?>(Card.Create().Text("Earlier card").Build("Earlier fallback")));
         await using var context = CreateContext(features: new(Mail: false, Calendar: false));
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
         context.Services.AddSingleton<ITodayCardContributor>(top);
         context.Services.AddSingleton<ITodayCardContributor>(later);
         context.Services.AddSingleton<ITodayCardContributor>(earlier);
@@ -394,17 +394,17 @@ public sealed class TodayTabTests
     [Fact]
     public async Task ReloadsModuleCardsWhenTheCurrentOwnerChanges()
     {
-        var currentUser = new MutableCurrentUser(OwnerId);
-        var contributor = new FakeTodayCardContributor("module-owner", TodayCardPlacement.Side, 0, [],
-            _ => Task.FromResult<Card?>(Card.Create().Text($"Owner {currentUser.User.Id}").Build()));
         await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        var currentUser = new TestCurrentUser(OwnerId, context.Services);
+        var contributor = new FakeTodayCardContributor("module-owner", TodayCardPlacement.Side, 0, [],
+            _ => Task.FromResult<Card?>(Card.Create().Text($"Owner {currentUser.Id}").Build()));
         context.Services.AddSingleton<ITodayCardContributor>(contributor);
-        context.Services.AddCascadingValue<ICurrentUser>(_ => currentUser);
+        context.Services.AddCascadingValue<ITayOsUser>(_ => currentUser);
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
         Assert.Contains($"Owner {OwnerId}", tab.Markup);
 
         var nextOwner = Guid.NewGuid();
-        currentUser.SetOwner(nextOwner);
+        currentUser.Id = nextOwner;
         tab.Render(parameters => parameters.Add(p => p.Context,
             new PaneViewContext([], null, default, default, OwnerId: nextOwner)));
 
@@ -480,6 +480,7 @@ public sealed class TodayTabTests
         await using var context = CreateContext(calendars);
         var changes = new FakeOwnerChanges(OwnerId);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
         Assert.Contains("Dentist", tab.Markup);
 
@@ -689,6 +690,7 @@ public sealed class TodayTabTests
         await using var context = CreateContext(calendars, orchestrator: orchestrator);
         var changes = new FakeOwnerChanges(OwnerId);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
 
         var paneContext = new PaneViewContext([], null, default, default, OwnerId: OwnerId);
         var tab = Render(context, paneContext);
@@ -713,6 +715,7 @@ public sealed class TodayTabTests
         await using var context = CreateContext(new FakeCalendars([Missing("refresh-1")]), orchestrator: orchestrator);
         var changes = new FakeOwnerChanges(OwnerId);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
 
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
         Assert.Empty(orchestrator.Requests);
@@ -786,6 +789,7 @@ public sealed class TodayTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(calendars, inbox);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
         var paneContext = new PaneViewContext([], null, default, default, OwnerId: OwnerId);
         var tab = Render(context, paneContext);
 
@@ -895,11 +899,10 @@ public sealed class TodayTabTests
     {
         var context = CreateContext(new FakeCalendars([]), inbox);
         var changes = new FakeOwnerChanges(OwnerId);
-        context.AddCurrentUser(OwnerId);
         var user = new FakeFeatureUser(changes);
         if (accounts)
             user.Features.AddKeyed("work", new AccountSource());
-        context.Services.AddSingleton<IOwnerChanges>(changes).AddSingleton<ITayOsUser>(user);
+        context.Services.AddSingleton<IOwnerChanges>(changes).AddCascadingValue<ITayOsUser>(_ => user);
         var account = new FakeSetupSection<AccountSource>("accounts", provider
             ? new("Connect an account", default) { Href = "./settings/accounts/add?returnTo=", SameTab = true, Kind = PaneActionKind.Primary }
             : null);
@@ -955,16 +958,6 @@ public sealed class TodayTabTests
             Reads++;
             return getCard(cancellationToken);
         }
-    }
-
-    private sealed class MutableCurrentUser(Guid ownerId) : ICurrentUser
-    {
-        public TayOsUser User { get; private set; } = CreateUser(ownerId);
-
-        public void SetOwner(Guid id) => User = CreateUser(id);
-
-        private static TayOsUser CreateUser(Guid id) => TayOsUser.FromAuthenticatedPrincipal(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(TayOsUser.OwnerClaimType, id.ToString())], "test")))!;
     }
 
     private sealed class FakeCalendars(CalendarAccount[]? accounts, Exception? failure = null) : ICalendarPaneSource
@@ -1082,11 +1075,24 @@ public sealed class TodayTabTests
     private sealed class WeatherSource;
     private sealed class FeedSource;
 
-    private sealed class FakeFeatureUser(FakeOwnerChanges changes) : ITayOsUser
+    private sealed class FakeFeatureUser : ITayOsUser
     {
+        private readonly FakeOwnerChanges _changes;
+
+        public FakeFeatureUser(FakeOwnerChanges changes)
+        {
+            _changes = changes;
+            Features.Set<IUserChanges>(new Changes(changes));
+        }
+
         public Guid Id => OwnerId;
         public IFeatureCollection Features { get; } = new FeatureCollection();
-        public IChangeToken ChangeToken => changes.Watch(WeatherSetupTopic);
+        public IChangeToken ChangeToken => _changes.Watch(WeatherSetupTopic);
+
+        private sealed class Changes(FakeOwnerChanges changes) : IUserChanges
+        {
+            public IChangeToken Watch(ChangeTopic topic) => changes.Watch(topic);
+        }
     }
 
     private sealed class FakeFailures : IPaneFailures

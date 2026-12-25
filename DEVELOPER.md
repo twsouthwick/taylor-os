@@ -259,9 +259,9 @@ inserts itself ahead of every hosted service, wherever it's registered.
 Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `TayOs.Jobs` registers
 `AgentOrchestrator`, `JobQueue` and `JobWorker` through `builder.TayOs.AddJobs()`.
 The orchestrator uses the queue for user-scoped enqueue, reads, cancellation and retry. `JobWorker`
-claims work in a system scope, then binds the claimed owner in a separate scope before resolving
-and running the handler. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
-context, ct)`. `context.User` is the owner's `ITayOsUser` from that scope, not an identity from the
+claims work in a system scope, then opens the claimed owner's user around the handler and disposes
+it afterwards. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
+context, ct)`. `context.User` is that opened `ITayOsUser`, not an identity from the
 payload, so `context.User.Accounts`, `context.User.Feeds` and the other user features read only
 the job owner's data. `context.Job` has the job's ID, execution ID, kind, attempt, connection
 alias and lease. `context.Connection` resolves the job's connected account from its alias in the
@@ -840,7 +840,7 @@ Keep components small and single-purpose. The controller owns feature data and l
 
 `JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot. It watches only the Jobs topic and re-renders the dashboard only when the snapshot changes. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
 
-Panes reload their own saved data by watching the topics it comes from. In the controller, call `Watch(topic, reload)` during initialization, or pass several topics to reload once for any of them. The watch follows the current user's changes, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Queue and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. Override `DisposeControls()` for additional controller cleanup; `ControlPane` cancels `Lifetime` automatically.
+Panes reload their own saved data by watching the topics it comes from. In the controller, call `Watch(topic, reload)` during initialization, or pass several topics to reload once for any of them. The watch follows the cascaded user's changes through `User.Changes`, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Queue and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. Override `DisposeControls()` for additional controller cleanup; `ControlPane` cancels `Lifetime` automatically.
 
 Stores publish through `IOwnerChangePublisher` after the write commits. `ChangeTopic` is a
 case-sensitive name, optionally narrowed to one connection alias. Consumers use the scoped
@@ -858,13 +858,25 @@ loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `
 
 ## Current user and persistence
 
-Inject scoped `ICurrentUser` and read `User` for the `TayOsUser` bound to the current request,
-Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there is no valid owner.
-In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims
-directly. Controllers and specialized controls can use their inherited `User` property. A circuit
-stays bound to its original owner and rejects activity if that owner changes. In job handlers use
-`JobContext.User` when the identity itself is needed. Don't accept a caller-provided owner ID
-to select a user's data.
+Entry points hand code the user they opened, so components, endpoints and handlers don't resolve it
+from DI:
+
+- **Blazor.** A root `TayOsUserBoundary` in `Routes.razor` cascades the signed-in owner's `ITayOsUser`
+  with `IsFixed="true"`. Components take `[CascadingParameter] ITayOsUser User`; panes inherit
+  `PaneComponent.User`. Static and prerendered pages use the request's user, so they render without
+  a loading state. An interactive circuit opens its own user behind a loading state, or before its
+  first render when it continues a prerender, and disposes it when the circuit ends.
+  `CircuitCurrentUser` only verifies the circuit's owner: it keeps the first owner, rejects a change,
+  and dispatches no circuit event until the latest authentication state is verified.
+- **Requests.** Middleware opens the signed-in owner's user, sets it with
+  `HttpContext.Features.Set<ITayOsUser>(…)` and disposes it after the request. Read it with
+  `HttpContext.GetTayOsUser()`.
+- **Jobs.** The worker opens the job owner's user around each handler; handlers read it only from
+  `JobContext.User`.
+
+Don't accept a caller-provided owner ID to select a user's data. Until their stores move onto the
+user, services can still inject scoped `ICurrentUser` for the owner bound to the request, circuit or
+job scope; its `User` throws `UnauthorizedAccessException` when there is no valid owner.
 
 User stores inject [`IUserDbContextFactory`](src/TayOs.Plugins/TayOsDbContextBase.cs)
 and open and dispose a context per operation. The factory binds the current owner to the context;
@@ -876,12 +888,12 @@ stores in `TayOs.Data` use the internal `CreatePlatformDbContextAsync()` to get 
 `TayOsDbContext`. Use resource keys such as a connection alias or job ID within that scope;
 don't add an owner parameter to a normal store API or bypass those filters.
 
-Inject `ITayOsUser` for the current owner's features, such as `user.Accounts` and `user.Feeds`. The
-platform builds it once per scope by running the `IUserFeatureContext` chain when the scope binds its
-owner: `CreateUserScopeAsync` (jobs, schedulers and other system-to-user hops), the HTTP request
-middleware, and the Blazor circuit handler before the circuit's components run. A circuit keeps the
-same user for its lifetime. The chain never runs in a DI factory, so resolving `ITayOsUser` in a scope
-that hasn't built it, such as a system scope, throws `InvalidOperationException`. Add user features
+The user carries the owner's features, such as `user.Accounts` and `user.Feeds`, built by the
+`IUserFeatureContext` chain. Services that haven't moved onto the handed user can still inject
+`ITayOsUser`: `CreateUserScopeAsync` (schedulers and other system-to-user hops) builds it for its
+scope, and requests and circuits expose the user their entry point opened. The chain never runs in a
+DI factory, so resolving `ITayOsUser` in a scope without one, such as a system scope or a circuit
+before its boundary opens the user, throws `InvalidOperationException`. Add user features
 with a link; see [Feature hosts and feature chains](#feature-hosts-and-feature-chains).
 
 Code that is handed an owner opens the user explicitly with the singleton

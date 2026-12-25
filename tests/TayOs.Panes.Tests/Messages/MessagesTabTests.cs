@@ -840,6 +840,7 @@ public sealed class MessagesTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(source, digest);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
         var tab = context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
         var (lists, digests) = (source.RequestedOwners.Count, digest.RequestedOwners.Count);
@@ -864,6 +865,7 @@ public sealed class MessagesTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(source, digest);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
         var tab = context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
         await Navigate(tab, "Action items");

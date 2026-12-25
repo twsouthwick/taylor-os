@@ -18,7 +18,6 @@
 @inject NavigationManager Navigation
 @inject PaneNotifications Notifications
 @inject ITransientFailureDetector TransientFailures
-@inject IServiceProvider Services
 @inject IPaneFailures PaneFailures
 
 @if (_destination is not null)
@@ -41,6 +40,9 @@
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    [CascadingParameter]
+    private ITayOsUser? User { get; set; }
 
     [SupplyParameterFromQuery(Name = "accounts")]
     private string? AccountsOutcome { get; set; }
@@ -153,7 +155,7 @@
 
     private Task WatchPaneVisibilityAsync()
     {
-        if (_jobs.Owner is not { } owner || Services.GetService<ITayOsUser>() is not { } user || user.Id != owner.Id)
+        if (_jobs.Owner is not { } owner || User is not { } user || user.Id != owner.Id)
             return Task.CompletedTask;
 
         _visibilityPending = true;

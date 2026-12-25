@@ -320,6 +320,7 @@ public sealed class TasksTabTests
         var ui = new BunitContext();
         changes = new FakeOwnerChanges(_owner);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
+        ui.AddCurrentUser();
         ui.Services.AddSingleton<ITasksPaneInputs>(inputs);
         ui.Services.AddSingleton<IErrorBoundaryLogger, FailOnControlError>();
         ui.Services.AddSingleton(_jobs);

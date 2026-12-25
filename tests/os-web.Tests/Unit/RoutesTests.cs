@@ -6,6 +6,7 @@ using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Today;
 using TayOs.Services;
+using NSubstitute;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -61,6 +62,9 @@ public sealed class RoutesTests
     {
         var ui = new BunitContext();
         ui.Services.AddSingleton(new PaneRoutes([new TodayPaneView()]));
+        // Visitors without an owner never open a user.
+        ui.Services.AddSingleton(Substitute.For<TayOsUsers>());
+        ui.AddBunitPersistentComponentState();
         return ui;
     }
 }

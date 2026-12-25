@@ -1,20 +1,22 @@
-﻿<Router AppAssembly="typeof(Routes).Assembly" NotFoundPage="typeof(Pages.NotFound)">
-    <Found Context="routeData">
-        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
-            <NotAuthorized Context="authenticationState">
-                @if (authenticationState.User.Identity?.IsAuthenticated == true)
-                {
-                    <main class="sign-in-card sign-in-card--warning">
-                        <h1>Access denied</h1>
-                        <p>Your account does not have access to this page.</p>
-                    </main>
-                }
-                else
-                {
-                    <RedirectToSignIn />
-                }
-            </NotAuthorized>
-        </AuthorizeRouteView>
-        <FocusOnNavigate RouteData="routeData" Selector="h1" />
-    </Found>
-</Router>
+﻿<TayOsUserBoundary>
+    <Router AppAssembly="typeof(Routes).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+        <Found Context="routeData">
+            <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+                <NotAuthorized Context="authenticationState">
+                    @if (authenticationState.User.Identity?.IsAuthenticated == true)
+                    {
+                        <main class="sign-in-card sign-in-card--warning">
+                            <h1>Access denied</h1>
+                            <p>Your account does not have access to this page.</p>
+                        </main>
+                    }
+                    else
+                    {
+                        <RedirectToSignIn />
+                    }
+                </NotAuthorized>
+            </AuthorizeRouteView>
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+    </Router>
+</TayOsUserBoundary>

@@ -53,11 +53,32 @@ internal static class TestUsers
         return user;
     }
 
-    /// <summary>Gives each user scope a user with its owner's ID and no accounts, for hosts that run jobs without user features.</summary>
+    /// <summary>
+    /// Registers the user features, so the worker can open each job's user, for hosts that run jobs without the rest of
+    /// the platform.
+    /// </summary>
     public static IServiceCollection AddJobTestUser(this IServiceCollection services)
     {
-        services.TryAddScoped(sp => Features(sp.GetRequiredService<ICurrentUser>().User.Id));
+        services.AddTayOsUserHost();
+        services.TryAddSingleton(TimeProvider.System);
         return services;
+    }
+
+    /// <summary>
+    /// Cascades <paramref name="owner"/>'s user to the rendered components, as the dashboard's user boundary does. Its
+    /// change feature watches <paramref name="changes"/>.
+    /// </summary>
+    public static ITayOsUser CascadeUser(this BunitContext context, Guid owner, IOwnerChanges changes)
+    {
+        var user = Features(owner);
+        user.Features.Set<IUserChanges>(new UserChanges(changes));
+        context.Services.AddCascadingValue(_ => user);
+        return user;
+    }
+
+    private sealed class UserChanges(IOwnerChanges changes) : IUserChanges
+    {
+        public IChangeToken Watch(ChangeTopic topic) => changes.Watch(topic);
     }
 
     public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IEnumerable<IConnectedAccount>? accounts = null) =>
@@ -67,17 +88,6 @@ internal static class TestUsers
     public static ValueTask<AsyncServiceScope> CreateUserScopeAsync(this IServiceProvider services, Guid owner,
         CancellationToken ct = default) =>
         services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(Identity(owner), ct);
-
-    /// <summary>
-    /// Binds <paramref name="owner"/> as the component's signed-in user and cascades it, as the circuit does. Call after the
-    /// other registrations, since it resolves services.
-    /// </summary>
-    public static void BindCurrentUser(this BunitContext context, Guid owner)
-    {
-        context.Services.AddTaylorOsExecutionScopes();
-        context.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
-        context.Services.GetRequiredService<CurrentUserScope>().Bind(Identity(owner));
-    }
 
     /// <summary>Resolves <typeparamref name="T"/> from a new scope bound to <paramref name="owner"/>.</summary>
     public static T For<T>(this IServiceProvider services, Guid owner) where T : notnull

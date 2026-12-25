@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -143,7 +144,8 @@ public sealed class CopilotSessionRecordingTests
                 return new JobOutcome(Done, "Done.");
             });
         var registrations = new ServiceCollection().AddScoped(_ => handler).AddSingleton(queue).AddSingleton(claims);
-        registrations.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id));
+        // The worker opens each job's user through the user features.
+        registrations.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
