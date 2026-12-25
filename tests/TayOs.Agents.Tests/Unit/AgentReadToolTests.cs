@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -127,6 +128,29 @@ public sealed class AgentReadToolTests
         Assert.Equal("agent_target_access", wrongScope.ErrorCode);
         var approval = await test.Bindings.AuthorizeAsync([test.Selection], default);
         await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.BindApprovedAsync(approval with { OwnerId = Guid.NewGuid() }, default));
+        Assert.Empty(test.Reads);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnotherOwnersAuthorizationCannotDispatchARead(bool briefing)
+    {
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
+        var approval = await test.Bindings.AuthorizeAsync([test.Selection], default);
+        var binding = Assert.Single(await test.Bindings.BindApprovedAsync(approval, default));
+        using var token = new CancellationTokenSource();
+        var session = test.Bindings.OpenSession(approval with { OwnerId = Guid.NewGuid() }, () => { }, token.Token);
+
+        var error = await Assert.ThrowsAsync<JobFailedException>(async () =>
+        {
+            if (briefing)
+                await session.ReadBriefingAsync(binding, default);
+            else
+                await session.Create(binding).InvokeAsync(new());
+        });
+
+        Assert.Equal("agent_target_access", error.ErrorCode);
         Assert.Empty(test.Reads);
     }
 
@@ -285,6 +309,7 @@ public sealed class AgentReadToolTests
             builder.Services.AddSingleton(source);
             builder.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             builder.Services.AddTayOsUserHost();
+            builder.Services.RemoveAll<ITayOsUser>();
             builder.Services.AddTaylorOsExecutionScopes();
             builder.TayOs.AddAgentRuns().AddTestAgentTools(listPluginSources);
             configure?.Invoke(builder.TayOs);
@@ -307,8 +332,12 @@ public sealed class AgentReadToolTests
             }
         }
 
-        public ValueTask<IOpenTayOsUser> OpenUserAsync(Guid owner) =>
-            _services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
+        public async ValueTask<IOpenTayOsUser> OpenUserAsync(Guid owner)
+        {
+            var opened = await _services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
+            Assert.Null(Assert.IsAssignableFrom<IServiceScope>(opened).ServiceProvider.GetService<ITayOsUser>());
+            return opened;
+        }
 
         public async Task<AgentRunToolSelection> SelectAsync(string value)
         {

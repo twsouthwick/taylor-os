@@ -18,7 +18,9 @@ internal sealed class TaskRefresh(IConnectedAccountRevisions revisions,
         var alias = connection.Alias;
         var (source, generation) = await BeginReadAsync(store, context, alias, ct);
         var (account, binding) = await revisions.BindAsync(context.User, alias, source.Revision, ct);
-        if (binding is AccountGrantBindingStatus.GrantMissing or AccountGrantBindingStatus.RevisionChanged)
+        if (binding == AccountGrantBindingStatus.GrantMissing)
+            throw Unavailable();
+        if (binding == AccountGrantBindingStatus.RevisionChanged)
             throw ConnectionChanged();
         if (binding == AccountGrantBindingStatus.ProviderUnavailable)
         {
@@ -56,7 +58,8 @@ internal sealed class TaskRefresh(IConnectedAccountRevisions revisions,
             if (!await jobs.HoldsLeaseAsync(db, context.Job.Lease, lockForCommit: true, ct))
                 throw new OperationCanceledException("The Tasks refresh lost its job lease.", ct);
             var row = await TaskStore.SourceAsync(db, alias, ct);
-            if ((await store.AccountAsync(db, alias, ct))?.Revision != source.Revision || row?.Generation != generation)
+            var current = await store.AccountAsync(db, alias, ct) ?? throw Unavailable();
+            if (current.Revision != source.Revision || row?.Generation != generation)
                 throw ConnectionChanged();
             row = await TaskStore.ResetGrantAsync(db, row, source, ct);
             if (replacement is not null)
@@ -83,8 +86,9 @@ internal sealed class TaskRefresh(IConnectedAccountRevisions revisions,
         CancellationToken ct)
     {
         await using var db = await store.OpenAsync(ct, locked: true);
-        if (db.CurrentOwnerId != context.User.Id || await store.AccountAsync(db, alias, ct) is not { } state)
+        if (db.CurrentOwnerId != context.User.Id)
             throw ConnectionChanged();
+        var state = await store.AccountAsync(db, alias, ct) ?? throw Unavailable();
         var row = await TaskStore.SourceAsync(db, alias, ct);
         if (row is { Status: TaskSourceStatus.OutcomeUnconfirmed } && row.Revision == state.Revision)
         {
@@ -130,9 +134,13 @@ internal sealed class TaskRefresh(IConnectedAccountRevisions revisions,
 
     private static JobFailedException ConnectionChanged() =>
         new("tasks_source_changed", "The Tasks source changed. Queue a new refresh.");
+
+    private static JobFailedException Unavailable() =>
+        new("tasks_unavailable", "The Tasks source is unavailable.");
 }
 
-internal sealed class TaskRefreshAdmission(IConnectedAccountState accounts, IConnectedAccountRevisions revisions) : IJobAdmissionPolicy
+internal sealed class TaskRefreshAdmission(IConnectedAccountState accounts, IConnectedAccountRevisions revisions, IJobStateStore jobs)
+    : IJobAdmissionPolicy, IJobRetryPolicy
 {
     public JobKind Kind => TaskJobKinds.Refresh;
 
@@ -142,5 +150,12 @@ internal sealed class TaskRefreshAdmission(IConnectedAccountState accounts, ICon
             (await revisions.BindAsync(user, alias, state.Revision, ct)).Account?.Features.Get<ITaskReadFeature>() is null)
             throw new InvalidOperationException("Select an owned account with Tasks read access.");
         return new(alias);
+    }
+
+    public Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct)
+    {
+        var readable = TaskStore.ReadableAccounts(accounts, db);
+        return jobs.Query(db).AnyAsync(job => job.Id == originalJobId &&
+            readable.Any(account => account.Alias == job.ConnectionAlias), ct);
     }
 }

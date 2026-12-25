@@ -24,8 +24,8 @@ internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions
         _includedSources = [];
         var user = context.User ?? throw new InvalidOperationException("Reading Tasks for the paper requires its user.");
         _user = user;
-        var sources = await user.Tasks.Snapshots.ReadAsync(ct);
-        if (sources.Count == 0)
+        var sources = (await user.Tasks.Snapshots.ReadAsync(ct)).Where(source => source.CanArchive).ToArray();
+        if (sources.Length == 0)
             return new([], [new(PaperSourceState.Disabled, "Tasks are disabled. Connect an account with Tasks access.")]);
 
         var notices = new List<PaperSourceNotice>();
@@ -40,7 +40,7 @@ internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions
             return new([], notices);
         }
 
-        if (readable.Length < sources.Count)
+        if (readable.Length < sources.Length)
             notices.Add(new(PaperSourceState.Failed, "Saved tasks are unavailable for some accounts."));
         if (readable.Any(source => source.Status != TaskSourceStatus.Fresh))
             notices.Add(new(PaperSourceState.Stale, "Some tasks may be out of date."));

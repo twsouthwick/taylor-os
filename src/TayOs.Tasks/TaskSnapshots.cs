@@ -36,7 +36,7 @@ internal sealed class TaskSnapshots(TaskStore store, IConnectedAccountRevisions 
             }
             if (status == AccountGrantBindingStatus.ProviderUnavailable)
                 results.Add(new(source, state.DisplayName, false, TaskSourceStatus.Unavailable, null, []));
-            if (account?.Alias != state.Alias || account.Features.Get<ITaskReadFeature>() is null)
+            if (account?.Alias != state.Alias || account.Features.Get<ITaskReadFeature>() is not { } read)
                 continue;
 
             var current = store.ReadableAccounts(db);
@@ -51,7 +51,8 @@ internal sealed class TaskSnapshots(TaskStore store, IConnectedAccountRevisions 
             results.Add(new(source, account.DisplayName, TaskStore.CanWrite(state, source) &&
                 account.Features.Get<ITaskWriteFeature>() is not null, freshness, row?.LastGoodAt,
                 row is null || freshness == TaskSourceStatus.Reconnect ? [] :
-                    row.Lists.OrderBy(list => list.ListId, StringComparer.Ordinal).Select(list => list.ToSnapshot()).ToArray()));
+                    row.Lists.OrderBy(list => list.ListId, StringComparer.Ordinal).Select(list => list.ToSnapshot()).ToArray())
+                { CanArchive = read.CanArchive, CanChangeAccess = account.Features.Get<LocalAccount>() is null });
         }
         return results;
     }

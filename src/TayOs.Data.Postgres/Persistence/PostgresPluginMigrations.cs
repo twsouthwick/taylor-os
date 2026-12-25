@@ -19,6 +19,7 @@ internal static class PostgresPluginMigrations
         services.AddPostgresPluginMigrations<NewsMigrationsDbContext>(NewsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<RssMigrationsDbContext>(RssMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<TasksMigrationsDbContext>(TasksMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<TestProviderMigrationsDbContext>(TestProviderMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<TodayMigrationsDbContext>(TodayMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<WeatherMigrationsDbContext>(WeatherMigrationsDbContext.PluginName);
     }
@@ -132,6 +133,13 @@ internal sealed class TasksMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "tasks";
+}
+
+internal sealed class TestProviderMigrationsDbContext(
+    DbContextOptions<TestProviderMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "test_provider";
 }
 
 internal sealed class TodayMigrationsDbContext(

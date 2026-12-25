@@ -366,13 +366,15 @@ The catalog exposes the description, resource type and JSON contracts for defini
 declarative choices. New typed handlers need no worker, Copilot factory or dashboard code. For an example
 outside the web host, see [`TestAgentTools`](tests/TayOs.Testing.Plugin/TestAgentTools.cs).
 
-Implement `IAgentToolHandler<TResource, TArguments, TResult>` and read only `context.Resource` in the
-current user's scope. Agents provides `AgentOwnerResource` as an explicit scope, not a fallback for a
+Implement `IAgentToolHandler<TResource, TArguments, TResult>` and read only `context.Resource`, using
+`context.User` for owner-bound features and stores. DI activates the handler with user-independent
+dependencies. Agents provides `AgentOwnerResource` as an explicit scope, not a fallback for a
 missing account, calendar or feed. Mail, Calendar and News provide `AgentAccountResource`, `AgentCalendarResource`
 and `AgentFeedResource`, respectively. A scope provider supplies picker labels, missing-source guidance,
 selectable options (including disabled options), attribution and the resource's current grant revision.
-For another resource, derive a typed record from `AgentToolResource` and register its
-`AgentToolScopeProvider<TResource>` with `AddAgentToolScope<TResource, TProvider>()`. Set `IsNamed` for a scope
+For another resource, derive a typed record from `AgentToolResource`. In the module's `IUserFeatureContext`
+owner link, use `context.Host.SetAgentToolScope<TResource>(() => ...)` to supply the scope as a keyed
+user feature. Its factory runs on first lookup and should use the user from the link, not DI. Set `IsNamed` for a scope
 that accepts a key instead of listing options. Both picker values and entered keys for custom resources use the
 existing `named` target format. Resolve only the exact host-selected value for that owner,
 return null when denied and change the grant revision whenever authorization or the resolved resource identity changes.
@@ -1002,6 +1004,20 @@ hardcoding URLs or connection strings in the app.
 Server configuration makes an integration available; it does not grant permission to run for a user.
 Each owner opts in under **Settings → Providers**. Existing connections, feeds, and places do not
 imply consent. GitHub Copilot and embeddings are separate choices.
+
+### Try Tasks without connecting an account
+
+In Development (including local Aspire), open **Settings → Providers**, select **Enable Test provider**,
+then **Enable Sample Tasks**. In **Tasks**, select **Refresh** for **Test provider (sample account)**
+to load the read-only **Sample Tasks** list. It contains open and completed examples, including
+date-only and timed deadlines. No OAuth, credentials, additional resource, or AI call is needed.
+
+Both settings start off and are saved per user. Disabling Sample Tasks hides the account and its
+Tasks; disabling the Test provider does the same without resetting the Sample Tasks setting.
+Sample tasks are not copied into saved Today Paper editions. The provider and its data are unavailable
+outside Development, even if the database was previously used in Development.
+
+### Registering integrations
 
 Account registrations declare provider identity automatically. Other provider registrations call
 `AddIntegrationProvider` with a stable ID and display name. Check `user.Providers.RequireEnabledAsync`

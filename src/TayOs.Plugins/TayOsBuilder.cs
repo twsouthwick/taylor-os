@@ -99,6 +99,10 @@ public static class TayOsBuilderExtensions
             return tayOs;
         }
 
+        /// <summary>Registers a capability of a provider-managed account that has no external credentials.</summary>
+        public ITayOsBuilder AddLocalAccountAccess(string provider, ConnectedAccountAccess access, params Type[] features) =>
+            tayOs.AddCredentialAccountAccess(provider, access, features);
+
         /// <summary>
         /// Runs <paramref name="configure"/> for each account provider, whether it was added before or after this call, so
         /// the host can configure providers without depending on registration order.

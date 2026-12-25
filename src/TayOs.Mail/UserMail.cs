@@ -8,9 +8,12 @@ internal sealed class MailUserLink : IFeatureProvider<IUserFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        var mail = new UserMail(context.Host, context.Services);
-        context.Host.Features.Set(mail);
-        context.Host.Features.Set<IUserMail>(mail);
+        var user = context.Host;
+        var services = context.Services;
+        var mail = new UserMail(user, services);
+        user.Features.Set(mail);
+        user.Features.Set<IUserMail>(mail);
+        user.SetAgentToolScope<AgentAccountResource>(() => ActivatorUtilities.CreateInstance<MailAgentScope>(services, user));
         return next();
     }
 }
@@ -36,8 +39,6 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
     internal CleanupUnsubscribeChecks UnsubscribeChecks => field ??= Create<CleanupUnsubscribeChecks>(Accounts, CleanupPlanStore);
     internal MessageDigestStore DigestStore => field ??= Create<MessageDigestStore>(user);
     internal MessageEmbeddingStore EmbeddingStore => field ??= Create<MessageEmbeddingStore>(user);
-    internal MailAgentScope AgentScope => field ??= Create<MailAgentScope>(user);
-    internal ReadAgentMail AgentMail => field ??= Create<ReadAgentMail>(user);
 
     public IMailInbox Inbox => InboxStore;
     public IMailContentSource Content => InboxStore;

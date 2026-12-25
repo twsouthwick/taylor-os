@@ -7,6 +7,17 @@ public sealed record IntegrationProvider(string Id, string DisplayName);
 
 public sealed record IntegrationProviderChoice(IntegrationProvider Provider, bool Enabled);
 
+public sealed record IntegrationFeatureChoice(string Id, string DisplayName, bool Enabled);
+
+/// <summary>Optional settings supplied by an integration provider as a user feature keyed by provider ID.</summary>
+public interface IIntegrationProviderFeatures
+{
+    static ChangeTopic Changed { get; } = new("integration-provider-features");
+
+    Task<IReadOnlyList<IntegrationFeatureChoice>> ListAsync(CancellationToken ct);
+    Task SetEnabledAsync(string featureId, bool enabled, CancellationToken ct);
+}
+
 /// <summary>One owner's choices for the registered integration providers. Missing choices are off.</summary>
 public interface IUserProviders
 {

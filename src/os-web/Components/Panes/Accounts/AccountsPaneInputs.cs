@@ -68,7 +68,7 @@ internal static class AccountsPaneInputs
         public async Task<PaneAccount[]> ListAsync(CancellationToken ct)
         {
             var accounts = await user.ReadAccountsAsync(ct);
-            var bound = accounts.Select(account =>
+            var bound = accounts.Where(account => account.Features.Get<LocalAccount>() is null).Select(account =>
             {
                 var provider = providers.ById.GetValueOrDefault(account.Provider.Id);
                 var prefix = provider?.CredentialFields is null ? ConnectedAccountOAuth.RoutePrefix : CredentialPrefix;

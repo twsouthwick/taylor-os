@@ -29,6 +29,9 @@ public interface IConnectedAccountState
 
 public sealed record ProviderAccountStateQuery(Func<TayOsDbContextBase, IQueryable<ConnectedAccountState>> Query)
 {
+    /// <summary>Limits the projection of provider-managed accounts to current opt-ins in the caller's transaction.</summary>
+    public string? RequiredProviderOptIn { get; init; }
+
     internal static ProviderAccountStateQuery For<TRow>(string provider) where TRow : ProviderAccountRow =>
         new(db => db.Set<TRow>().Select(account => new ConnectedAccountState
         {
@@ -42,6 +45,12 @@ public sealed record ProviderAccountStateQuery(Func<TayOsDbContextBase, IQueryab
                 .Select(row => (long?)row.Generation).SingleOrDefault() ?? 0,
             Access = account.Access
         }));
+}
+
+/// <summary>Provider-owned, credential-free grants. An alias limits the read to one account.</summary>
+public interface ILocalAccountSource
+{
+    Task<IReadOnlyList<AccountGrant>> ReadAsync(ITayOsUser user, string? alias, CancellationToken ct);
 }
 
 /// <summary>Reads the current owner's delegated grant revisions, so a module can fence its reads on them.</summary>

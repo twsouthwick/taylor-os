@@ -91,6 +91,9 @@ public static class ConnectedAccountExtensions
 /// <summary>The access granted when an account was bound, for display rather than authorization.</summary>
 public sealed record AccountAccess(ConnectedAccountAccess Granted);
 
+/// <summary>A provider-managed account with no connect, reconnect or removal flow in Accounts settings.</summary>
+public sealed record LocalAccount;
+
 /// <summary>The features a link denied for an account with <c>Deny&lt;TFeature&gt;()</c>. It is set only when a link denied one.</summary>
 public sealed class AccountFeatureDenials(IReadOnlySet<Type> features)
 {
