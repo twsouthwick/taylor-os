@@ -13,9 +13,11 @@ using static TayOs.Today.PaperSourceState;
 
 namespace TayOs.Calendar;
 
-internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServiceProvider services, IJobStateStore jobs,
-    ITransientFailureDetector transient, ILogger<CalendarPaperContributor> logger) : ITodayPaperContributor
+internal sealed class CalendarPaperContributor(ITransientFailureDetector transient,
+    ILogger<CalendarPaperContributor> logger) : ITodayPaperContributor
 {
+    private ITayOsUser? _user;
+
     public PaperSectionDescriptor Section => new("agenda", "Calendar", 10, PaperSectionPresentation.Schedule, KeepAll: true,
         Display: new("Today at a glance", "On the calendar", "Calendar", "No events today on your selected calendars.",
             PaneId: "calendar", LinkLabel: "Open Calendar"));
@@ -40,23 +42,27 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
     public async Task<bool> HasAccessAsync(IReadOnlyList<PaperStory> stories, CancellationToken ct)
     {
         var aliases = stories.Cast<PaperAppointment>().Select(item => item.Source.AccountAlias).ToHashSet(StringComparer.Ordinal);
-        var denied = (await ReadMissingCalendarAccessAsync(ct)).Select(gap => gap.Alias);
+        var owner = _user ?? throw new InvalidOperationException("Read the Calendar section before checking its access.");
+        var calendars = owner.CalendarAgenda;
+        var denied = (await ReadMissingCalendarAccessAsync(owner, ct)).Select(gap => gap.Alias);
         return aliases.IsSubsetOf((await calendars.ReadAsync(ct)).Select(account => account.Id)) && !aliases.Overlaps(denied);
     }
 
     public async Task<PaperSection<PaperStory>> ReadAsync(PaperReadContext context, CancellationToken ct)
     {
         var (now, zone) = context;
+        var user = _user = context.User ?? throw new InvalidOperationException("Reading Calendar for the paper requires its user.");
+        var calendars = user.CalendarAgenda;
 
         var accounts = await calendars.ReadAsync(ct);
-        var denied = await ReadMissingCalendarAccessAsync(ct);
+        var denied = await ReadMissingCalendarAccessAsync(user, ct);
         var notes = denied.Select(account => new PaperSourceNotice(Missing, $"Calendar access is missing for {account.DisplayName}.")).ToList();
         if (accounts.Length == 0 && notes.Count == 0)
             notes.Add(new(Missing, "No calendar accounts are connected."));
 
         var included = new List<CalendarSnapshot>();
         var origins = new Dictionary<CalendarEvent, PaperCalendarSource>();
-        var terminal = accounts.Length > 0 ? await ReadJobStatusesAsync(CalendarJobKinds.SyncCalendar, "Calendar sync", notes, ct) : [];
+        var terminal = accounts.Length > 0 ? await ReadJobStatusesAsync(user.JobStates, CalendarJobKinds.SyncCalendar, "Calendar sync", notes, ct) : [];
         foreach (var account in accounts)
         {
             var snapshot = account.Included;
@@ -89,8 +95,9 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
         return new(day.Events.Select(entry => (PaperStory)new PaperAppointment(origins[entry], entry)).ToArray(), notes);
     }
 
-    /// <summary>The owner's accounts that could, but don't, grant calendar read access. Empty when the host can't tell.</summary>
-    private async Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingCalendarAccessAsync(CancellationToken ct) => services.GetService<IConnectedAccountAccessGaps>() is { } gaps
+    /// <summary>The user's accounts that could, but don't, grant calendar read access. Empty when the host can't tell.</summary>
+    private static async Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingCalendarAccessAsync(ITayOsUser user,
+        CancellationToken ct) => user.Features.Get<IConnectedAccountAccessGaps>() is { } gaps
         ? await gaps.ReadMissingAsync(ConnectedAccountAccess.CalendarRead, ct)
         : [];
 
@@ -104,7 +111,7 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
             + (DateOnly.FromDateTime(end.DateTime) == date ? end.ToString("t") : end.ToString("g"));
     }
 
-    private async Task<IReadOnlyList<JobSourceStatus>> ReadJobStatusesAsync(JobKind kind, string source,
+    private async Task<IReadOnlyList<JobSourceStatus>> ReadJobStatusesAsync(IJobStateStore jobs, JobKind kind, string source,
         List<PaperSourceNotice> notes, CancellationToken ct)
     {
         try

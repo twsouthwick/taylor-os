@@ -193,11 +193,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(provider == "rss", services.GetServices<IDbFeedStateCleanup>().Any());
         Assert.Empty(opened.Feeds);
         // News starts and reads the owner's sources whether or not a feed provider is installed.
-        Assert.Empty(await services.GetRequiredService<INewsSubscriptionStore>().ListAsync(ct));
+        Assert.Empty(await services.GetRequiredService<ITayOsUser>().News.Subscriptions.ListAsync(ct));
         Assert.Empty(await services.GetRequiredKeyedService<AgentToolScopeProvider>(typeof(AgentFeedResource)).ListAsync(ct));
-        Assert.Null(await services.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(ct));
+        Assert.Null(await services.GetRequiredService<ITayOsUser>().News.GroupedDigest.ReadLatestAsync(ct));
 
-        var jobs = services.GetRequiredService<IAgentOrchestratorService>();
+        var jobs = services.GetRequiredService<ITayOsUser>().Jobs;
         var queued = await jobs.QueueAsync(new("startup-probe", "dashboard", "Provider startup test"), ct);
         using var workerDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var workerTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct, workerDeadline.Token);
@@ -271,15 +271,15 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         client.DefaultRequestHeaders.Add(OwnerHeader, seed.Owner.ToString());
         Assert.Contains("<title>Dashboard</title>", await client.GetStringAsync("/", ct), StringComparison.Ordinal);
 
-        await using var user = await app.Services.CreateUserScopeAsync(seed.Owner);
-        var services = user.ServiceProvider;
+        await using var user = await app.Services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(seed.Owner, ct);
+        var services = ((IServiceScope)user).ServiceProvider;
         var panes = services.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id).ToArray();
         Assert.Equal(mail, panes.Contains("mail"));
         Assert.Equal(mail, panes.Contains("messages"));
         Assert.Equal(calendar, panes.Contains("calendar"));
         Assert.Equal(news, panes.Contains("news"));
         // Only installed modules contribute; the paper's remaining layout slots show as disabled.
-        var paper = await services.GetRequiredService<ITodayPaperSource>().ReadAsync(TimeZoneInfo.Utc, null, ct);
+        var paper = await services.GetRequiredService<ITodayPaperSource>().ReadAsync(user, TimeZoneInfo.Utc, null, ct);
         Assert.Equal(news, !paper.Reports.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
         Assert.Equal(mail, !paper.Correspondence.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
         Assert.Equal(calendar, !paper.Agenda.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
@@ -300,7 +300,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Empty(await context.Database.GetPendingMigrationsAsync(ct));
         }
 
-        var queue = services.GetRequiredService<IJobQueue>();
+        var queue = services.GetRequiredService<ITayOsUser>().JobQueue;
         List<JobKind> expected = [];
         if (provider)
         {
@@ -313,7 +313,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         {
             Assert.Empty(services.GetRequiredService<ConnectedAccountSettings>().Enabled);
             Assert.Empty(await queue.ListAsync(ct));
-            await services.GetRequiredService<IAgentOrchestratorService>()
+            await services.GetRequiredService<ITayOsUser>().Jobs
                 .QueueAsync(new("startup-probe", "dashboard", "Module startup test"), ct);
             expected.Add(JobKind.AnalyzeDashboard);
         }
@@ -339,7 +339,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Equal(calendar, seed.CalendarChanged!.HasChanged);
             if (mail)
             {
-                var inbox = await services.GetRequiredService<IMailInbox>().GetOverviewAsync(new(Mailbox: seed.Alias), ct);
+                var inbox = await services.GetRequiredService<ITayOsUser>().Mail.Inbox.GetOverviewAsync(new(Mailbox: seed.Alias), ct);
                 Assert.Equal(SyncProvider.Subject, Assert.Single(inbox.Messages).Subject);
             }
             else

@@ -71,32 +71,7 @@ internal static class MailUserRegistration
 {
     extension(ITayOsBuilder builder)
     {
-        /// <summary>
-        /// Adds the Mail owner link to the user chain, with shared registrations that forward to the scope's user for host
-        /// pane inputs that still take Mail's read APIs from DI.
-        /// </summary>
-        internal ITayOsBuilder AddMailUser()
-        {
-            var services = builder.Builder.Services;
-            Forward(services, mail => mail.Inbox);
-            Forward(services, mail => mail.Content);
-            Forward(services, mail => mail.Classifications);
-            Forward(services, mail => mail.Threads);
-            Forward(services, mail => mail.Briefings);
-            Forward(services, mail => mail.SavedToday);
-            Forward(services, mail => mail.Triage);
-            Forward(services, mail => mail.FolderSelection);
-            Forward(services, mail => mail.Folders);
-            Forward(services, mail => mail.CleanupPlans);
-            Forward(services, mail => mail.CleanupInstructions);
-            Forward(services, mail => mail.Operations);
-            Forward(services, mail => mail.Selection);
-            Forward(services, mail => mail.Similarity);
-            Forward(services, mail => mail.Digests);
-            return builder.AddFeatureProvider<IUserFeatureContext, MailUserLink>();
-        }
+        /// <summary>Adds the Mail owner link to the user chain.</summary>
+        internal ITayOsBuilder AddMailUser() => builder.AddFeatureProvider<IUserFeatureContext, MailUserLink>();
     }
-
-    private static void Forward<T>(IServiceCollection services, Func<IUserMail, T> read) where T : class =>
-        services.TryAddScoped(provider => read(provider.GetRequiredService<ITayOsUser>().Mail));
 }

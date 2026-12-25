@@ -50,7 +50,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             host.Clock, Substitute.For<ITransientFailureDetector>(), NullLogger<AccountSyncScheduler>.Instance);
 
         Assert.Equal(1, await scheduler.EnqueueDueAsync(schedule, default));
-        var job = Assert.Single(await Services(alice).GetRequiredService<IJobQueue>().ListAsync(default));
+        var job = Assert.Single(await Services(alice).GetRequiredService<ITayOsUser>().JobQueue.ListAsync(default));
         Assert.Equal((CalendarJobs.Sync, alias), (job.Kind, job.ConnectionAlias));
         Assert.False(watch.HasChanged);
         await host.RunAsync(job.Id);
@@ -95,7 +95,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         await using var alice = await host.OpenAsync("alice");
         var alias = await host.ConnectAsync(alice, "calendar");
         var agenda = alice.CalendarAgenda;
-        var jobs = Services(alice).GetRequiredService<IAgentOrchestratorService>();
+        var jobs = Services(alice).GetRequiredService<ITayOsUser>().Jobs;
         var previous = await jobs.QueueAsync(SyncRequest(alias));
         await host.RunAsync(Guid.Parse(previous.Id));
         var good = Assert.Single(await agenda.ReadAsync(default));
@@ -131,7 +131,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         await using var alice = await host.OpenAsync("alice");
         var alias = await host.ConnectAsync(alice, "calendar");
         var agenda = alice.CalendarAgenda;
-        var jobs = Services(alice).GetRequiredService<IAgentOrchestratorService>();
+        var jobs = Services(alice).GetRequiredService<ITayOsUser>().Jobs;
         await host.RunAsync(Guid.Parse((await jobs.QueueAsync(SyncRequest(alias))).Id));
         Assert.NotNull(Assert.Single(await agenda.ReadAsync(default)).Snapshot);
 
@@ -157,8 +157,8 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         await using var bob = await host.OpenAsync("bob");
         var dest = await host.ConnectAsync(alice, "destination");
         var source = await host.ConnectAsync(alice, "source");
-        var jobs = Services(alice).GetRequiredService<IAgentOrchestratorService>();
-        var queue = Services(alice).GetRequiredService<IJobQueue>();
+        var jobs = Services(alice).GetRequiredService<ITayOsUser>().Jobs;
+        var queue = Services(alice).GetRequiredService<ITayOsUser>().JobQueue;
         var request = new CalendarChangeRequest(new(dest, "dest"), new(2026, 8, 1), new(2026, 8, 15), new(source, "source"));
         var pending = await jobs.QueueAsync(CalendarPreview());
 
@@ -171,7 +171,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         var preview = Assert.IsType<WorkItemProgress>(await jobs.GetByIdAsync(pending.Id));
         Assert.Equal(host.Clock.GetUtcNow().AddMinutes(15), preview.CalendarPreviewExpires);
         Assert.Contains(preview.Summaries, step => step.Description == "2026-08-01 to 2026-08-15 UTC (end excluded).");
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => Services(bob).GetRequiredService<IAgentOrchestratorService>().QueueAsync(confirm));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => Services(bob).GetRequiredService<ITayOsUser>().Jobs.QueueAsync(confirm));
         await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm with { ConnectionAlias = source }));
         await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm with { Input = request }));
 
@@ -258,7 +258,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         await using var host = await CalendarHost.CreateAsync(postgres);
         await using var owner = await host.OpenAsync("alice");
         var alias = await host.ConnectAsync(owner, "destination");
-        var jobs = Services(owner).GetRequiredService<IAgentOrchestratorService>();
+        var jobs = Services(owner).GetRequiredService<ITayOsUser>().Jobs;
         var preview = await jobs.QueueAsync(new("preview", "Calendar", "Preview", Kind: CalendarJobKinds.PreviewCalendarChanges,
             ConnectionAlias: alias)
         {

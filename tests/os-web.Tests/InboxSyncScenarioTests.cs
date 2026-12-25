@@ -151,7 +151,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
             (mailboxView.Status, mailboxView.LastError, mailboxView.LastSuccessAtUtc));
         Assert.Equal(generation + 1, await GenerationAsync(test, alias));
         Assert.Equal(["a"], await MessageIdsAsync(test));
-        Assert.Equal(MessageConnectionState.NeedsReconnect, Assert.Single((await test.Alice.GetRequiredService<IMessageThreadSource>()
+        Assert.Equal(MessageConnectionState.NeedsReconnect, Assert.Single((await test.Alice.GetRequiredService<ITayOsUser>().Mail.Threads
             .ListRecentThreadsAsync(new MessageThreadQuery(), default)).Connections).State);
     }
 

@@ -49,8 +49,8 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
             Assert.DoesNotContain(id, prompt, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("Move every other message to Junk", outcome.Message, StringComparison.Ordinal);
-        Assert.Equal(briefing.Revision, (await test.Alice.GetRequiredService<IInboxBriefings>().ReadAsync(alias, default))!.Revision);
-        Assert.Null(await test.Bob.GetRequiredService<IInboxBriefings>().ReadAsync(alias, default));
+        Assert.Equal(briefing.Revision, (await test.Alice.GetRequiredService<ITayOsUser>().Mail.Briefings.ReadAsync(alias, default))!.Revision);
+        Assert.Null(await test.Bob.GetRequiredService<ITayOsUser>().Mail.Briefings.ReadAsync(alias, default));
 
         // Cleanup of the whole briefing moves only FYI and Junk mail.
         var plan = await PrepareAsync(test, alias, briefing, BriefingCleanupScope.All);
@@ -66,7 +66,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         await SeedBriefingInboxAsync(test, test.OwnerId, alias);
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 2)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
-        var briefings = test.Alice.GetRequiredService<IInboxBriefings>();
+        var briefings = test.Alice.GetRequiredService<ITayOsUser>().Mail.Briefings;
         var first = await RefreshBriefingAsync(test, alias);
 
         Assert.True(await briefings.UpdateAsync(alias, first.Revision, current => current with
@@ -119,7 +119,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
 
         Assert.Equal("invalid_ai_output", error.ErrorCode);
         Assert.DoesNotContain("foreign", error.UserMessage, StringComparison.Ordinal);
-        Assert.Null(await test.Alice.GetRequiredService<IInboxBriefings>().ReadAsync(alias, default));
+        Assert.Null(await test.Alice.GetRequiredService<ITayOsUser>().Mail.Briefings.ReadAsync(alias, default));
     }
 
     [PostgresFact]
@@ -132,17 +132,17 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         await test.SeedAsync(test.OwnerId, other, InboxDatabaseTest.Message("elsewhere", "Different connection"));
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 2)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
-        var briefings = test.Alice.GetRequiredService<IInboxBriefings>();
+        var briefings = test.Alice.GetRequiredService<ITayOsUser>().Mail.Briefings;
         var briefing = await RefreshBriefingAsync(test, alias);
         Assert.Equal(("r1", BriefingSection.NeedsYou), (briefing.Messages[0].Id, briefing.Messages[0].Section));
         Assert.DoesNotContain(briefing.Messages, m => m.Id is "elsewhere" or "h1");
-        Assert.Null(await test.Bob.GetRequiredService<IInboxBriefings>().ReadAsync(alias, default));
+        Assert.Null(await test.Bob.GetRequiredService<ITayOsUser>().Mail.Briefings.ReadAsync(alias, default));
         Assert.Null(await briefings.ReadAsync(other, default));
 
         // The selection must be this owner's current briefing on this connection.
         var prepare = Prepare(alias, briefing, BriefingCleanupScope.All);
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(prepare with { ConnectionAlias = other }));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(prepare));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Bob.GetRequiredService<ITayOsUser>().Jobs.QueueAsync(prepare));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(
             prepare with { Input = Assert.IsType<BriefingCleanupRequest>(prepare.Input) with { Revision = Guid.NewGuid() } }));
         var plan = await PrepareAsync(test, alias, briefing, BriefingCleanupScope.All);
@@ -190,7 +190,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.Reply, MailSuggestion.Keep), ("b", MailCategory.None, MailSuggestion.Archive));
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 3)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
-        var briefings = test.Alice.GetRequiredService<IInboxBriefings>();
+        var briefings = test.Alice.GetRequiredService<ITayOsUser>().Mail.Briefings;
         var first = await RefreshBriefingAsync(test, alias);
 
         // Dismissing mail that needed the owner shows it as FYI that cleanup won't touch; undo restores it.

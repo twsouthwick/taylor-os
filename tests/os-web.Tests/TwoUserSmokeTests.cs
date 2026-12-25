@@ -42,7 +42,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             InboxDatabaseTest.Message("p1", "Bob's private sale") with { Sender = "Shop <deals@shop.example>" });
 
         var jobs = test.Orchestrator;
-        var plans = test.Alice.GetRequiredService<ICleanupPlans>();
+        var plans = test.Alice.GetRequiredService<ITayOsUser>().Mail.CleanupPlans;
         var worker = Worker(test);
         await worker.StartAsync(default);
         try
@@ -65,8 +65,8 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             Assert.Empty(await GroupAsync(test, bob, bobMail, InboxGroup.SuggestedCleanup));
             Assert.Equal(["n1", "p1"], await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone));
 
-            var otherJobs = test.Bob.GetRequiredService<IAgentOrchestratorService>();
-            var otherPlans = test.Bob.GetRequiredService<ICleanupPlans>();
+            var otherJobs = test.Bob.GetRequiredService<ITayOsUser>().Jobs;
+            var otherPlans = test.Bob.GetRequiredService<ITayOsUser>().Mail.CleanupPlans;
             // A guessed job id is invisible to the other owner.
             Assert.Null(await otherJobs.GetByIdAsync(classify.Id));
             Assert.False(await otherJobs.CancelAsync(classify.Id));
@@ -123,7 +123,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         // Cleanup is enabled, but the provider binds no move feature for the account.
         test.Provider.BindsMoves = false;
         var jobs = test.Orchestrator;
-        var plans = test.Alice.GetRequiredService<ICleanupPlans>();
+        var plans = test.Alice.GetRequiredService<ITayOsUser>().Mail.CleanupPlans;
         var worker = Worker(test);
         await worker.StartAsync(default);
         try
@@ -196,7 +196,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
     }
 
     private static async Task<List<string>> GroupAsync(InboxDatabaseTest test, Guid owner, string alias, InboxGroup group) =>
-        [.. (await test.For(owner).GetRequiredService<IMailInbox>().GetOverviewAsync(new InboxQuery(Mailbox: alias), default)).Group(group).Messages
+        [.. (await test.For(owner).GetRequiredService<ITayOsUser>().Mail.Inbox.GetOverviewAsync(new InboxQuery(Mailbox: alias), default)).Group(group).Messages
             .Select(message => message.MessageId).Order()];
 
     // The host's job worker, polling often; Copilot is the scripted agent.

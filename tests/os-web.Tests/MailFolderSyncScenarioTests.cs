@@ -27,14 +27,14 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         test.Provider.Folders = _ => folders;
         test.Provider.RawMessages = _ => raw;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
         folders.Add("receipts", Message("r1", "50%_ off"), Message("r2", "50XY off", isRead: true), Message("r3", "Receipt"));
         folders.Add("archive", Message("a1", "50%_ off"));
         await test.SyncAsync(test.OwnerId, alias);
 
-        var browsing = test.Alice.GetRequiredService<IMailFolderBrowsing>();
+        var browsing = test.Alice.GetRequiredService<ITayOsUser>().Mail.Folders;
         var key = new MailFolderKey(alias, "receipts");
         Assert.Equal([("archive", 1), ("receipts", 2)],
             (await browsing.ListAsync(default)).Select(f => (f.Key.FolderId, f.UnreadCount)));
@@ -51,7 +51,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.Equal("r2", Assert.Single((await browsing.SearchAsync(key, "r2@example.test", 0, 10, default)).Messages).Id);
         Assert.Null(await browsing.ReadAsync(key, "a1", default));
 
-        var other = test.Bob.GetRequiredService<IMailFolderBrowsing>();
+        var other = test.Bob.GetRequiredService<ITayOsUser>().Mail.Folders;
         Assert.Empty(await other.ListAsync(default));
         Assert.Empty((await other.SearchAsync(key, "", 0, 10, default)).Messages);
         Assert.Null(await other.ReadAsync(key, "r1", default));
@@ -116,7 +116,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.Equal("0 new, 0 updated, 0 removed", Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value);
         Assert.Empty(folders.Reads);
 
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         Assert.Equal([("inbox", true), ("archive", false), ("spam", false)],
             (await selection.ListAsync(alias, null, default))!.Select(e => (e.Folder.Id, e.IsWatched)));
         Assert.Equal(MailFolderWatchResult.CannotWatch, await selection.SetWatchedAsync(alias, "inbox", true, default));
@@ -131,7 +131,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.All(watched, f => Assert.Equal(InboxSyncStatus.NeverSynced, f.Status));
         Assert.Equal([("receipts", true)], (await selection.ListAsync(alias, "archive", default))!.Select(e => (e.Folder.Id, e.IsWatched)));
         // The selection belongs to the current user's account.
-        Assert.Empty(await test.Bob.GetRequiredService<IMailFolderSelection>().GetWatchedAsync(alias, default));
+        Assert.Empty(await test.Bob.GetRequiredService<ITayOsUser>().Mail.FolderSelection.GetWatchedAsync(alias, default));
 
         folders.PageSize = 2;
         var first = await test.SyncAsync(test.OwnerId, alias);
@@ -166,7 +166,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
         folders.Add("archive", Message("folder-keep", "Keep in archive"), Message("folder-update", "Old folder subject"));
         await test.SeedAsync(test.OwnerId, alias, Message("inbox-keep", "Keep in Inbox"), Message("inbox-update", "Old Inbox subject"));
@@ -208,7 +208,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         folders.Tree.Add(new MailFolder("projects", "Projects", null, false));
         test.Provider.Folders = _ => folders;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "projects", true, default));
         folders.Add("projects", Message("m1", "Moving"), Message("m2", "Labelled twice"));
@@ -263,7 +263,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
         var message = Message("m1", "Labelled receipt");
         if (overlappingLabel) folders.Add("receipts", message);
@@ -291,7 +291,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         await selection.SetWatchedAsync(alias, "archive", true, default);
         await selection.SetWatchedAsync(alias, "receipts", true, default);
         var message = Message("m1", "Labelled twice");
@@ -314,7 +314,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         await selection.SetWatchedAsync(alias, "archive", true, default);
         await selection.SetWatchedAsync(alias, "receipts", true, default);
         folders.Add("archive", Message("a1", "Kept"));
@@ -356,7 +356,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         await selection.SetWatchedAsync(alias, "archive", true, default);
         folders.Add("archive", Message("a1", "Unchanged"));
         await test.SyncAsync(test.OwnerId, alias);

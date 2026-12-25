@@ -71,7 +71,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var promo = Promo(plan);
 
         // Another owner can't choose it.
-        Assert.Null(await test.Bob.GetRequiredService<ICleanupPlans>().SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+        Assert.Null(await test.Bob.GetRequiredService<ITayOsUser>().Mail.CleanupPlans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
 
         // Skipping the group clears the choice, and it can't be chosen again while skipped.
         await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);

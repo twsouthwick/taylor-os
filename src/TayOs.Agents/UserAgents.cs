@@ -25,11 +25,11 @@ internal sealed class UserAgents(ITayOsUser user, IServiceProvider services) : I
     internal PrivateAgentStore PrivateStore => field ??= Create<PrivateAgentStore>(user);
     internal AgentRunToolBindings Tools => field ??= Create<AgentRunToolBindings>(user, services);
     internal AgentSourceChoices Sources => field ??= Create<AgentSourceChoices>(user);
-    internal AgentRunService Runs => field ??= Create<AgentRunService>(RunStore, Tools);
+    internal AgentRunService Runs => field ??= Create<AgentRunService>(user.Jobs, RunStore, Tools);
     internal AgentScheduleDispatcher Dispatcher => field ??= Create<AgentScheduleDispatcher>(ScheduleStore, Runs);
     internal AgentWorkflowEntryPoints Workflows => field ??= Create<AgentWorkflowEntryPoints>(Runs);
 
-    public IAgentRunHistory History => field ??= Create<AgentRunHistory>(user);
+    public IAgentRunHistory History => field ??= Create<AgentRunHistory>(user, user.Jobs);
     public IBuiltInAgents BuiltIn => field ??= Create<BuiltInAgents>(Tools, Sources, Runs);
     public IPrivateAgents PrivateAgents => field ??= Create<PrivateAgents>(PrivateStore, Tools, Sources, Runs);
     public IAgentSchedules Schedules => field ??= Create<AgentSchedules>(ScheduleStore, PrivateStore, Tools, Sources, Runs);

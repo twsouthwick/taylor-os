@@ -43,8 +43,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
 
     /// <summary>Runs while the default agent factory starts an agent, before the prompt is sent.</summary>
     public Func<CancellationToken, Task>? OnAgentStart { get; set; }
-    public IMailInbox Inbox => Alice.GetRequiredService<IMailInbox>();
-    public IAgentOrchestratorService Orchestrator => Alice.GetRequiredService<IAgentOrchestratorService>();
+    public IMailInbox Inbox => Alice.GetRequiredService<ITayOsUser>().Mail.Inbox;
+    public IAgentOrchestratorService Orchestrator => Alice.GetRequiredService<ITayOsUser>().Jobs;
 
     public IServiceProvider For(Guid ownerId) => ownerId == OwnerId ? Alice
         : ownerId == OtherOwnerId ? Bob
@@ -178,7 +178,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     /// <summary>Queues and runs one Inbox sync for the account.</summary>
     public async Task<JobOutcome> SyncAsync(Guid ownerId, string alias)
     {
-        var job = await For(ownerId).GetRequiredService<IAgentOrchestratorService>().QueueAsync(
+        var job = await For(ownerId).GetRequiredService<ITayOsUser>().Jobs.QueueAsync(
             new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias));
         return await RunAsync(Guid.Parse(job.Id));
     }
@@ -187,8 +187,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public async Task ClassifyAsync(Guid ownerId, string alias, params (string Id, MailCategory Category, MailSuggestion Suggestion)[] results)
     {
         var owner = For(ownerId);
-        var read = await owner.GetRequiredService<IMailContentSource>().ReadMessagesAsync(alias, 50, default);
-        await owner.GetRequiredService<IMailClassificationStore>().SaveAsync(alias, results.Select(result =>
+        var read = await owner.GetRequiredService<ITayOsUser>().Mail.Content.ReadMessagesAsync(alias, 50, default);
+        await owner.GetRequiredService<ITayOsUser>().Mail.Classifications.SaveAsync(alias, results.Select(result =>
         {
             var message = read.Single(m => m.Id.EndsWith(":" + result.Id, StringComparison.Ordinal));
             return new MailClassification(message.Id, message.Subject, result.Category, "Reason.", result.Suggestion);

@@ -43,7 +43,7 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
                 replaySafe: true, lane: ":news", coalescing: JobCoalescing.SameKind, connection: JobConnection.None)))
         {
             await using var scope = await legacy.CreateUserScopeAsync(owner);
-            await scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new("legacy", "news",
+            await scope.ServiceProvider.GetRequiredService<ITayOsUser>().Jobs.QueueAsync(new("legacy", "news",
                 "Refresh News digest", Kind: NewsJobKinds.DigestNews));
         }
 
@@ -108,7 +108,7 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
             Assert.Null(detail.Result);
             Assert.Equal(successful.Result.Text, detail.LastSuccessful!.Text);
         }
-        var digest = await ownerScope.ServiceProvider.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(default);
+        var digest = await ownerScope.ServiceProvider.GetRequiredService<ITayOsUser>().News.GroupedDigest.ReadLatestAsync(default);
         Assert.Equal(url, Assert.Single(Assert.Single(digest!.Developments).Sources).Url);
         await using var otherScope = await services.CreateUserScopeAsync(other);
         var otherHistory = otherScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();

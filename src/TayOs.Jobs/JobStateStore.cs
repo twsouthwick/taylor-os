@@ -133,15 +133,6 @@ internal sealed class UserJobStateStore(ITayOsUser user, ProtectedJobData cache)
     private protected override IUserDbContextFactory OwnerData => user.Data;
 }
 
-/// <summary>
-/// The scope's job state, for modules that still take <see cref="IJobStateStore"/> from DI. Only the latest-job reads use
-/// the scope's user, and only when called, so owner-agnostic scopes and the user feature chain can still resolve it.
-/// </summary>
-internal sealed class ScopedJobStateStore(IServiceProvider services, ProtectedJobData cache) : JobStateStore(cache)
-{
-    private protected override IUserDbContextFactory OwnerData => services.GetRequiredService<ITayOsUser>().Data;
-}
-
 internal static class JobStateStoreRegistration
 {
     extension(ITayOsBuilder builder)
@@ -152,7 +143,7 @@ internal static class JobStateStoreRegistration
             services.TryAddSingleton<ProtectedJobData>();
             services.TryAddSingleton<JobStateStore>();
             services.TryAddSingleton<IJobLifecycleStore>(provider => provider.GetRequiredService<JobStateStore>());
-            services.TryAddScoped<IJobStateStore, ScopedJobStateStore>();
+            services.TryAddSingleton<IJobStateStore>(provider => provider.GetRequiredService<JobStateStore>());
             return builder;
         }
     }

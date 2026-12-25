@@ -35,7 +35,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
         var run = new Harness(test, alias);
         Assert.True(await run.EnableAsync());
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
         folders.Add("receipts", InboxDatabaseTest.Message("a", "Review report"));
         await run.SyncAsync(true);
@@ -92,7 +92,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<TransientJobException>(() => run.RunAsync(first, reader, agent));
         var prior = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
         Assert.Equal("a", Assert.Single(prior.Messages).Id);
-        Assert.Empty((await test.Bob.GetRequiredService<IInboxBriefings>().ReadAsync(alias, default))?.Messages ?? []);
+        Assert.Empty((await test.Bob.GetRequiredService<ITayOsUser>().Mail.Briefings.ReadAsync(alias, default))?.Messages ?? []);
         var today = await test.Inbox.GetTodayAsync(default);
         var attention = Assert.Single(today.NeedsYou.Messages);
         Assert.Equal("a", attention.MessageId);
@@ -466,8 +466,8 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     {
         private const string NotDue = "This mailbox no longer needs automatic triage.";
         private Guid Owner => test.OwnerId;
-        public IInboxTriage Store => test.Alice.GetRequiredService<IInboxTriage>();
-        public IInboxBriefings Briefs => test.Alice.GetRequiredService<IInboxBriefings>();
+        public IInboxTriage Store => test.Alice.GetRequiredService<ITayOsUser>().Mail.Triage;
+        public IInboxBriefings Briefs => test.Alice.GetRequiredService<ITayOsUser>().Mail.Briefings;
         public IJobQueue Queue => test.Alice.GetRequiredService<ITayOsUser>().JobQueue;
 
         public async Task<InboxTriageStatus> StatusAsync() => Assert.IsType<InboxTriageStatus>(await Store.StatusAsync(alias, default));

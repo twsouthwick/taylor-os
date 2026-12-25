@@ -37,8 +37,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var bobUser = bobScope.ServiceProvider.GetRequiredService<ITayOsUser>();
         var runs = UserAgents.Of(aliceUser).Runs;
         var otherRuns = UserAgents.Of(bobUser).Runs;
-        var jobs = aliceScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        var otherJobs = bobScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var jobs = aliceScope.ServiceProvider.GetRequiredService<ITayOsUser>().Jobs;
+        var otherJobs = bobScope.ServiceProvider.GetRequiredService<ITayOsUser>().Jobs;
         var definition = new AgentDefinitionSnapshot("test.agent", "v1", "Private configuration.", [new("test.feed", feed)]);
         var id = await runs.StartAsync("first", definition, AgentRunTrigger.Manual, true, default);
         Assert.Equal(id, await runs.StartAsync("first", definition with { Revision = "v2", Tools = [] },
@@ -108,7 +108,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await using var services = BuildServices(factory, agent, access, allowHostedInference: scenario != "disabled");
         await using var scope = await services.CreateUserScopeAsync(owner);
         var runs = UserAgents.Of(scope.ServiceProvider.GetRequiredService<ITayOsUser>()).Runs;
-        var jobs = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var jobs = scope.ServiceProvider.GetRequiredService<ITayOsUser>().Jobs;
         var id = await runs.StartAsync("scenario", new("test.agent", "v1", "Summarize the selected feed.",
             [new("test.feed", feed)]), AgentRunTrigger.EntryPoint, true, default);
         agent.Respond = async _ =>
@@ -251,7 +251,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal("agent_target_access", (await queue.GetAsync(revoked, default))!.Error);
         Assert.Equal(2, agent.Requests.Count);
         access.Revision = approved.Sources[0].Revision.Grant;
-        Assert.Null(await owner.GetRequiredService<IAgentOrchestratorService>().RetryAsync(revoked.ToString(), default));
+        Assert.Null(await owner.GetRequiredService<ITayOsUser>().Jobs.RetryAsync(revoked.ToString(), default));
         Assert.False(await worker.ClaimAndRunAsync(default));
 
         static (string?, string?) Summary(AgentRunSummary run) => (run.Definition, run.Revision);

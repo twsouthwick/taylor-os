@@ -7,8 +7,7 @@ using TayOs.Today;
 
 namespace TayOs.Tasks;
 
-internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions,
-    IConnectedAccountAccessGaps? accessGaps = null) : ITodayPaperContributor
+internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions) : ITodayPaperContributor
 {
     private const int MaxTasks = 4;
     private TaskSourceKey[] _includedSources = [];
@@ -28,7 +27,7 @@ internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions
             return new([], [new(PaperSourceState.Disabled, "Tasks are disabled. Connect an account with Tasks access.")]);
 
         var notices = new List<PaperSourceNotice>();
-        if (accessGaps is not null && (await accessGaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, ct)).Count > 0)
+        if (user.Features.Get<IConnectedAccountAccessGaps>() is { } accessGaps && (await accessGaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, ct)).Count > 0)
             notices.Add(new(PaperSourceState.Missing, "Tasks access is missing for some accounts."));
 
         var readable = sources.Where(source => source.LastGoodAt is not null &&

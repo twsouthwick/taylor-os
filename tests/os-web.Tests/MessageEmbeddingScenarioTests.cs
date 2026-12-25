@@ -54,7 +54,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             Message("a", "Source"), Message("b", "Far"), Message("c", "Near"), Message("d", "Wrong size"));
         Assert.Equal("4 messages indexed", await EmbedAsync(test, test.OwnerId));
 
-        var matches = await test.Alice.GetRequiredService<IMessageSimilarity>().FindSimilarMessagesAsync(alias, "a", 10, default);
+        var matches = await test.Alice.GetRequiredService<ITayOsUser>().Mail.Similarity.FindSimilarMessagesAsync(alias, "a", 10, default);
 
         Assert.Equal(["c", "b"], matches.Select(match => match.MessageId));
     }
@@ -330,7 +330,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
 
     private static async Task<Guid> QueuedEmbedAsync(InboxDatabaseTest test, Guid owner)
     {
-        var jobs = await test.For(owner).GetRequiredService<IAgentOrchestratorService>().GetAllAsync();
+        var jobs = await test.For(owner).GetRequiredService<ITayOsUser>().Jobs.GetAllAsync();
         return Guid.Parse(Assert.Single(jobs, job => job.Kind == MailJobKinds.EmbedMessages && job.Status == WorkItemStatus.Queued).Id);
     }
 

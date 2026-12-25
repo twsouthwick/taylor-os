@@ -27,7 +27,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var folders = MailFolderSyncScenarioTests.FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        var selection = test.Alice.GetRequiredService<IMailFolderSelection>();
+        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
         folders.Add("receipts", InboxDatabaseTest.Message("keep", "Old receipt"),
@@ -60,7 +60,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         Assert.Contains("Moved 1, skipped 2, failed 0", outcome.Message);
         Assert.Equal(["keep", "stale"], test.Provider.FolderMoveRequests.Select(w => w.MessageId).Order());
         Assert.Empty(test.Provider.AttemptedWrites);
-        var browsing = test.Alice.GetRequiredService<IMailFolderBrowsing>();
+        var browsing = test.Alice.GetRequiredService<ITayOsUser>().Mail.Folders;
         Assert.Null(await browsing.ReadPreviewAsync(new(alias, "receipts"), "keep", default));
         Assert.NotNull(await browsing.ReadPreviewAsync(new(alias, "archive"), "moved", default));
         var inbox = await test.Inbox.GetOverviewAsync(new(), default);
@@ -88,7 +88,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OwnerId, alias, ("archive", MailCategory.None, MailSuggestion.Archive),
             ("delete", MailCategory.None, MailSuggestion.Delete));
 
-        var threads = await test.Alice.GetRequiredService<IMessageThreadSource>().ListRecentThreadsAsync(new(), default);
+        var threads = await test.Alice.GetRequiredService<ITayOsUser>().Mail.Threads.ListRecentThreadsAsync(new(), default);
         var connection = Assert.Single(threads.Connections);
         Assert.Equal((alias, "Synthetic mail", "alice-third-provider@example.test"),
             (connection.Alias, connection.Source.Label, connection.DisplayName));
@@ -149,11 +149,11 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plans = Plans(test);
         var plan = await PreviewAsync(test, alias);
-        var bobJobs = test.Bob.GetRequiredService<IAgentOrchestratorService>();
+        var bobJobs = test.Bob.GetRequiredService<ITayOsUser>().Jobs;
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, "not-the-digest")));
         await Assert.ThrowsAsync<InvalidOperationException>(() => bobJobs.QueueAsync(Apply(alias, plan, plan.Digest)));
-        Assert.Null(await test.Bob.GetRequiredService<ICleanupPlans>().ExcludeGroupAsync(plan.Id, plan.Groups[0].Key, false, default));
+        Assert.Null(await test.Bob.GetRequiredService<ITayOsUser>().Mail.CleanupPlans.ExcludeGroupAsync(plan.Id, plan.Groups[0].Key, false, default));
 
         // Skipping a group changes what would move, so the earlier digest no longer confirms it.
         var promo = plan.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Trash);
@@ -342,7 +342,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         Assert.True(await plans.KeepSenderAsync(gmail, "p1", default));
         Assert.Contains(await GroupAsync(test, gmail, InboxGroup.LeftAlone), m => m.MessageId == "p1" && m.LeftAloneReason is not null);
         // Another owner can't keep, forget or reset this owner's senders.
-        var bobPlans = test.Bob.GetRequiredService<ICleanupPlans>();
+        var bobPlans = test.Bob.GetRequiredService<ITayOsUser>().Mail.CleanupPlans;
         Assert.False(await bobPlans.KeepSenderAsync(gmail, "n1", default));
         Assert.False(await bobPlans.ForgetSenderAsync(gmail, "p1@example.test", default));
         Assert.Equal(0, await bobPlans.ResetPreferencesAsync(gmail, default));
@@ -469,8 +469,8 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services => services.AddSingleton<TimeProvider>(clock));
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        var store = test.Alice.GetRequiredService<ICleanupInstructions>();
-        var otherStore = test.Bob.GetRequiredService<ICleanupInstructions>();
+        var store = test.Alice.GetRequiredService<ITayOsUser>().Mail.CleanupInstructions;
+        var otherStore = test.Bob.GetRequiredService<ITayOsUser>().Mail.CleanupInstructions;
 
         Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(null, "Bank", "Keep my bank's mail.", default)).Result);
         clock.Advance(TimeSpan.FromSeconds(1));
@@ -551,7 +551,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var operations = test.Alice.GetRequiredService<IMailboxOperationStore>();
+        var operations = test.Alice.GetRequiredService<ITayOsUser>().Mail.Operations;
         var stale = Read(await operations.PrepareReviewAsync(alias, "Inbox", 1), "operationId");
 
         // Simulate reconnect cleanup missing a prepared operation, so only the revision check can reject it.
@@ -592,20 +592,20 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
             ("r1", MailCategory.Reply, MailSuggestion.Archive), ("h1", MailCategory.None, MailSuggestion.Archive),
             ("k1", MailCategory.None, MailSuggestion.Delete), .. extra.Select(e => (e.Message.Id, MailCategory.None, e.Suggestion))]);
         var scope = test.For(owner);
-        Assert.True(await scope.GetRequiredService<IMailInbox>().SetHandledAsync(alias, "h1", true, default));
-        Assert.True(await scope.GetRequiredService<ICleanupPlans>().KeepSenderAsync(alias, "k1", default));
+        Assert.True(await scope.GetRequiredService<ITayOsUser>().Mail.Inbox.SetHandledAsync(alias, "h1", true, default));
+        Assert.True(await scope.GetRequiredService<ITayOsUser>().Mail.CleanupPlans.KeepSenderAsync(alias, "k1", default));
     }
 
-    internal static ICleanupPlans Plans(InboxDatabaseTest test) => test.Alice.GetRequiredService<ICleanupPlans>();
+    internal static ICleanupPlans Plans(InboxDatabaseTest test) => test.Alice.GetRequiredService<ITayOsUser>().Mail.CleanupPlans;
 
     /// <summary>Queues and runs a cleanup preview for the owner's mailbox and returns the saved plan.</summary>
     internal static async Task<CleanupPlanView> PreviewAsync(InboxDatabaseTest test, string alias, Guid? owner = null)
     {
         var scope = test.For(owner ?? test.OwnerId);
-        var job = await scope.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
+        var job = await scope.GetRequiredService<ITayOsUser>().Jobs.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
             "mail", "Prepare cleanup preview", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias));
         await test.RunAsync(Guid.Parse(job.Id));
-        return Assert.IsType<CleanupPlanView>(await scope.GetRequiredService<ICleanupPlans>().GetAsync(Guid.Parse(job.Id), default));
+        return Assert.IsType<CleanupPlanView>(await scope.GetRequiredService<ITayOsUser>().Mail.CleanupPlans.GetAsync(Guid.Parse(job.Id), default));
     }
 
     internal static TabWorkRequest Apply(string alias, CleanupPlanView plan, string digest) =>
@@ -622,7 +622,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     /// <summary>Runs the semantic index job that the owner's last sync queued.</summary>
     internal static async Task EmbedAsync(InboxDatabaseTest test, Guid owner)
     {
-        var jobs = await test.For(owner).GetRequiredService<IAgentOrchestratorService>().GetAllAsync();
+        var jobs = await test.For(owner).GetRequiredService<ITayOsUser>().Jobs.GetAllAsync();
         var queued = Assert.Single(jobs, job => job.Kind == MailJobKinds.EmbedMessages && job.Status == WorkItemStatus.Queued);
         await test.RunAsync(Guid.Parse(queued.Id));
     }
@@ -646,7 +646,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     private static async Task<(CleanupPlanView Plan, string Prepared)> PrepareAsync(InboxDatabaseTest test, Guid owner, string alias)
     {
         var plan = await PreviewAsync(test, alias, owner);
-        var prepared = Read(await test.For(owner).GetRequiredService<IMailboxOperationStore>().PrepareReviewAsync(alias, "Inbox", 1),
+        var prepared = Read(await test.For(owner).GetRequiredService<ITayOsUser>().Mail.Operations.PrepareReviewAsync(alias, "Inbox", 1),
             "operationId");
         return (plan, prepared);
     }
@@ -655,8 +655,8 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         bool exists)
     {
         var scope = test.For(owner);
-        Assert.Equal(exists, await scope.GetRequiredService<IAgentOrchestratorService>().GetByIdAsync(preview.Plan.Id.ToString()) is not null);
-        var status = Read(await scope.GetRequiredService<IMailboxOperationStore>().ConfirmReviewAsync(preview.Prepared,
+        Assert.Equal(exists, await scope.GetRequiredService<ITayOsUser>().Jobs.GetByIdAsync(preview.Plan.Id.ToString()) is not null);
+        var status = Read(await scope.GetRequiredService<ITayOsUser>().Mail.Operations.ConfirmReviewAsync(preview.Prepared,
             preview.Plan.MailboxAlias, dryRun: true), "status");
         Assert.Equal(exists ? "confirmed-dry-run" : "not-found", status);
     }

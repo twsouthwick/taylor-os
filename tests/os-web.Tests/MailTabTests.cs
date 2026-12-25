@@ -25,7 +25,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var ownerId = test.OwnerId;
-        var selections = test.Alice.GetRequiredService<IMailboxSelectionStore>();
+        var selections = test.Alice.GetRequiredService<ITayOsUser>().Mail.Selection;
         await selections.SaveAsync(new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
         var orchestrator = new BlockingOrchestrator();
 

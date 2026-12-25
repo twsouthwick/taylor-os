@@ -53,13 +53,13 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await Assert.ThrowsAnyAsync<JobFailureException>(() => test.SyncAsync(test.OwnerId, gmail));
         test.Provider.SetFailure(test.Mailbox(test.OwnerId, gmail), null);
         test.Provider.InboxReads.Clear();
-        await test.Bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new TabWorkRequest("bob-refresh", "mail", "Private job",
+        await test.Bob.GetRequiredService<ITayOsUser>().Jobs.QueueAsync(new TabWorkRequest("bob-refresh", "mail", "Private job",
             Kind: MailJobKinds.SyncInbox, ConnectionAlias: other));
 
         await using var ui = new BunitContext();
         ui.AddDashboardShell();
         ui.Services.AddSingleton(test.Inbox);
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<IMailContentSource>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<ITayOsUser>().Mail.Content);
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         ui.Services.AddSingleton(TestAccountProviders.Settings());
         var opened = test.Alice.GetRequiredService<ITayOsUser>();
@@ -79,6 +79,9 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(TimeProvider.System);
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+        // The registered modules' jobs enable their panes, as AddMail() and AddCalendar() do.
+        ui.Services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(MailJobKinds.SyncInbox);
+        ui.Services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(CalendarJobKinds.SyncCalendar);
         ui.Services.AddPaneViews();
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
@@ -140,7 +143,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
             message => message.MessageId == "shared");
         Assert.NotNull(handled.HandledAtUtc);
         Assert.False(handled.IsRead);
-        Assert.Single((await test.Bob.GetRequiredService<IMailInbox>().GetTodayAsync(default)).NeedsYou.Messages);
+        Assert.Single((await test.Bob.GetRequiredService<ITayOsUser>().Mail.Inbox.GetTodayAsync(default)).NeedsYou.Messages);
         Assert.Empty(test.Provider.InboxReads);
         Assert.Empty(test.Provider.AttemptedWrites);
     }

@@ -7,10 +7,10 @@ using TayOs.Services;
 namespace TayOs.Calendar;
 
 internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache cache, TimeProvider clock,
-    ITayOsUser user, IOwnerChangePublisher changes, IJobStateStore jobs) : ICalendarAgenda
+    ITayOsUser user, IOwnerChangePublisher changes) : ICalendarAgenda
 {
     public async Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) =>
-        (await jobs.ReadLatestTerminalStatusesAsync(CalendarJobs.Sync, ct))
+        (await user.JobStates.ReadLatestTerminalStatusesAsync(CalendarJobs.Sync, ct))
             .Where(job => job.Status != WorkItemStatus.Completed)
             .Select(job => job.ConnectionAlias).OfType<string>().ToHashSet(StringComparer.Ordinal);
 

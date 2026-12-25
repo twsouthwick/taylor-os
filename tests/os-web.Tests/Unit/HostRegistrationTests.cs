@@ -126,7 +126,6 @@ public sealed class HostRegistrationTests
         using var scope = services.CreateScope();
 
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INewsSubscriptionStore>());
     }
 
     [Fact]

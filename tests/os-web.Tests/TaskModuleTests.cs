@@ -303,7 +303,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         var failure = await Assert.ThrowsAsync<JobFailedException>(() => host.RunWriteAsync(job));
         Assert.Equal(TaskJobKinds.WriteUnconfirmed, failure.ErrorCode);
         Assert.DoesNotContain("private write failure", failure.Message);
-        Assert.Null(await Services(owner).GetRequiredService<IAgentOrchestratorService>().RetryAsync(queued.Id));
+        Assert.Null(await Services(owner).GetRequiredService<ITayOsUser>().Jobs.RetryAsync(queued.Id));
         Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, (await SourceAsync(owner, alias)).Status);
         Assert.Equal(1, host.Provider.Creates);
     }
@@ -496,11 +496,11 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             await RunRefreshAsync(await ClaimRefreshAsync(owner, alias));
 
         internal async Task<JobSnapshot> ClaimRefreshAsync(ITayOsUser owner, string alias) =>
-            await ClaimAsync(await Services(owner).GetRequiredService<IAgentOrchestratorService>().QueueAsync(
+            await ClaimAsync(await Services(owner).GetRequiredService<ITayOsUser>().Jobs.QueueAsync(
                 new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: alias)));
 
         internal Task<WorkItemProgress> QueueWriteAsync(ITayOsUser owner, TaskWriteRequest request) =>
-            Services(owner).GetRequiredService<IAgentOrchestratorService>().QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks",
+            Services(owner).GetRequiredService<ITayOsUser>().Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks",
                 "Change", Kind: TaskJobKinds.Write, ConnectionAlias: request.Source.AccountAlias) { Input = request });
 
         internal async Task<JobSnapshot> ClaimAsync(WorkItemProgress work)

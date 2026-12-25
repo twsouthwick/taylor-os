@@ -7,8 +7,7 @@ internal static class TasksPaneInputs
 {
     internal static IServiceCollection AddTasksPaneInputs(this IServiceCollection services)
     {
-        if (!services.Any(service => !service.IsKeyedService && service.ImplementationInstance is JobRegistration job &&
-                job.Kind == TaskJobKinds.Refresh))
+        if (!services.HasJob(TaskJobKinds.Refresh))
             return services;
         return services.AddPaneView<TasksPaneView>();
     }

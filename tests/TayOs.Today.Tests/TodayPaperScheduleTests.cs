@@ -74,20 +74,19 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         var paused = await CreateOwnerAsync(factory, "paused");
         await CreateOwnerAsync(factory, "unscheduled");
         await using var services = registrations.BuildServiceProvider();
-        var scopes = services.GetRequiredService<IServiceScopeFactory>();
-        await using var ownerScope = await scopes.CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var schedule = ownerScope.ServiceProvider.GetRequiredService<ITodayPaperSchedule>();
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        await using (var pausedScope = await scopes.CreateUserScopeAsync(new TestCurrentUser(paused).User))
+        var users = services.GetRequiredService<IOwnerScopeFactory>();
+        await using var user = await users.OpenUserAsync(owner);
+        var schedule = services.GetRequiredService<ITodayPaperSchedule>();
+        var orchestrator = user.Jobs;
+        await using (var pausedUser = await users.OpenUserAsync(paused))
         {
-            var other = pausedScope.ServiceProvider.GetRequiredService<ITodayPaperSchedule>();
-            await other.SaveAsync(true, new(5, 0), Pacific.Id, default);
-            await other.SaveAsync(false, new(5, 0), Pacific.Id, default);
+            await schedule.SaveAsync(pausedUser, true, new(5, 0), Pacific.Id, default);
+            await schedule.SaveAsync(pausedUser, false, new(5, 0), Pacific.Id, default);
         }
-        var saved = await schedule.SaveAsync(true, new(6, 0), Pacific.Id, default);
+        var saved = await schedule.SaveAsync(user, true, new(6, 0), Pacific.Id, default);
         Assert.Equal(new DateTimeOffset(2026, 3, 7, 14, 0, 0, TimeSpan.Zero), saved.NextDueUtc);
 
-        TodayPaperScheduler Scheduler() => new(services.GetRequiredService<IOwnerScopeFactory>(),
+        TodayPaperScheduler Scheduler() => new(users, services.GetRequiredService<TodayPaperDailyCuration>(),
             services.GetRequiredService<TodayPaperFailures>(), clock, NullLogger<TodayPaperScheduler>.Instance);
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
         Task<List<Job>> Jobs() => db.Jobs.AsNoTracking().OrderBy(job => job.Sequence).ToListAsync();
@@ -104,7 +103,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         Assert.Equal(TodayPaperJobKinds.CurateTodayPaper, first.Kind);
         Assert.Equal("request:today-paper-daily:2026-03-07", first.IdempotencyKey);
         Assert.Equal(Pacific.Id, JsonDocument.Parse(first.Payload).RootElement.GetProperty("ZoneId").GetString());
-        var advanced = await schedule.ReadAsync(default);
+        var advanced = await schedule.ReadAsync(user, default);
         Assert.Equal(new DateOnly(2026, 3, 7), advanced?.LastEditionDate);
         Assert.Equal(new DateTimeOffset(2026, 3, 8, 13, 0, 0, TimeSpan.Zero), advanced?.NextDueUtc);
 
@@ -131,7 +130,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         clock.SetUtcNow(new DateTimeOffset(2026, 3, 9, 13, 5, 0, TimeSpan.Zero));
         await Scheduler().RunDueAsync(default);
         Assert.Equal(2, (await Jobs()).Count);
-        Assert.Equal(new DateOnly(2026, 3, 9), (await schedule.ReadAsync(default))?.LastEditionDate);
+        Assert.Equal(new DateOnly(2026, 3, 9), (await schedule.ReadAsync(user, default))?.LastEditionDate);
 
         // After downtime, only today's edition is curated.
         clock.SetUtcNow(new DateTimeOffset(2026, 3, 12, 20, 0, 0, TimeSpan.Zero));
@@ -142,13 +141,13 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
 
         // Pausing stops new runs, even one already being queued, and other owners never get one. Manual curation still works.
         await Finish();
-        await schedule.SaveAsync(false, new(6, 0), Pacific.Id, default);
+        await schedule.SaveAsync(user, false, new(6, 0), Pacific.Id, default);
         clock.Advance(TimeSpan.FromDays(1));
         await Scheduler().RunDueAsync(default);
         Assert.Equal(3, (await Jobs()).Count);
-        var curations = ownerScope.ServiceProvider.GetRequiredService<ITodayPaperCurations>();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => curations.QueueDailyAsync(Pacific, new(2026, 3, 13), default));
-        await curations.QueueAsync(Pacific, default);
+        var curations = services.GetRequiredService<ITodayPaperCurations>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => curations.QueueDailyAsync(user, Pacific, new(2026, 3, 13), default));
+        await curations.QueueAsync(user, Pacific, default);
         Assert.Equal(4, (await Jobs()).Count);
         await using var everyone = await factory.CreateDbContextAsync();
         Assert.Equal(4, await everyone.Jobs.IgnoreQueryFilters().CountAsync());
@@ -173,12 +172,12 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         await PostgresTestDatabase.ApplyMigrationsAsync(factory, registrations);
         var owner = await CreateOwnerAsync(factory, "reader");
         await using var services = registrations.BuildServiceProvider();
-        var scopes = services.GetRequiredService<IServiceScopeFactory>();
-        await using var ownerScope = await scopes.CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        await ownerScope.ServiceProvider.GetRequiredService<ITodayPaperSchedule>().SaveAsync(true, new(16, 0), tokyo.Id, default);
+        var users = services.GetRequiredService<IOwnerScopeFactory>();
+        await using var user = await users.OpenUserAsync(owner);
+        await services.GetRequiredService<ITodayPaperSchedule>().SaveAsync(user, true, new(16, 0), tokyo.Id, default);
 
         // A manual Dec 22 edition prepared in Los Angeles, just before the Tokyo run.
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var orchestrator = user.Jobs;
         clock.Advance(TimeSpan.FromMinutes(30));
         var manual = Guid.Parse((await orchestrator.QueueAsync(new("manual", "today", "Curate", Detail: Pacific.Id,
             Kind: TodayPaperJobKinds.CurateTodayPaper))).Id);
@@ -193,8 +192,8 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
 
         // Tokyo's Dec 23 run still happens; the Dec 22 edition doesn't satisfy it.
         clock.SetUtcNow(new DateTimeOffset(2026, 12, 23, 7, 5, 0, TimeSpan.Zero));
-        await new TodayPaperScheduler(services.GetRequiredService<IOwnerScopeFactory>(), services.GetRequiredService<TodayPaperFailures>(),
-            clock, NullLogger<TodayPaperScheduler>.Instance).RunDueAsync(default);
+        await new TodayPaperScheduler(users, services.GetRequiredService<TodayPaperDailyCuration>(),
+            services.GetRequiredService<TodayPaperFailures>(), clock, NullLogger<TodayPaperScheduler>.Instance).RunDueAsync(default);
         var scheduled = await db.Jobs.AsNoTracking().OrderBy(job => job.Sequence).Select(job => job.IdempotencyKey).ToListAsync();
         Assert.Equal(["request:manual", "request:today-paper-daily:2026-12-23"], scheduled);
     }

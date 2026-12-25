@@ -178,7 +178,7 @@ public sealed partial class AgentRunTests
         var id = Assert.Single((await schedules.LoadAsync(default)).Schedules).Draft.Id!.Value;
         await schedules.EnableAsync(id, 1, true, default);
         var scheduler = ActivatorUtilities.CreateInstance<AgentScheduleScheduler>(services);
-        var jobs = owner.GetRequiredService<IAgentOrchestratorService>();
+        var jobs = owner.GetRequiredService<ITayOsUser>().Jobs;
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         var grant = access.Revision;
 

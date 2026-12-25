@@ -53,7 +53,7 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
             if (_changed is { HasChanged: false } && !_entries.Values.Any(entry => entry.Changed.HasChanged))
                 return;
 
-            var changes = services.GetRequiredService<IOwnerChanges>();
+            var changes = user.Changes;
             var changed = changes.Watch(ChangeTopic.Account());
             var grants = await connections.LoadAllAsync(ct);
             var next = await BindEntriesAsync(grants, changed, changes, ct);

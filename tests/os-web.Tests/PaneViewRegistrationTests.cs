@@ -57,7 +57,6 @@ public sealed class PaneViewRegistrationTests
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
                 .ToArray());
-        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
         Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)
             || descriptor.ServiceType == typeof(INewsDigestRuns) || descriptor.ServiceType == typeof(ITasksPaneInputs));
     }
@@ -293,15 +292,17 @@ public sealed class PaneViewRegistrationTests
     {
         if (mail)
         {
-            services.AddSingleton(Substitute.For<IMailInbox>());
-            services.AddSingleton(Substitute.For<IMessageThreadSource>());
+            AddJob(services, MailJobKinds.SyncInbox);
+            AddJob(services, MailJobKinds.DigestMessages);
         }
-        if (calendar) services.AddSingleton(Substitute.For<ICalendarAgenda>());
-        if (news) services.AddSingleton(Substitute.For<INewsSubscriptionStore>());
+        if (calendar) AddJob(services, CalendarJobKinds.SyncCalendar);
+        if (news) AddJob(services, NewsJobKinds.RefreshNews);
         if (agents) services.AddSingleton(Substitute.For<IAgentRunHistory>());
         if (tasks) AddTasksModule(services);
     }
 
-    private static void AddTasksModule(IServiceCollection services) =>
-        services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(TaskJobKinds.Refresh);
+    private static void AddTasksModule(IServiceCollection services) => AddJob(services, TaskJobKinds.Refresh);
+
+    private static void AddJob(IServiceCollection services, JobKind kind) =>
+        services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(kind);
 }

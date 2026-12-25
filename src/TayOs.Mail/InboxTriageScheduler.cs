@@ -89,9 +89,8 @@ internal sealed class InboxTriageScheduler(
         {
             try
             {
-                await using var userScope = await scopes.CreateOwnerScopeAsync(owner, ct);
-                await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
-                    .QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+                await using var user = await scopes.OpenUserAsync(owner, ct);
+                await user.Jobs.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
                         "Automatic Inbox triage", Kind: MailJobKinds.TriageInbox, ConnectionAlias: alias), ct);
                 queued++;
             }

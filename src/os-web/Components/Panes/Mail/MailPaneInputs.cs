@@ -9,7 +9,7 @@ internal static class MailPaneInputs
 {
     internal static IServiceCollection AddMailPaneInputs(this IServiceCollection services)
     {
-        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IMailInbox)))
+        if (!services.HasJob(MailJobKinds.SyncInbox))
             return services;
         return services.AddPaneView<MailPaneView>();
     }

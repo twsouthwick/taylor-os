@@ -10,6 +10,7 @@ using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
+using TayOs.Models;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes;
@@ -20,6 +21,7 @@ internal static class PaneViewExtensions
     private const int PaneBindingOrder = -100;
 
     internal static ITayOsBuilder AddPaneInputLinks(this ITayOsBuilder builder) => builder
+        .AddFeatureProvider<IUserFeatureContext, ConnectedAccountAccessGaps.Link>()
         .AddFeatureProvider<IUserFeatureContext, AccountsPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CalendarPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, TasksPaneInputs.Link>(PaneBindingOrder)
@@ -30,6 +32,10 @@ internal static class PaneViewExtensions
         .AddFeatureProvider<IUserFeatureContext, WeatherPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CopilotSessionsPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CardImageCache.Link>();
+
+    /// <summary>Whether a module registered <paramref name="kind"/>, so the host knows to add its pane.</summary>
+    internal static bool HasJob(this IServiceCollection services, JobKind kind) =>
+        services.Any(service => !service.IsKeyedService && service.ImplementationInstance is JobRegistration job && job.Kind == kind);
 
     public static IServiceCollection AddPaneViews(this IServiceCollection services)
     {

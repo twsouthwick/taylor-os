@@ -8,7 +8,6 @@ namespace TayOs.Mail;
 /// the provider. Pages are applied in one transaction, so a failed refresh keeps the last good snapshot.
 /// </summary>
 internal sealed class SyncInboxJobHandler(
-    IAgentOrchestratorService orchestrator,
     MailEmbeddings embeddings,
     ILogger<SyncInboxJobHandler> logger,
     ITransientFailureDetector failures) : IJobHandler<DashboardJobPayload>
@@ -81,7 +80,7 @@ internal sealed class SyncInboxJobHandler(
             // Index the saved Inbox changes before folder sync, so a failing folder can't keep them unindexed.
             if (embeddings.Settings is not null)
             {
-                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{context.Job.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
+                await context.User.Jobs.QueueAsync(new TabWorkRequest($"embed:{alias}:{context.Job.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
                         ConnectionAlias: alias), ct);
             }
 

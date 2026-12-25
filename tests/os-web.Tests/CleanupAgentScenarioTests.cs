@@ -32,7 +32,7 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         var chat = new CleanupChatTurn("Archive newsletters.", ["Be careful."]);
         var queued = await turn.Test.Orchestrator.QueueAsync(Turn(alias, chat));
         var id = Guid.Parse(queued.Id);
-        var queue = turn.Test.Alice.GetRequiredService<IJobQueue>();
+        var queue = turn.Test.Alice.GetRequiredService<ITayOsUser>().JobQueue;
         var saved = Assert.IsType<JobSnapshot>(await queue.GetAsync(id, default));
         using var document = JsonDocument.Parse(saved.Payload);
         Assert.Equal(["Description", "Input", "Source", "Title"],
@@ -284,7 +284,7 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
 
         // Bob can't ask for a turn on Alice's mailbox.
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            test.Bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(Turn(alias, new CleanupChatTurn("List."))));
+            test.Bob.GetRequiredService<ITayOsUser>().Jobs.QueueAsync(Turn(alias, new CleanupChatTurn("List."))));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest(
             Guid.NewGuid().ToString("N"), "mail", "Ask Copilot", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: alias)));
@@ -323,7 +323,7 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         public FakeAIAgent Agent { get; }
         public Func<TurnHost, CancellationToken, Task<string>> Run { get; set; } = null!;
         public string Alias { get; private set; } = null!;
-        public ICleanupInstructions Instructions => Test.Alice.GetRequiredService<ICleanupInstructions>();
+        public ICleanupInstructions Instructions => Test.Alice.GetRequiredService<ITayOsUser>().Mail.CleanupInstructions;
 
         public static async Task<TurnHost> CreateAsync(PostgresFixture postgres, Func<TurnHost, CancellationToken, Task<string>> run,
             Action<IServiceCollection>? configure = null)

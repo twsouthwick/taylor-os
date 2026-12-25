@@ -58,7 +58,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         Assert.All(digest.Threads, thread => Assert.Matches("^[0-9a-f]{64}$", thread.ContentHash));
         Assert.Equal("Digested 3 conversations in 2 topics; summarized 3 new or changed.", outcome.Message);
         Assert.Equal(host.Test.OwnerId, Assert.Single(host.Threads.Reads));
-        Assert.Null(await host.Test.Bob.GetRequiredService<IMessageDigests>().ReadAsync(default));
+        Assert.Null(await host.Test.Bob.GetRequiredService<ITayOsUser>().Mail.Digests.ReadAsync(default));
 
         var prompt = Assert.Single(host.Prompts(agent));
         Assert.Contains("\"ref\":\"t1\"", prompt);
@@ -96,7 +96,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         Assert.Equal("Conversations", topic.Title);
         Assert.Equal([Dinner.Key], topic.ThreadKeys);
         Assert.Empty(digest.ActionItems);
-        Assert.False(await host.Test.Alice.GetRequiredService<IMessageDigests>()
+        Assert.False(await host.Test.Alice.GetRequiredService<ITayOsUser>().Mail.Digests
             .SetActionItemStateAsync(action.Key, ActionItemState.Done, Now, default));
     }
 
@@ -160,7 +160,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         var request = Assert.Single(host.Agents.Requests);
         Assert.Equal((host.Test.OwnerId, "tayos-messages-digest"), (request.OwnerId, request.Request.Name));
         Assert.Equal(Budget.Key, Assert.Single((await host.ReadAsync())!.Threads).Key);
-        Assert.Null(await host.Test.Bob.GetRequiredService<IMessageDigests>().ReadAsync(default));
+        Assert.Null(await host.Test.Bob.GetRequiredService<ITayOsUser>().Mail.Digests.ReadAsync(default));
         Assert.DoesNotContain("Private.", Assert.Single(host.Prompts((FakeAIAgent)host.Test.Agent)));
     }
 
@@ -496,7 +496,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
             return (id, await Test.RunAsync(id));
         }
 
-        public Task<MessageDigest?> ReadAsync() => Test.Alice.GetRequiredService<IMessageDigests>().ReadAsync(default);
+        public Task<MessageDigest?> ReadAsync() => Test.Alice.GetRequiredService<ITayOsUser>().Mail.Digests.ReadAsync(default);
 
         public IReadOnlyList<string> Prompts(FakeAIAgent agent) => [.. agent.Runs.Select(run => Assert.Single(run).Text!)];
 
