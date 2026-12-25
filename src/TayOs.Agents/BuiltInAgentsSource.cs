@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Services;
 
@@ -65,7 +64,7 @@ internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToo
     }
 }
 
-internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> options, IServiceProvider services)
+internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> options, ITayOsUser user)
 {
     private const string NotInstalled = "This tool is not installed.";
     private const string CheckSource = "Check the source key and its permissions.";
@@ -85,10 +84,10 @@ internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> option
     }
 
     public AgentToolScopeProvider? Scope(AgentToolRegistration tool) =>
-        services.GetKeyedService<AgentToolScopeProvider>(tool.ResourceType);
+        UserAgents.Of(user).Scope(tool.ResourceType);
 
     public async Task<IReadOnlyList<BuiltInSourceOption>> AvailableAsync(Type resourceType, CancellationToken ct) =>
-        services.GetKeyedService<AgentToolScopeProvider>(resourceType) is { IsNamed: false } scope
+        UserAgents.Of(user).Scope(resourceType) is { IsNamed: false } scope
             ? [.. (await scope.ListAsync(ct)).Select(option => new BuiltInSourceOption(option.Value, option.Label) { Disabled = option.Disabled })]
             : [];
 
@@ -110,17 +109,4 @@ internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> option
     internal static string Label(AgentToolRegistration tool, AgentToolScopeProvider? scope) => scope?.ToolLabel ?? tool.Id;
     internal static string? Missing(AgentToolScopeProvider? scope, IReadOnlyList<BuiltInSourceOption> available) =>
         scope?.IsNamed != true && available.All(option => option.Disabled) ? scope?.Missing ?? CheckSource : null;
-}
-
-internal static class BuiltInAgentsRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddBuiltInAgents()
-        {
-            builder.Builder.Services.TryAddScoped<AgentSourceChoices>();
-            builder.Builder.Services.TryAddScoped<IBuiltInAgents, BuiltInAgents>();
-            return builder;
-        }
-    }
 }

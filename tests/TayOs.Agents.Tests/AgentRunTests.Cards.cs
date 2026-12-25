@@ -20,8 +20,9 @@ public sealed partial class AgentRunTests
         var agent = new FakeAgent();
         await using var services = BuildServices(factory, agent, new(owner));
         await using var scope = await services.CreateUserScopeAsync(owner);
-        var agents = scope.ServiceProvider.GetRequiredService<IPrivateAgents>();
-        var history = scope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
+        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var agents = user.Agents.PrivateAgents;
+        var history = user.Agents.History;
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
 
         await agents.SaveAsync(new(null, null, "Card agent", "Summarize.", []) { CardOutput = true }, default);

@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -20,15 +19,12 @@ public sealed class AgentRunDeadlineTests
     [Fact]
     public async Task DeadlineWhileBindingAnUncooperativeToolRequeuesWithoutAResult()
     {
-        using var test = new Harness();
+        var test = new Harness();
         var claims = Substitute.For<IJobClaimStore>();
         claims.ClaimAsync(default).Returns(test.Claim);
-        var registrations = new ServiceCollection().AddSingleton(claims).AddSingleton(test.Leases)
-            .AddScoped<IJobHandler<AgentRunPayload>>(sp => test.Handler(sp.GetRequiredService<ICurrentUser>()));
-        // The worker opens each job's user through the user features.
-        registrations.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
-        registrations.AddTaylorOsExecutionScopes();
-        await using var services = registrations.BuildServiceProvider(validateScopes: true);
+        await using var services = test.BuildServices(registrations =>
+            registrations.AddSingleton(claims).AddSingleton(test.Leases)
+                .AddScoped<IJobHandler<AgentRunPayload>>(sp => test.Handler(sp.GetRequiredService<BuiltInAgentCatalog>())));
         using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
             [JobRegistration.For<AgentRunPayload>(AgentRunService.Kind, replaySafe: true)],
             Options.Create(new JobRunnerOptions { PollInterval = Harness.Deadline * 2 }),
@@ -55,12 +51,14 @@ public sealed class AgentRunDeadlineTests
     [Fact]
     public async Task CallerCancellationWhileBindingIsNotATimeout()
     {
-        using var test = new Harness();
+        var test = new Harness();
         using var cancellation = new CancellationTokenSource();
+        await using var services = test.BuildServices();
+        await using var user = await services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(test.Claim.OwnerId));
         try
         {
-            var handler = test.Handler(TestUsers.User(test.Claim.OwnerId));
-            var execution = handler.RunAsync(test.Payload, TestUsers.Execution(test.Claim, test.Leases), cancellation.Token);
+            var handler = test.Handler(services.GetRequiredService<BuiltInAgentCatalog>());
+            var execution = handler.RunAsync(test.Payload, TestUsers.Execution(test.Claim, test.Leases, user: user), cancellation.Token);
             var bindingToken = await test.Tool.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await cancellation.CancelAsync();
 
@@ -75,7 +73,7 @@ public sealed class AgentRunDeadlineTests
         }
     }
 
-    private sealed class Harness : IDisposable
+    private sealed class Harness
     {
         public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(1);
         private readonly IAgentRunStore _store = Substitute.For<IAgentRunStore>();
@@ -84,19 +82,13 @@ public sealed class AgentRunDeadlineTests
         public IJobLeaseStore Leases { get; } = Substitute.For<IJobLeaseStore>();
         public IAgentFactory Agents { get; } = Substitute.For<IAgentFactory>();
         public StalledAccess Tool { get; } = new();
-        private readonly ServiceProvider _services;
         public FakeTimeProvider Time { get; } = new();
         public AgentRunPayload Payload { get; }
         public JobSnapshot Claim { get; }
 
         public Harness()
         {
-            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
             var owner = TestUsers.Identity(Guid.NewGuid());
-            builder.Services.AddSingleton<ICurrentUser>(TestUsers.User(owner.Id));
-            builder.Services.AddSingleton(Substitute.For<ITestAgentReadSource>());
-            builder.TayOs.AddTestAgentTools();
-            _services = builder.Services.BuildServiceProvider();
             var selection = new AgentRunToolSelection(TestAgentTools.Feed, new AgentFeedTarget(Guid.NewGuid()));
             var input = new AgentRunInput(Guid.NewGuid(), new("test.agent", "v1", "Read the selected feed.",
                 [selection]), AgentRunTrigger.Manual, true, new(owner.Id, [new(selection, new(Guid.NewGuid()))]));
@@ -110,11 +102,30 @@ public sealed class AgentRunDeadlineTests
             _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true, RunTimeout = Deadline });
         }
 
-        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool, _failures),
-            new CopilotChatClient(Agents, Options.Create(new CopilotOptions { RunTimeout = Deadline }), Time, TestUsers.Features(user.User.Id)), _options, Time,
-            new(_services), new AgentWorkflows([]), _failures);
+        public ServiceProvider BuildServices(Action<IServiceCollection>? configure = null)
+        {
+            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+            builder.Services.AddLogging().AddTayOsUserHost();
+            builder.Services.AddTaylorOsExecutionScopes();
+            builder.Services.AddSingleton(_store).AddSingleton(_failures).AddSingleton<IAgentSourceAccess>(Tool);
+            builder.Services.AddSingleton(Substitute.For<ITestAgentReadSource>());
+            builder.TayOs.AddAgentRuns().AddTestAgentTools().AddFeatureProvider<IUserFeatureContext, SavedRunLink>(order: 1);
+            configure?.Invoke(builder.Services);
+            return builder.Services.BuildServiceProvider(validateScopes: true);
+        }
 
-        public void Dispose() => _services.Dispose();
+        public AgentRunJobHandler Handler(BuiltInAgentCatalog definitions) =>
+            new(new CopilotChatClient(Agents, Options.Create(new CopilotOptions { RunTimeout = Deadline }), Time, TestUsers.Features(Claim.OwnerId)),
+                _options, Time, definitions, new AgentWorkflows([]), _failures);
+    }
+
+    private sealed class SavedRunLink(IAgentRunStore store) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set(store);
+            return next();
+        }
     }
 
     private sealed class StalledAccess : IAgentSourceAccess
@@ -122,7 +133,7 @@ public sealed class AgentRunDeadlineTests
         public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<AgentToolResourceGrant<AgentToolResource>?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, Guid owner,
+        public Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, ITayOsUser user,
             AgentRunTarget target, CancellationToken ct)
         {
             Started.SetResult(ct);

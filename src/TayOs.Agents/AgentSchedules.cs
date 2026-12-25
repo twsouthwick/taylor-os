@@ -23,7 +23,7 @@ internal sealed record SavedAgentSchedule(Guid Id, int Revision, string AgentId,
 /// pause, removal or archive is ordered against a dispatch: admission rejects any slot prepared for an earlier revision.
 /// New and edited schedules are paused until the owner approves and enables them.
 /// </summary>
-internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataProtectionProvider protection,
+internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvider protection,
     IOwnerChangePublisher changes, TimeProvider time, ILogger<AgentScheduleStore> logger)
 {
     internal const string ChangedCode = "agent_schedule_changed";
@@ -33,7 +33,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
 
     public async Task<IReadOnlyList<SavedAgentSchedule>> ListAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var rows = await db.AgentSchedules.AsNoTracking().OrderBy(schedule => schedule.AgentId).ThenBy(schedule => schedule.Id)
             .ToListAsync(ct);
         return [.. rows.Select(Read)];
@@ -41,7 +41,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
 
     public async Task<SavedAgentSchedule?> FindAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.AgentSchedules.AsNoTracking().SingleOrDefaultAsync(schedule => schedule.Id == id, ct) is { } row
             ? Read(row) : null;
     }
@@ -55,7 +55,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
         {
             throw new JobFailedException(InvalidCode, error!);
         }
-        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
         AgentSchedule schedule;
         if (id is { } existing)
@@ -88,7 +88,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
 
     public async Task<SavedAgentSchedule> EnableAsync(Guid id, int expectedRevision, AgentScheduleRun run, CancellationToken ct)
     {
-        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var schedule = await FindLockedAsync(locked.Db, id, expectedRevision, ct);
         if (schedule.AgentId.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal)
             && !await PrivateAgentStore.IsActiveAsync(locked.Db, schedule.AgentId, ct))
@@ -115,7 +115,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
 
     public async Task PauseAsync(Guid id, int expectedRevision, CancellationToken ct)
     {
-        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var schedule = await FindLockedAsync(locked.Db, id, expectedRevision, ct);
         Pause(schedule, Read(schedule).Sources, null, null);
         await locked.Db.SaveChangesAsync(ct);
@@ -125,7 +125,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
 
     public async Task DeleteAsync(Guid id, int expectedRevision, CancellationToken ct)
     {
-        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var schedule = await FindLockedAsync(locked.Db, id, expectedRevision, ct);
         locked.Db.AgentSchedules.Remove(schedule);
         await locked.Db.SaveChangesAsync(ct);
@@ -156,7 +156,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
 
     private async Task RecordAsync(AgentScheduleSlot slot, CancellationToken ct, Action<AgentSchedule> update)
     {
-        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var schedule = await locked.Db.AgentSchedules.SingleOrDefaultAsync(row => row.Id == slot.ScheduleId, ct);
         if (schedule is not { Enabled: true } || schedule.Revision != slot.Revision)
         {
@@ -424,8 +424,8 @@ internal sealed class AgentScheduleScheduler(IOwnerScopeFactory scopes, TimeProv
         {
             try
             {
-                await using var scope = await scopes.CreateOwnerScopeAsync(owner, ct);
-                if (await scope.ServiceProvider.GetRequiredService<AgentScheduleDispatcher>().DispatchAsync(id, ct) is not null)
+                await using var user = await scopes.OpenUserAsync(owner, ct);
+                if (await UserAgents.Of(user).Dispatcher.DispatchAsync(id, ct) is not null)
                 {
                     queued++;
                 }
@@ -453,8 +453,6 @@ internal static class AgentScheduleRegistration
         {
             var services = builder.Builder.Services;
             services.TryAddSingleton(TimeProvider.System);
-            services.TryAddScoped<AgentScheduleStore>();
-            services.TryAddScoped<AgentScheduleDispatcher>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AgentScheduleScheduler>());
             return builder;
         }
