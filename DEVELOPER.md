@@ -40,6 +40,8 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces, and the contracts a module's providers implement live with them (such as the weather provider contracts in `TayOs.Weather`). Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention, startup migration orchestration, the Data Protection key repository and EF readiness check registration. Exports no public types. |
 | `src/TayOs.Data.Postgres` | PostgreSQL operations (including atomic key inserts), model mappings, all production migrations and their design-time tooling, and the probe's PostgreSQL connection settings. The host selects it with `builder.TayOs.AddPostgres()`. |
+| `src/Providers/TayOs.Provider.CalDav` | Read-only CalDAV calendars (iCloud, Fastmail, Nextcloud) through a server credential account: principal and calendar-home discovery, event calendar listing, `calendar-query` reads and `sync-collection` or CTag change checks. Binds only `ICalendarReadFeature` for its own row. Uses the provider SDK, BCL `System.Xml` for WebDAV multistatus and Ical.Net for iCalendar data. |
+| `src/Providers/Shared/ICalendar` | Not a project: bounded iCalendar loading and Ical.Net recurrence and time-zone expansion, compiled into the ICS and CalDAV providers because providers can't reference each other. |
 | `src/Providers/TayOs.Provider.Google` | Google OAuth registration data and Gmail, Calendar and Tasks features. Uses the provider SDK and the Gmail, Calendar and Tasks SDKs, not the web host. Named for its vendor because it serves several modules. |
 | `src/Providers/TayOs.Provider.Microsoft` | Microsoft OAuth registration data and Outlook mail, calendar and Microsoft To Do features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/Providers/TayOs.Provider.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its source because it serves only News. |
@@ -66,6 +68,7 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.News.Tests` | News module tests: fetching and the SSRF policy, robots handling, refresh, OPML, subscriptions, publishers, the digest agent and the news stores, plus the News pane against the module's real inputs. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.Today.Tests` | Today module tests: the saved-source edition with modules left out, curation validation and dispatch through a recording `IChatClient`, and the daily schedule. Compiles the module's source so it can test internal types without friend access. Scheduler cases use `[PostgresFact]`. |
 | `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, reading features from places built by their links; coverage-based binding, an override link and the user's place entries; each provider's HTTP client policy; and `user.DailyWeather` through `AddWeather()` with fake places and a fake forecast link. Tests open users through the registered user links (`WeatherTestUser`) rather than binding a current user. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
+| `tests/TayOs.Provider.CalDav.Tests` | Database-free CalDAV tests against a fake server with synthetic multistatus responses. |
 | `tests/TayOs.Provider.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render Queue from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
@@ -109,7 +112,7 @@ Every project under `src/` has one layer, listed in [`Directory.Build.targets`](
 | Host | `os-web` | Anything below. It's the only production consumer of modules and providers, and the only direct project reference to `TayOs.Data.Postgres`. |
 | Platform services | `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`, `TayOs.Data.Postgres` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET and ASP.NET Core shared frameworks. The PostgreSQL provider also references `TayOs.Data`. |
 | Modules | `TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Agents`, `TayOs.Tasks`, `TayOs.Weather`, `TayOs.Today` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET shared framework. |
-| Providers | `TayOs.Provider.Google`, `TayOs.Provider.Microsoft`, `TayOs.Provider.Rss`, `TayOs.Provider.OpenMeteo`, `TayOs.Provider.Noaa` | The same as modules. |
+| Providers | `TayOs.Provider.CalDav`, `TayOs.Provider.Google`, `TayOs.Provider.Ics`, `TayOs.Provider.Microsoft`, `TayOs.Provider.Rss`, `TayOs.Provider.OpenMeteo`, `TayOs.Provider.Noaa` | The same as modules. |
 | Shared | `TayOs.Core`, `TayOs.Plugins`, `TayOs.Panes`, `TayOs.ServiceDefaults`, `TayOs.AppHost` | What their own project checks allow. None references the layers above. |
 
 A module never references another module or a provider, and a provider never references its module:
@@ -1370,7 +1373,9 @@ the declared fields and send their values in an antiforgery-protected POST. Decl
 a secret field if even its URL is sensitive. `Validate` returns an address and optional HTTP
 Authorization header; `VerifyAsync` must check the selected access with a successful read using
 the supplied client before returning a stable, non-secret identity and safe default display name. Don't include input or
-upstream response text in errors. The host displays only the normalized server origin.
+upstream response text in errors. The host displays only the normalized server origin. A field's
+optional `Help` text is shown with it, so a provider can explain, for example, that its server needs an
+app-specific password without the shared form naming a vendor.
 
 Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`
 in that provider's schema. `ProviderAccountStore<TRow>` protects the entire address and credential
@@ -1378,7 +1383,7 @@ under the owner, provider and account identity. Renewal resets the reconnect mar
 the same grant revision that jobs check. Register each feature with `AddCredentialAccountAccess`
 and bind it from `context.Http`, not `context.Tokens`. That client uses public HTTPS, pins the dial
 to an approved address, keeps authentication on the account's origin (including on checked
-redirects), and bounds response size and request time. A 401 marks that revision for a credential
+redirects, which it follows for GET, HEAD and WebDAV PROPFIND), and bounds response size and request time. A 401 marks that revision for a credential
 update and raises `ReconnectRequired`; it does not remove the connection. A 403 is returned to the
 provider to interpret because it can mean valid credentials lack access to just one resource.
 
