@@ -4,16 +4,23 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Services.Weather;
 
 namespace TayOs.Weather;
 
-/// <summary>Adds the user's saved weather places, which load on first read rather than when the user's scope opens.</summary>
+/// <summary>
+/// Weather's owner link. Adds the user's place and unit store, daily forecast and saved place hosts, which load on first
+/// read rather than when the user opens.
+/// </summary>
 internal sealed class WeatherPlaceUserLink : IFeatureProvider<IUserFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
+        var user = context.Host;
         context.Watch(WeatherPlaceStore.PlacesChanged);
-        context.Host.Features.Set<IUserWeatherPlaces>(new UserWeatherPlaces(context.Host, context.Services));
+        user.Features.Set<IWeatherPlaces>(ActivatorUtilities.CreateInstance<WeatherPlaceStore>(context.Services, user));
+        user.Features.Set<IDailyWeather>(new DailyWeatherReader(user));
+        user.Features.Set<IUserWeatherPlaces>(new UserWeatherPlaces(user, context.Services));
         return next();
     }
 }
@@ -21,7 +28,8 @@ internal sealed class WeatherPlaceUserLink : IFeatureProvider<IUserFeatureContex
 /// <summary>
 /// Builds each saved place through the <see cref="IWeatherPlaceFeatureContext"/> chain and keys it on the user by its ID.
 /// Places load on first read, so scopes that never read weather, and hosts without the weather store, never query it.
-/// A read after the owner's places change rebuilds them all.
+/// A read after the owner's places change rebuilds them all. Each place's features come from the scope's
+/// <see cref="FeatureHostLifetime"/>, so its registered resources are released when it is replaced or the user is disposed.
 /// </summary>
 internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider services) : IUserWeatherPlaces
 {
@@ -55,8 +63,8 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
                 return;
 
             // Watch before reading, so a change that commits while the places load still rebuilds them on the next read.
-            var changed = services.GetRequiredService<IOwnerChanges>().Watch(WeatherPlaceStore.PlacesChanged);
-            var saved = await services.GetRequiredService<IWeatherPlaces>().ListAsync(ct);
+            var changed = user.Changes.Watch(WeatherPlaceStore.PlacesChanged);
+            var saved = await user.SavedWeatherPlaces.ListAsync(ct);
             var chain = services.GetService<IFeatureChain<IWeatherPlaceFeatureContext>>();
             var places = new List<IWeatherPlace>(saved.Count);
             var lifetime = services.GetRequiredService<FeatureHostLifetime>();
@@ -67,7 +75,7 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
                     var host = new WeatherPlace(place.Location.Id, place.Label ?? place.Location.City, place.Location.Latitude,
                         place.Location.Longitude, lifetime.CreateFeatures(), changed);
                     if (chain is not null)
-                        await chain.AddFeaturesAsync(new Context(host, services), ct);
+                        await chain.AddFeaturesAsync(new Context(host, services, user.Id), ct);
                     places.Add(host);
                 }
             }
@@ -94,5 +102,5 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
     private sealed record WeatherPlace(long Id, string Name, double Latitude, double Longitude, IFeatureCollection Features,
         IChangeToken ChangeToken) : IWeatherPlace;
 
-    private sealed record Context(IWeatherPlace Host, IServiceProvider Services) : IWeatherPlaceFeatureContext;
+    private sealed record Context(IWeatherPlace Host, IServiceProvider Services, Guid OwnerId) : IWeatherPlaceFeatureContext;
 }

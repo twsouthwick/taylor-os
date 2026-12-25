@@ -29,7 +29,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, IEnumerable<IT
 
     private async Task<PaperSection<DailyWeather>> ReadWeatherAsync(DateOnly date, CancellationToken ct)
     {
-        if (services.GetService<IDailyWeather>() is not { } daily)
+        if (services.GetService<ITayOsUser>()?.Features.Get<IDailyWeather>() is not { } daily)
             return Section<DailyWeather>(Disabled, "Weather is disabled.");
 
         try

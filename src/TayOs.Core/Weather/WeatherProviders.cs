@@ -21,7 +21,11 @@ public interface IWeatherPlace : IFeatureHost
 /// The setup a saved weather place is built with. Links registered with
 /// <c>AddFeatureProvider&lt;IWeatherPlaceFeatureContext, T&gt;</c> change <c>Host.Features</c>.
 /// </summary>
-public interface IWeatherPlaceFeatureContext : IFeatureContext<IWeatherPlace>;
+public interface IWeatherPlaceFeatureContext : IFeatureContext<IWeatherPlace>
+{
+    /// <summary>The owner who saved the place.</summary>
+    Guid OwnerId { get; }
+}
 
 /// <summary>The place's current conditions and forecast, from a forecast provider such as <c>TayOs.Provider.OpenMeteo</c>.</summary>
 public interface IForecastFeature
@@ -73,6 +77,12 @@ public static class WeatherPlaceUserExtensions
     {
         /// <summary>The user's saved weather places. Requires the Weather module.</summary>
         public IUserWeatherPlaces WeatherPlaces => user.Features.GetRequiredFeature<IUserWeatherPlaces>();
+
+        /// <summary>The user's stored places and weather preferences, which change them. Requires the Weather module.</summary>
+        public IWeatherPlaces SavedWeatherPlaces => user.Features.GetRequiredFeature<IWeatherPlaces>();
+
+        /// <summary>The user's daily forecast at their default place, or null when the Weather module isn't added.</summary>
+        public IDailyWeather? DailyWeather => user.Features.Get<IDailyWeather>();
     }
 }
 

@@ -101,7 +101,10 @@ public sealed class TodayPaperCurationTests
 
         async Task<TodayPaperEdition> ReadWith(IDailyWeather weather)
         {
-            await using var services = new ServiceCollection().AddSingleton(weather).BuildServiceProvider();
+            var user = Substitute.For<ITayOsUser>();
+            user.Features.Returns(new FeatureCollection());
+            user.Features.Set(weather);
+            await using var services = new ServiceCollection().AddSingleton(user).BuildServiceProvider();
             return await Source(services).ReadAsync(Pacific, null, default);
         }
 

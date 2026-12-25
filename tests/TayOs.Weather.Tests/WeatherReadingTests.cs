@@ -65,11 +65,10 @@ public sealed class WeatherReadingTests
         var providers = new FakeProviders();
         var changes = new Publisher();
         var root = Build(providers, new FakePlaces([new(Oregon, null, true), new(Leeds, null, false)]), changes);
-        var scope = await OpenScopeAsync(root);
-        var user = scope.GetRequiredService<ITayOsUser>();
+        await using var user = await WeatherTestUser.OpenAsync(root);
         var context = new TestJobContext(user);
 
-        var outcome = await RunAsync(scope, context);
+        var outcome = await RunAsync(user, context);
 
         Assert.Equal("Refreshed weather for 2 places.", outcome.Message);
         Assert.Equal((4, 0), (outcome.Result.SuccessfulSteps, outcome.Result.FailedSteps));
@@ -86,29 +85,30 @@ public sealed class WeatherReadingTests
     {
         var providers = new FakeProviders { FailAlerts = true };
         var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
-        var scope = await OpenScopeAsync(root);
+        await using var user = await WeatherTestUser.OpenAsync(root);
 
-        var outcome = await RunAsync(scope, new TestJobContext(scope.GetRequiredService<ITayOsUser>()));
+        var outcome = await RunAsync(user, new TestJobContext(user));
         Assert.Equal("Refreshed weather for 1 place; 1 reading couldn't be updated.", outcome.Message);
 
         providers.Fail = true;
-        await Assert.ThrowsAsync<TransientJobException>(() => RunAsync(scope, new TestJobContext(scope.GetRequiredService<ITayOsUser>())));
+        await Assert.ThrowsAsync<TransientJobException>(() => RunAsync(user, new TestJobContext(user)));
     }
 
     [Fact]
     public async Task ARefreshWithNoSavedPlacesSucceedsWithoutReading()
     {
         var providers = new FakeProviders();
-        var scope = await OpenScopeAsync(Build(providers, new FakePlaces([])));
+        await using var user = await WeatherTestUser.OpenAsync(Build(providers, new FakePlaces([])));
 
-        var outcome = await RunAsync(scope, new TestJobContext(scope.GetRequiredService<ITayOsUser>()));
+        var outcome = await RunAsync(user, new TestJobContext(user));
 
         Assert.Equal("No saved places to refresh.", outcome.Message);
         Assert.Empty(providers.Reads);
     }
 
-    private static Task<JobOutcome> RunAsync(IServiceProvider scope, JobContext context)
+    private static Task<JobOutcome> RunAsync(WeatherTestUser.OpenedUser user, JobContext context)
     {
+        var scope = user.Services;
         var registration = scope.GetServices<JobRegistration>().Single(job => job.Kind == WeatherJobKinds.RefreshWeather);
         Assert.Equal(JobConnection.None, registration.Connection);
         var payload = registration.CreatePayload(new("id", WeatherRefreshRequest.Source, WeatherRefreshRequest.Title,
@@ -119,17 +119,14 @@ public sealed class WeatherReadingTests
     private static ServiceProvider Build(FakeProviders providers, FakePlaces places, Publisher? changes = null, FixedClock? clock = null)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        WeatherTestUser.Register(builder.Services, places, new WeatherTestUser());
+        WeatherTestUser.Register(builder.TayOs, places, new WeatherTestUser());
         builder.TayOs.AddWeather().AddFeatureProvider<IWeatherPlaceFeatureContext, FakeProviders.Link>();
         builder.Services.AddLogging().AddSingleton(providers).AddSingleton<TimeProvider>(clock ?? new FixedClock())
             .AddSingleton<IOwnerChangePublisher>(changes ?? new Publisher());
         return builder.Services.BuildServiceProvider();
     }
 
-    private static Task<IServiceProvider> OpenScopeAsync(IServiceProvider root) => WeatherTestUser.OpenAsync(root);
-
-    private static async Task<ITayOsUser> OpenAsync(IServiceProvider root) =>
-        (await WeatherTestUser.OpenAsync(root)).GetRequiredService<ITayOsUser>();
+    private static async Task<ITayOsUser> OpenAsync(IServiceProvider root) => await WeatherTestUser.OpenAsync(root);
 
     private sealed class FixedClock : TimeProvider
     {
