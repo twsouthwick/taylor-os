@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
@@ -19,6 +20,7 @@ public sealed class NewsSourcesSettingsTab : ControlPane
     [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<NewsSourcesSettingsTab> Logger { get; set; } = default!;
+    [Inject] private IServiceProvider Services { get; set; } = default!;
 
     private NewsSourcesSettingsState _state = default!;
     private Guid? _feed;
@@ -27,7 +29,8 @@ public sealed class NewsSourcesSettingsTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        _state = new(Subscriptions, Credentials, PublisherSettings, Orchestrator, Failures, Logger);
+        _state = new(Subscriptions, Credentials, PublisherSettings, Orchestrator, Failures, Logger,
+            Services.GetService<INewsSourceHelpers>());
         Watch([ChangeTopic.News, ChangeTopic.FeedSources], _state.ReloadChangedAsync);
         await _state.InitializeAsync((await AuthenticationStateTask).User, Context.WorkItems);
     }
@@ -63,6 +66,20 @@ public sealed class NewsSourcesSettingsTab : ControlPane
             new(busy, _state.Preview is not null, _state.AddFormKey, _state.FileInputKey, Handle<string>(_state.AddAsync),
                 Handle(() => Run(() => _state.StartCredential(null, NewsCredentialUse.Feed))),
                 Handle<InputFileChangeEventArgs>(_state.PreviewAsync)));
+        if (_state.SourceHelpers.Count != 0)
+        {
+            // Re-keying the control clears the typed input after a successful follow.
+            yield return PaneControl.For<SourceHelpers, SourceHelpersData>($"source-helpers-{_state.HelperFormKey}", PaneRegion.Main,
+                new(_state.SourceHelpers, _state.SelectedHelper ?? _state.SourceHelpers[0].Id, busy, _state.HelperCandidates,
+                    _state.HelperPreview)
+                {
+                    OnSelect = Handle<string>(id => Run(() => _state.SelectHelper(id))),
+                    OnResolve = Handle<string>(_state.ResolveHelperAsync),
+                    OnPreview = Handle<NewsSourceCandidateView>(_state.PreviewHelperCandidateAsync),
+                    OnFollow = Handle(_state.FollowHelperPreviewAsync),
+                    OnCancelPreview = Handle(() => Run(_state.CancelHelperPreview)),
+                });
+        }
         // Re-keying the control clears the list URL after a successful follow.
         yield return PaneControl.For<OpmlLists, OpmlListsData>($"opml-lists-{_state.OpmlFormKey}", PaneRegion.Main,
             new(_state.OpmlLists, busy, _state.Unfollowing, Handle<string>(_state.FollowOpmlAsync),

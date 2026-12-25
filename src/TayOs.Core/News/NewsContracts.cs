@@ -36,6 +36,32 @@ public interface INewsSubscriptionStore
     Task<bool> UnfollowOpmlAsync(Guid id, CancellationToken ct = default);
 }
 
+/// <summary>
+/// The registered feed source helpers, for the add-source UI. Resolving only finds candidates; nothing is followed until
+/// the owner previews one and follows it with <see cref="INewsSubscriptionStore.AddAsync"/>.
+/// </summary>
+public interface INewsSourceHelpers
+{
+    /// <summary>The helpers in display order. Empty when none are registered.</summary>
+    IReadOnlyList<NewsSourceHelperView> Helpers { get; }
+
+    /// <summary>Resolves owner input with a helper. Candidates whose address isn't allowed carry a problem instead.</summary>
+    /// <exception cref="FeedInputException">The input is invalid, the helper failed or no feed was found.</exception>
+    Task<IReadOnlyList<NewsSourceCandidateView>> ResolveAsync(string helperId, string input, CancellationToken ct);
+
+    /// <summary>Validates a candidate feed through the unsaved-preview feed chain, without saving it.</summary>
+    /// <exception cref="FeedInputException">The address is blocked or isn't a readable feed.</exception>
+    Task<NewsFeedPreview> PreviewAsync(string url, CancellationToken ct);
+}
+
+public sealed record NewsSourceHelperView(string Id, string Title, string Prompt, string? Placeholder);
+
+/// <param name="Url">The normalized feed address, or null when <paramref name="Problem"/> says why it can't be used.</param>
+public sealed record NewsSourceCandidateView(string Label, string? Url, string? Problem = null);
+
+/// <param name="Url">The address to follow: the candidate, or its permanent-redirect target.</param>
+public sealed record NewsFeedPreview(string Url, string Title, string? SiteUrl, bool AlreadyFollowed);
+
 public interface INewsCredentialSettings
 {
     Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct);

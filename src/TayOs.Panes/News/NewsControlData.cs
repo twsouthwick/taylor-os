@@ -21,6 +21,17 @@ public sealed record SubscriptionToolsData(bool Busy, bool PreviewOpen, int AddF
 public sealed record OpmlListsData(IReadOnlyList<NewsOpmlListView> Lists, bool Busy, Guid? Unfollowing, EventCallback<string> OnFollow,
     EventCallback<NewsOpmlListView> OnStartUnfollow, EventCallback<NewsOpmlListView> OnConfirmUnfollow, EventCallback OnCancelUnfollow);
 
+/// <summary>The registered source helpers, the chosen one, and its candidates and unsaved preview.</summary>
+public sealed record SourceHelpersData(IReadOnlyList<NewsSourceHelperView> Helpers, string Selected, bool Busy,
+    IReadOnlyList<NewsSourceCandidateView>? Candidates, NewsFeedPreview? Preview)
+{
+    public EventCallback<string> OnSelect { get; init; }
+    public EventCallback<string> OnResolve { get; init; }
+    public EventCallback<NewsSourceCandidateView> OnPreview { get; init; }
+    public EventCallback OnFollow { get; init; }
+    public EventCallback OnCancelPreview { get; init; }
+}
+
 public sealed record OpmlPreviewData(NewsImportPreview Preview, bool Busy, EventCallback OnConfirm, EventCallback OnCancel);
 
 /// <summary>The open credential form. Change <paramref name="FormKey"/> to clear its typed values.</summary>

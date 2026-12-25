@@ -1224,6 +1224,28 @@ and the model plugin. Add later RSS migrations in `src/TayOs.Data.Postgres/Persi
 They run after the platform
 migrations for the `owners` table RSS references.
 
+### Feed source helpers
+
+A source helper finds feeds for a site from what the owner types, such as a short name or a page
+URL, so the owner doesn't need the feed address. Implement `IFeedSourceHelper` from
+`TayOs.Core/Feeds` in the provider that knows the site, and register it in that provider's `Add…()`
+with `builder.TayOs.AddFeedSourceHelper<T>()` from `TayOs.Plugins`. Give it a stable, unique `Id`,
+a `Title` the owner chooses it by, and the input box's `Prompt` and `Placeholder`. Registration
+order is display order; a later helper with an existing ID is ignored.
+
+`ResolveAsync(input, pages, ct)` returns `FeedSourceResolution.Found(candidates)`, each a feed
+address with a label, or `FeedSourceResolution.Failed(message)` with a message that says what the
+owner can change. If the helper needs a lookup, it reads one page through `pages`
+(`IFeedSourcePageReader`), which applies News's SSRF, robots, size and timeout rules. Don't use
+an `HttpClient`.
+
+The Settings News section lists the registered helpers generically and shows nothing extra when
+there are none. News checks every candidate like a typed feed URL and shows a blocked address as
+unusable, and the preview fetch applies the same outbound policy as any feed. When no feed is found, News shows an actionable message. Choosing a
+candidate runs the unsaved preview chain. The feed is followed through the usual
+`INewsSubscriptionStore.AddAsync` only when the owner confirms the preview. A followed result is
+an ordinary feed subscription, so nothing site-specific is stored.
+
 ## Sign-in and ownership
 
 Sign-in uses OpenID Connect (authorization code with PKCE) and is configured only through the

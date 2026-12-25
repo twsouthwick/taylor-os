@@ -846,6 +846,118 @@ public sealed class NewsTabTests
         Assert.Equal([OwnerId, OwnerId], store.Listed);
     }
 
+    [Fact]
+    public async Task SourceHelpersAreHiddenWhenNoneAreRegistered()
+    {
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        context.Services.AddSingleton<INewsSourceHelpers>(new FakeSourceHelpers([]));
+
+        var tab = RenderSettings(context);
+
+        Assert.Empty(tab.FindAll(".news-helpers"));
+        Assert.NotNull(tab.Find(".news-add-form"));
+    }
+
+    [Fact]
+    public async Task SourceHelperCandidateIsFollowedOnlyAfterItsPreviewIsConfirmed()
+    {
+        var store = new FakeSubscriptions([], []);
+        var helpers = new FakeSourceHelpers([new("first", "First site", "Name", "e.g. dotnet"),
+            new("second", "Second site", "Address", "https://second.example/")])
+        {
+            Candidates =
+            [
+                new("Releases", "https://second.example/releases.atom"),
+                new("Commits", "https://second.example/commits.atom"),
+                new("Internal", null, "Destination blocked: the address is not public."),
+            ],
+        };
+        await using var context = CreateContext(store);
+        context.Services.AddSingleton<INewsSourceHelpers>(helpers);
+        var tab = RenderSettings(context);
+
+        Assert.Equal(["First site", "Second site"], tab.FindAll("#news-helper option").Select(option => option.TextContent));
+        Assert.Equal("Name", tab.Find("label[for=news-helper-input]").TextContent);
+        await tab.InvokeAsync(() => tab.Find("#news-helper").Change("second"));
+        Assert.Equal("https://second.example/", tab.Find("#news-helper-input").GetAttribute("placeholder"));
+        await tab.InvokeAsync(() => tab.Find("#news-helper-input").Change("second.example"));
+        await tab.InvokeAsync(() => tab.Find(".news-helpers-form").Submit());
+
+        Assert.Equal(("second", "second.example"), Assert.Single(helpers.Resolved));
+        var rows = tab.FindAll(".news-helpers-candidate");
+        Assert.Equal(3, rows.Count);
+        Assert.Contains("Can't be followed: Destination blocked", rows[2].TextContent);
+        Assert.Empty(rows[2].QuerySelectorAll("button"));
+
+        await tab.InvokeAsync(() => Button(tab, "Preview Commits").Click());
+        Assert.Equal(["https://second.example/commits.atom"], helpers.Previewed);
+        Assert.Contains("Commits feed", tab.Find("[aria-label='Feed preview']").TextContent);
+        Assert.Empty(store.Added);
+
+        await tab.InvokeAsync(() => Button(tab, "Cancel preview").Click());
+        Assert.Empty(tab.FindAll("[aria-label='Feed preview']"));
+        Assert.Contains("No feed was followed.", Text(tab));
+        Assert.Empty(store.Added);
+
+        await tab.InvokeAsync(() => Button(tab, "Preview Commits").Click());
+        await tab.InvokeAsync(() => Button(tab, "Follow feed").Click());
+
+        Assert.Equal((OwnerId, "https://second.example/commits.atom"), Assert.Single(store.Added));
+        Assert.Empty(tab.FindAll(".news-helpers-candidate, [aria-label='Feed preview']"));
+    }
+
+    [Fact]
+    public async Task SourceHelperFailuresAreShownAndAlreadyFollowedPreviewsCantBeFollowed()
+    {
+        var store = new FakeSubscriptions([Daily], []);
+        var helpers = new FakeSourceHelpers([new("site", "Site", "Name", null)])
+        {
+            Failure = new FeedInputException("No feed was found with Site. Check what you entered, or follow the feed by its URL."),
+        };
+        await using var context = CreateContext(store);
+        context.Services.AddSingleton<INewsSourceHelpers>(helpers);
+        var tab = RenderSettings(context);
+
+        await tab.InvokeAsync(() => tab.Find("#news-helper-input").Change("missing"));
+        await tab.InvokeAsync(() => tab.Find(".news-helpers-form").Submit());
+        Assert.Contains("No feed was found with Site.", tab.Find("[role=alert]").TextContent);
+        Assert.Empty(tab.FindAll(".news-helpers-candidate"));
+
+        helpers.Failure = null;
+        helpers.Candidates = [new("Daily", Daily.FeedUrl)];
+        helpers.AlreadyFollowed = true;
+        await tab.InvokeAsync(() => tab.Find(".news-helpers-form").Submit());
+        await tab.InvokeAsync(() => Button(tab, "Preview Daily").Click());
+
+        Assert.Contains("You already follow this feed.", tab.Find("[aria-label='Feed preview']").TextContent);
+        Assert.True(Button(tab, "Follow feed").HasAttribute("disabled"));
+        Assert.Empty(store.Added);
+    }
+
+    private sealed class FakeSourceHelpers(IReadOnlyList<NewsSourceHelperView> helpers) : INewsSourceHelpers
+    {
+        public IReadOnlyList<NewsSourceHelperView> Helpers => helpers;
+        public IReadOnlyList<NewsSourceCandidateView> Candidates { get; set; } = [];
+        public Exception? Failure { get; set; }
+        public bool AlreadyFollowed { get; set; }
+        public List<(string, string)> Resolved { get; } = [];
+        public List<string> Previewed { get; } = [];
+
+        public Task<IReadOnlyList<NewsSourceCandidateView>> ResolveAsync(string helperId, string input, CancellationToken ct)
+        {
+            Resolved.Add((helperId, input));
+            return Failure is { } failure ? Task.FromException<IReadOnlyList<NewsSourceCandidateView>>(failure)
+                : Task.FromResult(Candidates);
+        }
+
+        public Task<NewsFeedPreview> PreviewAsync(string url, CancellationToken ct)
+        {
+            Previewed.Add(url);
+            var label = Candidates.Single(candidate => candidate.Url == url).Label;
+            return Task.FromResult(new NewsFeedPreview(url, $"{label} feed", "https://second.example/", AlreadyFollowed));
+        }
+    }
+
     private static BunitContext CreateContext(FakeSubscriptions store, FakeOrchestrator? orchestrator = null,
         bool owner = true, FakeCredentials? credentials = null, FakePublishers? publishers = null,
         FakeDigestRuns? digestRuns = null)

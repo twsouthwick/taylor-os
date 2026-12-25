@@ -38,6 +38,7 @@ internal static class NewsSettingsExtensions
             services.TryAddScoped<NewsPublisherCatalog>();
             services.TryAddScoped<NewsPreferenceStore>();
             services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
+            services.TryAddScoped<INewsSourceHelpers, NewsSourceHelpers>();
             services.TryAddScoped<INewsGroupedDigestReader, NewsGroupedDigestReader>();
             services.TryAddScoped<INewsPreferenceSettings, NewsPreferenceSettings>();
             services.TryAddScoped<INewsCredentialSettings, NewsCredentialSettings>();
