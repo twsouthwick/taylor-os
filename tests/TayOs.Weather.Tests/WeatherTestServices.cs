@@ -28,14 +28,14 @@ internal static class WeatherTestServices
     {
         var scope = services.CreateScope().ServiceProvider;
         var place = new TestPlace(id, $"Place {id}", latitude, longitude, new FeatureCollection(), NullChangeToken.Singleton);
-        await scope.GetRequiredService<IFeatureChain<IWeatherPlaceFeatureContext>>().AddFeaturesAsync(new TestContext(place, scope), default);
+        await scope.GetRequiredService<IFeatureChain<IWeatherPlaceFeatureContext>>().AddFeaturesAsync(new TestContext(place, scope, Guid.NewGuid()), default);
         return place;
     }
 
     private sealed record TestPlace(long Id, string Name, double Latitude, double Longitude, IFeatureCollection Features,
         IChangeToken ChangeToken) : IWeatherPlace;
 
-    private sealed record TestContext(IWeatherPlace Host, IServiceProvider Services) : IWeatherPlaceFeatureContext;
+    private sealed record TestContext(IWeatherPlace Host, IServiceProvider Services, Guid OwnerId) : IWeatherPlaceFeatureContext;
 }
 
 /// <summary>Reads each provider's features from a place built at the requested coordinates.</summary>
