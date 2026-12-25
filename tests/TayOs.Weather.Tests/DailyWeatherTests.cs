@@ -75,10 +75,10 @@ public sealed class DailyWeatherTests
 
     private sealed class FakeForecastLink(FakeForecast forecast) : IFeatureProvider<IWeatherPlaceFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             context.Host.Features.Set<IForecastFeature>(new Feature(forecast, context.Host));
-            return ValueTask.CompletedTask;
+            return next();
         }
 
         private sealed class Feature(FakeForecast forecast, IWeatherPlace place) : IForecastFeature

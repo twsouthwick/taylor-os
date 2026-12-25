@@ -168,7 +168,7 @@ public sealed class WeatherReadingTests
 
         internal sealed class Link(FakeProviders providers) : IFeatureProvider<IWeatherPlaceFeatureContext>
         {
-            public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+            public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
             {
                 var id = context.Host.Id;
                 context.Host.Features.Set<IForecastFeature>(new Forecast(providers, id));
@@ -177,7 +177,7 @@ public sealed class WeatherReadingTests
                     context.Host.Features.Set<IAlertFeature>(new Alerts(providers, id));
                     context.Host.Features.Set<IRadarFeature>(new Radar(providers, id));
                 }
-                return ValueTask.CompletedTask;
+                return next();
             }
         }
 

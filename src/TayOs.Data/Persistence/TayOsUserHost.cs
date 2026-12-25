@@ -33,7 +33,7 @@ internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser curr
     private async Task BuildCoreAsync(CancellationToken ct)
     {
         var id = current.User.Id;
-        var user = new BuiltUser(id, changes);
+        var user = new BuiltUser(id, changes, services.GetRequiredService<FeatureHostLifetime>().CreateFeatures());
         if (services.GetService<IFeatureChain<IUserFeatureContext>>() is { } chain)
         {
             await chain.AddFeaturesAsync(new Context(user, services), ct);
@@ -41,13 +41,13 @@ internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser curr
         Volatile.Write(ref _user, user);
     }
 
-    private sealed class BuiltUser(Guid id, IOwnerChanges changes) : ITayOsUser
+    private sealed class BuiltUser(Guid id, IOwnerChanges changes, IFeatureCollection features) : ITayOsUser
     {
         private readonly Lock _gate = new();
         private readonly HashSet<ChangeTopic> _topics = [];
 
         public Guid Id => id;
-        public IFeatureCollection Features { get; } = new FeatureCollection();
+        public IFeatureCollection Features => features;
 
         public IChangeToken ChangeToken
         {
@@ -82,6 +82,7 @@ internal static class TayOsUserHostExtensions
         {
             services.TryAddScoped<TayOsUserHost>();
             services.TryAddScoped<ITayOsUser>(provider => provider.GetRequiredService<TayOsUserHost>().User);
+            services.AddFeatureHostLifetime();
             return services;
         }
     }

@@ -443,14 +443,14 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         public static readonly AccountProviderKind ProviderKind = new("synthetic", "Synthetic");
         public AccountProviderKind Kind => ProviderKind;
 
-        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             if (context.ProviderRow<SyntheticAccountRow>() is not null)
             {
                 context.Bind<IInboxChangesFeature>(() => this);
                 context.Bind<ICalendarReadFeature>(() => this);
             }
-            return ValueTask.CompletedTask;
+            return next();
         }
 
         public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>

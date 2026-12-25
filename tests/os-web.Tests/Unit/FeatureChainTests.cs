@@ -22,6 +22,7 @@ public sealed class FeatureChainTests
             .AddFeatureProvider<IFeatureContext<IFeatureHost>, Seed>()
             .AddFeatureProvider<ITestContext, Remove>()
             .AddFeatureProvider<ITestContext, Decorate>(order: -10)
+            .AddFeatureProvider<ITestContext, Wrap>(order: -1)
             .AddFeatureProvider<IOtherContext, Fail>();
 
         using var services = builder.Services.BuildServiceProvider(validateScopes: true);
@@ -32,10 +33,12 @@ public sealed class FeatureChainTests
 
         await chain.AddFeaturesAsync(context, CancellationToken.None);
 
-        var feature = Assert.IsType<Wrapped>(context.Host.Features.Get<IFeature>());
-        var original = Assert.IsType<Original>(feature.Inner);
+        var outer = Assert.IsType<Outer>(context.Host.Features.Get<IFeature>());
+        var decorator = Assert.IsType<Wrapped>(outer.Inner);
+        var original = Assert.IsType<Original>(decorator.Inner);
         Assert.Same(scope.ServiceProvider.GetRequiredService<ScopedValue>(), original.Value);
         Assert.Null(context.Host.Features.Get<Marker>());
+        Assert.Same(scope.ServiceProvider.GetRequiredService<Decorate>(), otherScope.ServiceProvider.GetRequiredService<Decorate>());
     }
 
     [Fact]
@@ -44,12 +47,14 @@ public sealed class FeatureChainTests
         var builder = CreateBuilder();
         builder.Services.AddScoped<ScopedValue>();
         builder.TayOs
+            .AddFeatureProvider<ITestContext, RegisterResource>(order: -2)
             .AddFeatureProvider<ITestContext, Fail>(order: -1)
             .AddFeatureProvider<IFeatureContext<IFeatureHost>, Seed>();
 
         using var services = builder.Services.BuildServiceProvider(validateScopes: true);
         using var scope = services.CreateScope();
-        var context = new TestFeatureContext(scope.ServiceProvider);
+        var lifetime = scope.ServiceProvider.GetRequiredService<FeatureHostLifetime>();
+        var context = new TestFeatureContext(scope.ServiceProvider, lifetime.CreateFeatures());
         var chain = services.GetRequiredService<IFeatureChain<ITestContext>>();
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -57,6 +62,50 @@ public sealed class FeatureChainTests
 
         Assert.Same(Fail.Error, error);
         Assert.Null(context.Host.Features.Get<IFeature>());
+        Assert.True(context.Host.Features.GetRequiredFeature<Resource>().Disposed);
+    }
+
+    [Fact]
+    public async Task ReplacingAndRemovingKeyedHostsReleaseOnlyTheirOwnResourcesInReverseOrder()
+    {
+        var failures = new List<Exception>();
+        var released = new List<string>();
+        var lifetime = new FeatureHostLifetime(failures.Add);
+        ITestContext Context() => new TestFeatureContext(null!, lifetime.CreateFeatures());
+        var parent = Context();
+        var original = Context();
+        var replacement = Context();
+        var other = Context();
+        var failure = new InvalidOperationException("Disposal failed.");
+        parent.RegisterForDispose(new Resource(() => released.Add("parent")));
+        original.RegisterForDispose(new Resource(() => released.Add("first")));
+        original.RegisterForDispose(new Resource(() =>
+        {
+            released.Add("second");
+            throw failure;
+        }));
+        original.RegisterForDispose(new Resource(() => released.Add("third")));
+        replacement.RegisterForDispose(new Resource(() => released.Add("replacement")));
+        other.RegisterForDispose(new Resource(() => released.Add("other")));
+
+        var features = parent.Host.Features;
+        features.AddKeyed("entry", original.Host);
+        features.AddKeyed("other", other.Host);
+        await features.SetKeyedAsync("entry", original.Host);
+        Assert.Empty(released);
+
+        await features.SetKeyedAsync("entry", replacement.Host);
+        Assert.Equal(["third", "second", "first"], released);
+        Assert.Same(failure, Assert.Single(failures));
+        Assert.Equal([replacement.Host, other.Host], features.GetAll<TestHost>());
+
+        Assert.True(features.RemoveKeyed<TestHost>("entry"));
+        Assert.Equal(["third", "second", "first", "replacement"], released);
+
+        await lifetime.DisposeAsync();
+        Assert.Equal(6, released.Count);
+        Assert.Contains("parent", released);
+        Assert.Contains("other", released);
     }
 
     private static HostApplicationBuilder CreateBuilder() =>
@@ -64,14 +113,15 @@ public sealed class FeatureChainTests
 
     private interface ITestContext : IFeatureContext<TestHost>;
     private interface IOtherContext : IFeatureContext<TestHost>;
-    private sealed record TestFeatureContext(IServiceProvider Services) : ITestContext
+    private sealed class TestFeatureContext(IServiceProvider services, IFeatureCollection? features = null) : ITestContext
     {
-        public TestHost Host { get; } = new();
+        public IServiceProvider Services => services;
+        public TestHost Host { get; } = new(features ?? new FeatureCollection());
     }
 
-    private sealed class TestHost : IFeatureHost
+    private sealed class TestHost(IFeatureCollection features) : IFeatureHost
     {
-        public IFeatureCollection Features { get; } = new FeatureCollection();
+        public IFeatureCollection Features => features;
         public IChangeToken ChangeToken => NullChangeToken.Singleton;
     }
 
@@ -80,33 +130,67 @@ public sealed class FeatureChainTests
     private interface IFeature;
     private sealed record Original(ScopedValue Value) : IFeature;
     private sealed record Wrapped(IFeature Inner) : IFeature;
+    private sealed record Outer(IFeature Inner) : IFeature;
 
-    private sealed class Seed(ScopedValue value) : IFeatureProvider<IFeatureContext<IFeatureHost>>
+    private sealed class Seed : IFeatureProvider<IFeatureContext<IFeatureHost>>
     {
-        public ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, Func<ValueTask> next, CancellationToken ct)
         {
-            context.Host.Features.Set<IFeature>(new Original(value));
+            context.Host.Features.Set<IFeature>(new Original(context.Services.GetRequiredService<ScopedValue>()));
             context.Host.Features.Set(new Marker());
-            return ValueTask.CompletedTask;
+            return next();
         }
     }
 
     private sealed class Remove : IFeatureProvider<ITestContext>
     {
-        public ValueTask AddFeaturesAsync(ITestContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(ITestContext context, Func<ValueTask> next, CancellationToken ct)
         {
             context.Host.Features.Set<Marker>(null);
-            return ValueTask.CompletedTask;
+            return next();
         }
     }
 
     private sealed class Decorate : IFeatureProvider<ITestContext>
     {
-        public ValueTask AddFeaturesAsync(ITestContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(ITestContext context, Func<ValueTask> next, CancellationToken ct)
         {
             var features = context.Host.Features;
             features.Set<IFeature>(new Wrapped(features.GetRequiredFeature<IFeature>()));
-            return ValueTask.CompletedTask;
+            return next();
+        }
+    }
+
+    private sealed class Wrap : IFeatureProvider<ITestContext>
+    {
+        public async ValueTask AddFeaturesAsync(ITestContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            Assert.Null(context.Host.Features.Get<IFeature>());
+            await next();
+            context.Host.Features.Set<IFeature>(new Outer(context.Host.Features.GetRequiredFeature<IFeature>()));
+        }
+    }
+
+    private sealed class RegisterResource : IFeatureProvider<ITestContext>
+    {
+        public ValueTask AddFeaturesAsync(ITestContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            var resource = new Resource(() => { });
+            context.Host.Features.Set(resource);
+            context.RegisterForDispose(resource);
+            return next();
+        }
+    }
+
+    private sealed class Resource(Action release) : IAsyncDisposable
+    {
+        public bool Disposed { get; private set; }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Task.Yield();
+            Disposed = true;
+            release();
         }
     }
 
@@ -114,6 +198,6 @@ public sealed class FeatureChainTests
     {
         public static InvalidOperationException Error { get; } = new("Link failed.");
 
-        public ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, CancellationToken ct) => throw Error;
+        public ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, Func<ValueTask> next, CancellationToken ct) => throw Error;
     }
 }

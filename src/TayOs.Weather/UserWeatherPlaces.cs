@@ -10,11 +10,11 @@ namespace TayOs.Weather;
 /// <summary>Adds the user's saved weather places, which load on first read rather than when the user's scope opens.</summary>
 internal sealed class WeatherPlaceUserLink : IFeatureProvider<IUserFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Watch(WeatherPlaceStore.PlacesChanged);
         context.Host.Features.Set<IUserWeatherPlaces>(new UserWeatherPlaces(context.Host, context.Services));
-        return ValueTask.CompletedTask;
+        return next();
     }
 }
 
@@ -59,17 +59,27 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
             var saved = await services.GetRequiredService<IWeatherPlaces>().ListAsync(ct);
             var chain = services.GetService<IFeatureChain<IWeatherPlaceFeatureContext>>();
             var places = new List<IWeatherPlace>(saved.Count);
-            foreach (var place in saved)
+            var lifetime = services.GetRequiredService<FeatureHostLifetime>();
+            try
             {
-                var host = new WeatherPlace(place.Location.Id, place.Label ?? place.Location.City, place.Location.Latitude,
-                    place.Location.Longitude, new FeatureCollection(), changed);
-                if (chain is not null)
-                    await chain.AddFeaturesAsync(new Context(host, services), ct);
-                places.Add(host);
+                foreach (var place in saved)
+                {
+                    var host = new WeatherPlace(place.Location.Id, place.Label ?? place.Location.City, place.Location.Latitude,
+                        place.Location.Longitude, lifetime.CreateFeatures(), changed);
+                    if (chain is not null)
+                        await chain.AddFeaturesAsync(new Context(host, services), ct);
+                    places.Add(host);
+                }
+            }
+            catch
+            {
+                foreach (var place in places)
+                    await FeatureHostLifetime.ReleaseAsync(place);
+                throw;
             }
 
             foreach (var key in _keys)
-                user.Features.RemoveKeyed<IWeatherPlace>(key);
+                await user.Features.RemoveKeyedAsync<IWeatherPlace>(key);
             foreach (var place in places)
                 user.Features.AddKeyed(Key(place.Id), place);
             _keys = [.. places.Select(place => Key(place.Id))];

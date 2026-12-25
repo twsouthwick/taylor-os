@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Services;
@@ -9,35 +10,37 @@ using TayOs.Services.News;
 namespace TayOs.Provider.Rss;
 
 /// <summary>Binds the RSS and Atom entries feature to feeds, and the list feature to OPML lists, that it can read.</summary>
-internal sealed class RssFeedProvider(IUserDbContextFactory contexts) : IFeatureProvider<IFeedFeatureContext>
+internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IFeedFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         // A source whose required credential couldn't be read is left unreadable.
         if (context.CredentialRequired && context.Credential is null)
         {
-            return ValueTask.CompletedTask;
+            return next();
         }
 
         var features = context.Host.Features;
         var binding = new Binding(context.OwnerId, context.IsPreview ? null : context.Host.Id, context.Host.Kind,
-            context.CredentialRevision, context.Credential, context.FetchAsync);
+            context.CredentialRevision, context.Credential, context.FetchAsync,
+            context.Services.GetRequiredService<IUserDbContextFactory>());
         if (binding.Kind == FeedSourceKind.Opml)
         {
-            features.Set<IFeedListFeature>(new ListFeature(this, binding));
+            features.Set<IFeedListFeature>(new ListFeature(binding));
         }
         else if (binding.Kind == FeedSourceKind.Feed)
         {
-            features.Set<IFeedEntriesFeature>(new EntriesFeature(this, binding));
+            features.Set<IFeedEntriesFeature>(new EntriesFeature(binding));
         }
-        return ValueTask.CompletedTask;
+        return next();
     }
 
     // Features capture only the setup they read with; the context itself isn't kept.
     private sealed record Binding(Guid OwnerId, Guid? SourceId, FeedSourceKind Kind, Guid CredentialRevision,
-        IFeedCredential? Credential, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> FetchAsync);
+        IFeedCredential? Credential, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> FetchAsync,
+        IUserDbContextFactory Contexts);
 
-    private async Task<(FeedResponse Response, bool Unchanged, RssFeedStateUpdate? Update)> ReadAsync(
+    private static async Task<(FeedResponse Response, bool Unchanged, RssFeedStateUpdate? Update)> ReadAsync(
         Binding binding, CancellationToken ct)
     {
         var previous = await ReadStateAsync(binding, ct);
@@ -55,14 +58,14 @@ internal sealed class RssFeedProvider(IUserDbContextFactory contexts) : IFeature
         return (response, response.NotModified || hash == previous?.DocumentHash, update);
     }
 
-    private async Task<RssFeedState?> ReadStateAsync(Binding binding, CancellationToken ct)
+    private static async Task<RssFeedState?> ReadStateAsync(Binding binding, CancellationToken ct)
     {
         if (binding.SourceId is not { } id)
         {
             return null;
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await binding.Contexts.CreateDbContextAsync(ct);
         if (db.CurrentOwnerId != binding.OwnerId)
         {
             throw new InvalidOperationException("RSS state reads require the source owner's context.");
@@ -85,11 +88,11 @@ internal sealed class RssFeedProvider(IUserDbContextFactory contexts) : IFeature
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
-    private sealed class EntriesFeature(RssFeedProvider provider, Binding binding) : IFeedEntriesFeature
+    private sealed class EntriesFeature(Binding binding) : IFeedEntriesFeature
     {
         public async Task<FeedRead<FeedItem, FeedMetadata>> ReadAsync(CancellationToken ct)
         {
-            var (response, unchanged, update) = await provider.ReadAsync(binding, ct);
+            var (response, unchanged, update) = await RssFeedProvider.ReadAsync(binding, ct);
             if (unchanged)
             {
                 return new(response.CanonicalUrl, null, null, update, response.FromInternalFeed);
@@ -100,11 +103,11 @@ internal sealed class RssFeedProvider(IUserDbContextFactory contexts) : IFeature
         }
     }
 
-    private sealed class ListFeature(RssFeedProvider provider, Binding binding) : IFeedListFeature
+    private sealed class ListFeature(Binding binding) : IFeedListFeature
     {
         public async Task<FeedRead<OpmlEntry, string>> ReadAsync(CancellationToken ct)
         {
-            var (response, unchanged, update) = await provider.ReadAsync(binding, ct);
+            var (response, unchanged, update) = await RssFeedProvider.ReadAsync(binding, ct);
             if (unchanged)
             {
                 return new(response.CanonicalUrl, null, null, update, response.FromInternalFeed);

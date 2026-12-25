@@ -249,10 +249,10 @@ internal sealed class WeatherRequestBudget(TimeProvider clock)
 /// <summary>Binds Open-Meteo's forecast to every place.</summary>
 internal sealed class OpenMeteoForecastLink(OpenMeteoProvider provider) : IFeatureProvider<IWeatherPlaceFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Host.Features.Set<IForecastFeature>(new Forecast(provider, context.Host.Latitude, context.Host.Longitude));
-        return ValueTask.CompletedTask;
+        return next();
     }
 
     private sealed class Forecast(OpenMeteoProvider provider, double latitude, double longitude) : IForecastFeature

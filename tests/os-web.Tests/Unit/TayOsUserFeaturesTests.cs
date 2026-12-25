@@ -304,50 +304,51 @@ public sealed class TayOsUserFeaturesTests
         public List<string> Ran { get; } = [];
     }
 
-    private sealed class Provider(LinkLog log) : IFeatureProvider<IUserFeatureContext>
+    private sealed class Provider : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
-            log.Ran.Add(nameof(Provider));
+            context.Services.GetRequiredService<LinkLog>().Ran.Add(nameof(Provider));
             context.Watch(new("test.feature"));
             context.Host.Features.Set(new TestFeature(context.Host.Id, "provider"));
             context.Host.Features.Set(new RemovedFeature());
-            return ValueTask.CompletedTask;
+            return next();
         }
     }
 
-    private sealed class Override(LinkLog log) : IFeatureProvider<IUserFeatureContext>
+    private sealed class Override : IFeatureProvider<IUserFeatureContext>
     {
-        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             await Task.Yield();
-            log.Ran.Add(nameof(Override));
+            context.Services.GetRequiredService<LinkLog>().Ran.Add(nameof(Override));
             var earlier = context.Host.Features.Get<TestFeature>()!;
             context.Host.Features.Set(earlier with { Source = $"override of {earlier.Source}" });
+            await next();
         }
     }
 
-    private sealed class Remover(LinkLog log) : IFeatureProvider<IUserFeatureContext>
+    private sealed class Remover : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
-            log.Ran.Add(nameof(Remover));
+            context.Services.GetRequiredService<LinkLog>().Ran.Add(nameof(Remover));
             context.Host.Features.Set<RemovedFeature>(null);
-            return ValueTask.CompletedTask;
+            return next();
         }
     }
 
     private sealed class SyntheticAccountLink : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             var user = context.Host;
             var synthetic = new ConnectedAccount("synthetic", new("fake", "Fake"),
                 user.Account("a")?.DisplayName ?? "", new FeatureCollection(), NullChangeToken.Singleton);
             user.Features.AddKeyed<IConnectedAccount>(synthetic.Alias, synthetic);
             if (user.Account("c") is ConnectedAccount existing)
-                user.Features.SetKeyed<IConnectedAccount>("c", existing with { DisplayName = "Custom" });
-            return ValueTask.CompletedTask;
+                user.Features.SetKeyed<IConnectedAccount>("c", existing with { DisplayName = "Custom", Features = new FeatureCollection() });
+            return next();
         }
     }
 }

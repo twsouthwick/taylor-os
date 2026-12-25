@@ -126,12 +126,12 @@ public sealed class CurrentUserTests
         public int Value { get; set; }
     }
 
-    private sealed class CountBuilds(BuildCount count) : IFeatureProvider<IUserFeatureContext>
+    private sealed class CountBuilds : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
-            count.Value++;
-            return ValueTask.CompletedTask;
+            context.Services.GetRequiredService<BuildCount>().Value++;
+            return next();
         }
     }
 

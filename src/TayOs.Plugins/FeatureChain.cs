@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using TayOs.Services;
 
 namespace TayOs.Plugins;
@@ -16,14 +17,45 @@ public static class FeatureChainExtensions
     {
         public ITayOsBuilder AddFeatureProvider<TContext, TProvider>(int order = 0)
             where TContext : IFeatureContext<IFeatureHost>
-            where TProvider : class, IFeatureProvider<TContext>
+            where TProvider : class, IFeatureProvider<TContext> =>
+            Register<TContext, TProvider>(tayOs, order, policy: false);
+
+        /// <summary>Registers a host-owned policy outside every ordinary provider, regardless of its order.</summary>
+        public ITayOsBuilder AddFeaturePolicy<TContext, TProvider>()
+            where TContext : IFeatureContext<IFeatureHost>
+            where TProvider : class, IFeatureProvider<TContext> =>
+            Register<TContext, TProvider>(tayOs, order: 0, policy: true);
+    }
+
+    private static ITayOsBuilder Register<TContext, TProvider>(ITayOsBuilder tayOs, int order, bool policy)
+        where TContext : IFeatureContext<IFeatureHost>
+        where TProvider : class, IFeatureProvider<TContext>
+    {
+        var services = tayOs.Builder.Services;
+        services.AddFeatureHostLifetime();
+        services.TryAddSingleton(typeof(IFeatureChain<>), typeof(FeatureChain<>));
+        services.TryAddSingleton<TProvider>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IFeatureProviderRegistration>(
+            new FeatureProviderRegistration<TContext, TProvider>(order, policy)));
+        return tayOs;
+    }
+
+    extension(IServiceCollection services)
+    {
+        public IServiceCollection AddFeatureHostLifetime()
         {
-            var services = tayOs.Builder.Services;
-            services.TryAddSingleton(typeof(IFeatureChain<>), typeof(FeatureChain<>));
-            services.TryAddScoped<TProvider>();
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IFeatureProviderRegistration>(
-                new FeatureProviderRegistration<TContext, TProvider>(order)));
-            return tayOs;
+            services.TryAddScoped(provider =>
+            {
+                var logger = provider.GetService<ILogger<FeatureHostLifetime>>();
+                return new FeatureHostLifetime(error =>
+                {
+                    if (logger is null)
+                        System.Diagnostics.Trace.TraceError("Failed to dispose a feature host resource: {0}", error);
+                    else
+                        logger.LogError(error, "Failed to dispose a feature host resource.");
+                });
+            });
+            return services;
         }
     }
 }
@@ -33,15 +65,28 @@ internal sealed class FeatureChain<TContext>(IEnumerable<IFeatureProviderRegistr
 {
     private readonly IFeatureProviderRegistration[] _links = registrations
         .Where(link => link.ContextType.IsAssignableFrom(typeof(TContext)))
-        .OrderBy(link => link.Order)
+        .OrderByDescending(link => link.IsPolicy)
+        .ThenBy(link => link.Order)
         .ToArray();
 
     public async ValueTask AddFeaturesAsync(TContext context, CancellationToken ct)
     {
-        foreach (var link in _links)
+        try
+        {
+            await InvokeAsync(0);
+        }
+        catch
+        {
+            await FeatureHostLifetime.ReleaseAsync(context.Host);
+            throw;
+        }
+
+        ValueTask InvokeAsync(int index)
         {
             ct.ThrowIfCancellationRequested();
-            await link.AddFeaturesAsync(context, ct);
+            return index < _links.Length
+                ? _links[index].AddFeaturesAsync(context, () => InvokeAsync(index + 1), ct)
+                : ValueTask.CompletedTask;
         }
     }
 }
@@ -50,16 +95,18 @@ internal interface IFeatureProviderRegistration
 {
     Type ContextType { get; }
     int Order { get; }
-    ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, CancellationToken ct);
+    bool IsPolicy { get; }
+    ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, Func<ValueTask> next, CancellationToken ct);
 }
 
-internal sealed class FeatureProviderRegistration<TContext, TProvider>(int order) : IFeatureProviderRegistration
+internal sealed class FeatureProviderRegistration<TContext, TProvider>(int order, bool policy) : IFeatureProviderRegistration
     where TContext : IFeatureContext<IFeatureHost>
     where TProvider : class, IFeatureProvider<TContext>
 {
     public Type ContextType => typeof(TContext);
     public int Order => order;
+    public bool IsPolicy => policy;
 
-    public ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, CancellationToken ct) =>
-        context.Services.GetRequiredService<TProvider>().AddFeaturesAsync((TContext)context, ct);
+    public ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, Func<ValueTask> next, CancellationToken ct) =>
+        context.Services.GetRequiredService<TProvider>().AddFeaturesAsync((TContext)context, next, ct);
 }

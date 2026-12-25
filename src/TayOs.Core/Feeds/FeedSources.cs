@@ -136,5 +136,7 @@ public static class UserFeedExtensions
 
         /// <summary>Removes a followed source's keyed entry.</summary>
         public bool RemoveFeed(Guid id) => features.RemoveKeyed<IFeedSource>(Key(id));
+
+        public ValueTask<bool> RemoveFeedAsync(Guid id) => features.RemoveKeyedAsync<IFeedSource>(Key(id));
     }
 }

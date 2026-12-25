@@ -56,10 +56,10 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
 {
     internal const int Order = 100;
 
-    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         if (context.Services.GetService<ITayOsUser>() is not { } user)
-            return ValueTask.CompletedTask;
+            return next();
 
         var features = context.Host.Features;
         var reading = new Reading(store, user.Id, context.Host.Id);
@@ -70,7 +70,7 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
         if (features.Get<IRadarFeature>() is { } radar)
             features.Set<IRadarFeature>(new Radar(radar, reading));
         features.Set<ILatestWeatherFeature>(reading);
-        return ValueTask.CompletedTask;
+        return next();
     }
 
     private sealed class Reading(WeatherReadingStore store, Guid owner, long place) : ILatestWeatherFeature

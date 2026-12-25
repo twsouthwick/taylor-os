@@ -70,9 +70,12 @@ public sealed class WeatherPlaceTests
         var owner = new WeatherTestUser();
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         WeatherTestUser.Register(builder.Services, places, owner);
-        builder.TayOs.AddWeather().AddOpenMeteo().AddNoaa();
+        builder.TayOs.AddWeather().AddOpenMeteo().AddNoaa()
+            .AddFeatureProvider<IWeatherPlaceFeatureContext, TrackLifetime>();
         builder.Services.AddLogging().AddSingleton<IHttpClientFactory>(new NoClients());
-        var scope = await WeatherTestUser.OpenAsync(builder.Services.BuildServiceProvider());
+        using var root = builder.Services.BuildServiceProvider();
+        var scope = await WeatherTestUser.OpenAsync(root);
+        using var scopeLifetime = (IDisposable)scope;
         var user = scope.GetRequiredService<ITayOsUser>();
 
         Assert.Equal(0, places.Reads);
@@ -80,11 +83,13 @@ public sealed class WeatherPlaceTests
         Assert.Equal((1L, "Home"), (home.Id, home.Name));
         Assert.Same(home, user.Features.GetKeyed<IWeatherPlace>("1"));
         Assert.NotNull(home.Features.Get<IRadarFeature>());
+        var homeResource = home.Features.GetRequiredFeature<PlaceResource>();
 
         places.Places = [new(oregon, null, false), new(paris, null, true)];
         Assert.Same(home, Assert.Single(await user.WeatherPlaces.ListAsync(default)));
         Assert.Null(await user.WeatherPlaces.GetAsync(2, default));
         Assert.Equal(1, places.Reads);
+        Assert.False(homeResource.Disposed);
 
         owner.PlacesChanged();
         Assert.True(home.ChangeToken.HasChanged);
@@ -93,17 +98,41 @@ public sealed class WeatherPlaceTests
         Assert.Equal([1L, 2L], (await user.WeatherPlaces.ListAsync(default)).Select(place => place.Id));
         Assert.Equal("Portland", user.Features.GetKeyed<IWeatherPlace>("1")!.Name);
         Assert.Equal(2, places.Reads);
+        Assert.True(homeResource.Disposed);
+        Assert.False(rebuilt.Features.GetRequiredFeature<PlaceResource>().Disposed);
+    }
+
+    private sealed class TrackLifetime : IFeatureProvider<IWeatherPlaceFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            var resource = new PlaceResource();
+            context.RegisterForDispose(resource);
+            context.Host.Features.Set(resource);
+            return next();
+        }
+    }
+
+    private sealed class PlaceResource : IAsyncDisposable
+    {
+        public bool Disposed { get; private set; }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class OverrideLink : IFeatureProvider<IWeatherPlaceFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             var features = context.Host.Features;
             if (features.Get<IForecastFeature>() is { } forecast)
                 features.Set<IForecastFeature>(new Branded(forecast));
             features.Set<IRadarFeature>(null);
-            return ValueTask.CompletedTask;
+            return next();
         }
 
         internal sealed class Branded(IForecastFeature inner) : IForecastFeature
