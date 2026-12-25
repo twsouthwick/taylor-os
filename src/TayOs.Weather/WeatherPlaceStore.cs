@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Plugins;
@@ -8,15 +6,15 @@ using TayOs.Services;
 
 namespace TayOs.Weather;
 
-internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts, ICurrentUser user, IOwnerChangePublisher changes)
-    : IWeatherPlaces
+/// <summary>One user's saved places and unit, which the Weather owner link creates for the user it opens.</summary>
+internal sealed class WeatherPlaceStore(ITayOsUser user, IOwnerChangePublisher changes) : IWeatherPlaces
 {
     /// <summary>Published after a saved place is added, renamed, removed or made the default, so place hosts are rebuilt.</summary>
     internal static ChangeTopic PlacesChanged { get; } = new("weather.places");
 
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.WeatherPlaces.AsNoTracking().OrderByDescending(place => place.IsDefault)
             .ThenBy(place => place.Label ?? place.City).ThenBy(place => place.Id)
             .Select(place => new SavedWeatherPlace(new WeatherLocation(place.Id, place.City, place.Region,
@@ -76,7 +74,7 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts, ICurrent
 
     public async Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.WeatherPreferences.AsNoTracking().Select(preference => (TemperatureUnit?)preference.Unit)
             .SingleOrDefaultAsync(ct) ?? TemperatureUnit.Celsius;
     }
@@ -110,34 +108,21 @@ internal sealed class WeatherPlaceStore(IUserDbContextFactory contexts, ICurrent
     /// <summary>Commits <paramref name="change"/> and, when <paramref name="changed"/> holds for its result, tells the owner's scopes.</summary>
     private async Task<T> ChangePlacesAsync<T>(Func<TayOsDbContextBase, Task<T>> change, Func<T, bool> changed, CancellationToken ct)
     {
-        var owner = user.User.Id;
         var result = await ChangeAsync(change, ct);
         if (changed(result))
-            changes.Publish(owner, PlacesChanged);
+            changes.Publish(user.Id, PlacesChanged);
         return result;
     }
 
     /// <summary>Runs <paramref name="change"/> under the owner lock and commits it.</summary>
     private async Task<T> ChangeAsync<T>(Func<TayOsDbContextBase, Task<T>> change, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
         var result = await change(db);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return result;
-    }
-}
-
-internal static class WeatherPlaceStoreRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddWeatherPlaces()
-        {
-            builder.Builder.Services.TryAddScoped<IWeatherPlaces, WeatherPlaceStore>();
-            return builder;
-        }
     }
 }

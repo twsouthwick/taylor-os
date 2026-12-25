@@ -50,15 +50,15 @@ public sealed class DailyWeatherTests
     private static async Task<IDailyWeather> DailyAsync(IWeatherPlaces places, FakeForecast? forecast)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        WeatherTestUser.Register(builder.Services, places, new());
+        WeatherTestUser.Register(builder.TayOs, places, new());
         builder.TayOs.AddWeather();
         if (forecast is not null)
         {
             builder.Services.AddSingleton(forecast);
             builder.TayOs.AddFeatureProvider<IWeatherPlaceFeatureContext, FakeForecastLink>();
         }
-        var scope = await WeatherTestUser.OpenAsync(builder.Services.BuildServiceProvider());
-        return scope.GetRequiredService<IDailyWeather>();
+        var user = await WeatherTestUser.OpenAsync(builder.Services.BuildServiceProvider());
+        return user.DailyWeather!;
     }
 
     /// <summary>Returns <paramref name="report"/>, or reports the forecast unavailable when it is null.</summary>

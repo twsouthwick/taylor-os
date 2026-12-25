@@ -27,6 +27,9 @@ public interface ITodayPaperContributor
 
 public sealed record PaperReadContext(DateTimeOffset Now, TimeZoneInfo Zone)
 {
+    /// <summary>The user the edition is read for. Contributors read their per-user stores from it.</summary>
+    public ITayOsUser? User { get; init; }
+
     public DateOnly Date => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, Zone).DateTime);
 }
 

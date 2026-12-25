@@ -101,7 +101,10 @@ public sealed class TodayPaperCurationTests
 
         async Task<TodayPaperEdition> ReadWith(IDailyWeather weather)
         {
-            await using var services = new ServiceCollection().AddSingleton(weather).BuildServiceProvider();
+            var user = Substitute.For<ITayOsUser>();
+            user.Features.Returns(new FeatureCollection());
+            user.Features.Set(weather);
+            await using var services = new ServiceCollection().AddSingleton(user).BuildServiceProvider();
             return await Source(services).ReadAsync(Pacific, null, default);
         }
 
@@ -457,8 +460,14 @@ public sealed class TodayPaperCurationTests
         var revisions = Substitute.For<IConnectedAccountRevisions>();
         foreach (var source in sources)
             revisions.ReadAsync<ITaskReadFeature>(source.Source.AccountAlias, default).Returns(source.Source.Revision);
+        var tasks = Substitute.For<IUserTasks>();
+        tasks.Snapshots.Returns(snapshots);
+        var features = new FeatureCollection();
+        features.Set(tasks);
+        var user = Substitute.For<ITayOsUser>();
+        user.Features.Returns(features);
         host.TayOs.AddTasks();
-        host.Services.AddSingleton(snapshots).AddSingleton(revisions);
+        host.Services.AddSingleton(user).AddSingleton(revisions);
         if (gaps is not null)
             host.Services.AddSingleton(gaps);
         return BuildSourceServices(host);
