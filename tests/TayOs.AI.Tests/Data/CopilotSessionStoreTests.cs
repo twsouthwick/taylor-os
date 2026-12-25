@@ -151,7 +151,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var jobStates = new JobStateStore(contexts.For(alice), new ProtectedJobData(protection));
-        var accounts = PostgresTestDatabase.CreateAccountStore("graph", contexts.For(alice), new TestCurrentUser(alice),
+        var accounts = await PostgresTestDatabase.CreateAccountStoreAsync("graph", alice, contexts.For(alice),
             protection, clock, changes, jobStates, new CopilotSessionLifecycle(jobStates));
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
         await accounts.SaveGrantAsync(null, new ProviderAccount("first", "first@example.test"), tokens, default);

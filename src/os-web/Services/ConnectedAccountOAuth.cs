@@ -61,7 +61,7 @@ internal static class ConnectedAccountOAuth
             services.AddSingleton(sp => new ConnectedAccountSettings(sp.GetServices<AccountProviderDefinition>(), read));
             services.AddOptions<ConnectedAccountScopeOptions>();
             services.TryAddSingleton<ConnectedAccountScopes>();
-            services.TryAddScoped<AccountConnections>();
+            services.AddAccountConnections();
             var auth = services.AddAuthentication();
             builder.TayOs
                 .ConfigureProviderHttpClients(client => ProviderHttpPolicy.ConfigureReadClient(services.AddHttpClient(client.Name)))
@@ -402,7 +402,7 @@ internal static class CredentialAccountEndpoints
 
         if (!sessions.IsActive(sessionId))
             return Results.Forbid();
-        var store = context.RequestServices.GetRequiredKeyedService<ICredentialAccountStore>(providerId);
+        var store = connections.GetCredentialStore(providerId);
         var display = credential.Address.GetLeftPart(UriPartial.Authority);
         var saved = await store.SaveCredentialAsync(target, new(identity, display), credential, access, ct);
         return Outcome(saved.Outcome switch
@@ -417,7 +417,7 @@ internal static class CredentialAccountEndpoints
 
 internal sealed class ConnectedAccountOAuthHandler(
     IOptionsMonitor<OAuthOptions> options, ILoggerFactory logger, UrlEncoder encoder,
-    ConnectedAccountSettings settings, ConnectedAccountScopes scopes, IServiceScopeFactory serviceScopes, OwnerSessions sessions,
+    ConnectedAccountSettings settings, ConnectedAccountScopes scopes, TayOsUsers users, OwnerSessions sessions,
     ITransientFailureDetector transientFailures)
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
@@ -598,8 +598,8 @@ internal sealed class ConnectedAccountOAuthHandler(
         var target = properties.GetString(ConnectedAccountOAuth.ConnectionKey) is { } id
             ? new ReconnectTarget(id, Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.RevisionKey)!, "N")) : null;
         var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.Provider.ClientId);
-        await using var scope = await serviceScopes.CreateUserScopeAsync(user, ct);
-        var store = scope.ServiceProvider.GetRequiredKeyedService<IProviderAccountStore>(registration.ProviderId);
+        await using var owner = await users.OpenAsync(user, ct);
+        var store = owner.AccountStore(registration.ProviderId);
         var (outcome, _) = await store.SaveGrantAsync(target, profile, tokens, ct, granted);
         if (granted != selected && outcome is "connected" or "reconnected")
         {

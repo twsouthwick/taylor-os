@@ -11,7 +11,6 @@ namespace TayOs.Services;
 /// Binds the current user's connected account from an already-read grant, through the account feature chain.
 /// </summary>
 internal sealed class ConnectedAccountResolver(
-    AccountConnections accounts,
     ConnectedAccountSettings settings,
     ConnectedAccountScopes scopes,
     IDelegatedTokenRefresher tokenRefresher,
@@ -29,7 +28,10 @@ internal sealed class ConnectedAccountResolver(
     public Task<IConnectedAccount?> BindAsync(AccountGrant grant, CancellationToken ct) =>
         BindAsync(grant, changes.Watch(ChangeTopic.Account(grant.ConnectionId)), ct);
 
-    public async Task<IConnectedAccount?> BindAsync(AccountGrant grant, IChangeToken changed, CancellationToken ct)
+    public Task<IConnectedAccount?> BindAsync(AccountGrant grant, IChangeToken changed, CancellationToken ct) =>
+        BindAsync(services.GetRequiredService<ITayOsUser>(), grant, changed, ct);
+
+    public async Task<IConnectedAccount?> BindAsync(ITayOsUser user, AccountGrant grant, IChangeToken changed, CancellationToken ct)
     {
         if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
         {
@@ -45,7 +47,7 @@ internal sealed class ConnectedAccountResolver(
             IAccountFeatureContext context;
             if (grant.Credential is { } credential)
             {
-                var store = services.GetRequiredKeyedService<ICredentialAccountStore>(grant.Provider);
+                var store = user.CredentialAccountStore(grant.Provider);
                 var client = services.GetRequiredService<CredentialAccountHttp>().Create(credential,
                     token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected);
                 context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
@@ -55,7 +57,7 @@ internal sealed class ConnectedAccountResolver(
             else
             {
                 var client = http.CreateClient(HttpClientName);
-                var tokens = new DelegatedAccessTokens(accounts.GetStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client);
+                var tokens = new DelegatedAccessTokens(user.AccountStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client);
                 var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
                 context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
             }
@@ -139,6 +141,17 @@ internal sealed class AccountGrantRequirements(ConnectedAccountScopes scopes) : 
 
 internal static class ConnectedAccountResolverExtensions
 {
+    extension(IServiceCollection services)
+    {
+        /// <summary>Routes a built scope's account operations to its user's stores.</summary>
+        public IServiceCollection AddAccountConnections()
+        {
+            services.TryAddScoped(provider => new AccountConnections(provider.GetRequiredService<ITayOsUser>,
+                provider.GetServices<AccountProviderDefinition>()));
+            return services;
+        }
+    }
+
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
@@ -152,7 +165,7 @@ internal static class ConnectedAccountResolverExtensions
             tayOs.AddFeatureProvider<IAccountFeatureContext, AccountGrantRequirements>();
             tayOs.AddFeatureProvider<IUserFeatureContext, UserAccountLink>();
             services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
-            services.TryAddScoped<AccountConnections>();
+            services.AddAccountConnections();
             services.TryAddScoped<ConnectedAccountResolver>();
             services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
             services.TryAddScoped<IConnectedAccountRevisions, ConnectedAccountRevisions>();
@@ -234,6 +247,11 @@ internal interface IConnectedAccountBinder
 
     /// <summary>Binds with an invalidation token which can include changes that occurred during the grant read.</summary>
     Task<IConnectedAccount?> BindAsync(AccountGrant grant, IChangeToken changed, CancellationToken ct);
+
+    /// <summary>
+    /// Binds for <paramref name="user"/>, whose account stores the bound features use, such as while its user chain runs.
+    /// </summary>
+    Task<IConnectedAccount?> BindAsync(ITayOsUser user, AccountGrant grant, IChangeToken changed, CancellationToken ct);
 }
 
 internal sealed record ConnectedAccount(string Alias, AccountProviderKind Provider, string DisplayName,
@@ -242,10 +260,19 @@ internal sealed record ConnectedAccount(string Alias, AccountProviderKind Provid
     public override string ToString() => $"{nameof(ConnectedAccount)} {{ {Provider} }}";
 }
 
-/// <summary>Routes account operations to the stores registered in the current user's scope.</summary>
-internal sealed class AccountConnections(IServiceProvider services, IEnumerable<AccountProviderDefinition> providers)
+/// <summary>
+/// Routes account operations to one user's provider account stores. The user is read on the first operation, so an
+/// endpoint can take this before it checks the request's owner.
+/// </summary>
+internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<AccountProviderDefinition> providers)
 {
-    public IProviderAccountStore GetStore(string provider) => services.GetRequiredKeyedService<IProviderAccountStore>(provider);
+    public AccountConnections(ITayOsUser user, IEnumerable<AccountProviderDefinition> providers) : this(() => user, providers)
+    {
+    }
+
+    public IProviderAccountStore GetStore(string provider) => user().AccountStore(provider);
+
+    public ICredentialAccountStore GetCredentialStore(string provider) => user().CredentialAccountStore(provider);
 
     private readonly string[] _providerIds = [.. providers.Select(provider => provider.Kind.Id).Order(StringComparer.Ordinal)];
 
