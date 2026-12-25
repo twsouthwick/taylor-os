@@ -40,7 +40,10 @@ internal sealed record AgentDefinitionSnapshot(string Id, string Revision, strin
 }
 
 /// <summary>The schedule revision and due instant a cron run was dispatched for.</summary>
-internal sealed record AgentScheduleSlot(Guid ScheduleId, int Revision, DateTimeOffset DueUtc);
+internal sealed record AgentScheduleSlot(Guid ScheduleId, int Revision, DateTimeOffset DueUtc)
+{
+    public string? TimeZoneId { get; init; }
+}
 
 internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot Definition, AgentRunTrigger Trigger,
     bool HostedInferenceApproved, AgentRunAuthorization? Authorization = null)

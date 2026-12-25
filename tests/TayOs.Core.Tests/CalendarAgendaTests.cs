@@ -66,6 +66,19 @@ public sealed class CalendarAgendaTests
         Assert.Equal(Monday.AddDays(1), monday.End);
     }
 
+    [Fact]
+    public void FloatingTimesUseViewerWallClockForBusyIntervals()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+        var floating = Event("floating", 10, 11) with { IsFloating = true };
+        var agenda = CalendarAgenda.Create([Snapshot(floating, Event("fixed", 17, 18))], Monday.AddHours(8), zone);
+
+        var conflict = Assert.Single(agenda.Conflicts);
+        Assert.Equal(conflict.First.Start, conflict.Second.Start);
+        Assert.Equal(Monday.AddHours(17), conflict.First.Start);
+        Assert.Equal(10, TimeZoneInfo.ConvertTime(conflict.First.Start, zone).Hour);
+    }
+
     private static CalendarSnapshot Snapshot(params CalendarEvent[] events) =>
         new(Monday.AddDays(-7), Monday.AddDays(9), [new("calendar", "Calendar", events)]);
 

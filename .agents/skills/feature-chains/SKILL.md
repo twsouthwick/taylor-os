@@ -71,7 +71,8 @@ provider.
   `AddCredentialAccountAccess(...)` for every feature's access area instead of OAuth scopes.
 - Declare Settings form fields by name, label and kind. Validate submitted values, then verify
   the selected access with a successful read through the host-supplied client. Return only a
-  stable, non-secret account identity, never the address, payload or secret in diagnostics.
+  stable, non-secret account identity and a safe default display name. Never include the
+  address, payload or secret in diagnostics.
 - Match `context.ProviderRow<TRow>()` before binding. Capture `context.Http`, which is already
   authenticated and origin-bound; do not read `context.Tokens`. The host handles public HTTPS
   checks, bounded reads, and revision-fenced credential rejection. Never put an address with a

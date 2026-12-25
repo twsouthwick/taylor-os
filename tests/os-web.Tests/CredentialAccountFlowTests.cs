@@ -110,8 +110,9 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal(AccountProviderFailure.ReconnectRequired, rejected.Failure);
         Assert.NotNull((await user.ReadAccountAsync(alias, default))!.Features.Get<AccountCredentialUpdateRequired>());
         Assert.True((await store.GetGrantAsync(alias, default))!.CredentialRejected);
-        await AssertOutcomeAsync(aliceBrowser, reconnect, Address, NewSecret, "credential-updated");
+        await AssertOutcomeAsync(aliceBrowser, reconnect, Address, NewSecret, "credential-updated", displayName: "School calendar");
         var renewed = (await store.GetGrantAsync(alias, default))!;
+        Assert.Equal("School calendar", renewed.DisplayName);
         Assert.NotEqual(original.Revision, renewed.Revision);
         await user.CredentialAccountStore(ProviderId)
             .MarkCredentialRejectedAsync(alias, original.Revision, default);
@@ -146,6 +147,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal("password", password.GetAttribute("type"));
         Assert.Null(address.GetAttribute("value"));
         Assert.Null(password.GetAttribute("value"));
+        Assert.Null(form.Find("input[name='displayName']").GetAttribute("value"));
         Assert.Equal("Verify and update", form.Find("button[type='submit']").TextContent);
     }
 
@@ -211,17 +213,20 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal(AccountProviderFailure.Transient, error.Failure);
     }
 
-    private static async Task AssertOutcomeAsync(Browser browser, string path, string address, string secret, string outcome)
+    private static async Task AssertOutcomeAsync(Browser browser, string path, string address, string secret, string outcome,
+        string? displayName = null)
     {
-        using var response = await PostAsync(browser, path, address, secret);
+        using var response = await PostAsync(browser, path, address, secret, displayName: displayName);
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal($"/settings/accounts?accounts={outcome}", response.Headers.Location?.OriginalString);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
     }
 
-    private static Task<HttpResponseMessage> PostAsync(Browser browser, string path, string address, string secret, bool antiforgery = true) =>
+    private static Task<HttpResponseMessage> PostAsync(Browser browser, string path, string address, string secret,
+        bool antiforgery = true, string? displayName = null) =>
         browser.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent([
             new("access", "2"), new("credential.address", address), new("credential.password", secret),
+            .. displayName is not null ? new[] { KeyValuePair.Create("displayName", displayName) } : [],
             .. antiforgery ? new[] { KeyValuePair.Create("__RequestVerificationToken", browser.Session.AntiforgeryToken) } : []
         ]));
 
@@ -244,8 +249,9 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         public ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields) =>
             Uri.TryCreate(fields["address"], UriKind.Absolute, out var address) ? new(address, $"Bearer {fields["password"]}") : null;
 
-        public async Task<string?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
-            await client.GetStringAsync(client.BaseAddress!, ct) == "verified" ? "stable-user-id" : null;
+        public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
+            await client.GetStringAsync(client.BaseAddress!, ct) == "verified"
+                ? new("stable-user-id", client.BaseAddress!.GetLeftPart(UriPartial.Authority)) : null;
     }
 
     private sealed class FakeLink : IFeatureProvider<IAccountFeatureContext>

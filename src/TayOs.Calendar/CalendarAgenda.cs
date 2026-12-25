@@ -1,12 +1,18 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Calendar;
 
 internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache cache, TimeProvider clock,
-    ITayOsUser user, IOwnerChangePublisher changes) : ICalendarAgenda
+    ITayOsUser user, IOwnerChangePublisher changes, IJobStateStore jobs) : ICalendarAgenda
 {
+    public async Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) =>
+        (await jobs.ReadLatestTerminalStatusesAsync(CalendarJobs.Sync, ct))
+            .Where(job => job.Status != WorkItemStatus.Completed)
+            .Select(job => job.ConnectionAlias).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
     public async Task<CalendarAccount[]> ReadAsync(CancellationToken ct)
     {
         var settings = await store.ReadAsync(ct);
