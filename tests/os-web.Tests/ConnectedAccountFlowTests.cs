@@ -12,6 +12,7 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Mail;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -55,7 +56,8 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
             {
                 Assert.Equal(provider.Kind.Id, grant.Provider);
                 Assert.Equal($"synthetic-access-{grant.ProviderAccountId}", grant.Tokens.AccessToken);
-                var account = Assert.IsAssignableFrom<IConnectedAccount>(await binder.BindAsync(grant, default));
+                var account = Assert.IsAssignableFrom<IConnectedAccount>(await binder.BindAsync(user, grant,
+                    user.Changes.Watch(ChangeTopic.Account(grant.ConnectionId)), default));
                 Assert.Equal(grant.ConnectionId, account.Alias);
                 Assert.StartsWith("alice-", account.DisplayName);
             }

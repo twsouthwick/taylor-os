@@ -22,12 +22,11 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
 
     public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
     {
-        _ = user.User;
         try
         {
-            return [.. (await search.SearchAsync(query, ct)).Select(location => ToPane(location))];
+            return [.. (await search.SearchAsync(owner, query, ct)).Select(location => ToPane(location))];
         }
-        catch (Module.WeatherUnavailableException)
+        catch (Exception ex) when (ex is Module.WeatherUnavailableException or ProviderDisabledException)
         {
             throw new WeatherUnavailableException();
         }
@@ -43,7 +42,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
                 ?? throw new Module.WeatherUnavailableException();
             report = await feature.ReadWeatherAsync(ct);
         }
-        catch (Exception ex) when (ex is Module.WeatherUnavailableException or SavedPlacesUnavailableException)
+        catch (Exception ex) when (ex is Module.WeatherUnavailableException or SavedPlacesUnavailableException or ProviderDisabledException)
         {
             throw new WeatherUnavailableException();
         }
@@ -60,7 +59,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
                 ? await radar.ReadRadarAsync(ct)
                 : Module.RadarReport.NotCovered(clock.GetUtcNow());
         }
-        catch (Exception ex) when (ex is Module.RadarUnavailableException or SavedPlacesUnavailableException)
+        catch (Exception ex) when (ex is Module.RadarUnavailableException or SavedPlacesUnavailableException or ProviderDisabledException)
         {
             throw new RadarUnavailableException();
         }
@@ -77,7 +76,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
                 ? await alerts.ReadAlertsAsync(ct)
                 : Module.AlertReport.NotCovered(clock.GetUtcNow());
         }
-        catch (Exception ex) when (ex is Module.AlertsUnavailableException or SavedPlacesUnavailableException)
+        catch (Exception ex) when (ex is Module.AlertsUnavailableException or SavedPlacesUnavailableException or ProviderDisabledException)
         {
             throw new AlertsUnavailableException();
         }

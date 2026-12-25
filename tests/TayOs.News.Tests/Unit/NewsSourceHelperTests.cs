@@ -128,7 +128,7 @@ public sealed class NewsSourceHelperTests
     }
 
     private static NewsSourceHelpers Create(IFeedSourceHelper helper, PublicHttpFetcher? fetcher = null) =>
-        new([helper], fetcher!, null!, null!, NullLogger<NewsSourceHelpers>.Instance);
+        new([helper], fetcher!, null!, null!, NullLogger<NewsSourceHelpers>.Instance, TestUsers.Features(Guid.NewGuid()));
 
     private sealed class FakeHelper(Func<string, IFeedSourcePageReader, CancellationToken, Task<FeedSourceResolution>> resolve)
         : IFeedSourceHelper

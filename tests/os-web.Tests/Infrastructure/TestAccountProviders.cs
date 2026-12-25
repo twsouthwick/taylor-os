@@ -45,13 +45,15 @@ internal static class TestAccountProviders
     /// Replaces the real Google and Microsoft provider links with one that runs the fake provider keyed for each account's
     /// provider, so a test can swap a fake in for a real provider and still use its stored rows.
     /// </summary>
-    public static ITayOsBuilder UseFakeAccountLinks(this ITayOsBuilder tayOs)
+    public static ITayOsBuilder UseFakeAccountLinks(this ITayOsBuilder tayOs, bool optIn = true)
     {
         var services = tayOs.Builder.Services;
         foreach (var descriptor in services.Where(IsRealProviderLink).ToArray())
         {
             services.Remove(descriptor);
         }
+        if (optIn)
+            tayOs.AllowFakeProviders();
         return tayOs.AddFeatureProvider<IAccountFeatureContext, FakeAccountLink>();
     }
 

@@ -11,6 +11,7 @@ using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Jobs;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Tests.Infrastructure;
@@ -50,7 +51,39 @@ internal static class TestUsers
         user.Id.Returns(owner);
         user.Features.Returns(features);
         user.ChangeToken.Returns(new CancellationChangeToken(CancellationToken.None));
+        features.Set<IUserProviders>(new FakeProviderChoices([]));
         return user;
+    }
+
+    /// <summary>Explicitly opts the fixture's synthetic providers in instead of changing the production default.</summary>
+    public static ITayOsBuilder AllowFakeProviders(this ITayOsBuilder builder) =>
+        builder.AddFeatureProvider<IUserFeatureContext, FakeProviderChoicesLink>(order: int.MinValue);
+
+    private sealed class FakeProviderChoicesLink(IEnumerable<IntegrationProvider> providers) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set<IUserProviders>(new FakeProviderChoices(providers));
+            return next();
+        }
+    }
+
+    private sealed class FakeProviderChoices(IEnumerable<IntegrationProvider> providers) : IUserProviders
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _choices = new(StringComparer.Ordinal);
+
+        public Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<IntegrationProviderChoice>>(
+                [.. providers.Select(provider => new IntegrationProviderChoice(provider, _choices.GetValueOrDefault(provider.Id, true)))]);
+
+        public Task<bool> IsEnabledAsync(string providerId, CancellationToken ct) =>
+            Task.FromResult(_choices.GetValueOrDefault(providerId, true));
+
+        public Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct)
+        {
+            _choices[providerId] = enabled;
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>
@@ -76,7 +109,7 @@ internal static class TestUsers
         return user;
     }
 
-    private sealed class UserChanges(IOwnerChanges changes) : IUserChanges
+    internal sealed class UserChanges(IOwnerChanges changes) : IUserChanges
     {
         public IChangeToken Watch(ChangeTopic topic) => changes.Watch(topic);
     }

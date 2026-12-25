@@ -23,8 +23,10 @@ public interface IWeatherPlace : IFeatureHost
 /// </summary>
 public interface IWeatherPlaceFeatureContext : IFeatureContext<IWeatherPlace>
 {
+    ITayOsUser User { get; }
+
     /// <summary>The owner who saved the place.</summary>
-    Guid OwnerId { get; }
+    Guid OwnerId => User.Id;
 }
 
 /// <summary>The place's current conditions and forecast, from a forecast provider such as <c>TayOs.Provider.OpenMeteo</c>.</summary>
@@ -55,7 +57,7 @@ public interface IAlertFeature
 public interface IWeatherPlaceSearch
 {
     /// <exception cref="WeatherUnavailableException">The provider is unavailable.</exception>
-    Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct);
+    Task<IReadOnlyList<WeatherLocation>> SearchAsync(ITayOsUser user, string query, CancellationToken ct);
 }
 
 /// <summary>

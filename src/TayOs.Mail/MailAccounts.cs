@@ -31,10 +31,10 @@ internal sealed class MailAccounts(ITayOsUser user, MailPlatform platform,
         (await BindGrantAsync(grant, ct)).Account;
 
     public async Task<IConnectedAccount?> BindAsync(string alias, Guid revision, CancellationToken ct) =>
-        (await revisions.BindAsync(alias, revision, ct)).Account;
+        (await revisions.BindAsync(user, alias, revision, ct)).Account;
 
     public Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindGrantAsync(MailGrant grant, CancellationToken ct) =>
-        revisions.BindAsync(grant.Alias, grant.Revision, ct);
+        revisions.BindAsync(user, grant.Alias, grant.Revision, ct);
 
     /// <summary>Makes content cached with the connection's earlier grant unreachable.</summary>
     public async Task InvalidateCacheAsync(string alias, CancellationToken ct)

@@ -244,7 +244,7 @@ internal static class NewsAiReplies
         {
             throw;
         }
-        catch (JobFailureException)
+        catch (Exception ex) when (ex is JobFailureException or ProviderDisabledException)
         {
             throw;
         }

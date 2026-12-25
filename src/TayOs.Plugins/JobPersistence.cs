@@ -8,7 +8,7 @@ public interface IJobAdmissionPolicy
 {
     JobKind Kind { get; }
 
-    Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct);
+    Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct);
 
     /// <summary>Checks a repeated request before the queue acknowledges it as the existing job.</summary>
     void ValidateExisting(TabWorkRequest request, string payload) { }

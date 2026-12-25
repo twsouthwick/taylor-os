@@ -31,7 +31,7 @@ internal sealed class SyncCalendarJobHandler(TimeProvider clock,
             {
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
-            var (account, binding) = await revisions.BindAsync(alias, connection.Revision, ct);
+            var (account, binding) = await revisions.BindAsync(context.User, alias, connection.Revision, ct);
             if (binding == AccountGrantBindingStatus.RevisionChanged)
             {
                 throw ConnectionChanged();
@@ -140,7 +140,7 @@ internal sealed class CalendarSyncAdmission(IConnectedAccountState accounts) : I
 {
     public JobKind Kind => CalendarJobs.Sync;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         if (request.ConnectionAlias is not { } alias || await CalendarStore.ReadConnectionAsync(accounts, db, alias, ct) is null)
         {

@@ -132,7 +132,7 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddScoped(_ => Substitute.For<IConnectedAccountRevisions>());
         services.AddSingleton<IAgentFactory>(agent);
-        builder.TayOs.AddUserCopilot();
+        builder.TayOs.AddUserCopilot().AllowFakeProviders();
         services.AddTayOsUserHost();
         services.AddTayOsCopilotSessions();
         services.AddJobSystemStore();

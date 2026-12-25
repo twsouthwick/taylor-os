@@ -999,6 +999,16 @@ hardcoding URLs or connection strings in the app.
 
 ## Configure optional integrations
 
+Server configuration makes an integration available; it does not grant permission to run for a user.
+Each owner opts in under **Settings → Providers**. Existing connections, feeds, and places do not
+imply consent. GitHub Copilot and embeddings are separate choices.
+
+Account registrations declare provider identity automatically. Other provider registrations call
+`AddIntegrationProvider` with a stable ID and display name. Check `user.Providers.RequireEnabledAsync`
+with that metadata just before dispatch, including from jobs and previously bound features. Read the
+handed user; never infer consent from credentials, grants, or saved provider state. Preserve the
+usual configuration, grant, approval, and revision checks.
+
 - **Connected accounts:** Development Authelia signs you into Taylor OS; it does not grant mailbox
   or calendar access. To try those integrations locally, configure the Microsoft or Google OAuth
   parameters in the [connected-account setup](src/os-web/Data/README.md#connected-outlook-and-gmail-accounts).

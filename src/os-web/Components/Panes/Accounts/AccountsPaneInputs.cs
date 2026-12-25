@@ -67,7 +67,8 @@ internal static class AccountsPaneInputs
             var unavailable = user.Features.GetAll<AccountProviderUnavailable>()
                 .Where(account => user.Account(account.Alias) is null)
                 .Select(account => new PaneAccount(account.Alias, account.DisplayName,
-                    settings.Kind(account.ProviderId)?.Label ?? account.ProviderId, null,
+                    account.DisabledProviderName is { } disabled ? $"{disabled} (disabled in Providers)"
+                        : settings.Kind(account.ProviderId)?.Label ?? account.ProviderId, null,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null));
             return [.. bound, .. unavailable];
         }

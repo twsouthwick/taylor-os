@@ -20,8 +20,8 @@ internal sealed class MailEmbeddings
 
     public MailEmbeddings(IServiceProvider services, IConfiguration configuration)
     {
-        Generator = services.GetService<IEmbeddingGenerator<string, Embedding<float>>>();
-        if (Generator?.GetService<EmbeddingGeneratorMetadata>() is not { DefaultModelId: { Length: > 0 } model } metadata)
+        var generator = services.GetService<IEmbeddingGenerator<string, Embedding<float>>>();
+        if (generator?.GetService<EmbeddingGeneratorMetadata>() is not { DefaultModelId: { Length: > 0 } model } metadata)
         {
             return;
         }
@@ -30,8 +30,6 @@ internal sealed class MailEmbeddings
             CultureInfo.InvariantCulture, out var parsed) && parsed is > 0 and <= 1 ? parsed : DefaultSimilarityThreshold;
         Settings = new(model, metadata.DefaultModelDimensions, threshold);
     }
-
-    public IEmbeddingGenerator<string, Embedding<float>>? Generator { get; }
 
     /// <summary>Null when the host has no embedding generator, so cleanup uses exact patterns only.</summary>
     public MailEmbeddingSettings? Settings { get; }

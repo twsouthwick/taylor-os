@@ -216,6 +216,9 @@ internal static class ConnectedAccountOAuth
             return Results.LocalRedirect(AccountsUrl(context, "select-access", properties));
         }
 
+        if (!await context.GetTayOsUser().Providers.IsEnabledAsync(provider, context.RequestAborted))
+            return Results.LocalRedirect(AccountsUrl(context, "provider-disabled", properties));
+
         SetResponseHeaders(context);
         return Results.Challenge(properties, [registration.Scheme]);
     }
@@ -329,7 +332,7 @@ internal static class CredentialAccountEndpoints
         CredentialAccountHttp http, OwnerSessions sessions)
     {
         var fields = settings.CredentialProviders.SingleOrDefault(provider => provider.Kind.Id == providerId)?.CredentialFields;
-        if (fields is null || context.RequestServices.GetKeyedService<IAccountProvider>(providerId) is not ICredentialAccountProvider provider)
+        if (fields is null)
             return Results.NotFound();
         if (OwnerIdentity.GetOwnerId(context.User) is null || OwnerSessions.GetSessionId(context.User) is not { } sessionId)
             return Results.Forbid();
@@ -364,6 +367,12 @@ internal static class CredentialAccountEndpoints
                 return Results.NotFound();
         }
 
+        var choices = context.GetTayOsUser().Providers;
+        if (!await choices.IsEnabledAsync(providerId, ct))
+            return Outcome("provider-disabled");
+        if (context.RequestServices.GetKeyedService<IAccountProvider>(providerId) is not ICredentialAccountProvider provider)
+            return Results.NotFound();
+
         var input = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var field in fields)
         {
@@ -395,7 +404,12 @@ internal static class CredentialAccountEndpoints
         ProviderAccount? profile;
         try
         {
-            profile = await http.VerifyAsync(provider, credential, access, ct);
+            profile = await http.VerifyAsync(provider, credential, access, ct,
+                token => choices.RequireEnabledAsync(new(provider.Kind.Id, provider.Kind.Label), token));
+        }
+        catch (ProviderDisabledException)
+        {
+            return Outcome("provider-disabled");
         }
         catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or FormatException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
@@ -427,7 +441,7 @@ internal sealed class ConnectedAccountOAuthHandler(
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
     // The verified owner of this callback. Remote handlers run before the request's user scope is bound.
-    private TayOsUser? _user;
+    private ITayOsUser? _user;
 
     private ConnectedAccountRegistration Registration => settings.Enabled.Single(p => p.Scheme == Scheme.Name);
 
@@ -461,8 +475,6 @@ internal sealed class ConnectedAccountOAuthHandler(
         {
             return Reject("owner session changed");
         }
-        _user = user;
-
         if (error.Count == 1)
         {
             if (!ValidateCorrelationId(properties))
@@ -474,6 +486,8 @@ internal sealed class ConnectedAccountOAuthHandler(
 
         try
         {
+            await using var owner = await users.OpenAsync(user, Context.RequestAborted);
+            _user = owner;
             // The framework validates its correlation cookie before it calls ExchangeCodeAsync.
             var result = await base.HandleRemoteAuthenticateAsync();
             return result.Succeeded ? result : Reject("correlation, token exchange or account verification failed", properties);
@@ -486,6 +500,11 @@ internal sealed class ConnectedAccountOAuthHandler(
         catch (AccountProviderException ex)
         {
             return Reject($"provider reported {ex.Failure}", properties);
+        }
+        catch (ProviderDisabledException)
+        {
+            properties.SetString(ConnectedAccountOAuth.OutcomeKey, "provider-disabled");
+            return Reject("provider disabled by owner", properties);
         }
         catch (Exception ex) when (transientFailures.IsTransient(ex) || PersistenceAccessException.IsWriteConflict(ex))
         {
@@ -504,6 +523,9 @@ internal sealed class ConnectedAccountOAuthHandler(
         {
             return CodeExchangeRejected();
         }
+
+        var user = _user ?? throw new AuthenticationFailureException("The owner session was not verified.");
+        await user.Providers.RequireEnabledAsync(new(Registration.ProviderId, Registration.Provider.Kind.Label), Context.RequestAborted);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, Options.TokenEndpoint)
         {
@@ -594,6 +616,7 @@ internal sealed class ConnectedAccountOAuthHandler(
 
         var ct = Context.RequestAborted;
         var user = _user ?? throw new AuthenticationFailureException("The owner session was not verified.");
+        await user.Providers.RequireEnabledAsync(new(registration.ProviderId, registration.Provider.Kind.Label), ct);
         var profile = await GetUserInfoAsync(access, ct);
         if (profile is null || !sessions.IsActive(properties.GetString(ConnectedAccountOAuth.SessionKey)!))
         {
@@ -603,8 +626,7 @@ internal sealed class ConnectedAccountOAuthHandler(
         var target = properties.GetString(ConnectedAccountOAuth.ConnectionKey) is { } id
             ? new ReconnectTarget(id, Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.RevisionKey)!, "N")) : null;
         var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.Provider.ClientId);
-        await using var owner = await users.OpenAsync(user, ct);
-        var store = owner.AccountStore(registration.ProviderId);
+        var store = user.AccountStore(registration.ProviderId);
         var (outcome, _) = await store.SaveGrantAsync(target, profile, tokens, ct, granted);
         if (granted != selected && outcome is "connected" or "reconnected")
         {

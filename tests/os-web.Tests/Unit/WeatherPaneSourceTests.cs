@@ -73,7 +73,7 @@ public sealed class WeatherPaneSourceTests
         Assert.Equal(TemperatureUnit.Fahrenheit, await inputs.ReadUnitAsync(default));
 
         weather.ReadWeatherAsync(default).ReturnsForAnyArgs<Module.WeatherReport>(_ => throw new Module.WeatherUnavailableException());
-        search.SearchAsync(default!, default).ReturnsForAnyArgs<IReadOnlyList<Module.WeatherLocation>>(_ => throw new Module.WeatherUnavailableException());
+        search.SearchAsync(default!, default!, default).ReturnsForAnyArgs<IReadOnlyList<Module.WeatherLocation>>(_ => throw new Module.WeatherUnavailableException());
         radar.ReadRadarAsync(default).ReturnsForAnyArgs<Module.RadarReport>(_ => throw new Module.RadarUnavailableException());
         alerts.ReadAlertsAsync(default).ReturnsForAnyArgs<Module.AlertReport>(_ => throw new Module.AlertsUnavailableException());
         await Assert.ThrowsAsync<WeatherUnavailableException>(() => inputs.ReadWeatherAsync(Oregon, default));

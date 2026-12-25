@@ -18,6 +18,7 @@ internal static class WeatherTestServices
     public static ServiceProvider Build(Func<ITayOsBuilder, ITayOsBuilder> add, IHttpClientFactory clients, TimeProvider clock)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "true";
         add(builder.TayOs.AddWeather());
         builder.Services.AddLogging().AddSingleton(clients).AddSingleton(clock);
         return builder.Services.BuildServiceProvider();
@@ -28,21 +29,38 @@ internal static class WeatherTestServices
     {
         var scope = services.CreateScope().ServiceProvider;
         var place = new TestPlace(id, $"Place {id}", latitude, longitude, new FeatureCollection(), NullChangeToken.Singleton);
-        await scope.GetRequiredService<IFeatureChain<IWeatherPlaceFeatureContext>>().AddFeaturesAsync(new TestContext(place, scope, Guid.NewGuid()), default);
+        await scope.GetRequiredService<IFeatureChain<IWeatherPlaceFeatureContext>>().AddFeaturesAsync(new TestContext(place, scope, new TestUser()), default);
         return place;
     }
 
     private sealed record TestPlace(long Id, string Name, double Latitude, double Longitude, IFeatureCollection Features,
         IChangeToken ChangeToken) : IWeatherPlace;
 
-    private sealed record TestContext(IWeatherPlace Host, IServiceProvider Services, Guid OwnerId) : IWeatherPlaceFeatureContext;
+    private sealed record TestContext(IWeatherPlace Host, IServiceProvider Services, ITayOsUser User) : IWeatherPlaceFeatureContext
+    {
+        public Guid OwnerId => User.Id;
+    }
+
+    internal sealed class TestUser : ITayOsUser
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public IFeatureCollection Features { get; } = new FeatureCollection { [typeof(IUserProviders)] = new WeatherChoices() };
+        public IChangeToken ChangeToken => NullChangeToken.Singleton;
+    }
+
+    internal sealed class WeatherChoices : IUserProviders
+    {
+        public Task<bool> IsEnabledAsync(string providerId, CancellationToken ct) => Task.FromResult(true);
+        public Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct) => throw new NotSupportedException();
+    }
 }
 
 /// <summary>Reads each provider's features from a place built at the requested coordinates.</summary>
 internal sealed class TestWeather(IServiceProvider services)
 {
     public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct) =>
-        services.GetRequiredService<IWeatherPlaceSearch>().SearchAsync(query, ct);
+        services.GetRequiredService<IWeatherPlaceSearch>().SearchAsync(new WeatherTestServices.TestUser(), query, ct);
 
     public async Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct) =>
         await (await Feature<IForecastFeature>(latitude, longitude)).ReadWeatherAsync(ct);

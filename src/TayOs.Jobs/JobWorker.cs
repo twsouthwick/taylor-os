@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Plugins;
+using TayOs.Services;
 
 namespace TayOs.Jobs;
 
@@ -179,6 +180,12 @@ internal sealed class JobWorker(
                 message = exception.UserMessage!;
                 error = exception.ErrorCode;
                 logger.LogWarning("Job {JobId} failed with {ErrorCode}.", job.Id, exception.ErrorCode);
+            }
+            catch (ProviderDisabledException exception)
+            {
+                message = exception.Message;
+                error = "provider_disabled";
+                logger.LogInformation("Job {JobId} stopped because an integration provider is disabled.", job.Id);
             }
             catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
             {

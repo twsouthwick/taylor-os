@@ -8,7 +8,7 @@ namespace TayOs.News;
 /// fetch, and every candidate they return is checked like a typed feed URL before the owner can preview it.
 /// </summary>
 internal sealed class NewsSourceHelpers(IEnumerable<IFeedSourceHelper> registered, PublicHttpFetcher fetcher,
-    FeedSourceBinder binder, NewsSubscriptionStore store, ILogger<NewsSourceHelpers> logger) : INewsSourceHelpers
+    FeedSourceBinder binder, NewsSubscriptionStore store, ILogger<NewsSourceHelpers> logger, ITayOsUser user) : INewsSourceHelpers
 {
     internal const int MaxInputLength = 2048;
     internal const int MaxCandidates = 20;
@@ -31,7 +31,14 @@ internal sealed class NewsSourceHelpers(IEnumerable<IFeedSourceHelper> registere
         FeedSourceResolution resolution;
         try
         {
-            resolution = await helper.ResolveAsync(input, new PageReader(fetcher), ct);
+            if (helper.Provider is { } provider)
+                await user.Providers.RequireEnabledAsync(provider, ct);
+
+            resolution = await helper.ResolveAsync(input, new PageReader(fetcher, user, helper.Provider), ct);
+        }
+        catch (ProviderDisabledException ex)
+        {
+            throw new FeedInputException(ex.Message);
         }
         catch (FeedInputException)
         {
@@ -83,11 +90,13 @@ internal sealed class NewsSourceHelpers(IEnumerable<IFeedSourceHelper> registere
         return new(feed.Url, feed.Metadata.Title, feed.Metadata.SiteUrl, existing.Count != 0);
     }
 
-    private sealed class PageReader(PublicHttpFetcher fetcher) : IFeedSourcePageReader
+    private sealed class PageReader(PublicHttpFetcher fetcher, ITayOsUser user, IntegrationProvider? provider) : IFeedSourcePageReader
     {
         public async Task<FeedSourcePage> ReadAsync(Uri url, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(url);
+            if (provider is not null)
+                await user.Providers.RequireEnabledAsync(provider, ct);
             var response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(url.OriginalString), ct);
             return new(response.FinalUrl, response.MediaType, ArticleReader.Decode(response.Body, response.Charset));
         }

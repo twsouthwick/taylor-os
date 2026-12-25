@@ -65,6 +65,10 @@ internal sealed class FeedSourceBinder(ITayOsUser user, PublicHttpFetcher fetche
         {
             return await source.Features.GetRequiredFeature<IFeedListFeature>().ReadAsync(ct);
         }
+        catch (ProviderDisabledException ex)
+        {
+            throw new FeedInputException(ex.Message);
+        }
         finally
         {
             await FeatureHostLifetime.ReleaseAsync(source);
@@ -79,6 +83,10 @@ internal sealed class FeedSourceBinder(ITayOsUser user, PublicHttpFetcher fetche
             var result = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(ct);
             return new(result.CanonicalUrl.AbsoluteUri, result.Metadata
                 ?? throw new FeedInputException("The feed returned no metadata."));
+        }
+        catch (ProviderDisabledException ex)
+        {
+            throw new FeedInputException(ex.Message);
         }
         finally
         {

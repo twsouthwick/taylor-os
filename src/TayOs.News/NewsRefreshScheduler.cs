@@ -100,7 +100,7 @@ internal sealed class NewsRefreshAdmission : IJobAdmissionPolicy
 {
     public JobKind Kind => NewsJobKinds.RefreshNews;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         var subscriptionIds = await db.NewsSubscriptions.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
             .OrderBy(feed => feed.Id).Select(feed => feed.Id).ToArrayAsync(ct);

@@ -163,6 +163,13 @@ The News digest starts from **News → Grouped digest** and appears in **Agent r
 the same hosted-inference settings, but keeps its existing public News source policy and does not
 enable a schedule.
 
+### Provider opt-in
+
+Provider configuration is separate from consent. After configuration, each signed-in owner uses
+**Settings → Providers** to opt in. All providers start off for existing and new users. Opting out
+does not remove saved accounts, feeds, or places. GitHub Copilot and embeddings have independent
+choices.
+
 ### Hosted Weather
 
 Weather is off by default. Set `Weather__AllowNonCommercialOpenMeteo=true` on the web host only

@@ -4,7 +4,8 @@ namespace TayOs.Services;
 /// The delegated access token for one job attempt. It is refreshed before it expires and at most once after a rejection.
 /// </summary>
 internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, ConnectedAccountSettings settings,
-    IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, AccountGrant grant, HttpClient client)
+    IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, AccountGrant grant, HttpClient client,
+    Func<CancellationToken, Task>? checkProvider = null)
     : IAccessTokenSource
 {
     private static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
@@ -12,13 +13,19 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
 
     public bool CanRetryRejected => !_retried && !string.IsNullOrEmpty(grant.Tokens.RefreshToken);
 
-    public async Task<string> GetAsync(CancellationToken ct) =>
-        grant.Tokens.ExpiresAtUtc > time.GetUtcNow() + RefreshMargin ? grant.Tokens.AccessToken : await RenewAsync(ct);
-
-    public Task<string> RefreshAsync(CancellationToken ct)
+    public async Task<string> GetAsync(CancellationToken ct)
     {
+        if (checkProvider is not null)
+            await checkProvider(ct);
+        return grant.Tokens.ExpiresAtUtc > time.GetUtcNow() + RefreshMargin ? grant.Tokens.AccessToken : await RenewAsync(ct);
+    }
+
+    public async Task<string> RefreshAsync(CancellationToken ct)
+    {
+        if (checkProvider is not null)
+            await checkProvider(ct);
         _retried = true;
-        return RenewAsync(ct);
+        return await RenewAsync(ct);
     }
 
     private async Task<string> RenewAsync(CancellationToken ct)

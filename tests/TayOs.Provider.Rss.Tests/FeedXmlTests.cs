@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Plugins;
+using TayOs.Services;
 using TayOs.Services.News;
 using Xunit;
 
@@ -142,10 +143,24 @@ public sealed partial class FeedXmlTests
     private sealed record TestFeedContext(IFeedSource Host, IServiceProvider Services, Guid OwnerId,
         Func<FeedValidators?, CancellationToken, Task<FeedResponse>> Fetch) : IFeedFeatureContext
     {
+        public ITayOsUser User { get; } = new TestUser(OwnerId);
         public Guid CredentialRevision => Guid.Empty;
         public bool CredentialRequired { get; init; }
         public IFeedCredential? Credential => null;
         public Task<FeedResponse> FetchAsync(FeedValidators? validators, CancellationToken ct) => Fetch(validators, ct);
+    }
+
+    private sealed record TestUser(Guid Id) : ITayOsUser
+    {
+        public IFeatureCollection Features { get; } = new FeatureCollection { [typeof(IUserProviders)] = new RssChoice() };
+        public Microsoft.Extensions.Primitives.IChangeToken ChangeToken => Microsoft.Extensions.FileProviders.NullChangeToken.Singleton;
+    }
+
+    private sealed class RssChoice : IUserProviders
+    {
+        public Task<bool> IsEnabledAsync(string providerId, CancellationToken ct) => Task.FromResult(providerId == "rss");
+        public Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class UnavailableContextFactory : IUserDbContextFactory

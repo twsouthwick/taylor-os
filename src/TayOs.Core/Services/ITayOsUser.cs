@@ -30,7 +30,10 @@ public interface IUserAccountRefresh
 }
 
 /// <summary>A readable account grant whose provider is unavailable for binding.</summary>
-public sealed record AccountProviderUnavailable(string Alias, string ProviderId, string DisplayName, ConnectedAccountAccess Access);
+public sealed record AccountProviderUnavailable(string Alias, string ProviderId, string DisplayName, ConnectedAccountAccess Access)
+{
+    public string? DisabledProviderName { get; init; }
+}
 
 /// <summary>
 /// The setup a user is built with. Links registered with <c>AddFeatureProvider&lt;IUserFeatureContext, T&gt;</c> run

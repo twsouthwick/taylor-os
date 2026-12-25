@@ -401,7 +401,7 @@ public sealed class TodayPaperCurationTests
         Assert.Equal(taskSection.Items, Assert.Single(local.Sections).Content.Items);
         Assert.Empty(tasksOnly.Chat.Sent);
 
-        services.GetRequiredService<IConnectedAccountRevisions>().ReadAsync<ITaskReadFeature>(tasks.Source.AccountAlias, default)
+        services.GetRequiredService<IConnectedAccountRevisions>().ReadAsync<ITaskReadFeature>(Arg.Any<ITayOsUser>(), tasks.Source.AccountAlias, default)
             .Returns((Guid?)null);
         var failure = await Assert.ThrowsAsync<JobFailedException>(tasksOnly.RunAsync);
         Assert.Equal("today_paper_access_changed", failure.ErrorCode);
@@ -459,7 +459,7 @@ public sealed class TodayPaperCurationTests
         snapshots.ReadAsync(default).Returns(sources);
         var revisions = Substitute.For<IConnectedAccountRevisions>();
         foreach (var source in sources)
-            revisions.ReadAsync<ITaskReadFeature>(source.Source.AccountAlias, default).Returns(source.Source.Revision);
+            revisions.ReadAsync<ITaskReadFeature>(Arg.Any<ITayOsUser>(), source.Source.AccountAlias, default).Returns(source.Source.Revision);
         var tasks = Substitute.For<IUserTasks>();
         tasks.Snapshots.Returns(snapshots);
         var features = new FeatureCollection();
