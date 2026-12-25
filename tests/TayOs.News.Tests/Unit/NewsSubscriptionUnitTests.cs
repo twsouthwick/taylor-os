@@ -24,11 +24,11 @@ public sealed class NewsSubscriptionUnitTests
         var factory = Substitute.For<IDbContextFactory<TayOsDbContext>>();
         var contexts = new OwnerContexts(factory);
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Confirming a preview must not fetch feeds."));
-        var user = Guid.NewGuid();
+        var user = contexts.User(Guid.NewGuid());
         using var services = TestFeedSources.Services();
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(user)),
-            TestFeedSources.Binder(user, fetcher, services),
-            new NewsOpmlListStore(contexts.For(user), TimeProvider.System), TestUsers.User(user));
+        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(user.Data),
+            TestFeedSources.Binder(user.Id, fetcher, services),
+            new NewsOpmlListStore(user.Data, TimeProvider.System), user);
         var preview = new NewsImportPreview(Guid.NewGuid(),
             [new(1, "https://feeds.example/feed.xml", "Reading", ImportDisposition.New, "Valid",
                 new("https://feeds.example/feed.xml", new("Synthetic feed", null)))]);
@@ -46,13 +46,23 @@ public sealed class NewsSubscriptionUnitTests
         factory.CreateDbContextAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException(
             "An exception has been raised that is likely due to a transient failure.", new SyntheticDbException()));
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Loading subscriptions must not fetch feeds."));
-        NewsRefreshTests.AddQueueServices(context.Services, factory);
-        context.Services.AddSingleton(fetcher);
-        context.Services.AddNewsPane();
         context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
+        context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         var owner = Guid.NewGuid();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-        context.BindCurrentUser(owner);
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        builder.TayOs.AddFeatureProvider<IUserFeatureContext, NewsUserLink>();
+        builder.Services.AddSingleton(fetcher).AddSingleton(TimeProvider.System)
+            .AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
+                new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())
+            .AddSingleton<NewsFetchCancellation>();
+        await using var services = builder.Services.BuildServiceProvider();
+        var user = new OwnerContexts(factory).User(owner);
+        var changes = Substitute.For<IUserChanges>();
+        changes.Watch(Arg.Any<ChangeTopic>()).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
+        user.Features.Set(changes);
+        await user.AddLinkedFeaturesAsync(services);
+        context.UseNewsUser(user);
 
         var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
             .Add(p => p.Context, new PaneViewContext([], null, default, default)));

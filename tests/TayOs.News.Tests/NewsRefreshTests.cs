@@ -63,17 +63,16 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         });
         var logger = new RecordingWorkerLogger();
         await using var services = JobServices(factory, fetcher).AddSingleton<ILogger<JobWorker>>(logger).BuildServiceProvider();
-        var settings = services.For<NewsCredentialStore>(owner);
-        var subscriptions = new NewsSubscriptionStore(new OwnerContexts(factory).For(owner));
+        await using var user = await services.OpenNewsUserAsync(owner);
+        var settings = UserNews.Of(user).CredentialStore;
+        var subscriptions = user.News.Subscriptions;
         Assert.True(await settings.SaveAsync(null, new Uri(feedOrigin + "/feed"), NewsCredentialUse.Feed,
             feedOrigin, new(NewsCredentialScheme.Bearer, null, feedToken), default));
         var subscription = Assert.Single(await subscriptions.ListAsync()).Id;
         Assert.True(await settings.SaveAsync(subscription, null, NewsCredentialUse.Article, articleOrigin,
             new(NewsCredentialScheme.Bearer, null, articleToken), default));
 
-        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var orchestrator = user.Jobs;
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
@@ -86,7 +85,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             await RefreshAsync("expired");
             await RefreshAsync("blocked");
             Assert.Equal(2, articleRequests);
-            var access = Assert.Single(await settings.ListAsync(default), row => row.Use == NewsCredentialUse.Article);
+            var access = Assert.Single(await user.News.Credentials.ListAsync(default), row => row.Use == NewsCredentialUse.Article);
             Assert.Equal(NewsCredentialStatus.SignInRequired, access.Status);
             var digest = await subscriptions.ReadDigestAsync(default);
             Assert.Equal(3, digest.Count);
@@ -171,9 +170,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var source = Assert.IsAssignableFrom<IFeedSource>(ownerScope.ServiceProvider.GetRequiredService<ITayOsUser>().Feed(subscription));
+        await using var user = await services.OpenNewsUserAsync(owner);
+        var source = Assert.IsAssignableFrom<IFeedSource>(user.Feed(subscription));
         var read = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
@@ -181,7 +179,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
             await tx.CommitAsync();
         }
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var orchestrator = user.Jobs;
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
@@ -194,9 +192,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Equal(ArticleAvailability.FullArticle, pending.ArticleStatus);
             Assert.Equal(articleText, pending.ReadArticle().SummaryInput(pending.Excerpt));
             Assert.Equal("Publisher title", pending.ArticleTitle);
-            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(owner)),
-                ownerScope.ServiceProvider.GetRequiredService<FeedSourceBinder>(),
-                new NewsOpmlListStore(contexts.For(owner), TimeProvider.System), TestUsers.User(owner)).ReadDigestAsync(default);
+            var digest = await user.News.Subscriptions.ReadDigestAsync(default);
             Assert.Equal("Full article", digest[0].StatusLabel);
             Assert.Equal("Feed teaser", digest[0].Excerpt);
         }
@@ -232,21 +228,19 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             return Task.FromResult(response);
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        await using var user = await services.OpenNewsUserAsync(owner);
+        var orchestrator = user.Jobs;
         var work = await orchestrator.QueueAsync(Request("initial"));
         Assert.Equal(work.Id, (await orchestrator.QueueAsync(Request("initial"))).Id);
 
         await using var claimScope = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var firstAttempt = Assert.IsType<JobSnapshot>(await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
-        await using (var scope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(TestUsers.Identity(firstAttempt.OwnerId)))
+        await using (var workerUser = await services.OpenNewsUserAsync(firstAttempt.OwnerId))
         {
-            var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
+            var handler = claimScope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
             await handler.RunAsync(JsonSerializer.Deserialize<NewsRefreshPayload>(firstAttempt.Payload)!,
                 TestUsers.Execution(firstAttempt, claimScope.ServiceProvider.GetRequiredService<IJobLeaseStore>(),
-                    user: scope.ServiceProvider.GetRequiredService<ITayOsUser>()), default);
+                    user: workerUser), default);
         }
 
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
@@ -311,7 +305,6 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddSingleton<ISharedCache, PassThroughSharedCache>();
         services.AddSingleton(factory);
         services.AddSingleton<OwnerContexts>();
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
         services.TryAddSingleton(TimeProvider.System);
@@ -319,7 +312,6 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         TestFeedSources.Register(services);
         services.AddTaylorOsExecutionScopes();
         services.AddJobTestUser();
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton(JobRegistration.For<NewsRefreshPayload>(NewsJobKinds.RefreshNews, replaySafe: true)
             with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue, Connection = JobConnection.None });
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, NewsRefreshAdmission>());
@@ -331,9 +323,6 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var services = new ServiceCollection();
         AddQueueServices(services, factory);
         services.AddSingleton(TimeProvider.System);
-        services.AddScoped<INewsRefreshStore, NewsRefreshStore>();
-        services.AddScoped<NewsCredentialStore>();
-        services.AddScoped<INewsFetchCredentials>(provider => provider.GetRequiredService<NewsCredentialStore>());
         services.AddSingleton<NewsFetchCancellation>();
         services.AddSingleton(fetcher);
         services.AddSingleton<IArticleReader, ArticleReader>();

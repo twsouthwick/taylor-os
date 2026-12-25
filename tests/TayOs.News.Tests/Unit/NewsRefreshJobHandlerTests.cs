@@ -439,16 +439,9 @@ public sealed class NewsRefreshJobHandlerTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton(Substitute.For<INewsRefreshStore>());
         services.AddSingleton(Substitute.For<IArticleReader>());
-        services.AddSingleton(Substitute.For<INewsFetchCredentials>());
-        services.AddSingleton(new PublicHttpFetcher(new HttpClient(), TimeProvider.System));
         services.AddSingleton<NewsFetchCancellation>();
-        services.AddPostgresModuleServices();
-        services.AddScoped(_ => Substitute.For<IUserDbContextFactory>());
-        services.AddScoped(_ => Substitute.For<ICurrentUser>());
-        services.AddOwnerChanges();
-        services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
 
         NewsRefreshJobHandler.AddServices(services);
 
@@ -529,7 +522,7 @@ public sealed class NewsRefreshJobHandlerTests
                     IsPausedDuringResolution)));
             }
             Execution = TestUsers.Execution(Job, Queue, user: TestUsers.Features(Job.OwnerId, feeds: sources));
-            return await new NewsRefreshJobHandler(Store, Reader, Logger, Credentials, Cancellation,
+            return await new NewsRefresh(Store, Reader, Logger, Credentials, Cancellation,
                     new TransientDatabaseFailureDetector(), publishers: Publishers)
                 .RunAsync(new(feeds, []), Execution, default);
         }

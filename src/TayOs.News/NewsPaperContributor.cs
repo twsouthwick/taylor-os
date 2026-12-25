@@ -28,10 +28,12 @@ internal sealed class NewsPaperContributor(INewsGroupedDigestReader reader, INew
     public async Task<PaperSection<PaperStory>> ReadAsync(PaperReadContext context, CancellationToken ct)
     {
         var now = context.Now;
+        var news = context.User?.Features.Get<IUserNews>();
 
-        var digest = await reader.ReadLatestAsync(ct);
+        var digest = await (news?.GroupedDigest ?? reader).ReadLatestAsync(ct);
         var notes = new List<PaperSourceNotice>();
-        var terminal = await ReadJobStatusesAsync(NewsJobKinds.DigestNews, "News digest", notes, ct);
+        var terminal = await ReadJobStatusesAsync(context.User?.Features.Get<IJobStateStore>() ?? jobs,
+            NewsJobKinds.DigestNews, "News digest", notes, ct);
         if (LatestUnsuccessful(terminal))
             notes.Add(new(Failed, "The latest News digest did not complete."));
         if (digest is null)
@@ -39,7 +41,7 @@ internal sealed class NewsPaperContributor(INewsGroupedDigestReader reader, INew
         if (now - digest.WindowEndUtc >= TimeSpan.FromHours(24))
             notes.Add(new(Stale, "The saved News digest window ended at least a day ago."));
 
-        var ranking = NewsPreferences.Rank(digest, await preferences.ListAsync(ct));
+        var ranking = NewsPreferences.Rank(digest, await (news?.Preferences ?? preferences).ListAsync(ct));
         var stories = ranking.Developments.Select(item => item.Development)
             .Select(item => new PaperReport(item.Statements.Where(statement => !string.IsNullOrWhiteSpace(statement.Text))
                 .Select(statement => new PaperStatement(statement.Text, statement.ArticleIds)).ToArray(),
@@ -49,12 +51,12 @@ internal sealed class NewsPaperContributor(INewsGroupedDigestReader reader, INew
         return new(stories, notes);
     }
 
-    private async Task<IReadOnlyList<JobSourceStatus>> ReadJobStatusesAsync(JobKind kind, string source,
+    private async Task<IReadOnlyList<JobSourceStatus>> ReadJobStatusesAsync(IJobStateStore jobStates, JobKind kind, string source,
         List<PaperSourceNotice> notes, CancellationToken ct)
     {
         try
         {
-            return await jobs.ReadLatestTerminalStatusesAsync(kind, ct);
+            return await jobStates.ReadLatestTerminalStatusesAsync(kind, ct);
         }
         catch (Exception ex) when (PaperReadFailures.IsUnavailable(transient, ex))
         {

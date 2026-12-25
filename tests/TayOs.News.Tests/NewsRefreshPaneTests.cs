@@ -42,30 +42,22 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             }
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        await using var user = await services.OpenNewsUserAsync(owner);
+        var orchestrator = user.Jobs;
         var initial = await orchestrator.QueueAsync(Request("initial"));
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
         {
             await WaitAsync(orchestrator, initial.Id, item => item.Status == WorkItemStatus.Completed);
-            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner)),
-                ownerScope.ServiceProvider.GetRequiredService<FeedSourceBinder>(),
-                new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
+            var subscriptions = user.News.Subscriptions;
             var savedAt = Assert.Single(await subscriptions.ListAsync()).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
-            context.Services.AddNewsPane();
+            context.UseNewsUser(user);
             context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
-            context.Services.AddSingleton(factory);
-            context.Services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
-            context.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             context.Services.AddSingleton(orchestrator);
-            context.Services.AddSingleton<INewsSubscriptionStore>(subscriptions);
             context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-            context.BindCurrentUser(owner);
 
             var pane = new PaneViewContext(await orchestrator.GetAllAsync(), null, default, default);
             var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context, pane));

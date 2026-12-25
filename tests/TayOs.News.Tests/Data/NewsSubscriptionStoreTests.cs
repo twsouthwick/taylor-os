@@ -24,7 +24,7 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, time);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        NewsSubscriptionStore store(Guid owner) => new(new OwnerContexts(factory).For(owner));
+        NewsSubscriptionStore store(Guid owner) => new(new OwnerContexts(factory).User(owner).Data);
 
         var inserted = await Task.WhenAll(store(alice).InsertAsync([(Feed, null)], default),
             store(alice).InsertAsync([(Feed, null)], default));
@@ -49,7 +49,7 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         var factory = database.CreateNewsContextFactory();
         var time = new FakeTimeProvider();
         var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
-        NewsSubscriptionStore store(Guid owner) => new(new OwnerContexts(factory).For(owner));
+        NewsSubscriptionStore store(Guid owner) => new(new OwnerContexts(factory).User(owner).Data);
         Assert.Equal(1, await store(owner).InsertAsync([(Feed, null)], default));
 
         var opened = Assert.Single(await store(owner).ListAsync());
@@ -76,17 +76,17 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, ct);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, ct);
         var contexts = new OwnerContexts(factory);
-        var store = new NewsSubscriptionStore(contexts.For(alice));
+        var store = new NewsSubscriptionStore(contexts.User(alice).Data);
         Assert.Equal(1, await store.InsertAsync([(Feed, null)], ct));
         var opened = Assert.Single(await store.ListAsync(ct));
 
-        await using var db = await contexts.For(alice).CreateDbContextAsync(ct);
+        await using var db = await contexts.User(alice).Data.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var locked = Assert.IsType<NewsSubscription>(
             await db.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(db, opened.Id, ct));
         Assert.Equal(opened.Version, locked.Version);
 
-        await using (var other = await contexts.For(bob).CreateDbContextAsync(ct))
+        await using (var other = await contexts.User(bob).Data.CreateDbContextAsync(ct))
         await using (var otherTx = await other.Database.BeginTransactionAsync(ct))
         {
             Assert.Null(await other.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(other, opened.Id, ct));

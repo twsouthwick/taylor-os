@@ -1,11 +1,9 @@
 
 namespace TayOs.News;
 
-internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetchCancellation fetches, ICurrentUser currentUser)
+internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetchCancellation fetches, ITayOsUser user)
     : INewsCredentialSettings
 {
-    private Guid Owner => currentUser.User.Id;
-
     public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct) => store.ListAsync(ct);
 
     public async Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
@@ -30,7 +28,7 @@ internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetc
         }
         if (subscription is Guid id)
         {
-            fetches.Cancel(Owner, id);
+            fetches.Cancel(user.Id, id);
         }
         return true;
     }
@@ -40,7 +38,7 @@ internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetc
         var revoked = await store.RevokeAsync(subscription, use, ct);
         if (revoked)
         {
-            fetches.Cancel(Owner, subscription);
+            fetches.Cancel(user.Id, subscription);
         }
         return revoked;
     }

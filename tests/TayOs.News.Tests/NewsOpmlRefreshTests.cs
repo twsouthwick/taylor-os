@@ -67,14 +67,10 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             return Task.FromResult(RssResponse(uri.Host, "Excerpt"));
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        using var previewServices = TestFeedSources.Services();
         var contexts = new OwnerContexts(factory);
-        var feedState = services.GetServices<IDbFeedStateCleanup>().ToArray();
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(contexts.For(owner), feedState: feedState),
-            TestFeedSources.Binder(owner, fetcher, previewServices),
-            new NewsOpmlListStore(contexts.For(owner), TimeProvider.System, services.GetRequiredService<IOwnerChangePublisher>(),
-                feedState: feedState),
-            TestUsers.User(owner));
+        await using var user = await services.OpenNewsUserAsync(owner);
+        await using var otherUser = await services.OpenNewsUserAsync(other);
+        INewsSubscriptionStore subscriptions(Guid ownerId) => (ownerId == owner ? user : otherUser).News.Subscriptions;
         Assert.True(await subscriptions(owner).AddAsync(direct));
         Assert.True(await subscriptions(owner).FollowOpmlAsync(listUrl));
         Assert.False(await subscriptions(owner).FollowOpmlAsync(listUrl));
@@ -82,9 +78,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         var list = Assert.Single(await subscriptions(owner).ListOpmlAsync());
         Assert.Equal("Reading list", list.Title);
 
-        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var orchestrator = user.Jobs;
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
@@ -147,7 +141,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             Assert.NotNull(Assert.Single(await subscriptions(owner).ListOpmlAsync()).SyncError);
 
             var source = Assert.IsAssignableFrom<IFeedSource>(
-                await ownerScope.ServiceProvider.GetRequiredService<ITayOsUser>().ReadFeedAsync(list.Id, default));
+                await user.ReadFeedAsync(list.Id, default));
             Assert.NotNull(source.Features.Get<IFeedListFeature>());
             Assert.Null(source.Features.Get<IFeedEntriesFeature>());
             Assert.True(await subscriptions(owner).UnfollowOpmlAsync(list.Id));

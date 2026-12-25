@@ -1,7 +1,7 @@
 
 namespace TayOs.News;
 
-internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwnerChangePublisher? changes = null,
+internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePublisher? changes = null,
     IEnumerable<IDbFeedStateCleanup>? feedState = null)
 {
     internal sealed record ModelArticleInput(string Key, string Text, string Label);

@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Services;
@@ -14,21 +13,24 @@ internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        // A source whose required credential couldn't be read is left unreadable.
-        if (context.CredentialRequired && context.Credential is null)
+        var kind = context.Host.Kind;
+        if ((kind != FeedSourceKind.Feed && kind != FeedSourceKind.Opml)
+            || (context.CredentialRequired && context.Credential is null))
         {
             return next();
         }
 
         var features = context.Host.Features;
-        var binding = new Binding(context.OwnerId, context.IsPreview ? null : context.Host.Id, context.Host.Kind,
+        var preview = context.IsPreview;
+        var binding = new Binding(context.OwnerId, preview ? null : context.Host.Id, kind,
             context.CredentialRevision, context.Credential, context.FetchAsync,
-            context.Services.GetRequiredService<IUserDbContextFactory>());
+            preview ? null : context.User?.Data
+                ?? throw new InvalidOperationException("A followed RSS source requires an opened user."));
         if (binding.Kind == FeedSourceKind.Opml)
         {
             features.Set<IFeedListFeature>(new ListFeature(binding));
         }
-        else if (binding.Kind == FeedSourceKind.Feed)
+        else
         {
             features.Set<IFeedEntriesFeature>(new EntriesFeature(binding));
         }
@@ -38,7 +40,7 @@ internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
     // Features capture only the setup they read with; the context itself isn't kept.
     private sealed record Binding(Guid OwnerId, Guid? SourceId, FeedSourceKind Kind, Guid CredentialRevision,
         IFeedCredential? Credential, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> FetchAsync,
-        IUserDbContextFactory Contexts);
+        IUserData? Data);
 
     private static async Task<(FeedResponse Response, bool Unchanged, RssFeedStateUpdate? Update)> ReadAsync(
         Binding binding, CancellationToken ct)
@@ -65,7 +67,8 @@ internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
             return null;
         }
 
-        await using var db = await binding.Contexts.CreateDbContextAsync(ct);
+        var data = binding.Data ?? throw new InvalidOperationException("A followed RSS source requires owner data.");
+        await using var db = await data.CreateDbContextAsync(ct);
         if (db.CurrentOwnerId != binding.OwnerId)
         {
             throw new InvalidOperationException("RSS state reads require the source owner's context.");

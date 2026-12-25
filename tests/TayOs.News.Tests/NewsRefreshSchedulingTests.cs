@@ -38,12 +38,10 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
             _ => throw new InvalidOperationException("Paused and other-owner feeds must not be fetched.")
         }));
         await using var services = JobServices(factory, fetcher, TimeSpan.FromMinutes(1)).BuildServiceProvider();
-        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        await using var otherScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(other).User);
-        var otherJobs = otherScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        await using var user = await services.OpenNewsUserAsync(owner);
+        var orchestrator = user.Jobs;
+        await using var otherUser = await services.OpenNewsUserAsync(other);
+        var otherJobs = otherUser.Jobs;
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         using var scheduler = new NewsRefreshScheduler(services.GetRequiredService<IOwnerScopeFactory>(), Options.Create(new NewsRefreshOptions()), clock,
             services.GetRequiredService<ITransientFailureDetector>(), NullLogger<NewsRefreshScheduler>.Instance);
@@ -112,12 +110,10 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         await SeedAsync(factory, owner, "alpha");
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("No fetches in this test."));
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
-        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        await using var otherScope = await services.GetRequiredService<IServiceScopeFactory>()
-            .CreateUserScopeAsync(new TestCurrentUser(other).User);
-        var otherJobs = otherScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        await using var user = await services.OpenNewsUserAsync(owner);
+        var orchestrator = user.Jobs;
+        await using var otherUser = await services.OpenNewsUserAsync(other);
+        var otherJobs = otherUser.Jobs;
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
 
         Task Finish(string id, WorkItemStatus status) => db.Jobs.Where(job => job.Id == Guid.Parse(id))

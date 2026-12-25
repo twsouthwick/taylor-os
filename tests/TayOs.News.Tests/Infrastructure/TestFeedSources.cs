@@ -22,21 +22,29 @@ internal static class TestFeedSources
             builder.TayOs.AddRss();
         }
         builder.TayOs.AddNewsFeedSources();
-        return builder.Services.AddSingleton(Substitute.For<IUserDbContextFactory>()).BuildServiceProvider();
+        return builder.Services.BuildServiceProvider();
     }
 
     /// <summary>Registers RSS, News's feed links and the user host, so user scopes add the owner's sources to the user.</summary>
-    internal static void Register(IServiceCollection services)
+    internal static void Register(IServiceCollection services, Action<ITayOsBuilder>? configure = null)
     {
         var builder = Substitute.For<IHostApplicationBuilder>();
         builder.Services.Returns(services);
         builder.Properties.Returns(new Dictionary<object, object>());
         builder.TayOs.AddRss().AddNewsModel().AddNewsFeedSources();
+        configure?.Invoke(builder.TayOs);
         services.AddTayOsUserHost();
     }
 
-    internal static FeedSourceBinder Binder(Guid owner, PublicHttpFetcher fetcher, IServiceProvider services) =>
-        new(TestUsers.User(owner), fetcher, services);
+    internal static FeedSourceBinder Binder(Guid owner, PublicHttpFetcher fetcher, IServiceProvider services)
+    {
+        var user = TestUsers.Features(owner);
+        user.Features.Set<IUserData>(Substitute.For<IUserData>());
+        return new(user, fetcher, services);
+    }
+
+    internal static ValueTask<IOpenTayOsUser> OpenNewsUserAsync(this IServiceProvider services, Guid owner) =>
+        services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
 
     /// <summary>Keys a source bound without stored provider state under a followed source's <paramref name="id"/>.</summary>
     internal static IFeedSource As(Guid id, IFeedSource source) => new KeyedSource(id, source);

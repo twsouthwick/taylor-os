@@ -4,10 +4,8 @@ using Microsoft.AspNetCore.Http.Features;
 namespace TayOs.News;
 
 internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceBinder binder, NewsOpmlListStore lists,
-    ICurrentUser currentUser) : INewsSubscriptionStore
+    ITayOsUser user) : INewsSubscriptionStore
 {
-    private Guid Owner => currentUser.User.Id;
-
     public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
 
     public async Task<bool> HasSourcesAsync(CancellationToken ct = default) =>
@@ -32,7 +30,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
         var document = await PublicHttpFetcher.ReadBoundedAsync(opml, "The OPML file exceeds 1 MiB.", ct,
             INewsSubscriptionStore.MaxOpmlBytes);
         var rows = await PreviewRowsAsync(document, (urls, token) => store.ExistingAsync(urls, token), ct);
-        return new NewsImportPreview(Owner, rows);
+        return new NewsImportPreview(user.Id, rows);
     }
 
     internal async Task<IReadOnlyList<ImportRow>> PreviewRowsAsync(byte[] document,
@@ -125,7 +123,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
 
     public Task<int> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
     {
-        if (preview.OwnerId != Owner)
+        if (preview.OwnerId != user.Id)
         {
             throw new InvalidOperationException("The OPML preview belongs to a different owner.");
         }
