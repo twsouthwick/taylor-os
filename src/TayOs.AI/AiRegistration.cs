@@ -5,9 +5,10 @@ public static class AiRegistration
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
-        /// Registers model access behind <c>Microsoft.Extensions.AI</c>: Copilot as the scoped <see cref="IChatClient"/>,
-        /// the configured endpoint as the <see cref="IEmbeddingGenerator{TInput, TEmbedding}"/> (none when it isn't
-        /// configured), and the Copilot session journal with its tables, lifecycle and retention. Agent factories
+        /// Registers model access behind <c>Microsoft.Extensions.AI</c>: each user's Copilot client as its
+        /// <see cref="IChatClient"/>, the configured endpoint as the owner-agnostic
+        /// <see cref="IEmbeddingGenerator{TInput, TEmbedding}"/> (none when it isn't configured), and each user's Copilot
+        /// session journal with its tables, lifecycle and retention. Agent factories
         /// registered earlier, such as test fakes, take precedence.
         /// </summary>
         public ITayOsBuilder AddAI()
@@ -26,6 +27,7 @@ public static class AiRegistration
                 provider => provider.GetRequiredService<CopilotSessionLifecycle>()));
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IAccountRemovalObserver, CopilotSessionLifecycle>(
                 provider => provider.GetRequiredService<CopilotSessionLifecycle>()));
+            tayOs.AddUserCopilot();
             tayOs.AddUserPresence<OwnerCopilotSessions, OwnerCopilotSessionsLink>();
             return tayOs.AddDbModelPlugin<CopilotSessionModel>().AddRetentionPolicy<CopilotSessionRetention>();
         }

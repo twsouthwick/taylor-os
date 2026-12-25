@@ -27,8 +27,8 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var time = new FakeTimeProvider(Now);
         var protection = new EphemeralDataProtectionProvider();
         var jobData = new ProtectedJobData(protection);
-        CopilotSessionStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner),
-            protection, time, new JobStateStore(contexts.For(owner), jobData));
+        CopilotSessionStore store(Guid owner) => new(contexts.User(owner), protection, time,
+            new JobStateStore(contexts.For(owner), jobData));
         var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
         var aliceJob = await AddJobAsync(contexts, alice, WorkItemStatus.Running, attempts: 1);
         var bobJob = await AddJobAsync(contexts, bob, WorkItemStatus.Running, attempts: 1);
@@ -195,7 +195,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var (owner, other) = (Guid.NewGuid(), Guid.NewGuid());
         JobStateStore jobs(Guid id) => new(contexts.For(id), jobData);
         CopilotSessionStore sessions(Guid id) =>
-            new(contexts.For(id), new TestCurrentUser(id), protection, TimeProvider.System, jobs(id));
+            new(contexts.User(id), protection, TimeProvider.System, jobs(id));
         JobQueue queue(Guid id) => new(new UserDbContextFactory(new TestCurrentUser(id), factory), new TestCurrentUser(id),
             signals, jobData, changes, registrations: TestJobRegistrations.Platform);
         var systemJobs = new JobSystemStore(new SystemDbContextFactory(factory),

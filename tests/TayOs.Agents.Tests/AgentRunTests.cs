@@ -497,7 +497,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         services.AddSingleton(new ProtectedCache(protection));
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IAgentFactory>(agent);
-        services.AddCopilotChatClient();
+        builder.TayOs.AddUserCopilot();
+        services.AddTayOsUserHost();
         services.AddSingleton<ITestAgentReadSource>(access);
         builder.TayOs.AddTestAgentTools();
         services.AddTayOsCopilotSessions();
