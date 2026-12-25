@@ -88,7 +88,9 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         {
             return await workflow.Value.Step(definition.Instructions, context, RecheckAsync, ct);
         }
-        var toolSession = tools.OpenSession(approval, () => RequireInference(saved.Input), ct);
+        var timeZone = saved.Input.Schedule?.TimeZoneId is { } id && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone)
+            ? zone : null;
+        var toolSession = tools.OpenSession(approval, () => RequireInference(saved.Input), ct, timeZone);
         var preRead = builtIn?.Mode == BuiltInAgentMode.PreRead ? builtIn : null;
         var card = definition.CardOutput && preRead is null;
         var chatOptions = new ChatOptions

@@ -13,7 +13,7 @@ public sealed record CalendarAgenda(AgendaDay[] Days, CalendarConflict[] Conflic
         var supplied = snapshots.ToArray();
         var sources = supplied.OfType<CalendarSnapshot>().Where(s => s.Calendars.Length > 0).ToArray();
         var covered = sources.Length > 0 && !supplied.Contains(null) && sources.All(s => s.From <= from && s.Until >= until);
-        var events = sources.SelectMany(s => s.Calendars).SelectMany(c => c.Events)
+        var events = sources.SelectMany(s => s.Calendars).SelectMany(c => c.Events).Select(e => e.ResolveFloating(zone))
             .Where(e => !e.IsCancelled && (e.AllDayStart is { } day
                 ? day < today.AddDays(7) && e.AllDayEnd > today
                 : e.Start < until && e.End > from))
