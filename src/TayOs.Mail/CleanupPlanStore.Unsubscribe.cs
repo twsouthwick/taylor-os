@@ -19,7 +19,7 @@ internal sealed partial class CleanupPlanStore
     /// </summary>
     public async Task<IReadOnlyList<OneClickUnsubscribeCandidate>> UnsubscribeCandidatesAsync(Guid planId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var items = await db.CleanupPlanItems.AsNoTracking()
             .Where(i => i.PlanId == planId && i.Action == MailSuggestion.Delete && !i.Declined)
             .Select(i => new { i.GroupKey, i.ProviderMessageId, i.ReceivedAtUtc, i.UnsubscribeStatus })
@@ -37,7 +37,7 @@ internal sealed partial class CleanupPlanStore
     /// </summary>
     public async Task EnsureUnsubscribeCheckCurrentAsync(string alias, Guid grantRevision, JobLease lease, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         if (!await platform.Grants(db).AnyAsync(a => a.Alias == alias && a.Revision == grantRevision && a.CanMoveMail, ct))
         {
@@ -58,7 +58,7 @@ internal sealed partial class CleanupPlanStore
     public async Task<CleanupPlanView?> SaveUnsubscribeChecksAsync(Guid planId, JobLease lease,
         IReadOnlyList<(OneClickUnsubscribeCandidate Candidate, OneClickUnsubscribeResult Result)> checks, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
@@ -108,7 +108,7 @@ internal sealed partial class CleanupPlanStore
     public async Task<CleanupPlanView?> SetUnsubscribeSelectedAsync(string alias, Guid planId, string groupKey, bool selected,
         CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var now = time.GetUtcNow();
@@ -138,7 +138,7 @@ internal sealed partial class CleanupPlanStore
     public async Task<(CleanupStartResult Result, Uri? Endpoint)> AuthorizeUnsubscribeSendAsync(Guid planId, string messageId,
         JobLease lease, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.AsNoTracking()
@@ -194,7 +194,7 @@ internal sealed partial class CleanupPlanStore
     /// </summary>
     public async Task RecordUnsubscribeOutcomeAsync(Guid planId, string messageId, CleanupUnsubscribeOutcome outcome, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await db.CleanupPlanItems.Where(i => i.PlanId == planId && i.ProviderMessageId == messageId
                 && i.UnsubscribeOutcome == CleanupUnsubscribeOutcome.Attempting)
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.UnsubscribeOutcome, outcome), ct);

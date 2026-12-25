@@ -148,8 +148,6 @@ internal static class InboxSyncRegistration
             services.TryAddSingleton<InboxTriageWake>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobCompletionObserver, InboxTriageWake>(
                 sp => sp.GetRequiredService<InboxTriageWake>()));
-            services.TryAddScoped<InboxTriageStore>();
-            services.TryAddScoped<IInboxTriage>(provider => provider.GetRequiredService<InboxTriageStore>());
             services.TryAddScoped<InboxTriageInference>();
             // SyncInbox reads connected Inboxes read-only into local storage. A manual or scheduled sync, or automatic triage,
             // is acknowledged as the connection's active one.

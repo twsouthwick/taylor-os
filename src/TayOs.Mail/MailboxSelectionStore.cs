@@ -1,10 +1,10 @@
 namespace TayOs.Mail;
 
-internal sealed class MailboxSelectionStore(IUserDbContextFactory contexts) : IMailboxSelectionStore
+internal sealed class MailboxSelectionStore(ITayOsUser user) : IMailboxSelectionStore
 {
     public async Task<MailboxSelectionState> LoadAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var connections = db.AccountConnections;
         var selected = await db.MailboxSelections.AsNoTracking()
             .Select(s => new { s.ConnectionAlias, s.UpdatedAtUtc, Provider = connections.Where(a => a.Alias == s.ConnectionAlias)
@@ -20,7 +20,7 @@ internal sealed class MailboxSelectionStore(IUserDbContextFactory contexts) : IM
 
     public async Task SaveAsync(MailboxSelectionState state, CancellationToken ct)
     {
-        await using var locked = await OwnerLockedDb.OpenAsync(contexts, ct);
+        await using var locked = await OwnerLockedDb.OpenAsync(user.Data, ct);
         var db = locked.Db;
         var selection = await db.MailboxSelections.SingleOrDefaultAsync(ct);
 
@@ -62,17 +62,5 @@ internal sealed class MailboxSelectionStore(IUserDbContextFactory contexts) : IM
 
         await db.SaveChangesAsync(ct);
         await locked.CommitAsync(ct);
-    }
-}
-
-internal static class MailboxSelectionRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddMailboxSelection()
-        {
-            builder.Builder.Services.TryAddScoped<IMailboxSelectionStore, MailboxSelectionStore>();
-            return builder;
-        }
     }
 }

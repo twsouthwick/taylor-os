@@ -58,7 +58,7 @@ internal sealed partial class InboxStore
 
     public async Task<InboxOverview> GetOverviewAsync(InboxQuery query, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, platform, ct);
         var readable = InboxQueries.ReadableMessages(db, platform);
         var filtered = InboxQueries.Filter(readable, query, textQueries);
@@ -76,7 +76,7 @@ internal sealed partial class InboxStore
 
     public async Task<InboxMessageView?> GetMessageAsync(string alias, string messageId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var message = InboxQueries.ReadableMessages(db, platform)
             .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId);
         foreach (var group in Enum.GetValues<InboxGroup>())
@@ -91,7 +91,7 @@ internal sealed partial class InboxStore
 
     public async Task<InboxToday> GetTodayAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, platform, ct);
         var aliases = mailboxes.Where(mailbox => mailbox.CanReadMail).Select(mailbox => mailbox.Alias).ToArray();
@@ -146,7 +146,7 @@ internal sealed partial class InboxStore
     public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(string? connectionAlias, int maxMessages,
         CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await user.Data.CreateDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         var messages = await InboxQueries.ReadableMessages(db, platform)
             .Where(m => m.HandledAtUtc == null && (connectionAlias == null || m.MailboxAlias == connectionAlias))
@@ -162,7 +162,7 @@ internal sealed partial class InboxStore
     public async Task<MailContent?> ReadMessageAsync(string connectionAlias, string messageId,
         CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await user.Data.CreateDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         var message = await InboxQueries.ReadableMessages(db, platform)
             .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
@@ -183,7 +183,7 @@ internal sealed partial class InboxStore
     public async Task<IReadOnlyList<MailContent>?> ReadThreadAsync(string connectionAlias, string messageId,
         int maxMessages, CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await user.Data.CreateDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         var selected = await InboxQueries.ReadableMessages(db, platform)
             .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
@@ -210,7 +210,7 @@ internal sealed partial class InboxStore
 
     public async Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var accounts = platform.Accounts(db);
         var unreadable = platform.AccountsWithoutMailRead(db);
         var syncs = db.InboxSyncStates;
@@ -229,7 +229,7 @@ internal sealed partial class InboxStore
     public async Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(string? connectionAlias,
         DateTimeOffset? activeSince, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var all = db.InboxMessages;
         var allSent = db.SentMailMessages;
         var messages = ReadableThreadMessages(db)
@@ -274,7 +274,7 @@ internal sealed partial class InboxStore
 
         var wanted = messages.ToHashSet();
         var ids = wanted.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).ToList();
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var stored = await ReadableThreadMessages(db)
             .Where(m => ids.Contains(m.ProviderMessageId))
@@ -309,7 +309,7 @@ internal sealed partial class InboxStore
         var wanted = messages.ToHashSet();
         var aliases = wanted.Select(m => m.MailboxAlias).Distinct(StringComparer.Ordinal).ToList();
         var ids = wanted.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).ToList();
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         // Saved bodies are shown only while the account can still read mail; a disconnected source keeps its previews.
         var readable = (await platform.Mailboxes(db).Where(a => aliases.Contains(a.Alias)).Select(a => a.Alias).ToListAsync(ct))

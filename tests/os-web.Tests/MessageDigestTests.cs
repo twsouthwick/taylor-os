@@ -471,7 +471,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
             {
                 agents = new RecordingAgents(() => test!.Agent);
                 services.AddSingleton<IAgentFactory>(agents);
-                services.AddScoped<IMessageThreadSource>(provider => threads.For(provider.GetRequiredService<ICurrentUser>()));
+                services.AddSingleton(new UserMailOverrides { Threads = threads.For });
             });
             // The digest keeps only threads whose connection still exists.
             await ConnectAsync(test, test.OwnerId, "work", "home", "planning");

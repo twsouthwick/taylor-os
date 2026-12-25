@@ -4,7 +4,7 @@ internal sealed partial class MailFolderStore
 {
     public async Task<IReadOnlyList<SavedMailFolder>> ListReadableAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var mailboxes = platform.Mailboxes(db);
         var messages = db.MailFolderMessages;
         return await (from folder in db.WatchedMailFolders.AsNoTracking()
@@ -20,7 +20,7 @@ internal sealed partial class MailFolderStore
     {
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var messages = ReadableMessages(db, folder);
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -37,7 +37,7 @@ internal sealed partial class MailFolderStore
 
     public async Task<SavedFolderReading?> ReadPreviewAsync(MailFolderKey folder, string messageId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var row = await ReadableMessages(db, folder).SingleOrDefaultAsync(m => m.ProviderMessageId == messageId, ct);
         if (row is null)
         {

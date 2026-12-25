@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Fakes;
 using Xunit;
 
 namespace TayOs.Tests.Infrastructure;
@@ -78,7 +79,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         configure?.Invoke(services);
         services.TryAddSingleton<IAgentFactory>(new Agents(this));
         services.TryAddScoped<IChatClient, CopilotChatClient>();
-        builder.TayOs.AddMail().AddJobs().AddUserFeatures()
+        UserMailOverrides.Register(builder.TayOs.AddMail()).AddJobs().AddUserFeatures()
             .AddSystemDbContextFactory().AddJobStateStore().AddConnectedAccountState();
         builder.RegisterTestAccountProviders();
         if (includeSyntheticProvider)

@@ -14,6 +14,7 @@ using TayOs.Models;
 using TayOs.News;
 using TayOs.Services;
 using TayOs.Services.Agents;
+using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -99,16 +100,15 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         services.AddSingleton(grants);
         services.AddSingleton<IChatClient>(chat);
         services.AddSingleton(accounts);
+        services.AddSingleton(new UserMailOverrides { Content = _ => mail, Briefings = _ => inbox });
         services.AddJobSystemStore();
         builder.TayOs.AddPlatform().AddSystemDbContextFactory().AddAgents().AddBuiltInAgent(new(
             "test.module-reads", "1", "Module reads", "Read selected sources.", "Summarize selected sources.",
             [.. sources.Select(source => new BuiltInAgentTool(source.Id, Required: false))]))
             .AddFeatureProvider<IUserFeatureContext, SyntheticSources>(order: 100);
-        if (omitted != Mail) builder.TayOs.AddMail();
+        if (omitted != Mail) UserMailOverrides.Register(builder.TayOs.AddMail());
         if (omitted != News) builder.TayOs.AddNews();
         if (omitted != Calendar) builder.TayOs.AddCalendar();
-        services.AddSingleton(mail);
-        services.AddSingleton(inbox);
         services.AddSingleton(agenda);
 
         await using var host = services.BuildServiceProvider();

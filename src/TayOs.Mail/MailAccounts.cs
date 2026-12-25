@@ -15,12 +15,12 @@ internal sealed record MailGrant
 /// Reads the current owner's connection state for mail work, and resolves the account's bound features. A feature is
 /// bound for the grant current when it's resolved; writes stay fenced on the revision read here.
 /// </summary>
-internal sealed class MailAccounts(IUserDbContextFactory contexts, MailPlatform platform, ITayOsUser user,
+internal sealed class MailAccounts(ITayOsUser user, MailPlatform platform,
     IConnectedAccountRevisions revisions)
 {
     public async Task<MailGrant?> GetGrantAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await platform.Grants(db).SingleOrDefaultAsync(grant => grant.Alias == alias, ct);
     }
 
@@ -39,22 +39,10 @@ internal sealed class MailAccounts(IUserDbContextFactory contexts, MailPlatform 
     /// <summary>Makes content cached with the connection's earlier grant unreachable.</summary>
     public async Task InvalidateCacheAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
         await platform.InvalidateCacheAsync(db, alias, ct);
         await transaction.CommitAsync(ct);
-    }
-}
-
-internal static class MailAccountsRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddMailAccounts()
-        {
-            builder.Builder.Services.TryAddScoped<MailAccounts>();
-            return builder;
-        }
     }
 }
