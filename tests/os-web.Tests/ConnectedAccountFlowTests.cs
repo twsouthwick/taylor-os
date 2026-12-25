@@ -48,7 +48,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var binder = test.Alice.GetRequiredService<IConnectedAccountBinder>();
         foreach (var provider in providers)
         {
-            var store = test.Alice.GetRequiredKeyedService<IProviderAccountStore>(provider.Kind.Id);
+            var store = test.Alice.GetRequiredService<ITayOsUser>().AccountStore(provider.Kind.Id);
             var grants = await store.LoadAllAsync(default);
             Assert.Equal(5, grants.Length);
             foreach (var grant in grants)
@@ -85,14 +85,11 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var contexts = new OwnerContexts(factory);
-        IProviderAccountStore storeFor(Guid owner)
-        {
-            var jobStore = new JobStateStore(contexts.For(owner), new ProtectedJobData(protection));
-            return PostgresTestDatabase.CreateAccountStore(ConnectedAccountProviders.Google, contexts.For(owner),
-                TestUsers.User(owner), protection, clock, changes, jobStore);
-        }
-        var store = storeFor(ownerId);
-        await using var host = await ConnectedAccountTestHost.StartAsync(storeFor, clock, inMemory: false);
+        var store = await PostgresTestDatabase.CreateAccountStoreAsync(ConnectedAccountProviders.Google, ownerId,
+            contexts.For(ownerId), protection, clock, changes, new JobStateStore(contexts.For(ownerId), new ProtectedJobData(protection)));
+        await using var host = await ConnectedAccountTestHost.StartAsync(
+            owner => owner == ownerId ? store : throw new InvalidOperationException("Only the signed-in owner has a store."),
+            clock, inMemory: false);
         using var browser = await host.SignInAsync(ownerId);
         var mailbox = host.Provider.Seed(ownerId, "provider-subject", "synthetic@example.test");
         const string connect = "/auth/accounts/google/connect";

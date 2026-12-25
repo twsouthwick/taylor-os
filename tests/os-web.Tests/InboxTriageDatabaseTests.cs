@@ -227,7 +227,8 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
         await run.QueueAsync();
         var queuedBeforeReconnect = await run.ClaimAsync();
-        var accounts = test.Services.For<AccountConnections>(test.OwnerId);
+        await using var users = new OpenedUsers(test.Services);
+        var accounts = await users.AccountsAsync(test.OwnerId);
         var grant = (await accounts.GetGrantAsync(alias, default))!;
         Assert.Equal("reconnected", await accounts.SaveAsync("graph", new(alias, grant.Revision),
             new("mail", "mail"), grant.Tokens, default));

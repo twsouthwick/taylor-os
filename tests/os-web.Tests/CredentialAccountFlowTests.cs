@@ -69,8 +69,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var aliceBrowser = await host.SignInAsync(alice);
         using var bobBrowser = await host.SignInAsync(bob);
         await using var scope = await host.Services.CreateUserScopeAsync(alice);
-        var store = scope.ServiceProvider.GetRequiredKeyedService<IProviderAccountStore>(ProviderId);
         var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var store = user.AccountStore(ProviderId);
 
         using (var denied = await PostAsync(aliceBrowser, Connect, Address, OldSecret, antiforgery: false))
             Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
@@ -114,7 +114,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var renewed = (await store.GetGrantAsync(alias, default))!;
         Assert.Equal("School calendar", renewed.DisplayName);
         Assert.NotEqual(original.Revision, renewed.Revision);
-        await scope.ServiceProvider.GetRequiredKeyedService<ICredentialAccountStore>(ProviderId)
+        await user.CredentialAccountStore(ProviderId)
             .MarkCredentialRejectedAsync(alias, original.Revision, default);
         Assert.False((await store.GetGrantAsync(alias, default))!.CredentialRejected);
         account = (await user.ReadAccountAsync(alias, default))!;

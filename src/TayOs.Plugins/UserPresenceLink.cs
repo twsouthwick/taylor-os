@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using TayOs.Models;
 using TayOs.Services;
@@ -47,8 +46,7 @@ public abstract class UserPresenceLink<TMarker> : IFeatureProvider<IUserFeatureC
                 if (_changed is { HasChanged: false })
                     return;
                 // Watch before reading, so a change that commits during the read fires the next refresh.
-                var owner = services.GetRequiredService<IOwnerChanges>();
-                var changed = new CompositeChangeToken([.. link.Topics.Select(owner.Watch)]);
+                var changed = new CompositeChangeToken([.. link.Topics.Select(user.Changes.Watch)]);
                 var has = await link.HasAsync(user, services, ct);
                 user.Features.Set(has ? link.Marker : null);
                 Volatile.Write(ref _changed, changed);

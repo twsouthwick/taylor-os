@@ -79,25 +79,18 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         builder.Services.AddTaylorOsExecutionScopes();
         builder.Services.RemoveAll<IDatabaseMigration>();
-        foreach (var definition in builder.TayOs.AccountProviders.ToArray())
-        {
-            if (definition.CredentialFields is not null)
-                continue;
-            var key = definition.Kind.Id;
-            builder.Services.RemoveAllKeyed<IProviderAccountStore>(key);
-            if (key == registration.ProviderId)
-                builder.Services.AddKeyedScoped<IProviderAccountStore>(key, (sp, _) =>
-                    stores(sp.GetRequiredService<ICurrentUser>().User.Id));
-            else
-                builder.Services.AddKeyedSingleton(key, Substitute.For<IProviderAccountStore>());
-        }
+        var oauthProviders = builder.TayOs.AccountProviders.Where(definition => definition.CredentialFields is null)
+            .Select(definition => definition.Kind.Id).ToHashSet(StringComparer.Ordinal);
+        var otherStores = Substitute.For<IProviderAccountStore>();
+        builder.TayOs.UseAccountStores((owner, key) => !oauthProviders.Contains(key) ? null
+            : key == registration.ProviderId ? stores(owner) : otherStores);
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddSingleton<FakeMailProvider>();
         builder.AddConnectedAccounts();
         builder.Services.RemoveAllKeyed<IAccountProvider>(registration.ProviderId);
         builder.Services.AddKeyedSingleton<IAccountProvider>(registration.ProviderId, (services, _) =>
             new FakeAccountProvider(services.GetRequiredService<FakeMailProvider>()));
-        builder.TayOs.UseFakeAccountLinks();
+        builder.TayOs.UseFakeAccountLinks().AddUserFeatures();
         builder.Services.AddAuthentication(OidcSignIn.CookieScheme).AddCookie();
         builder.Services.AddOptions<CookieAuthenticationOptions>(OidcSignIn.CookieScheme)
             .Configure<OwnerSessions>((options, sessions) =>
