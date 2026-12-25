@@ -26,6 +26,7 @@ internal static class MailJobHost
         builder.Services.TryAddScoped<IChatClient, CopilotChatClient>();
         builder.TayOs.AddMail();
         builder.Services.AddJobTestUser();
+        builder.Services.AddTaylorOsExecutionScopes();
         return builder.Services.BuildServiceProvider();
     }
 
@@ -49,7 +50,10 @@ internal static class MailJobHost
         JobContext execution, CancellationToken ct)
     {
         var registration = Assert.Single(services.GetServices<JobRegistration>(), registration => registration.Kind == kind);
-        await using var scope = services.CreateAsyncScope();
+        // As the worker does, the handler runs in the scope of the job owner's opened user.
+        await using var user = await services.GetRequiredService<TayOsUsers>()
+            .OpenAsync(TestUsers.Identity(execution.User.Id), ct);
+        var scope = Assert.IsAssignableFrom<IServiceScope>(user);
         return await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(payload), execution, ct);
     }
 

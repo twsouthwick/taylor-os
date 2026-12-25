@@ -20,6 +20,7 @@ using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
 
@@ -119,7 +120,7 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAntiforgery();
         builder.Services.AddScoped<FixtureUser>();
         builder.Services.AddScoped<ITayOsUser>(services => services.GetRequiredService<FixtureUser>());
-        builder.Services.AddCascadingValue<ICurrentUser>(services => services.GetRequiredService<FixtureUser>());
+        builder.Services.AddFixtureUsers(() => new FixtureUser());
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>();
@@ -136,6 +137,7 @@ public sealed class AccountSetupBrowserTests
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseFixtureUser();
         app.UseAntiforgery();
         app.MapStaticAssets();
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();

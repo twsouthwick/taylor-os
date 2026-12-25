@@ -70,7 +70,7 @@ public sealed class TayOsUserFeaturesTests
         scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(TestUsers.Identity(Guid.NewGuid()));
 
         var error = Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<ITayOsUser>());
-        Assert.Contains("hasn't been built", error.Message);
+        Assert.Contains("hasn't been opened", error.Message);
         Assert.Empty(scope.ServiceProvider.GetRequiredService<LinkLog>().Ran);
     }
 

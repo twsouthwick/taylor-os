@@ -332,6 +332,7 @@ public sealed class AgentRunsTabTests
     {
         await using var ui = new BunitContext();
         ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(Guid.NewGuid()));
+        ui.AddCurrentUser();
         List<Func<PrivateAgentDraft, PrivateAgentDraft>> agentChanges = [];
         var agent = ui.Render<PrivateAgents>(parameters => parameters
             .Add(c => c.Context, new([], null, default, default))
@@ -366,6 +367,7 @@ public sealed class AgentRunsTabTests
     {
         await using var ui = new BunitContext();
         ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(Guid.NewGuid()));
+        ui.AddCurrentUser();
         var source = new BuiltInSourceChoice("mail", "Mail", "Mail source", true,
             [new("calendar-only", "Personal (no read mail access)") { Disabled = true }], "Add read mail access in Accounts.");
         var draft = new AgentScheduleDraft(null, null, "agent", "0 7 * * *", "UTC", new Dictionary<string, string>());
@@ -664,6 +666,7 @@ public sealed class AgentRunsTabTests
         layout.SetupVoid("restoreList", _ => true);
         changes = new FakeOwnerChanges(owner);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
+        ui.AddCurrentUser();
         ui.Services.AddSingleton(source);
         if (catalog is null)
         {

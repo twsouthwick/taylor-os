@@ -1378,6 +1378,7 @@ public sealed class MailTabTests
         var context = new BunitContext();
         context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         context.Services.AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId));
+        context.AddCurrentUser();
         context.Services.AddSingleton<IMailPaneInbox>(inbox);
         context.Services.AddSingleton<IMailFolderBrowsing>(browsing ?? new FakeFolderBrowser());
         context.Services.AddSingleton<IMailPaneCleanup>(cleanup ?? new FakeCleanup());

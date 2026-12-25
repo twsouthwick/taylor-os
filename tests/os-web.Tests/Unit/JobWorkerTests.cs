@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -43,7 +44,7 @@ public sealed class JobWorkerTests
         });
         Func<IServiceProvider, JobContext, Task<JobOutcome>>? run = null;
         registrations.AddScoped<IJobHandler<DashboardJobPayload>>(sp => new DelegateHandler(sp, run!));
-        registrations.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id));
+        registrations.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -59,7 +60,8 @@ public sealed class JobWorkerTests
 
             Assert.Equal(execution.Job.Id == alice.Id ? alice.OwnerId : bob.OwnerId, user.User.Id);
             Assert.Equal(user.User.Id, execution.User.Id);
-            Assert.Same(sp.GetRequiredService<ITayOsUser>(), execution.User);
+            // Services that still resolve the user from the job's scope see the user the worker opened.
+            Assert.Same(sp.GetRequiredService<ITayOsUser>().Features, execution.User.Features);
             return new(Partial, "Done.");
         };
         var handler = JobRegistration.For<DashboardJobPayload>(kind, replaySafe: true);
@@ -296,7 +298,8 @@ public sealed class JobWorkerTests
                 .Returns(call => run?.Invoke(call.ArgAt<DashboardJobPayload>(0), call.ArgAt<JobContext>(1), call.ArgAt<CancellationToken>(2))
                     ?? Task.FromResult(new JobOutcome(Partial, "Done.")));
             var services = new ServiceCollection().AddScoped(_ => Handler).AddSingleton(Queue).AddSingleton(Claims);
-            services.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id));
+            // The worker opens each job's user through the user features.
+            services.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
             services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
             var failures = Substitute.For<ITransientFailureDetector>();

@@ -74,19 +74,6 @@ public sealed class JobRegistrationTests
     }
 
     [Fact]
-    public async Task AHandlerRunsOnlyInItsOwnersScope()
-    {
-        using var provider = new ServiceCollection().AddSingleton(_handler)
-            .AddSingleton(TestUsers.Features(Guid.NewGuid())).BuildServiceProvider();
-        var registration = JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
-
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            registration.RunAsync(provider, JsonSerializer.Serialize(Payload), _execution, default));
-
-        await _handler.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
-    }
-
-    [Fact]
     public void AResultSectionCantReuseAResultPropertyName()
     {
         var result = new JobResult([], [], 0, 0);

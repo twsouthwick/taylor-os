@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Components;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using TayOs.Accounts;
 using TayOs.Models;
@@ -35,27 +34,22 @@ public abstract class PaneComponent : ComponentBase, IDisposable
     [CascadingParameter]
     public PaneNavigation? Navigation { get; set; }
 
+    /// <summary>The signed-in user the dashboard's user boundary cascades, or null outside a signed-in dashboard.</summary>
     [CascadingParameter]
-    protected ICurrentUser? CurrentUser { get; set; }
-
-    protected TayOsUser User => CurrentUser?.User
-        ?? throw new UnauthorizedAccessException("A signed-in Taylor OS owner is required.");
-
-    [Inject]
-    private IServiceProvider Services { get; set; } = default!;
+    public ITayOsUser? User { get; set; }
 
     /// <summary>
-    /// Reloads and re-renders whenever <paramref name="topic"/> changes for the context's owner, until the pane is disposed.
-    /// Overlapping changes run one more reload after the current one. Does nothing without an owner.
+    /// Reloads and re-renders whenever <paramref name="topic"/> changes for the cascaded user, until the pane is disposed.
+    /// Overlapping changes run one more reload after the current one. Does nothing without a user.
     /// </summary>
     protected void Watch(ChangeTopic topic, Func<Task> reload) => Watch([topic], reload);
 
     /// <summary>Reloads once for a change to any of <paramref name="topics"/>, as <see cref="Watch(ChangeTopic, Func{Task})"/>.</summary>
     protected void Watch(IReadOnlyCollection<ChangeTopic> topics, Func<Task> reload)
     {
-        if (_disposed || Context.OwnerId is null || topics.Count == 0)
+        if (_disposed || User is null || topics.Count == 0)
             return;
-        var changes = Services.GetRequiredService<IOwnerChanges>();
+        var changes = User.Changes;
         WatchTokens(topics.Distinct().Select(topic => (Func<IChangeToken>)(() => changes.Watch(topic))), reload);
     }
 
@@ -64,7 +58,7 @@ public abstract class PaneComponent : ComponentBase, IDisposable
 
     private void WatchTokens(IEnumerable<Func<IChangeToken>> tokens, Func<Task> reload)
     {
-        if (_disposed || Context.OwnerId is null)
+        if (_disposed || User is null)
         {
             return;
         }

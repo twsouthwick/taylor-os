@@ -150,6 +150,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.Services.AddSingleton(calendars(owner));
             ui.Services.AddSingleton(new TodayPaneFeatures(Mail: true, Calendar: true, News: false));
             ui.Services.AddSingleton<IOwnerChanges>(ownerUser.Changes);
+            ui.Services.AddCascadingValue<ITayOsUser>(_ => ownerUser);
             ui.Services.AddSingleton(settings);
             // No mailbox is connected; Today shows only the agenda.
             var inbox = Substitute.For<IMailInbox>();

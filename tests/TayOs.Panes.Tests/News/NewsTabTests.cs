@@ -120,6 +120,7 @@ public sealed class NewsTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(store);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
         var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context,
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 
@@ -685,6 +686,7 @@ public sealed class NewsTabTests
         await using var context = CreateContext(new FakeSubscriptions([Daily], [entry]), credentials: settings);
         var changes = new FakeOwnerChanges(OwnerId);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
         var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context,
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
         await SelectStory(tab, "Protected story");
@@ -835,6 +837,7 @@ public sealed class NewsTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(store);
         context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
         var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context,
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 

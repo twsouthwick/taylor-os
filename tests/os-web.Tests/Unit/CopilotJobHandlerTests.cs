@@ -371,10 +371,8 @@ public sealed class CopilotJobHandlerTests
         Assert.True(registrations[MailJobKinds.ClassifyMessages].ReplaySafe);
         Assert.True(registrations[MailJobKinds.SummarizeMessages].ReplaySafe);
 
-        await using var scope = services.CreateAsyncScope();
-        var failed = await Assert.ThrowsAsync<JobFailedException>(() => registrations[MailJobKinds.ClassifyMessages]
-            .RunAsync(scope.ServiceProvider, """{"Source":"mail","Title":"Classify","Description":null}""",
-                Execution(Owner, MailJobKinds.ClassifyMessages), default));
+        var failed = await Assert.ThrowsAsync<JobFailedException>(() => services.RunJobAsync(MailJobKinds.ClassifyMessages,
+            new DashboardJobPayload("mail", "Classify", null), Execution(Owner, MailJobKinds.ClassifyMessages), default));
         Assert.Equal("copilot_not_configured", failed.ErrorCode);
     }
 

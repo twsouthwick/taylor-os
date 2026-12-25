@@ -10,7 +10,8 @@ namespace TayOs.Data;
 
 /// <summary>
 /// Builds a scope's <see cref="ITayOsUser"/> once, through the <see cref="IUserFeatureContext"/> chain, after the scope's
-/// owner is bound. User scopes, requests and circuits await <see cref="BuildAsync"/>; resolving the user before then throws.
+/// owner is bound. User scopes await <see cref="BuildAsync"/>; requests and circuits <see cref="Adopt"/> the user they open.
+/// Resolving the user before then throws.
 /// </summary>
 internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser current)
 {
@@ -19,8 +20,8 @@ internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser curr
     private ITayOsUser? _user;
 
     public ITayOsUser User => Volatile.Read(ref _user) ?? throw new InvalidOperationException(
-        "The Taylor OS user hasn't been built for this scope. Open user scopes with CreateUserScopeAsync, or bind the "
-        + "owner through the request or circuit, before resolving ITayOsUser.");
+        "The Taylor OS user hasn't been opened for this scope. Open user scopes with CreateUserScopeAsync, or read the "
+        + "user the request, circuit or job hands over, rather than resolving ITayOsUser.");
 
     /// <summary>Runs the user feature chain for the bound owner. Later calls return the first build.</summary>
     public Task BuildAsync(CancellationToken ct)
@@ -28,6 +29,26 @@ internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser curr
         lock (_gate)
         {
             return _build ??= BuildCoreAsync(ct);
+        }
+    }
+
+    /// <summary>
+    /// Exposes a user that a request or circuit opened through <see cref="TayOsUsers"/> as this scope's user, so services
+    /// that still resolve <see cref="ITayOsUser"/> see the same user the entry point hands to code. The opener keeps
+    /// ownership and disposes it.
+    /// </summary>
+    public void Adopt(ITayOsUser user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        if (user.Id != current.User.Id)
+            throw new UnauthorizedAccessException("A scope adopts only its own owner's user.");
+
+        lock (_gate)
+        {
+            if (_build is not null)
+                throw new InvalidOperationException("This scope's Taylor OS user is already set.");
+            _build = Task.CompletedTask;
+            Volatile.Write(ref _user, user);
         }
     }
 
@@ -85,7 +106,7 @@ internal static class TayOsUserHostExtensions
 {
     extension(IServiceCollection services)
     {
-        /// <summary>Exposes each scope's built <see cref="ITayOsUser"/>, which user scopes, requests and circuits build when they bind their owner.</summary>
+        /// <summary>Exposes each scope's <see cref="ITayOsUser"/>, which user scopes build and requests and circuits adopt.</summary>
         public IServiceCollection AddTayOsUserHost()
         {
             services.TryAddScoped<TayOsUserHost>();
