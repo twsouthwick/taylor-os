@@ -10,7 +10,8 @@ namespace TayOs.Provider.Test;
 internal sealed record TestFeature(string Id, string DisplayName)
 {
     internal static TestFeature Tasks { get; } = new("tasks", "Sample Tasks");
-    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks];
+    internal static TestFeature Weather { get; } = new("weather", "Sample Weather");
+    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks, Weather];
 }
 
 internal sealed class TestFeatureChoice : IOwnedEntity

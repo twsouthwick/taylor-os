@@ -6,6 +6,7 @@ using TayOs.Data;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tasks;
+using TayOs.Weather;
 
 namespace TayOs.Provider.Test;
 
@@ -24,6 +25,8 @@ public static class TestProviderExtensions
                 .AddDbModelPlugin<TestFeatureModel>()
                 .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.TasksRead, typeof(ITaskReadFeature))
                 .AddFeatureProvider<IUserFeatureContext, TestSettingsLink>()
+                .AddFeatureProvider<IUserFeatureContext, TestWeatherUserLink>(order: 10)
+                .AddFeatureProvider<IWeatherPlaceFeatureContext, TestWeatherPlaceLink>(order: 10)
                 .AddFeatureProvider<IAccountFeatureContext, TestTasksLink>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ILocalAccountSource, TestAccounts>());
             services.AddSingleton(new ProviderAccountStateQuery(TestAccounts.Query) { RequiredProviderOptIn = TestAccounts.Kind.Id });

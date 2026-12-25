@@ -65,7 +65,8 @@ public sealed class WeatherTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged], LoadSavedAsync);
+        Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged,
+            IUserProviders.Changed, IIntegrationProviderFeatures.Changed], LoadSavedAsync);
         Watch(WeatherPaneView.ReadingsChanged, LoadReadingsAsync);
         _refreshFingerprint = RefreshFingerprint();
         ApplyRoute();
