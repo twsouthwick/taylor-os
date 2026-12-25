@@ -89,6 +89,29 @@ internal static class TestUsers
         CancellationToken ct = default) =>
         services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(Identity(owner), ct);
 
+    /// <summary>
+    /// Binds <paramref name="owner"/> to the context's scope for services that still read the owner from DI, and cascades
+    /// the owner's user as the dashboard's user boundary does. Call after the other registrations, since it resolves services.
+    /// </summary>
+    public static void BindCurrentUser(this BunitContext context, Guid owner)
+    {
+        context.Services.AddTaylorOsExecutionScopes();
+        context.Services.AddCascadingValue(services =>
+        {
+            var user = Features(owner);
+            user.Features.Set<IUserChanges>(new UserChanges(new LazyChanges(services)));
+            return user;
+        });
+        context.Services.GetRequiredService<CurrentUserScope>().Bind(Identity(owner));
+    }
+
+    private sealed class LazyChanges(IServiceProvider services) : IOwnerChanges
+    {
+        // Without registered changes the pane's watches never fire.
+        public IChangeToken Watch(ChangeTopic topic) => services.GetService<IOwnerChanges>()?.Watch(topic)
+            ?? new CancellationChangeToken(CancellationToken.None);
+    }
+
     /// <summary>Resolves <typeparamref name="T"/> from a new scope bound to <paramref name="owner"/>.</summary>
     public static T For<T>(this IServiceProvider services, Guid owner) where T : notnull
     {

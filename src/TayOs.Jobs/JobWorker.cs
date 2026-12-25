@@ -130,9 +130,11 @@ internal sealed class JobWorker(
             {
                 // The handler reads its user only from the context. Disposing the user after the handler releases its resources.
                 await using var user = await scopes.OpenUserAsync(job.OwnerId, execution.Token);
-                // Handlers still resolve from the user's own scope until their stores move onto the user.
+                // Handlers resolve from the opened user's own scope, so the context's user is the scope's owner.
                 services = (user as IServiceScope)?.ServiceProvider
                     ?? throw new InvalidOperationException("Job handlers run in their opened user's scope.");
+                if (user.Id != job.OwnerId)
+                    throw new UnauthorizedAccessException("A job's handler runs only as its owner.");
                 log = services.GetService<JobLogStore>()?.StartAttempt(job, stoppingToken);
                 var registration = _handlers[job.Kind];
                 var context = new WorkerJobContext(job, user, registration.Connection, leases, log);
