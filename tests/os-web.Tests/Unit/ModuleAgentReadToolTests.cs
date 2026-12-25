@@ -1,8 +1,10 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Data;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -12,6 +14,48 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class ModuleAgentReadToolTests
 {
+    [Fact]
+    public async Task AccountToolScopesResolveGrantsForTheHandedUserWithoutAmbientRegistration()
+    {
+        var user = TestUsers.Features(Guid.NewGuid());
+        var mailRevision = Guid.NewGuid();
+        var calendarRevision = Guid.NewGuid();
+        var selectionRevision = Guid.NewGuid();
+        var revisions = Substitute.For<IConnectedAccountRevisions>();
+        revisions.ReadAsync<IInboxChangesFeature>(user, "inbox", Arg.Any<CancellationToken>()).Returns(mailRevision);
+        revisions.ReadAsync<ICalendarReadFeature>(user, "calendar", Arg.Any<CancellationToken>()).Returns(calendarRevision);
+        var agenda = Substitute.For<ICalendarAgenda>();
+        agenda.ReadIncludedCalendarAsync("calendar", "primary", Arg.Any<CancellationToken>())
+            .Returns(new CalendarReadSelection(new("primary", "Selected", []), selectionRevision));
+
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.TayOs.AddMail().AddCalendar();
+        builder.Services.AddLogging();
+        builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+        builder.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        builder.Services.AddSingleton(Substitute.For<ISharedCache>());
+        builder.Services.AddSingleton(Substitute.For<IOwnerChangePublisher>());
+        builder.Services.AddSingleton(Substitute.For<IJobStateStore>());
+        builder.Services.AddSingleton(Substitute.For<IConnectedAccountState>());
+        builder.Services.AddSingleton(revisions);
+        using var services = builder.Services.BuildServiceProvider();
+        using var scope = services.CreateScope();
+        Assert.Null(scope.ServiceProvider.GetService<ITayOsUser>());
+        await user.AddLinkedFeaturesAsync(scope.ServiceProvider);
+        user.Features.Set(agenda);
+
+        var mail = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentAccountResource>>(
+            user.GetAgentToolScope(typeof(AgentAccountResource)));
+        var calendar = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentCalendarResource>>(
+            user.GetAgentToolScope(typeof(AgentCalendarResource)));
+        var calendarSource = new AgentCalendarResource("calendar", "primary");
+        Assert.Equal(new AgentToolResourceGrant<AgentAccountResource>(new("inbox"), mailRevision),
+            await mail.ResolveAsync(user.Id, "inbox", default));
+        Assert.Equal(new AgentToolResourceGrant<AgentCalendarResource>(calendarSource, calendarRevision)
+            { SelectionRevision = selectionRevision },
+            await calendar.ResolveAsync(user.Id, JsonSerializer.Serialize(calendarSource), default));
+    }
+
     [Fact]
     public async Task MailToolBoundsTheProviderReadAndTrimsEveryExcerpt()
     {
