@@ -329,7 +329,7 @@ internal sealed class AgentScheduleDispatcher(AgentScheduleStore schedules, Agen
         {
             return null;
         }
-        var slot = new AgentScheduleSlot(id, schedule.Revision, due.ToUniversalTime());
+        var slot = new AgentScheduleSlot(id, schedule.Revision, due.ToUniversalTime()) { TimeZoneId = cron.TimeZone.Id };
         if (!options.CurrentValue.AllowHostedInference)
         {
             await schedules.RecordFailureAsync(slot, "agent_inference_disabled",

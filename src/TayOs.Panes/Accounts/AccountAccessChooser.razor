@@ -34,6 +34,10 @@
     {
         <fieldset class="account-access__credentials">
             <legend>Connection details</legend>
+            <label>
+                Display name (optional)
+                <input name="displayName" value="@DisplayName" maxlength="256" placeholder="Use the provider's name" />
+            </label>
             @foreach (var field in fields)
             {
                 <label @key="field.Name">
@@ -74,6 +78,7 @@
 </form>
 
 @code {
+    [Parameter] public string? DisplayName { get; set; }
     [Parameter, EditorRequired] public AccountProvider Provider { get; set; } = default!;
     [Parameter, EditorRequired] public string Action { get; set; } = "";
     [Parameter, EditorRequired] public ConnectedAccountAccess Initial { get; set; }
