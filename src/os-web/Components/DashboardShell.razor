@@ -208,6 +208,12 @@ else
             _location = location;
         }
 
+        if (CurrentTab is null
+            && PaneRoutes.RootFallback(Navigation.ToBaseRelativePath(location), Tabs.Select(tab => tab.Id)) is { } fallback)
+        {
+            _destination = fallback;
+        }
+
         if (locationChanged)
         {
             CloseDrawerForNavigation();

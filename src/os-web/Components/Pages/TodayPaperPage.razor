@@ -1,7 +1,6 @@
 @page "/today/paper"
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
 @using TayOs.Components.Panes.Today
-@using TayOs.Components.Panes
 @using TayOs.Data
 @using TayOs.Models
 @using TayOs.Services
@@ -15,7 +14,6 @@
 @inject IJSRuntime JS
 @inject ILogger<TodayPaperPage> Logger
 @inject ITransientFailureDetector TransientFailures
-@inject PaneRoutes PaneRoutes
 
 <PageTitle>The Today Paper | Taylor OS</PageTitle>
 
@@ -52,7 +50,7 @@
 else
 {
     <main>
-        <a href="@PaneRoutes.Href(new(TodayPaneView.PaneId))">Back to Today</a>
+        <a href="./">Back to dashboard</a>
         <h1 tabindex="-1">The Today Paper</h1>
         <p role="status">Preparing your edition from saved sources...</p>
     </main>

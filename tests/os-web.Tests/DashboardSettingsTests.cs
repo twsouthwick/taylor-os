@@ -34,7 +34,7 @@ public sealed class DashboardSettingsTests
 
         Assert.Equal(text, link.TextContent.Trim());
         Assert.Equal(label, link.GetAttribute("aria-label"));
-        Assert.Equal("./today", layout.Find("header .brand").GetAttribute("href"));
+        Assert.Equal("./", layout.Find("header .brand").GetAttribute("href"));
         Assert.Empty(layout.FindAll("header form, header theme-picker"));
     }
 

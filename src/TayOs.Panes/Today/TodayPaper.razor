@@ -6,7 +6,7 @@
 
 <main class="paper-reader">
     <div class="paper-toolbar">
-        <a href="@PaneRoutes.Href(new(TodayPaneView.PaneId))">Back to Today</a>
+        <a href="./">Back to dashboard</a>
         <div class="paper-layouts" role="group" aria-label="Edition layout">
             <button type="button" aria-pressed="@(!_desk ? "true" : "false")" @onclick="() => _chosen = PaperLayout.FrontPage">Front Page</button>
             <button type="button" aria-pressed="@(_desk ? "true" : "false")" @onclick="() => _chosen = PaperLayout.DeskEdition">Desk Edition</button>

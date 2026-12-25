@@ -80,6 +80,47 @@ public sealed class HomeTests
     }
 
     [Fact]
+    public async Task NoSourceOwnerLandsInSettingsAndStaysThereWhenTodayAppears()
+    {
+        await using var ui = new BunitContext();
+        var owner = Guid.NewGuid();
+        var user = TestUsers.Features(owner);
+        using var first = new CancellationTokenSource();
+        var token = first.Token;
+        user.ChangeToken.Returns(_ => new CancellationChangeToken(token));
+        ui.Services.AddSingleton(user);
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        var nested = TestUsers.Features(owner);
+        nested.Features.Set(new TestReadFeature());
+        var configured = false;
+        var read = new TaskCompletionSource();
+        var visibility = PaneVisibility.WhenUserHas<ITayOsUser, TestReadFeature>(async (current, _) =>
+        {
+            await read.Task;
+            if (configured)
+                current.Features.AddKeyed("test", nested);
+        });
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
+            [new OwnerPaneView("today", visibility: visibility), new OwnerPaneView("settings", "Settings", PaneGroup.Manage)]);
+
+        var home = ui.Render<Home>();
+        Assert.Empty(home.FindComponents<OwnerPane>());
+
+        await home.InvokeAsync(read.SetResult);
+        home.WaitForAssertion(() => Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id));
+        Assert.Empty(home.FindAll("#pane-list a[href='./today']"));
+        Assert.Equal("Settings", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+
+        configured = true;
+        token = CancellationToken.None;
+        first.Cancel();
+        home.WaitForAssertion(() => Assert.Single(home.FindAll("#pane-list a[href='./today']")));
+        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+    }
+
+    [Fact]
     public async Task DashboardRefreshesAtTheFakeDeadlineWithoutAnOwnerSignal()
     {
         await using var ui = new BunitContext();
@@ -328,6 +369,7 @@ public sealed class HomeTests
         public string? TabGroup => tabGroup;
         public string RouteSegment => Id == "workstreams" ? "queue" : Id;
         public bool IsDefaultRoute => Id == "today";
+        public bool IsSetupLanding => Id == "settings";
         public PaneVisibility Visibility => visibility ?? PaneVisibility.Always;
         public IReadOnlyList<PaneDetailRoute> DetailRoutes => Id == "workstreams" ? new TasksPaneView().DetailRoutes : [];
     }
