@@ -70,6 +70,32 @@ public sealed partial class FeedXmlTests
         Assert.StartsWith("The channel page couldn't be read: The feed server returned HTTP 404.", missing.Failure);
     }
 
+    [Theory]
+    [InlineData("""<link href="https://www.youtube.com/channel/UCtaylorOSdemo1234567890" data-x='a>b' rel="alternate canonical">""")]
+    [InlineData("""<meta content="UCtaylorOSdemo1234567890" itemprop="channelId">""")]
+    [InlineData("""<meta content='https://www.youtube.com/channel/UCtaylorOSdemo1234567890' name="x" property='og:url'>""")]
+    [InlineData("""<script>var d = {"metadata":{"channelMetadataRenderer":{"avatar":{"thumbnails":[{"url":"}"}]},"externalId":"UCtaylorOSdemo1234567890"}}};</script>""")]
+    public async Task ChannelIdsAreReadRegardlessOfAttributeOrder(string tag)
+    {
+        var resolution = await YouTube().ResolveAsync("@TaylorOSDemo",
+            new FixturePages(url => new(url, "text/html", $"<html><head>{tag}</head></html>")), default);
+
+        Assert.Equal(new Uri(ChannelFeed + "UCtaylorOSdemo1234567890"), Assert.Single(resolution.Candidates).Url);
+    }
+
+    [Theory]
+    [InlineData("""<script>var d = {"related":{"externalId":"UCotherchannel0000000000"}};</script>""")]
+    [InlineData("""<link rel="alternate" href="https://www.youtube.com/channel/UCotherchannel0000000000">""")]
+    [InlineData("""<meta itemprop="author" content="UCotherchannel0000000000">""")]
+    public async Task IdsOutsideThePagesOwnChannelDataAreIgnored(string tag)
+    {
+        var resolution = await YouTube().ResolveAsync("@TaylorOSDemo",
+            new FixturePages(url => new(url, "text/html", $"<html><head>{tag}</head></html>")), default);
+
+        Assert.Empty(resolution.Candidates);
+        Assert.StartsWith("The channel ID couldn't be found", resolution.Failure);
+    }
+
     [Fact]
     public async Task AnOversizedChannelPageIsNotSearched()
     {

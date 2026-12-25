@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using TayOs.Feeds;
 using TayOs.Services.News;
@@ -119,15 +120,120 @@ internal sealed partial class YouTubeSourceHelper : IFeedSourceHelper
         return Channel(channelId, $"YouTube channel {name}");
     }
 
-    // Reads only the page's own channel ID, from its canonical link or channel metadata, so IDs of other channels on
-    // the page, such as recommendations, are never picked up.
+    // Reads only the page's own channel ID, from its canonical link, channel meta tags or channel metadata, so IDs of
+    // other channels on the page, such as recommendations, are never picked up.
     private static string? FindChannelId(string html)
     {
-        foreach (var pattern in new[] { CanonicalRegex(), MetaChannelIdRegex(), OgUrlRegex(), ExternalIdRegex() })
+        try
         {
-            if (pattern.Match(html) is { Success: true } match)
+            return FindChannelIdCore(html);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
+    }
+
+    private static string? FindChannelIdCore(string html)
+    {
+        string? canonical = null, itemprop = null, ogUrl = null;
+        foreach (Match tag in TagRegex().Matches(html))
+        {
+            var attributes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match attribute in AttributeRegex().Matches(tag.Groups["attrs"].Value))
             {
-                return match.Groups["id"].Value;
+                attributes.TryAdd(attribute.Groups["name"].Value, attribute.Groups["value"].Value);
+            }
+            if (tag.Groups["tag"].Value.Equals("link", StringComparison.OrdinalIgnoreCase))
+            {
+                if (attributes.TryGetValue("rel", out var rel)
+                    && rel.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("canonical", StringComparer.OrdinalIgnoreCase))
+                {
+                    canonical ??= ChannelIdFromUrl(attributes.GetValueOrDefault("href"));
+                }
+            }
+            else if (attributes.TryGetValue("content", out var content))
+            {
+                if (attributes.TryGetValue("itemprop", out var prop)
+                    && (prop.Equals("channelId", StringComparison.OrdinalIgnoreCase) || prop.Equals("identifier", StringComparison.OrdinalIgnoreCase))
+                    && ChannelIdRegex().IsMatch(content))
+                {
+                    itemprop ??= content;
+                }
+                else if (attributes.TryGetValue("property", out var property)
+                    && property.Equals("og:url", StringComparison.OrdinalIgnoreCase))
+                {
+                    ogUrl ??= ChannelIdFromUrl(content);
+                }
+            }
+        }
+        return canonical ?? itemprop ?? ogUrl ?? MetadataExternalId(html);
+    }
+
+    private static string? ChannelIdFromUrl(string? value) =>
+        value is not null && ChannelUrlRegex().Match(value) is { Success: true } match ? match.Groups["id"].Value : null;
+
+    // Reads externalId only from the page's channelMetadataRenderer object, never from other objects on the page.
+    private static string? MetadataExternalId(string html)
+    {
+        const string key = "\"channelMetadataRenderer\"";
+        for (var at = html.IndexOf(key, StringComparison.Ordinal); at >= 0; at = html.IndexOf(key, at + key.Length, StringComparison.Ordinal))
+        {
+            var open = at + key.Length;
+            while (open < html.Length && (char.IsWhiteSpace(html[open]) || html[open] == ':'))
+            {
+                open++;
+            }
+            if (open >= html.Length || html[open] != '{' || ObjectEnd(html, open) is not { } end)
+            {
+                continue;
+            }
+            try
+            {
+                using var json = JsonDocument.Parse(html.AsMemory(open, end - open + 1));
+                if (json.RootElement.TryGetProperty("externalId", out var id) && id.ValueKind == JsonValueKind.String
+                    && id.GetString() is { } value && ChannelIdRegex().IsMatch(value))
+                {
+                    return value;
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return null;
+    }
+
+    // The index of the brace that closes the JSON object opening at start, skipping braces inside strings.
+    private static int? ObjectEnd(string text, int start)
+    {
+        var depth = 0;
+        var inString = false;
+        for (var i = start; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (inString)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inString = false;
+                }
+            }
+            else if (c == '"')
+            {
+                inString = true;
+            }
+            else if (c == '{')
+            {
+                depth++;
+            }
+            else if (c == '}' && --depth == 0)
+            {
+                return i;
             }
         }
         return null;
@@ -170,18 +276,15 @@ internal sealed partial class YouTubeSourceHelper : IFeedSourceHelper
     [GeneratedRegex("^[A-Za-z0-9._-]{1,100}$")]
     private static partial Regex NameRegex();
 
-    [GeneratedRegex("""<link\s+rel=["']canonical["']\s+href=["']https://www\.youtube\.com/channel/(?<id>UC[A-Za-z0-9_-]{22})["']""",
-        RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex CanonicalRegex();
+    [GeneratedRegex("""<(?<tag>link|meta)\b(?<attrs>(?:[^>"']|"[^"]*"|'[^']*')*)>""", RegexOptions.IgnoreCase,
+        matchTimeoutMilliseconds: 1000)]
+    private static partial Regex TagRegex();
 
-    [GeneratedRegex("""<meta\s+itemprop=["'](?:channelId|identifier)["']\s+content=["'](?<id>UC[A-Za-z0-9_-]{22})["']""",
-        RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex MetaChannelIdRegex();
+    [GeneratedRegex("""(?<name>[A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"(?<value>[^"]*)"|'(?<value>[^']*)'|(?<value>[^\s"'=<>`]+))""",
+        RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex AttributeRegex();
 
-    [GeneratedRegex("""<meta\s+property=["']og:url["']\s+content=["']https://www\.youtube\.com/channel/(?<id>UC[A-Za-z0-9_-]{22})["']""",
-        RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex OgUrlRegex();
-
-    [GeneratedRegex("\"externalId\"\\s*:\\s*\"(?<id>UC[A-Za-z0-9_-]{22})\"", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex ExternalIdRegex();
+    [GeneratedRegex("^https://www\\.youtube\\.com/channel/(?<id>UC[A-Za-z0-9_-]{22})/?$", RegexOptions.IgnoreCase,
+        matchTimeoutMilliseconds: 1000)]
+    private static partial Regex ChannelUrlRegex();
 }
