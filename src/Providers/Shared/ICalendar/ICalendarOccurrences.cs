@@ -8,26 +8,49 @@ using TayOs.Services;
 using IcalEvent = Ical.Net.CalendarComponents.CalendarEvent;
 using VTimeZone = Ical.Net.CalendarComponents.VTimeZone;
 
-namespace TayOs.Provider.Ics;
+namespace TayOs.Provider.ICalendar;
 
-internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset from, DateTimeOffset until,
-    CancellationToken ct)
+/// <summary>Work limits and time-zone expansions shared by every calendar object expanded for one read.</summary>
+internal sealed class ICalendarBudget
+{
+    internal const int MaxOccurrences = 25_000;
+    internal int Occurrences;
+    internal double SkippedIntervals;
+
+    /// <summary>Transitions by VTIMEZONE definition, so objects that repeat a zone expand it once.</summary>
+    internal Dictionary<string, ICalendarTransition[]> Transitions { get; } = new(StringComparer.Ordinal);
+}
+
+internal readonly record struct ICalendarTransition(DateTime At, TimeSpan Before, TimeSpan After);
+
+/// <summary>
+/// Expands one parsed VCALENDAR's events into a window. Source files live in src/Providers/Shared and are compiled into each
+/// iCalendar provider, since providers can't reference each other.
+/// </summary>
+internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeOffset from, DateTimeOffset until,
+    ICalendarBudget budget, CancellationToken ct)
 {
     private static readonly EvaluationOptions Rules = new() { MaxUnmatchedIncrementsLimit = 1000 };
-    private readonly Dictionary<string, Transition[]> _transitions = new(StringComparer.Ordinal);
     private readonly string? _floatingZone = calendar.Properties["X-WR-TIMEZONE"]?.Value as string;
-    private const int MaxOccurrences = 25_000;
-    private int _occurrences;
-    private double _skippedIntervals;
+    internal const int MaxWindowEvents = 1000;
 
     public CalendarEvent[] Read()
     {
         var events = new List<CalendarEvent>();
+        ReadInto(events);
+        return Sort(events);
+    }
+
+    public static CalendarEvent[] Sort(IEnumerable<CalendarEvent> events) =>
+        [.. events.OrderBy(item => item.Start).ThenBy(item => item.Id, StringComparer.Ordinal)];
+
+    public void ReadInto(List<CalendarEvent> events)
+    {
         foreach (var series in calendar.Events.GroupBy(item => item.Uid, StringComparer.Ordinal))
         {
             ct.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(series.Key))
-                throw IcsFeed.Unreadable("event identity");
+                throw ICalendarText.Unreadable("event identity");
             var master = Latest(series.Where(item => item.RecurrenceIdentifier is null));
             var overrides = series.Where(item => item.RecurrenceIdentifier is not null)
                 .GroupBy(item => Slot(item.RecurrenceIdentifier!.StartTime))
@@ -39,11 +62,11 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
             foreach (var (slot, item) in overrides)
             {
                 if (item.IsActive)
-                    Add(events, item, item.DtStart ?? throw IcsFeed.Unreadable("event start"), null, slot);
+                    Add(events, item, item.DtStart ?? throw ICalendarText.Unreadable("event start"), null, slot);
             }
             if (master is not { IsActive: true })
                 continue;
-            var first = master.DtStart ?? throw IcsFeed.Unreadable("event start");
+            var first = master.DtStart ?? throw ICalendarText.Unreadable("event start");
             var dates = master.RecurrenceDates.GetAllPeriods()
                 .Concat(master.RecurrenceDates.GetAllDates().Select(date => new Period(date))).ToArray();
             var recurring = master.RecurrenceRule is not null || dates.Length > 0 || overrides.Count > 0;
@@ -91,7 +114,6 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
             foreach (var date in Expand(rule, first, lower, upper))
                 AddInstance(date, null);
         }
-        return [.. events.OrderBy(item => item.Start).ThenBy(item => item.Id, StringComparer.Ordinal)];
     }
 
     private static IcalEvent? Latest(IEnumerable<IcalEvent> items) =>
@@ -104,11 +126,11 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
         var begins = Instant(start);
         var ends = End(item, start, period);
         if (ends < begins)
-            throw IcsFeed.Unreadable("event duration");
+            throw ICalendarText.Unreadable("event duration");
         if (begins >= until || begins < from && ends <= from)
             return;
-        if (events.Count >= 1000)
-            throw IcsFeed.Unreadable("window limit");
+        if (events.Count >= MaxWindowEvents)
+            throw ICalendarText.Unreadable("window limit");
         var identity = slot is { } value ? $"{value.ToString(CultureInfo.InvariantCulture)}:{item.Uid}" : $":{item.Uid}";
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         var floating = start.HasTime && start.IsFloating && _floatingZone is null;
@@ -155,27 +177,32 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
         if (calendar.TimeZones.FirstOrDefault(item => item.TzId == zone) is not { } definition)
             return new(new CalDateTime(date.Value, zone).AsUtc, TimeSpan.Zero);
 
-        if (!_transitions.TryGetValue(zone, out var transitions))
+        var key = ZoneKey(definition);
+        if (!budget.Transitions.TryGetValue(key, out var transitions))
         {
             transitions = ReadTransitions(definition);
-            _transitions.Add(zone, transitions);
+            budget.Transitions.Add(key, transitions);
         }
-        var index = Array.BinarySearch(transitions, new Transition(date.Value, default, default),
-            Comparer<Transition>.Create((left, right) => left.At.CompareTo(right.At)));
+        var index = Array.BinarySearch(transitions, new ICalendarTransition(date.Value, default, default),
+            Comparer<ICalendarTransition>.Create((left, right) => left.At.CompareTo(right.At)));
         if (index < 0)
             index = ~index - 1;
         var offset = index < 0 ? transitions[0].Before : transitions[index].After;
         return new(date.Value.Subtract(offset), TimeSpan.Zero);
     }
 
-    private Transition[] ReadTransitions(VTimeZone zone)
+    private static string ZoneKey(VTimeZone zone) => string.Join('\n', zone.TimeZoneInfos.Select(observance => string.Join('|',
+        observance.Name, observance.Start?.ToString(), observance.OffsetFrom?.ToString(), observance.OffsetTo?.ToString(),
+        observance.RecurrenceRule?.ToString(), string.Join(',', observance.RecurrenceDates.GetAllDates())))).Insert(0, zone.TzId + "\n");
+
+    private ICalendarTransition[] ReadTransitions(VTimeZone zone)
     {
-        var transitions = new List<Transition>();
+        var transitions = new List<ICalendarTransition>();
         foreach (var observance in zone.TimeZoneInfos)
         {
             if (observance.Start is not { } start || observance.OffsetFrom is not { } before
                 || observance.OffsetTo is not { } after)
-                throw IcsFeed.Unreadable("timezone");
+                throw ICalendarText.Unreadable("timezone");
 
             void AddTransition(CalDateTime date)
             {
@@ -195,7 +222,7 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
                     AddTransition(date);
             }
         }
-        return transitions.Count == 0 ? throw IcsFeed.Unreadable("timezone")
+        return transitions.Count == 0 ? throw ICalendarText.Unreadable("timezone")
             : [.. transitions.Distinct().OrderBy(transition => transition.At)];
     }
 
@@ -214,7 +241,7 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
         }
         if (rule.Count is < 1 or > 50_000 || rule.Interval < 1
             || (long)Math.Max(1, rule.ByHour.Count) * Math.Max(1, rule.ByMinute.Count) * Math.Max(1, rule.BySecond.Count) > 10_000)
-            throw IcsFeed.Unreadable("recurrence limit");
+            throw ICalendarText.Unreadable("recurrence limit");
 
         // Ical.Net walks skipped intervals synchronously before yielding the first occurrence.
         if (rule.Count is null && lower is { } bound && bound > start.Value)
@@ -228,11 +255,11 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
                 FrequencyType.Weekly => TimeSpan.FromDays(7),
                 FrequencyType.Monthly => TimeSpan.FromDays(28),
                 FrequencyType.Yearly => TimeSpan.FromDays(365),
-                _ => throw IcsFeed.Unreadable("recurrence frequency")
+                _ => throw ICalendarText.Unreadable("recurrence frequency")
             };
-            _skippedIntervals += (bound - start.Value) / interval / rule.Interval;
-            if (_skippedIntervals > 100_000)
-                throw IcsFeed.Unreadable("recurrence limit");
+            budget.SkippedIntervals += (bound - start.Value) / interval / rule.Interval;
+            if (budget.SkippedIntervals > 100_000)
+                throw ICalendarText.Unreadable("recurrence limit");
         }
 
         var after = lower is { } boundary ? new CalDateTime(boundary, null, start.HasTime) : null;
@@ -252,9 +279,8 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
     private void CountOccurrence()
     {
         ct.ThrowIfCancellationRequested();
-        if (++_occurrences > MaxOccurrences)
-            throw IcsFeed.Unreadable("occurrence limit");
+        if (++budget.Occurrences > ICalendarBudget.MaxOccurrences)
+            throw ICalendarText.Unreadable("occurrence limit");
     }
 
-    private readonly record struct Transition(DateTime At, TimeSpan Before, TimeSpan After);
 }

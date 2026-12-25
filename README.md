@@ -65,6 +65,12 @@ keeps the last cached agenda if a refresh fails. Accounts shows a warning until 
 succeeds. Events published without a time zone use your device's zone in Calendar and Today.
 Scheduled agents use their schedule's zone; agents without a known zone report those events as local times.
 
+To see iCloud, Fastmail, Nextcloud or other CalDAV calendars, go to **Settings → Accounts → Add account →
+CalDAV calendar** and enter the server address, your username and an app-specific password (iCloud and
+Fastmail require one). Taylor OS finds your calendars and shows their events read-only. If the server rejects
+the password, Accounts asks you to update it. Taylor OS follows only the server's own addresses, so a
+server that keeps your calendars on another host can't be connected yet.
+
 Taylor OS starts with **Sage** (warm white and soft green). Use the header's theme picker to
 choose **System** (follows your device), **Paper** (light blue and white), or **Midnight** (dark navy).
 Taylor OS remembers the choice in your browser.
