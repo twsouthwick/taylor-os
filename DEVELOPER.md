@@ -1311,6 +1311,18 @@ straight to `https://www.youtube.com/feeds/videos.xml?channel_id=…` or `?playl
 the page's canonical link or channel metadata; if that fails, it asks the owner for the channel's
 `/channel/UC…` link. No API key or sign-in is used.
 
+#### Robots exemptions
+
+News checks the publisher's robots.txt before every fetch. Some publishers serve feeds to feed
+readers while their robots.txt disallows those addresses. The provider that knows the publisher can
+declare its feed addresses with `builder.TayOs.AddFeedRobotsExemption(prefix)` from
+`TayOs.Plugins`. The prefix is an HTTPS address with a path and no query: a path that ends in `/`
+covers every path under it, and any other path covers only that path. Matching uses the exact
+origin. Only the robots check is skipped. The SSRF, private-network, credential, size, timeout and
+spacing rules still apply, and News checks robots.txt again after a redirect off an exempt address.
+`AddRss()` declares only `https://www.youtube.com/feeds/videos.xml`, because YouTube's robots.txt
+disallows `/feeds/videos.xml`. Channel pages the helper reads still go through the robots check.
+
 ## Sign-in and ownership
 
 Sign-in uses OpenID Connect (authorization code with PKCE) and is configured only through the

@@ -390,10 +390,12 @@ public sealed class NewsFeedTests
         FakeFetcher((request, _) => Task.FromResult(respond(request.RequestUri!)), timeProvider: timeProvider);
 
     internal static PublicHttpFetcher FakeFetcher(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond,
-        bool serveRobots = false, TimeSpan? minimumSpacing = null, TimeProvider? timeProvider = null) =>
+        bool serveRobots = false, TimeSpan? minimumSpacing = null, TimeProvider? timeProvider = null,
+        IEnumerable<FeedRobotsExemption>? robotsExemptions = null) =>
         new(new HttpClient(new FakeHttpHandler((request, ct) => !serveRobots && request.RequestUri!.AbsolutePath == "/robots.txt"
             ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))
-            : respond(request, ct))), timeProvider ?? TimeProvider.System, minimumSpacing ?? TimeSpan.Zero);
+            : respond(request, ct))), timeProvider ?? TimeProvider.System, minimumSpacing ?? TimeSpan.Zero,
+            robotsExemptions: robotsExemptions);
 
     private static HttpResponseMessage Ok(HttpContent content) => new(HttpStatusCode.OK) { Content = content };
 

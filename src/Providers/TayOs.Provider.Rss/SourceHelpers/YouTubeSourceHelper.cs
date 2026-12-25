@@ -11,7 +11,8 @@ namespace TayOs.Provider.Rss;
 internal sealed partial class YouTubeSourceHelper : IFeedSourceHelper
 {
     internal const int MaxPageCharacters = 1024 * 1024;
-    private const string FeedBase = "https://www.youtube.com/feeds/videos.xml";
+    // YouTube's robots.txt disallows its feeds, which it serves for feed readers; AddRss() exempts this address.
+    internal const string FeedBase = "https://www.youtube.com/feeds/videos.xml";
     private const string AskForChannelLink =
         "Paste the channel's https://www.youtube.com/channel/UC… link instead. On YouTube, open the channel's About panel and choose Share channel, then Copy channel ID.";
     private const string NotAChannel =

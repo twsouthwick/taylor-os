@@ -119,6 +119,23 @@ public sealed partial class FeedXmlTests
         Assert.Equal(DateTimeOffset.Parse("2026-12-20T15:00:00Z"), item.PublishedAtUtc);
     }
 
+    [Fact]
+    public async Task AddRssExemptsOnlyYouTubeFeedAddressesFromRobots()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.TayOs.AddRss();
+        using var services = builder.Services.BuildServiceProvider();
+        var exemptions = services.GetServices<FeedRobotsExemption>().ToArray();
+        var pages = new FixturePages(_ => throw new InvalidOperationException("Nothing is read."));
+
+        foreach (var input in new[] { "https://www.youtube.com/channel/UCtaylorOSdemo1234567890", "https://www.youtube.com/playlist?list=PLtaylorOS-demo_playlist01" })
+        {
+            var candidate = Assert.Single((await YouTube().ResolveAsync(input, pages, default)).Candidates);
+            Assert.Contains(exemptions, exemption => exemption.Matches(candidate.Url));
+        }
+        Assert.DoesNotContain(exemptions, exemption => exemption.Matches(new Uri("https://www.youtube.com/@handle")));
+    }
+
     private static IFeedSourceHelper YouTube()
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());

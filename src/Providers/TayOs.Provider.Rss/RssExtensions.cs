@@ -15,7 +15,8 @@ public static class RssExtensions
             builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IDbFeedStateCleanup, RssFeedStateCleanup>());
             return builder.AddFeatureProvider<IFeedFeatureContext, RssFeedProvider>()
                 .AddDbModelPlugin<RssFeedStateModel>()
-                .AddFeedSourceHelper<YouTubeSourceHelper>();
+                .AddFeedSourceHelper<YouTubeSourceHelper>()
+                .AddFeedRobotsExemption(YouTubeSourceHelper.FeedBase);
         }
     }
 }
