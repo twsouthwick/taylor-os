@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCtaylorOSdemo1234567890"/>
+ <id>yt:channel:taylorOSdemo1234567890</id>
+ <yt:channelId>taylorOSdemo1234567890</yt:channelId>
+ <title>Taylor OS Demo</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCtaylorOSdemo1234567890"/>
+ <author>
+  <name>Taylor OS Demo</name>
+  <uri>https://www.youtube.com/channel/UCtaylorOSdemo1234567890</uri>
+ </author>
+ <published>2024-01-02T03:04:05+00:00</published>
+ <entry>
+  <id>yt:video:abcDEF12345</id>
+  <yt:videoId>abcDEF12345</yt:videoId>
+  <yt:channelId>UCtaylorOSdemo1234567890</yt:channelId>
+  <title>Following feeds in Taylor OS</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=abcDEF12345"/>
+  <author>
+   <name>Taylor OS Demo</name>
+   <uri>https://www.youtube.com/channel/UCtaylorOSdemo1234567890</uri>
+  </author>
+  <published>2026-12-20T15:00:00+00:00</published>
+  <updated>2026-12-21T09:30:00+00:00</updated>
+  <media:group>
+   <media:title>Following feeds in Taylor OS</media:title>
+   <media:content url="https://www.youtube.com/v/abcDEF12345?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/abcDEF12345/hqdefault.jpg" width="480" height="360"/>
+   <media:description>A short tour of News sources.</media:description>
+   <media:community>
+    <media:starRating count="12" average="5.00" min="1" max="5"/>
+    <media:statistics views="345"/>
+   </media:community>
+  </media:group>
+ </entry>
+</feed>

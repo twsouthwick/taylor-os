@@ -314,6 +314,53 @@ public sealed class PublicHttpFetcherTests
     }
 
     [Fact]
+    public async Task ADeclaredRobotsExemptionSkipsOnlyRobotsForItsOwnAddresses()
+    {
+        var requests = new List<string>();
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        {
+            var url = request.RequestUri!;
+            requests.Add(url.PathAndQuery);
+            return Task.FromResult(url.AbsolutePath switch
+            {
+                "/robots.txt" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("User-agent: *\nDisallow: /") },
+                "/feeds/moved" => new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("/other", UriKind.Relative) } },
+                _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<feed/>") }
+            });
+        }, serveRobots: true, robotsExemptions: [new FeedRobotsExemption(new Uri("https://feeds.example/feeds/"))]);
+
+        Assert.Equal("<feed/>"u8.ToArray(), (await fetcher.FetchAsync(new Uri("https://feeds.example/feeds/videos.xml?id=1"), default)).Body);
+        Assert.Equal(["/feeds/videos.xml?id=1"], requests);
+
+        Assert.Contains("robots.txt disallows",
+            (await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default))).Message);
+        Assert.Contains("robots.txt disallows", (await Assert.ThrowsAsync<FeedInputException>(() =>
+            fetcher.FetchAsync(new Uri("https://feeds.example/feeds/moved"), default))).Message);
+        Assert.Equal(["/feeds/videos.xml?id=1", "/robots.txt", "/feeds/moved"], requests);
+    }
+
+    [Theory]
+    [InlineData("https://www.youtube.com/feeds/videos.xml?channel_id=UC1", true)]
+    [InlineData("https://WWW.YouTube.com/feeds/videos.xml?playlist_id=PL1", true)]
+    [InlineData("https://www.youtube.com/feeds/videos.xml/extra", false)]
+    [InlineData("https://www.youtube.com/feeds/videos.xmlx", false)]
+    [InlineData("http://www.youtube.com/feeds/videos.xml", false)]
+    [InlineData("https://www.youtube.com:8443/feeds/videos.xml", false)]
+    [InlineData("https://youtube.com/feeds/videos.xml", false)]
+    [InlineData("https://www.youtube.com.evil.example/feeds/videos.xml", false)]
+    [InlineData("https://user@www.youtube.com/feeds/videos.xml", false)]
+    public void AnExactPathExemptionMatchesOnlyThatPathOnItsOrigin(string url, bool matches) =>
+        Assert.Equal(matches, new FeedRobotsExemption(new Uri("https://www.youtube.com/feeds/videos.xml")).Matches(new Uri(url)));
+
+    [Theory]
+    [InlineData("http://feeds.example/feeds/")]
+    [InlineData("https://feeds.example/")]
+    [InlineData("https://feeds.example/feeds?x=1")]
+    [InlineData("https://user@feeds.example/feeds/")]
+    public void RobotsExemptionsNeedAnHttpsPathPrefix(string prefix) =>
+        Assert.Throws<ArgumentException>(() => new FeedRobotsExemption(new Uri(prefix)));
+
+    [Fact]
     public async Task RedirectsWithoutALocationAreRejected()
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.Found));
