@@ -1311,12 +1311,11 @@ straight to `https://www.youtube.com/feeds/videos.xml?channel_id=…` or `?playl
 the page's canonical link or channel metadata; if that fails, it asks the owner for the channel's
 `/channel/UC…` link. No API key or sign-in is used.
 
-The Reddit, Hacker News, GitHub, Mastodon and Bluesky helpers map input to feed
+The Hacker News, GitHub, Mastodon and Bluesky helpers map input to feed
 addresses without a lookup request, so they never call `pages`:
 
 | Helper | Accepts | Candidates |
 |---|---|---|
-| Reddit | `r/name`, `name` or a subreddit link on `reddit.com` | `https://www.reddit.com/r/{name}/.rss`, plus `new/.rss` and `top/.rss?t=day` |
 | Hacker News | `front page`, `hn` or the `news.ycombinator.com` front page link | `https://news.ycombinator.com/rss` |
 | GitHub repository | `owner/repo` or a `github.com` repository link | `releases.atom`, `tags.atom` and `commits.atom` (the default branch) under `https://github.com/{owner}/{repo}` |
 | Mastodon | `@user@server` or a profile link (`/@user`, `/users/user`, `/@user@home.server`) | `https://{server}/@{user}.rss` on the home server |
@@ -1329,7 +1328,7 @@ change. Limits: Hacker News publishes a feed only for its front page; GitHub's c
 the default branch only; Mastodon servers can turn off profile RSS. These helpers get no robots.txt
 exemption (see below), so a site whose robots.txt disallows its feeds fails the preview, and a site that
 rate-limits or blocks anonymous reads shows the existing failure or paused state with the usual
-refresh spacing.
+refresh spacing. There's no Reddit helper: Reddit stopped serving RSS feeds on November 13, 2026.
 
 #### Robots exemptions
 

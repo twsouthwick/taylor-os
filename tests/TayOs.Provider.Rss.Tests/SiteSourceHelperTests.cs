@@ -14,33 +14,13 @@ public sealed class SiteSourceHelperTests
     {
         var ids = Helpers().Select(helper => helper.Id).ToArray();
 
-        Assert.Equal(["reddit", "hacker-news", "github", "mastodon", "bluesky"],
-            ids.Where(id => id is "reddit" or "hacker-news" or "github" or "mastodon" or "bluesky"));
+        Assert.Equal(["hacker-news", "github", "mastodon", "bluesky"],
+            ids.Where(id => id is "hacker-news" or "github" or "mastodon" or "bluesky"));
         Assert.All(Helpers(), helper =>
         {
             Assert.False(string.IsNullOrWhiteSpace(helper.Title));
             Assert.False(string.IsNullOrWhiteSpace(helper.Prompt));
         });
-    }
-
-    [Theory]
-    [InlineData("r/dotnet", "dotnet")]
-    [InlineData("/r/dotnet/", "dotnet")]
-    [InlineData("R/Dot_Net2", "Dot_Net2")]
-    [InlineData("dotnet", "dotnet")]
-    [InlineData("https://www.reddit.com/r/dotnet/", "dotnet")]
-    [InlineData("https://old.reddit.com/r/dotnet/comments/abc/title/?sort=new", "dotnet")]
-    [InlineData("reddit.com/r/dotnet", "dotnet")]
-    public async Task RedditMapsASubredditToItsFeedAndNewAndTopVariants(string input, string name)
-    {
-        var candidates = await ResolveAsync("reddit", input);
-
-        Assert.Equal(
-        [
-            new(new Uri($"https://www.reddit.com/r/{name}/.rss"), $"r/{name}"),
-            new(new Uri($"https://www.reddit.com/r/{name}/new/.rss"), $"r/{name}, newest posts"),
-            new(new Uri($"https://www.reddit.com/r/{name}/top/.rss?t=day"), $"r/{name}, top posts today"),
-        ], candidates);
     }
 
     [Theory]
@@ -97,14 +77,6 @@ public sealed class SiteSourceHelperTests
             await ResolveAsync("bluesky", input));
 
     [Theory]
-    [InlineData("reddit", "http://www.reddit.com/r/dotnet", "https://")]
-    [InlineData("reddit", "https://user:secret@www.reddit.com/r/dotnet", "password")]
-    [InlineData("reddit", "https://www.reddit.com:8443/r/dotnet", "port")]
-    [InlineData("reddit", "https://www.reddit.com/user/someone", "isn't a subreddit")]
-    [InlineData("reddit", "https://reddit.example/r/dotnet", "isn't a Reddit link")]
-    [InlineData("reddit", "r/a", "2 to 21")]
-    [InlineData("reddit", "r/no-hyphens", "2 to 21")]
-    [InlineData("reddit", "r/../../admin", "2 to 21")]
     [InlineData("hacker-news", "https://news.ycombinator.com/newest", "only for its front page")]
     [InlineData("hacker-news", "https://hn.example/", "isn't a Hacker News link")]
     [InlineData("hacker-news", "newest", "front page")]
@@ -118,6 +90,9 @@ public sealed class SiteSourceHelperTests
     [InlineData("github", "https://github.com/dotnet", "isn't a repository")]
     [InlineData("github", "https://gitlab.com/owner/repo", "isn't a github.com link")]
     [InlineData("github", "http://github.com/dotnet/runtime", "https://")]
+    [InlineData("github", "https://github.com:8443/dotnet/runtime", "port")]
+    [InlineData("github", "https://user:secret@github.com/dotnet/runtime", "password")]
+    [InlineData("bluesky", "ftp://bsky.app/profile/alice.bsky.social", "https://")]
     [InlineData("mastodon", "alice", "@user@server")]
     [InlineData("mastodon", "@alice@localhost", "server name isn't valid")]
     [InlineData("mastodon", "@alice@127.0.0.1", "server name isn't valid")]

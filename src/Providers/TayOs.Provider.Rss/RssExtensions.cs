@@ -16,7 +16,6 @@ public static class RssExtensions
             return builder.AddFeatureProvider<IFeedFeatureContext, RssFeedProvider>()
                 .AddDbModelPlugin<RssFeedStateModel>()
                 .AddFeedSourceHelper<YouTubeSourceHelper>()
-                .AddFeedSourceHelper<RedditSourceHelper>()
                 .AddFeedSourceHelper<HackerNewsSourceHelper>()
                 .AddFeedSourceHelper<GitHubSourceHelper>()
                 .AddFeedSourceHelper<MastodonSourceHelper>()
