@@ -56,7 +56,7 @@ internal static class NewsTestData
     }
 
     internal static async Task AddEntryAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner, Guid feed, string key,
-        string text, string url, DateTimeOffset firstSeen, bool privateFeed)
+        string text, string? url, DateTimeOffset firstSeen, bool privateFeed)
     {
         await using var db = await factory.CreateDbContextAsync();
         await db.Database.ExecuteSqlAsync($"""

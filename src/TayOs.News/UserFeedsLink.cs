@@ -10,6 +10,7 @@ internal sealed class UserFeedsLink : IFeatureProvider<IUserFeatureContext>
         context.Watch(ChangeTopic.FeedSources);
         var entries = new UserFeedEntries(context.Host);
         await entries.LoadAsync(ct);
+        context.Host.Features.Set(entries);
         context.Host.Features.Set<IUserFeedRefresh>(entries);
         await next();
     }

@@ -516,6 +516,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var chat = Substitute.For<IChatClient>();
         builder.Services.AddSingleton<IHttpMessageHandlerBuilderFilter>(transport);
         builder.Services.AddSingleton(chat);
+        builder.TayOs.AddFeatureProvider<IFeedFeatureContext, RevisionEchoFeed>(order: 1);
         await using var app = DashboardHost.Build(builder);
         await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(ct);
         var owners = app.Services.GetRequiredService<AppUserStore>();
@@ -524,7 +525,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var factory = database.CreateNewsContextFactory();
         var rss = await NewsTestData.AddFeedAsync(factory, aliceId, rssUrl, "Unrelated RSS");
         await NewsTestData.AddEntryAsync(factory, aliceId, rss, "rss-story", "Unrelated story",
-            "https://feeds.example.test/story", TimeProvider.System.GetUtcNow(), false);
+            null, TimeProvider.System.GetUtcNow(), false);
         await using (var db = await factory.CreateDbContextAsync(ct))
             await db.Database.ExecuteSqlAsync($"UPDATE news.subscriptions SET \"IsPaused\" = TRUE WHERE \"Id\" = {rss}", ct);
 
@@ -540,7 +541,9 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.All(await settings.ListAsync(ct), choice => Assert.False(choice.Enabled));
         Assert.Equal(rss, Assert.Single(await news.ListAsync(ct)).Id);
 
+        var visibilityToken = alice.ChangeToken;
         await settings.SetEnabledAsync(featureId, true, ct);
+        Assert.True(visibilityToken.HasChanged);
         var sample = Assert.Single(await news.ListAsync(ct), feed => feed.Id != rss);
         Assert.Equal("Sample News (Test provider)", sample.Title);
         Assert.Null(sample.LastSuccessfulRefreshAtUtc);
@@ -593,6 +596,23 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await AssertHiddenAsync(productionUser);
         var productionWorker = production.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
         Assert.Equal(0, (await RunRefreshAsync(productionUser, productionWorker, pending)).SuccessfulSteps);
+
+        await settings.SetEnabledAsync(featureId, false, ct);
+        var staleRss = await alice.ReadFeedAsync(rss, ct);
+        var newRevision = Guid.NewGuid();
+        await using (var db = await factory.CreateDbContextAsync(ct))
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE news.subscriptions SET "IsPaused" = FALSE, "CredentialRevision" = {newRevision} WHERE "Id" = {rss}
+                """, ct);
+        Assert.Same(staleRss, await alice.ReadFeedAsync(rss, ct));
+        await QueueAsync(alice);
+        await using var claimScope = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        var services = claimScope.ServiceProvider;
+        var claim = Assert.IsType<JobSnapshot>(await services.GetRequiredService<IJobClaimStore>().ClaimAsync(ct));
+        var execution = TestUsers.Execution(claim, services.GetRequiredService<IJobLeaseStore>(), user: alice, connection: JobConnection.None);
+        await services.GetRequiredService<IJobHandler<NewsRefreshPayload>>().RunAsync(new([rss], []), execution, ct);
+        Assert.Contains(await news.ReadDigestAsync(ct), entry => entry.SubscriptionId == rss && entry.Key == newRevision.ToString("N"));
+
         Assert.Equal(0, transport.Calls);
         Assert.Empty(chat.ReceivedCalls());
 
@@ -610,6 +630,23 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Null(await user.ReadFeedAsync(sample.Id, ct));
             Assert.Equal(rss, Assert.Single(await user.News.Subscriptions.ListAsync(ct)).Id);
             Assert.Equal(rss, Assert.Single(await user.News.Subscriptions.ReadDigestAsync(ct)).SubscriptionId);
+        }
+    }
+
+    private sealed class RevisionEchoFeed : IFeatureProvider<IFeedFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            if (context.Host.Url.AbsoluteUri == "https://feeds.example.test/news.xml")
+                context.Host.Features.Set<IFeedEntriesFeature>(new Reader(context.Host.Url, context.CredentialRevision));
+            return next();
+        }
+
+        private sealed record Reader(Uri Url, Guid Revision) : IFeedEntriesFeature
+        {
+            public Task<FeedRead<FeedItem, FeedMetadata>> ReadAsync(CancellationToken ct) =>
+                Task.FromResult<FeedRead<FeedItem, FeedMetadata>>(new(Url,
+                    [new(Revision.ToString("N"), "Reconnected feed", null, "Local test story", null)], null, null));
         }
     }
 

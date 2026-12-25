@@ -153,7 +153,7 @@ internal sealed class NewsRefresh(
             // Rebinds the user's sources first if they changed, such as when a list just followed this feed.
             var source = await context.User.ReadFeedAsync(id, ct);
             if (source?.Features.Get<NewsFeedBinding>() is { } stale && stale.CredentialRevision != previous.CredentialRevision
-                && context.User.Features.Get<IUserFeedRefresh>() is UserFeedEntries entries)
+                && context.User.Features.Get<UserFeedEntries>() is { } entries)
             {
                 // The feed was reconnected after its entry was bound, possibly on another instance whose change hasn't
                 // reached this scope's token yet.

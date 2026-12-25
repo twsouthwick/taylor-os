@@ -18,6 +18,8 @@ internal sealed class TestNewsSources : IFeatureProvider<IUserFeatureContext>
         var user = context.Host;
         if (user.Features.Get<IUserFeedRefresh>() is { } refresh)
         {
+            context.Watch(IUserProviders.Changed);
+            context.Watch(IIntegrationProviderFeatures.Changed);
             var entries = new Entries(user, context.Services, refresh);
             await entries.RefreshSampleAsync(ct);
             user.Features.Set<IUserFeedRefresh>(entries);
