@@ -163,6 +163,10 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
             var response = await source.Features.GetRequiredFeature<IFeedListFeature>().ReadAsync(ct);
             return await lists.InsertAsync(response.CanonicalUrl.AbsoluteUri, response.Metadata ?? response.CanonicalUrl.Host, ct);
         }
+        catch (ProviderDisabledException ex)
+        {
+            throw new FeedInputException(ex.Message);
+        }
         finally
         {
             await FeatureHostLifetime.ReleaseAsync(source);
@@ -172,6 +176,6 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
     public Task<bool> UnfollowOpmlAsync(Guid id, CancellationToken ct = default) => lists.RemoveAsync(id, ct);
 
     private Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct) =>
-        binder.ValidateFeedAsync(uri, ct);
+        binder.ValidateFeedInputAsync(uri, ct);
 
 }

@@ -151,7 +151,14 @@ public sealed class JobConnectionAccount
     public string Alias { get; }
 
     /// <summary>The bound account, or null when the connection is missing or its provider is unavailable.</summary>
-    public Task<IConnectedAccount?> GetAsync(CancellationToken ct) => _user.ReadAccountAsync(Alias, ct);
+    /// <exception cref="ProviderDisabledException">The owner has not opted into the provider.</exception>
+    public async Task<IConnectedAccount?> GetAsync(CancellationToken ct)
+    {
+        var account = await _user.ReadAccountAsync(Alias, ct);
+        if (account is null && _user.Features.GetKeyed<AccountProviderUnavailable>(Alias)?.DisabledProviderName is { } provider)
+            throw new ProviderDisabledException(provider);
+        return account;
+    }
 
     /// <summary>The bound account, and whether a readable grant's provider is no longer configured.</summary>
     public async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(CancellationToken ct)

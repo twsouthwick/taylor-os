@@ -134,7 +134,7 @@ internal sealed partial class JobQueue(
             replaySafe = (registration ?? throw new InvalidOperationException($"No handler is registered for {request.Kind}.")).ReplaySafe;
         }
         var admission = policy is null ? new JobAdmissionDecision(request.ConnectionAlias)
-            : await policy.AdmitAsync(request, db, ct);
+            : await policy.AdmitAsync(user, request, db, ct);
         var alias = admission.ConnectionAlias;
         var key = registration?.IdempotencyKey?.Invoke(request) ?? JobAdmission.RequestKey(request.Id);
 

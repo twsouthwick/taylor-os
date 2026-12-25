@@ -454,7 +454,7 @@ internal static class TestAccountResolver
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var binder = new ConnectedAccountResolver(settings, built.GetRequiredService<ConnectedAccountScopes>(),
             Substitute.For<IDelegatedTokenRefresher>(), http, built, built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(),
-            TimeProvider.System, Substitute.For<IOwnerChanges>(), NullLogger<ConnectedAccountResolver>.Instance);
+            TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance);
         List<IConnectedAccount> bound = [];
         foreach (var grant in await accounts.LoadAllAsync(default))
             bound.Add(await binder.BindAsync(user, grant, Microsoft.Extensions.FileProviders.NullChangeToken.Singleton, default)

@@ -1,3 +1,5 @@
+using TayOs.Services;
+
 namespace TayOs.Feeds;
 
 /// <summary>
@@ -7,6 +9,9 @@ namespace TayOs.Feeds;
 /// </summary>
 public interface IFeedSourceHelper
 {
+    /// <summary>The integration that owns this helper, if it is not a module-owned helper.</summary>
+    IntegrationProvider? Provider => null;
+
     /// <summary>A stable ID, unique across helpers. A later helper with the same ID is ignored.</summary>
     string Id { get; }
 

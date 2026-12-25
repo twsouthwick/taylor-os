@@ -137,6 +137,7 @@ internal sealed class NewsRefresh(
         }
 
         FeedRead<FeedItem, FeedMetadata>? response = null;
+        IntegrationProvider? articleProvider = null;
         FeedInputException? error = null;
         var feedSignInRequired = false;
         var feedOrigin = previous.FeedAccess?.Origin;
@@ -162,6 +163,7 @@ internal sealed class NewsRefresh(
             if (source.Features.Get<IFeedEntriesFeature>() is { } read)
             {
                 response = await read.ReadAsync(ct);
+                articleProvider = read.Provider;
             }
             else if (source.Features.Get<FeedSignInRequired>() is not null)
             {
@@ -184,7 +186,8 @@ internal sealed class NewsRefresh(
         }
 
         var (articles, expiredOrigin) = error is null
-            ? await ReadArticlesAsync(id, response?.Entries, previous, supported, ct) : (null, null);
+            ? await ReadArticlesAsync(id, response?.Entries, previous, supported, context.User.Providers, articleProvider, ct)
+            : (null, null);
         var fromInternalFeed = response?.FromInternalFeed == true;
         var access = revision != Guid.Empty || feedSignInRequired || fromInternalFeed
             ? new NewsRefreshAccess(revision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
@@ -194,8 +197,17 @@ internal sealed class NewsRefresh(
 
     private async Task<(IReadOnlyDictionary<string, SourceArticle> Articles, string? ExpiredOrigin)> ReadArticlesAsync(
         Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, NewsPublisherSet? supported,
-        CancellationToken ct)
+        IUserProviders providers, IntegrationProvider? provider, CancellationToken ct)
     {
+        async Task<SourceArticle> ReadArticleAsync(ArticleCandidate candidate, NewsRequestCredential? credential, CancellationToken token)
+        {
+            if (provider is not null)
+                await providers.RequireEnabledAsync(provider, token);
+            return credential is null
+                ? await articleReader.ReadAsync(candidate.Url, candidate.Excerpt, token)
+                : await articleReader.ReadAsync(candidate.Url, candidate.Excerpt, credential, token);
+        }
+
         var access = state.ArticleAccess;
         bool HasArticleAccess(string? url) => access is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri)
             && uri.GetLeftPart(UriPartial.Authority) == access.Origin;
@@ -237,7 +249,7 @@ internal sealed class NewsRefresh(
                 var article = input is null
                     ? Excerpt(candidate, access.Status == NewsCredentialStatus.Revoked
                         ? NewsCredentialStore.RevokedExcerptReason : NewsCredentialStore.ExpiredExcerptReason)
-                    : await articleReader.ReadAsync(candidate.Url, candidate.Excerpt,
+                    : await ReadArticleAsync(candidate,
                         RequestCredential(subscription, state.CredentialRevision, NewsCredentialUse.Article, access.Origin, input), ct);
                 // An unreadable grant or a rejected credential expires the article access.
                 if (!blocked && (input is null || article.AccessDenied))
@@ -256,7 +268,7 @@ internal sealed class NewsRefresh(
             CancellationToken = ct
         }, async (candidate, token) =>
         {
-            articles[candidate.Key] = await articleReader.ReadAsync(candidate.Url, candidate.Excerpt, token);
+            articles[candidate.Key] = await ReadArticleAsync(candidate, null, token);
         });
         return (articles, expired);
     }

@@ -12,16 +12,20 @@ using TayOs.Services.Weather;
 namespace TayOs.Provider.OpenMeteo;
 
 internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherRequestBudget budget, TimeProvider clock,
-    ILogger<OpenMeteoProvider> logger) : IWeatherPlaceSearch
+    ILogger<OpenMeteoProvider> logger, OpenMeteoAvailability availability) : IWeatherPlaceSearch
 {
+    internal static IntegrationProvider Registration { get; } = new("open-meteo", "Open-Meteo");
+
     internal const string GeocodingClient = "weather-geocoding";
     internal const string ForecastClient = "weather-forecast";
 
     public WeatherCredit Credit { get; } = new("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0",
         "https://creativecommons.org/licenses/by/4.0/");
 
-    public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct) =>
-        FetchAsync<GeocodingReply, IReadOnlyList<WeatherLocation>>(GeocodingClient,
+    public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(ITayOsUser user, string query, CancellationToken ct)
+    {
+        await user.Providers.RequireEnabledAsync(Registration, ct);
+        return await FetchAsync<GeocodingReply, IReadOnlyList<WeatherLocation>>(GeocodingClient,
             WeatherHttp.Query("v1/search", new Dictionary<string, string> { ["name"] = query, ["count"] = "10" }),
             reply =>
             {
@@ -35,6 +39,7 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
                     .Where(location => location.IsValid).DistinctBy(location => location.Id).ToArray();
                 return locations.Length > 0 ? locations : throw new InvalidDataException("Missing valid geocoding results.");
             }, ct);
+    }
 
     public Task<WeatherReport> ReadWeatherAsync(double latitude, double longitude, CancellationToken ct) =>
         FetchAsync<ForecastReply, WeatherReport>(ForecastClient,
@@ -167,6 +172,9 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
         CancellationToken ct) where TReply : class
     {
         ct.ThrowIfCancellationRequested();
+        if (!availability.Enabled)
+            throw new WeatherUnavailableException();
+
         if (!budget.TryAcquire())
         {
             logger.LogWarning("Open-Meteo request budget exhausted for {WeatherEndpoint}.", clientName);
@@ -251,17 +259,23 @@ internal sealed class OpenMeteoForecastLink(OpenMeteoProvider provider) : IFeatu
 {
     public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        context.Host.Features.Set<IForecastFeature>(new Forecast(provider, context.Host.Latitude, context.Host.Longitude));
+        context.Host.Features.Set<IForecastFeature>(new Forecast(provider, context.User.Providers, context.Host.Latitude, context.Host.Longitude));
         return next();
     }
 
-    private sealed class Forecast(OpenMeteoProvider provider, double latitude, double longitude) : IForecastFeature
+    private sealed class Forecast(OpenMeteoProvider provider, IUserProviders choices, double latitude, double longitude) : IForecastFeature
     {
         public WeatherCredit Credit => provider.Credit;
 
-        public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct) => provider.ReadWeatherAsync(latitude, longitude, ct);
+        public async Task<WeatherReport> ReadWeatherAsync(CancellationToken ct)
+        {
+            await choices.RequireEnabledAsync(OpenMeteoProvider.Registration, ct);
+            return await provider.ReadWeatherAsync(latitude, longitude, ct);
+        }
     }
 }
+
+internal sealed record OpenMeteoAvailability(bool Enabled);
 
 public static class OpenMeteoExtensions
 {
@@ -279,11 +293,14 @@ public static class OpenMeteoExtensions
 
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<WeatherRequestBudget>();
+            services.TryAddSingleton(new OpenMeteoAvailability(
+                bool.TryParse(builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"], out var enabled) && enabled));
             services.TryAddSingleton<OpenMeteoProvider>();
             services.TryAddSingleton<IWeatherPlaceSearch>(provider => provider.GetRequiredService<OpenMeteoProvider>());
             WeatherHttp.AddClient(services, OpenMeteoProvider.GeocodingClient, "Weather:GeocodingUrl", 128 * 1024);
             WeatherHttp.AddClient(services, OpenMeteoProvider.ForecastClient, "Weather:ForecastUrl", 128 * 1024);
-            return builder.AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>();
+            return builder.AddIntegrationProvider(OpenMeteoProvider.Registration)
+                .AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>();
         }
     }
 }

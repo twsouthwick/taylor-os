@@ -1,0 +1,43 @@
+using TayOs.Models;
+
+namespace TayOs.Services;
+
+/// <summary>Discoverable metadata, not a provider instance or a grant.</summary>
+public sealed record IntegrationProvider(string Id, string DisplayName);
+
+public sealed record IntegrationProviderChoice(IntegrationProvider Provider, bool Enabled);
+
+/// <summary>One owner's choices for the registered integration providers. Missing choices are off.</summary>
+public interface IUserProviders
+{
+    static ChangeTopic Changed { get; } = new("integration-providers");
+
+    Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct);
+    Task<bool> IsEnabledAsync(string providerId, CancellationToken ct);
+    Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct);
+}
+
+public sealed class ProviderDisabledException(string providerName)
+    : Exception($"{providerName} is disabled. Enable it in Settings under Providers before trying again.")
+{
+    public string ProviderName { get; } = providerName;
+}
+
+public static class UserProviderExtensions
+{
+    extension(ITayOsUser user)
+    {
+        public IUserProviders Providers => user.Features.Get<IUserProviders>()
+            ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with its provider policy.");
+    }
+
+    extension(IUserProviders providers)
+    {
+        /// <summary>Checks the current owner's persisted opt-in immediately before provider dispatch.</summary>
+        public async Task RequireEnabledAsync(IntegrationProvider provider, CancellationToken ct)
+        {
+            if (!await providers.IsEnabledAsync(provider.Id, ct))
+                throw new ProviderDisabledException(provider.DisplayName);
+        }
+    }
+}

@@ -126,7 +126,7 @@ internal sealed class TodayPaperDailyAdmission(IJobStateStore jobs, TimeProvider
 
     public JobKind Kind => TodayPaperJobKinds.CurateTodayPaper;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         if (!TodayPaperDailySchedule.TryParseRequest(request.Id, out var date))
             return new(null);
