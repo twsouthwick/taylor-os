@@ -20,7 +20,11 @@ public union TaskDue(DateDue, TimedDue)
 
 public sealed record TaskDraft(string Title, string? Notes, TaskDue? Due);
 public sealed record TaskListInfo(TaskListKey Key, string Name);
-public sealed record TaskItem(TaskKey Key, TaskDraft Fields, bool IsCompleted, string Version);
+public sealed record TaskItem(TaskKey Key, TaskDraft Fields, bool IsCompleted, string Version)
+{
+    /// <summary>Optional provider-reported priority on a scale of 1 (highest) to 9 (lowest).</summary>
+    public int? Priority { get; init; }
+}
 
 public sealed record TaskConflict(TaskItem Current);
 public sealed record TaskAccessLost(bool Reconnect);

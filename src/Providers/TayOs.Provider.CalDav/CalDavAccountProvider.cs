@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
 using TayOs.Calendar;
 using TayOs.Services;
+using TayOs.Tasks;
 
 namespace TayOs.Provider.CalDav;
 
@@ -53,13 +54,17 @@ internal sealed class CalDavAccountProvider : ICredentialAccountProvider
 
     public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct)
     {
-        if (access != ConnectedAccountAccess.CalendarRead)
+        const ConnectedAccountAccess supported = ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead;
+        if (access == ConnectedAccountAccess.None || (access & ~supported) != 0)
             return null;
 
         try
         {
             var home = await CalDavDiscovery.DiscoverAsync(client, ct);
-            if (await CalDavDiscovery.ListCalendarsAsync(client, home.Home, ct) is null)
+            var collections = access.HasFlag(ConnectedAccountAccess.CalendarRead)
+                ? await CalDavDiscovery.ListCalendarsAsync(client, home.Home, ct)
+                : await CalDavDiscovery.ListTaskListsAsync(client, home.Home, ct);
+            if (collections is null)
                 return null;
             var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CalDavProtocol.Key(home.Principal))));
             return new(id, home.DisplayName ?? home.Principal.Host);
@@ -81,6 +86,7 @@ internal sealed class CalDavAccountFeatures : IFeatureProvider<IAccountFeatureCo
         {
             context.Bind<ICalendarReadFeature>(() => new CalDavReadFeature(context.Http,
                 context.Services.GetRequiredService<CalDavCache>(), new(row.OwnerId, row.Alias, context.Revision)));
+            context.Bind<ITaskReadFeature>(() => new CalDavTaskReader(context.Http, context.Host.Alias));
         }
         return next();
     }

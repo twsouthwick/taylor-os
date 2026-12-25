@@ -11,7 +11,7 @@ internal sealed record CalDavHome(Uri Principal, Uri Home, string? DisplayName);
 
 internal sealed record CalDavCollection(Uri Href, string Name, string? CTag, string? SyncToken);
 
-/// <summary>Principal and calendar-home discovery (RFC 6764 and RFC 5397) and the home's event calendars.</summary>
+/// <summary>Principal and calendar-home discovery (RFC 6764 and RFC 5397) and the home's collections.</summary>
 internal static class CalDavDiscovery
 {
     private const int MaxCalendars = 100;
@@ -46,8 +46,14 @@ internal static class CalDavDiscovery
         throw new AccountProviderException(AccountProviderFailure.NotFound);
     }
 
-    /// <summary>Lists the home's calendars that hold events, with the change markers the server offers.</summary>
-    internal static async Task<CalDavCollection[]?> ListCalendarsAsync(HttpClient client, Uri home, CancellationToken ct)
+    internal static Task<CalDavCollection[]?> ListCalendarsAsync(HttpClient client, Uri home, CancellationToken ct) =>
+        ListCollectionsAsync(client, home, "VEVENT", "Calendar", ct);
+
+    internal static Task<CalDavCollection[]?> ListTaskListsAsync(HttpClient client, Uri home, CancellationToken ct) =>
+        ListCollectionsAsync(client, home, "VTODO", "Task list", ct);
+
+    private static async Task<CalDavCollection[]?> ListCollectionsAsync(HttpClient client, Uri home, string component,
+        string defaultName, CancellationToken ct)
     {
         var (status, body) = await SendAsync(client, "PROPFIND", home, 1, Propfind(Dav + "resourcetype", Dav + "displayname",
             Cal + "supported-calendar-component-set", CalendarServer + "getctag", Dav + "sync-token"), ct);
@@ -61,11 +67,11 @@ internal static class CalDavDiscovery
         {
             if (SameResource(response.Href, home) || response[Dav + "resourcetype"]?.Element(Cal + "calendar") is null
                 || response[Cal + "supported-calendar-component-set"] is { } components
-                && !components.Elements(Cal + "comp").Any(comp => (string?)comp.Attribute("name") == "VEVENT"))
+                && !components.Elements(Cal + "comp").Any(comp => (string?)comp.Attribute("name") == component))
                 continue;
             if (calendars.Count == MaxCalendars)
                 throw Unreadable("calendar limit");
-            calendars.Add(new(response.Href, Text(response[Dav + "displayname"]) ?? "Calendar",
+            calendars.Add(new(response.Href, Text(response[Dav + "displayname"]) ?? defaultName,
                 Text(response[CalendarServer + "getctag"], 1024), Text(response[Dav + "sync-token"], 1024)));
         }
         return [.. calendars];
@@ -78,14 +84,18 @@ internal static class CalDavDiscovery
         "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}"));
 
     internal static XDocument CalendarQuery(DateTimeOffset from, DateTimeOffset until) =>
+        Query("VEVENT", new XElement(Cal + "time-range", new XAttribute("start", Format(from)),
+            new XAttribute("end", Format(until))));
+
+    internal static XDocument TaskQuery() => Query("VTODO", null);
+
+    private static XDocument Query(string component, XElement? range) =>
         new(new XElement(Cal + "calendar-query", new XAttribute(XNamespace.Xmlns + "D", Dav),
             new XAttribute(XNamespace.Xmlns + "C", Cal),
             Prop(Dav + "getetag", Cal + "calendar-data"),
             new XElement(Cal + "filter",
                 new XElement(Cal + "comp-filter", new XAttribute("name", "VCALENDAR"),
-                    new XElement(Cal + "comp-filter", new XAttribute("name", "VEVENT"),
-                        new XElement(Cal + "time-range", new XAttribute("start", Format(from)),
-                            new XAttribute("end", Format(until))))))));
+                    new XElement(Cal + "comp-filter", new XAttribute("name", component), range)))));
 
     internal static XDocument SyncCollection(string token) =>
         new(new XElement(Dav + "sync-collection", new XAttribute(XNamespace.Xmlns + "D", Dav),
