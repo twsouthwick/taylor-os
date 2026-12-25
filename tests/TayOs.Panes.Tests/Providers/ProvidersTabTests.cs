@@ -16,10 +16,14 @@ public sealed class ProvidersTabTests
     {
         await using var ui = new BunitContext();
         ui.Services.AddLogging().AddSingleton(Substitute.For<IPaneFailures>());
-        var user = new TestCurrentUser(Guid.NewGuid(), ui.Services);
-        ui.Services.AddCascadingValue<ITayOsUser>(_ => user);
+        var owner = Guid.NewGuid();
         var choices = Substitute.For<IUserProviders>();
-        user.Features.Set(choices);
+        ui.Services.AddCascadingValue<ITayOsUser>(services =>
+        {
+            var user = new TestCurrentUser(owner, services);
+            user.Features.Set(choices);
+            return user;
+        });
         var copilot = new IntegrationProvider("copilot", "GitHub Copilot");
         var embeddings = new IntegrationProvider("embeddings", "Embeddings");
         var enabled = false;
