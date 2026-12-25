@@ -17,6 +17,7 @@ internal static class CalendarPaneInputs
     private sealed class CalendarPaneSource(ICalendarAgenda agenda, IConnectedAccountAccessGaps gaps) : ICalendarPaneSource
     {
         public Task<CalendarAccount[]> ReadAsync(CancellationToken ct) => agenda.ReadAsync(ct);
+        public Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) => agenda.ReadUnsuccessfulSyncsAsync(ct);
 
         public async Task<IReadOnlyList<PaneAccessGap>> ReadMissingReadAccessAsync(CancellationToken ct) =>
             [.. (await gaps.ReadMissingAsync(ConnectedAccountAccess.CalendarRead, ct))
