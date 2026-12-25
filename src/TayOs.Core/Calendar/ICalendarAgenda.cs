@@ -13,3 +13,27 @@ public interface ICalendarAgenda
 
 /// <summary>The selected saved calendar and its inclusion revision, which changes when the owner excludes it.</summary>
 public sealed record CalendarReadSelection(ProviderCalendar Calendar, Guid Revision);
+
+/// <summary>The opened user's included calendars that an agent may be authorized to read.</summary>
+public interface ICalendarAgentScope
+{
+    Task<IReadOnlyList<CalendarAgentOption>> ListAsync(CancellationToken ct);
+    Task<CalendarAgentGrant?> ResolveAsync(string alias, string calendarId, CancellationToken ct);
+}
+
+public sealed record CalendarAgentOption(string Alias, string CalendarId, string Label);
+
+/// <summary>The connection revision and the independent calendar inclusion revision.</summary>
+public sealed record CalendarAgentGrant(Guid Revision, Guid SelectionRevision);
+
+public static class UserCalendarExtensions
+{
+    extension(ITayOsUser user)
+    {
+        public ICalendarAgenda CalendarAgenda => user.Features.Get<ICalendarAgenda>()
+            ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with a Calendar agenda.");
+
+        public ICalendarAgentScope CalendarAgentScope => user.Features.Get<ICalendarAgentScope>()
+            ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with a Calendar agent scope.");
+    }
+}

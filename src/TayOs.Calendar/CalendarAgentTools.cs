@@ -1,24 +1,21 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Calendar;
 
-internal sealed class CalendarAgentScope(ICalendarAgenda agenda, ITayOsUser user, IConnectedAccountRevisions accounts)
-    : AgentToolScopeProvider<AgentCalendarResource>
+internal sealed class CalendarAgentScope(ITayOsUser user, Func<IConnectedAccountRevisions> revisions) : ICalendarAgentScope
 {
-    public override string ToolLabel => "Calendar";
-    public override string ScopeLabel => "Included calendar";
-    public override string Missing => "Connect a calendar in Accounts, then refresh and include it in Calendar.";
-
-    public override async Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<CalendarAgentOption>> ListAsync(CancellationToken ct)
     {
-        var choices = new List<AgentToolScopeOption>();
-        foreach (var account in await agenda.ReadAsync(ct))
+        var choices = new List<CalendarAgentOption>();
+        foreach (var account in await user.CalendarAgenda.ReadAsync(ct))
         {
             if (account.Included?.Calendars is not { Length: > 0 } calendars
-                || await accounts.ReadAsync<ICalendarReadFeature>(account.Id, ct) is null)
+                || await revisions().ReadAsync<ICalendarReadFeature>(account.Id, ct) is null)
             {
                 continue;
             }
@@ -26,17 +23,34 @@ internal sealed class CalendarAgentScope(ICalendarAgenda agenda, ITayOsUser user
             {
                 if (calendar.Id is { Length: > 0 and <= 512 } && !calendar.Id.Any(char.IsControl))
                 {
-                    choices.Add(new(JsonSerializer.Serialize(new AgentCalendarResource(account.Id, calendar.Id)),
-                        $"{account.Name} - {calendar.Name}"));
+                    choices.Add(new(account.Id, calendar.Id, $"{account.Name} - {calendar.Name}"));
                 }
             }
         }
         return choices;
     }
 
+    public async Task<CalendarAgentGrant?> ResolveAsync(string alias, string calendarId, CancellationToken ct) =>
+        alias.Length > 0 && calendarId.Length > 0
+        && await revisions().ReadAsync<ICalendarReadFeature>(alias, ct) is { } grant
+        && await user.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct) is { } selection
+            ? new(grant, selection.Revision) : null;
+}
+
+internal sealed class CalendarAgentToolScope(Guid owner, ICalendarAgentScope scope)
+    : AgentToolScopeProvider<AgentCalendarResource>
+{
+    public override string ToolLabel => "Calendar";
+    public override string ScopeLabel => "Included calendar";
+    public override string Missing => "Connect a calendar in Accounts, then refresh and include it in Calendar.";
+
+    public override async Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct) =>
+        [.. (await scope.ListAsync(ct)).Select(option =>
+            new AgentToolScopeOption(JsonSerializer.Serialize(new AgentCalendarResource(option.Alias, option.CalendarId)), option.Label))];
+
     public override async Task<AgentToolResourceGrant<AgentCalendarResource>?> ResolveAsync(Guid ownerId, string value, CancellationToken ct)
     {
-        if (ownerId != user.Id)
+        if (ownerId != owner)
         {
             return null;
         }
@@ -50,9 +64,8 @@ internal sealed class CalendarAgentScope(ICalendarAgenda agenda, ITayOsUser user
             return null;
         }
         return resource is { AccountAlias.Length: > 0, CalendarId.Length: > 0 }
-            && await accounts.ReadAsync<ICalendarReadFeature>(resource.AccountAlias, ct) is { } grant
-            && await agenda.ReadIncludedCalendarAsync(resource.AccountAlias, resource.CalendarId, ct) is { } selection
-                ? new(resource, grant) { SelectionRevision = selection.Revision } : null;
+            && await scope.ResolveAsync(resource.AccountAlias, resource.CalendarId, ct) is { } grant
+                ? new(resource, grant.Revision) { SelectionRevision = grant.SelectionRevision } : null;
     }
 
     public override string Describe(AgentCalendarResource resource) => $"Calendar on {resource.AccountAlias}";
@@ -101,12 +114,22 @@ internal static class CalendarAgentTools
 {
     extension(ITayOsBuilder builder)
     {
-        internal ITayOsBuilder AddCalendarAgentTools() =>
-            builder.Builder.Services.Any(service => service.ServiceType == typeof(ReadAgentCalendar)) ? builder
-            : builder.AddAgentToolScope<AgentCalendarResource, CalendarAgentScope>()
-                .AddAgentTool<ReadAgentCalendar, AgentCalendarResource, CalendarItemsArguments, AgentExcerpts>(
-                    "tayos.calendar", "Read upcoming events from the selected calendar's saved agenda. Limit 1-10, default 5. If the user's time zone is known, pass its IANA timeZoneId for floating events.",
-                    CalendarItemsArguments.Valid, AgentExcerpts.Valid,
-                    (reader, context, ct) => reader.ReadItemsAsync(context, new(), ct));
+        internal ITayOsBuilder AddCalendarAgentTools()
+        {
+            var services = builder.Builder.Services;
+            if (services.Any(service => service.ServiceType == typeof(ReadAgentCalendar)))
+                return builder;
+
+            // Agents still discovers scope metadata and dispatches through this keyed SDK registration.
+            services.TryAddKeyedScoped<AgentToolScopeProvider>(typeof(AgentCalendarResource), (provider, _) =>
+            {
+                var user = provider.GetRequiredService<ITayOsUser>();
+                return new CalendarAgentToolScope(user.Id, user.CalendarAgentScope);
+            });
+            return builder.AddAgentTool<ReadAgentCalendar, AgentCalendarResource, CalendarItemsArguments, AgentExcerpts>(
+                "tayos.calendar", "Read upcoming events from the selected calendar's saved agenda. Limit 1-10, default 5. If the user's time zone is known, pass its IANA timeZoneId for floating events.",
+                CalendarItemsArguments.Valid, AgentExcerpts.Valid,
+                (reader, context, ct) => reader.ReadItemsAsync(context, new(), ct));
+        }
     }
 }

@@ -1,6 +1,4 @@
 using System.Globalization;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Calendar;
@@ -11,7 +9,7 @@ namespace TayOs.Calendar;
 /// cached window spans every calendar in UTC, so calendar inclusion and the device time zone are applied when
 /// Today reads it and take effect immediately.
 /// </summary>
-internal sealed class CalendarAgendaCache(ISharedCache cache)
+internal sealed class CalendarAgendaCache(Guid owner, ISharedCache cache)
 {
     /// <summary>How often Today queues a background refresh while it shows an agenda.</summary>
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(15);
@@ -21,11 +19,11 @@ internal sealed class CalendarAgendaCache(ISharedCache cache)
 
     private const string Identifier = "outlook-calendar-window";
 
-    public ValueTask SaveAsync(CacheScope scope, CalendarSnapshot snapshot, CancellationToken ct) =>
-        cache.SetAsync(CacheFeature.Agenda, scope, Identifier, snapshot, TimeToLive, ct);
+    public ValueTask SaveAsync(string alias, long generation, CalendarSnapshot snapshot, CancellationToken ct) =>
+        cache.SetAsync(CacheFeature.Agenda, CacheScope.Connection(owner, alias, generation), Identifier, snapshot, TimeToLive, ct);
 
-    public ValueTask<CalendarSnapshot?> ReadAsync(CacheScope scope, CancellationToken ct) =>
-        cache.TryGetAsync<CalendarSnapshot>(CacheFeature.Agenda, scope, Identifier, ct);
+    public ValueTask<CalendarSnapshot?> ReadAsync(string alias, long generation, CancellationToken ct) =>
+        cache.TryGetAsync<CalendarSnapshot>(CacheFeature.Agenda, CacheScope.Connection(owner, alias, generation), Identifier, ct);
 
     /// <summary>
     /// The request ID for a background refresh in the current refresh interval. The job queue deduplicates request
@@ -35,16 +33,4 @@ internal sealed class CalendarAgendaCache(ISharedCache cache)
     public static string RefreshKey(string connectionId, long generation, DateTimeOffset now) =>
         string.Create(CultureInfo.InvariantCulture,
             $"calendar-refresh:{connectionId}:g{generation}:{now.ToUnixTimeSeconds() / (long)RefreshInterval.TotalSeconds}");
-}
-
-internal static class CalendarAgendaCacheRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddCalendarAgendaCache()
-        {
-            builder.Builder.Services.TryAddSingleton<CalendarAgendaCache>();
-            return builder;
-        }
-    }
 }

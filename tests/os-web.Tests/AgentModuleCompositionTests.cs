@@ -98,11 +98,12 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
         services.AddSingleton(grants);
         services.AddSingleton<IChatClient>(chat);
-        services.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id, accounts));
+        services.AddSingleton(accounts);
         services.AddJobSystemStore();
         builder.TayOs.AddPlatform().AddSystemDbContextFactory().AddAgents().AddBuiltInAgent(new(
             "test.module-reads", "1", "Module reads", "Read selected sources.", "Summarize selected sources.",
-            [.. sources.Select(source => new BuiltInAgentTool(source.Id, Required: false))]));
+            [.. sources.Select(source => new BuiltInAgentTool(source.Id, Required: false))]))
+            .AddFeatureProvider<IUserFeatureContext, SyntheticSources>(order: 100);
         if (omitted != Mail) builder.TayOs.AddMail();
         if (omitted != News) builder.TayOs.AddNews();
         if (omitted != Calendar) builder.TayOs.AddCalendar();
@@ -199,6 +200,18 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
             var result = Assert.IsType<AgentRunResult>(run.Result);
             Assert.Equal(text, result.Text);
             return result;
+        }
+    }
+
+    private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            foreach (var account in accounts)
+                context.Host.Features.AddKeyed(account.Alias, account);
+            if (context.Host.Features.Get<ICalendarAgenda>() is not null)
+                context.Host.Features.Set(agenda);
+            return next();
         }
     }
 
