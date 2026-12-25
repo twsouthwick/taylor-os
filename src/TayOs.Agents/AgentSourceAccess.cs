@@ -7,13 +7,13 @@ internal readonly record struct AgentSourceRevision(Guid Grant, Guid Selection =
 
 internal interface IAgentSourceAccess
 {
-    Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, Guid owner,
+    Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, ITayOsUser user,
         AgentRunTarget target, CancellationToken ct);
 }
 
 internal sealed class AgentSourceAccess : IAgentSourceAccess
 {
-    public async Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, Guid owner,
+    public async Task<AgentToolResourceGrant<AgentToolResource>?> ReadRevisionAsync(AgentToolScopeProvider scope, ITayOsUser user,
         AgentRunTarget target, CancellationToken ct)
     {
         var expected = AgentTargetValues.Resource(target);
@@ -22,7 +22,7 @@ internal sealed class AgentSourceAccess : IAgentSourceAccess
         {
             return null;
         }
-        var grant = await scope.ResolveResourceAsync(owner, AgentTargetValues.Value(target), ct);
+        var grant = await scope.ResolveResourceAsync(user.Id, AgentTargetValues.Value(target), ct);
         return grant is not null && grant.Resource.GetType() == scope.ResourceType
             && (usesNamedTarget ? grant.Revision != Guid.Empty : grant.Resource == expected) ? grant : null;
     }

@@ -22,11 +22,14 @@ public sealed class ModuleAgentReadToolTests
                 { ReceivedAt = when }).ToArray());
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddMail();
-        builder.Services.AddSingleton(mail);
         var owner = Guid.NewGuid();
         builder.Services.AddTestUserFeatures(owner);
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<ITayOsUser>().AddLinkedFeaturesAsync(scope.ServiceProvider);
+        var reads = Substitute.For<IUserMail>();
+        reads.Content.Returns(mail);
+        user.Features.Set(reads);
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.mail");
         Assert.Equal(["limit"], tool.ArgumentSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name));
         var result = await tool.ReadAsync(scope.ServiceProvider, owner, new AgentAccountResource("selected"),

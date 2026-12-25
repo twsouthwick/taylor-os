@@ -44,8 +44,6 @@ internal static class MailEmbeddingsRegistration
         internal ITayOsBuilder AddMailEmbeddings()
         {
             builder.Builder.Services.TryAddSingleton<MailEmbeddings>();
-            builder.Builder.Services.TryAddScoped<IMessageEmbeddingStore, MessageEmbeddingStore>();
-            builder.Builder.Services.TryAddScoped<IMessageSimilarity, MessageSimilarity>();
             builder.Builder.Services.AddJob<DashboardJobPayload, EmbedMessagesJobHandler>(MailJobKinds.EmbedMessages, replaySafe: true);
             return builder;
         }

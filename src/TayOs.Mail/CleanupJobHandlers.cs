@@ -8,11 +8,12 @@ namespace TayOs.Mail;
 /// also groups and protects mail by meaning using vectors already saved for the Inbox; it never calls the embedding
 /// service itself.
 /// </summary>
-internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, CleanupPlanStore plans,
-    MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<DashboardJobPayload>
+internal sealed class BuildCleanupPreviewJobHandler(MailEmbeddings embeddings) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
+        var mail = UserMail.Of(context.User);
+        var (accounts, plans, unsubscribe) = (mail.Accounts, mail.CleanupPlanStore, mail.UnsubscribeChecks);
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("A cleanup preview requires a connection.");
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
@@ -51,8 +52,6 @@ internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, Clean
 /// one-click unsubscribe requests the owner approved in the preview, each at most once.
 /// </summary>
 internal sealed class ApplyCleanupPlanJobHandler(
-    MailAccounts accounts,
-    CleanupPlanStore plans,
     IOneClickUnsubscribeSender unsubscribe,
     IOwnerChangePublisher changes,
     ILogger<ApplyCleanupPlanJobHandler> logger) : IJobHandler<DashboardJobPayload>
@@ -60,6 +59,8 @@ internal sealed class ApplyCleanupPlanJobHandler(
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         var ownerId = context.User.Id;
+        var mail = UserMail.Of(context.User);
+        var (accounts, plans) = (mail.Accounts, mail.CleanupPlanStore);
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Cleanup requires a connection.");
         var start = await plans.BeginApplyAsync(context.Job.Id, context.Job.Lease, ct);
         switch (start.Result)
@@ -96,13 +97,13 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 if (item.UnsubscribeSelected)
                 {
                     var completed = index;
-                    stop = await UnsubscribeAsync(start, item, context.Job.Lease, receipt => ReportAsync(completed, receipt), ct);
+                    stop = await UnsubscribeAsync(plans, start, item, context.Job.Lease, receipt => ReportAsync(completed, receipt), ct);
                     if (stop is not null)
                     {
                         break;
                     }
                 }
-                var (outcome, reason, halt) = await MoveAsync(mover!, start, item, context.Job.Lease, ct);
+                var (outcome, reason, halt) = await MoveAsync(plans, mover!, start, item, context.Job.Lease, ct);
                 if (outcome is null)
                 {
                     stop = halt;
@@ -203,7 +204,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     // Sends the group's approved unsubscribe before its message moves. An unconfirmed receipt is saved before the request,
     // so a lost worker still leaves it as unknown, and the final or unknown receipt is saved even after cancellation.
     // Returns a reason to stop the run.
-    private async Task<string?> UnsubscribeAsync(CleanupApplyStart start, CleanupApplyItem item, JobLease lease,
+    private async Task<string?> UnsubscribeAsync(CleanupPlanStore plans, CleanupApplyStart start, CleanupApplyItem item, JobLease lease,
         Func<bool, Task> report, CancellationToken ct)
     {
         var (result, endpoint) = await plans.BeginUnsubscribeAsync(start.PlanId, item.MessageId, lease, ct);
@@ -257,7 +258,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     // Returns the item's outcome (null when it was no longer attemptable), and a reason to stop the run when the rest can't
     // safely continue. Attempting means unknown. Each POST is authorized right before it is sent: after any token renewal,
     // the grant, lease and message are rechecked, so a reconnect or owner change during renewal stops the write.
-    private async Task<(CleanupItemOutcome? Outcome, string? Reason, string? Halt)> MoveAsync(IMailMoveFeature mover,
+    private async Task<(CleanupItemOutcome? Outcome, string? Reason, string? Halt)> MoveAsync(CleanupPlanStore plans, IMailMoveFeature mover,
         CleanupApplyStart start, CleanupApplyItem item, JobLease lease, CancellationToken ct)
     {
         (CleanupItemOutcome?, string?, string?)? denied = null;
@@ -265,7 +266,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
         try
         {
             moved = await mover.MoveAsync(item.MessageId, item.SourceFolderId, item.DestinationId, async (retry, token) =>
-                (denied = await AuthorizeAsync(start, item, lease, retry, token)) is null, ct);
+                (denied = await AuthorizeAsync(plans, start, item, lease, retry, token)) is null, ct);
         }
         catch (Exception ex) when (ex is AccountProviderException or HttpRequestException)
         {
@@ -290,7 +291,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     }
 
     // Null when the write may proceed. A skipped item is already recorded by the store.
-    private async Task<(CleanupItemOutcome?, string?, string?)?> AuthorizeAsync(CleanupApplyStart start, CleanupApplyItem item,
+    private async Task<(CleanupItemOutcome?, string?, string?)?> AuthorizeAsync(CleanupPlanStore plans, CleanupApplyStart start, CleanupApplyItem item,
         JobLease lease, bool retry, CancellationToken ct)
     {
         switch (await plans.MarkAttemptingAsync(start.PlanId, item.MessageId, lease, ct, retry))
@@ -333,8 +334,6 @@ internal static class CleanupRegistration
         internal ITayOsBuilder AddCleanup()
         {
             var services = builder.Builder.Services;
-            services.TryAddScoped<CleanupPlanStore>();
-            services.TryAddScoped<ICleanupPlans>(provider => provider.GetRequiredService<CleanupPlanStore>());
             services.AddJob<DashboardJobPayload, BuildCleanupPreviewJobHandler>(MailJobKinds.BuildCleanupPreview, replaySafe: true,
                 reconnect: JobReconnect.DeleteAll);
             // One apply job per confirmed preview.

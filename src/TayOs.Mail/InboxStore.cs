@@ -35,8 +35,8 @@ internal interface IInboxStore
 /// stores its results (<see cref="IMailClassificationStore"/>); neither reaches the provider.
 /// Sync, failure, disposition and classification writes live here; reads are in InboxStore.Queries.cs.
 /// </summary>
-internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache, MailPlatform platform,
-    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser, IDatabaseTextQueries textQueries)
+internal sealed partial class InboxStore(ITayOsUser user, TimeProvider time, ProtectedCache cache, MailPlatform platform,
+    IOwnerChangePublisher ownerChanges, IDatabaseTextQueries textQueries)
     : IInboxStore, IMailInbox, IMailContentSource, IMailClassificationStore, IInboxThreadIndex
 {
     /// <summary>
@@ -45,7 +45,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
     /// </summary>
     public async Task<string?> GetCursorAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var stored = await db.InboxSyncStates.Where(s => s.MailboxAlias == alias).Select(s => s.Cursor).SingleOrDefaultAsync(ct);
         return stored is not null && ProtectedCache.TryUnprotect(cache.ForMailbox(ownerId, alias, "cursor"), stored, out var cursor)
@@ -59,12 +59,12 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
     /// </summary>
     public async Task<InboxApplyResult> ApplyAsync(string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct)
     {
-        if (!IsOwnedBy(fence, currentUser.User.Id))
+        if (!IsOwnedBy(fence, user.Id))
         {
             return new InboxApplyResult(InboxWriteResult.LeaseLost);
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await CheckFenceAsync(db, alias, fence, ct);
@@ -149,12 +149,12 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
     public async Task<bool> RecordFailureAsync(string alias, InboxSyncStatus status, string error,
         InboxWriteFence fence, CancellationToken ct, bool onlyIfCancelRequested = false)
     {
-        if (!IsOwnedBy(fence, currentUser.User.Id))
+        if (!IsOwnedBy(fence, user.Id))
         {
             return false;
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await CheckFenceAsync(db, alias, fence, ct);
@@ -208,7 +208,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
     /// <summary>Marks or unmarks a message as handled. This is Taylor OS state only and never reaches the provider.</summary>
     public async Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         DateTimeOffset? value = handled ? time.GetUtcNow() : null;
         return await InboxQueries.ReadableMessages(db, platform).Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId)
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.HandledAtUtc, value), ct) == 1;
@@ -222,7 +222,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
             throw new ArgumentOutOfRangeException(nameof(disposition));
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var grant = await platform.Mailboxes(db).Where(a => a.Alias == alias).Select(a => (Guid?)a.Revision).SingleOrDefaultAsync(ct);
@@ -248,7 +248,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
 
     public async Task<bool> UndoDismissalAsync(InboxAttentionUndo undo, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var mailboxes = platform.Mailboxes(db);
         var message = db.InboxMessages.Where(m => m.MailboxAlias == undo.Alias && m.ProviderMessageId == undo.MessageId
             && m.ContentVersion == undo.ContentVersion && mailboxes.Any(a => a.Alias == undo.Alias && a.Revision == undo.GrantRevision));
@@ -294,7 +294,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
         CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await user.Data.CreateDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         foreach (var classification in classifications)
@@ -326,28 +326,5 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
             db.InboxSyncStates.Add(state);
         }
         return state;
-    }
-}
-
-internal static class InboxStoreRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        /// <summary>
-        /// Registers the owner's local Inbox copy. It feeds AI classification and summaries and saves their results, and
-        /// serves the source-neutral thread reads the Messages pane uses; none of them reach the provider.
-        /// </summary>
-        internal ITayOsBuilder AddInboxStore()
-        {
-            var services = builder.Builder.Services;
-            services.TryAddScoped<InboxStore>();
-            services.TryAddScoped<IInboxStore>(provider => provider.GetRequiredService<InboxStore>());
-            services.TryAddScoped<IMailInbox>(provider => provider.GetRequiredService<InboxStore>());
-            services.TryAddScoped<IMailContentSource>(provider => provider.GetRequiredService<InboxStore>());
-            services.TryAddScoped<IMailClassificationStore>(provider => provider.GetRequiredService<InboxStore>());
-            services.TryAddScoped<IInboxThreadIndex>(provider => provider.GetRequiredService<InboxStore>());
-            services.TryAddScoped<IMessageThreadSource, InboxMessageThreadSource>();
-            return builder;
-        }
     }
 }

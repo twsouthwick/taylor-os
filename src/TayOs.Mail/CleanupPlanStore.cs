@@ -35,7 +35,7 @@ internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId 
 /// <see cref="BeginApplyAsync"/>, <see cref="MarkAttemptingAsync"/> and <see cref="RecordOutcomeAsync"/> sit on the path
 /// to a provider write, and each one rechecks the plan, its confirming job and the connection's grant.
 /// </summary>
-internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, TimeProvider time, MailPlatform platform,
+internal sealed partial class CleanupPlanStore(ITayOsUser user, TimeProvider time, MailPlatform platform,
     ProtectedCache? cache = null) : ICleanupPlans
 {
     internal static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(10);
@@ -49,7 +49,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
     public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan)> BuildAsync(string alias, Guid planId,
         Guid grantRevision, JobLease lease, CancellationToken ct, SemanticCleanupOptions? semantic = null)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var now = time.GetUtcNow();
@@ -106,7 +106,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
         Guid planId, Guid grantRevision, JobLease lease, IReadOnlyList<CleanupProposalGroup> groups, CancellationToken ct,
         SemanticCleanupOptions? semantic, BriefingCleanupRequest? briefingRequest)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var now = time.GetUtcNow();
@@ -190,7 +190,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
     /// <summary>The mailbox's latest plan. An unconfirmed plan past its expiry reads as expired.</summary>
     public async Task<CleanupPlanView?> GetLatestAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var plan = await db.CleanupPlans.AsNoTracking().Include(p => p.Items)
             .Where(p => p.MailboxAlias == alias).OrderByDescending(p => p.CreatedAtUtc).FirstOrDefaultAsync(ct);
         if (plan is not null && await IsOrphanedAsync(db, plan, ct))
@@ -203,7 +203,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
     /// <summary>The plan by id, finalizing it first if its apply job ended without finishing it.</summary>
     public async Task<CleanupPlanView?> GetAsync(Guid planId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var plan = await db.CleanupPlans.AsNoTracking().Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId, ct);
         if (plan is not null && await IsOrphanedAsync(db, plan, ct))
         {
@@ -215,7 +215,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
     public async Task<CleanupPlanView?> SetBriefingGroupSelectedAsync(string alias, Guid planId,
         string groupKey, bool selected, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var now = time.GetUtcNow();
@@ -248,7 +248,7 @@ internal sealed partial class CleanupPlanStore(IUserDbContextFactory contexts, T
     // In-flight attempts stay unknown; untouched items are recorded as skipped.
     private async Task<CleanupPlanView?> FinalizeOrphanedAsync(Guid planId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId, ct);

@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 
 namespace TayOs.Agents;
@@ -171,18 +170,6 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
         catch (JobFailedException error)
         {
             throw new PrivateAgentException(error.UserMessage ?? "The private agent operation failed.");
-        }
-    }
-}
-
-internal static class PrivateAgentsRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddPrivateAgents()
-        {
-            builder.Builder.Services.TryAddScoped<IPrivateAgents, PrivateAgents>();
-            return builder;
         }
     }
 }

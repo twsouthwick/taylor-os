@@ -37,12 +37,12 @@ internal static class AgentsModelRegistration
             ?? throw new UnauthorizedAccessException("A Taylor OS user context is required.");
     }
 
-    extension(IUserDbContextFactory contexts)
+    extension(IUserData data)
     {
         /// <summary>Opens the current owner's context in a transaction that holds the owner lock.</summary>
         internal async Task<OwnerLockedDb> CreateOwnerLockedAsync(CancellationToken ct)
         {
-            var db = await contexts.CreateDbContextAsync(ct);
+            var db = await data.CreateDbContextAsync(ct);
             try
             {
                 var transaction = await db.Database.BeginTransactionAsync(ct);

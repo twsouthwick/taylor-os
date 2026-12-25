@@ -1,6 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using TayOs.Services;
-
 namespace TayOs.Agents;
 
 internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentCatalog builtIns,
@@ -168,18 +165,6 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
         catch (JobFailedException error)
         {
             throw new AgentScheduleException(error.UserMessage ?? "The schedule operation failed.");
-        }
-    }
-}
-
-internal static class AgentSchedulesRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddAgentScheduleList()
-        {
-            builder.Builder.Services.TryAddScoped<IAgentSchedules, AgentSchedules>();
-            return builder;
         }
     }
 }

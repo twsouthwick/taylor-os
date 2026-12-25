@@ -23,7 +23,7 @@ public sealed class MessagesPaneSourceTests
         var mine = Thread("synthetic:alice", Chat, "Alice release", "Alice's notes.");
         var theirs = Thread("synthetic:bob", Chat, "Bob release", "Bob's notes.");
         ServiceProvider Create(Guid owner) => new ServiceCollection()
-            .AddSingleton<IMessageThreadSource>(new FakeThreadSource(new TayOs.Tests.Infrastructure.TestCurrentUser(owner))
+            .AddSingleton<IMessageThreadSource>(new FakeThreadSource(owner)
                 .Add(Alice, mine).Add(Bob, theirs))
             .AddMessagesPaneInputs()
             .BuildServiceProvider();
