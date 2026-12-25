@@ -22,15 +22,15 @@ internal sealed record MailFolderApplyResult(InboxWriteResult Result, bool Unwat
 /// The owner's watched folders and their local message copies. Sync writes are fenced like Inbox writes, on the grant and
 /// the job's lease, and on the folder still being watched. Nothing here writes to the provider.
 /// </summary>
-internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache, MailPlatform platform,
-    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser, IDatabaseTextQueries textQueries)
+internal sealed partial class MailFolderStore(ITayOsUser user, TimeProvider time, ProtectedCache cache, MailPlatform platform,
+    IOwnerChangePublisher ownerChanges, IDatabaseTextQueries textQueries)
 {
     internal const string PreviewField = "folder-preview";
     private const string CursorField = "folder-cursor";
 
     public async Task<IReadOnlyList<WatchedMailFolder>> GetWatchedAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.WatchedMailFolders.AsNoTracking().Where(f => f.MailboxAlias == alias)
             .OrderBy(f => f.DisplayName).ThenBy(f => f.FolderId)
             .Select(f => new WatchedMailFolder(f.FolderId, f.DisplayName, f.Status, f.LastSuccessAtUtc, f.LastError))
@@ -40,7 +40,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
     /// <summary>The watched folders' cursors. A cursor that can't be decrypted reads as null, so the folder takes a snapshot.</summary>
     public async Task<IReadOnlyList<WatchedFolderCursor>> GetCursorsAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var rows = await db.WatchedMailFolders.AsNoTracking().Where(f => f.MailboxAlias == alias)
             .OrderBy(f => f.WatchedAtUtc).ThenBy(f => f.FolderId)
@@ -53,7 +53,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
     /// <summary>Watches a folder. Returns false when the account isn't connected with mail read access.</summary>
     public async Task<bool> WatchAsync(string alias, MailFolder folder, CancellationToken ct)
     {
-        await using var locked = await OwnerLockedDb.OpenAsync(contexts, ct);
+        await using var locked = await OwnerLockedDb.OpenAsync(user.Data, ct);
         var db = locked.Db;
         if (!await platform.Mailboxes(db).AnyAsync(a => a.Alias == alias, ct))
         {
@@ -81,7 +81,7 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
     /// </summary>
     public async Task<bool> UnwatchAsync(string alias, string folderId, CancellationToken ct)
     {
-        await using var locked = await OwnerLockedDb.OpenAsync(contexts, ct);
+        await using var locked = await OwnerLockedDb.OpenAsync(user.Data, ct);
         var db = locked.Db;
         var ids = await db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias && m.FolderId == folderId)
             .Select(m => m.ProviderMessageId).ToArrayAsync(ct);
@@ -110,12 +110,12 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
     public async Task<MailFolderApplyResult> ApplyAsync(string alias, string folderId, Guid watchId, MailFolderSyncBatch batch,
         InboxWriteFence fence, CancellationToken ct)
     {
-        if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id))
+        if (!InboxStore.IsOwnedBy(fence, user.Id))
         {
             return new MailFolderApplyResult(InboxWriteResult.LeaseLost);
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);
@@ -218,8 +218,8 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
     /// <summary>Discards hidden rows only after the mailbox's folders had a chance to claim their handoffs.</summary>
     public async Task<InboxWriteResult> CompleteHandoffsAsync(string alias, InboxWriteFence fence, CancellationToken ct)
     {
-        if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id)) return InboxWriteResult.LeaseLost;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        if (!InboxStore.IsOwnedBy(fence, user.Id)) return InboxWriteResult.LeaseLost;
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var pending = db.InboxMessagesWithHandoffs.Where(m => m.MailboxAlias == alias && m.PendingFolderHandoff);
         if (!await pending.AnyAsync(ct)) return InboxWriteResult.Saved;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -240,12 +240,12 @@ internal sealed partial class MailFolderStore(IUserDbContextFactory contexts, Ti
     public async Task<bool> RecordFailureAsync(string alias, string folderId, Guid watchId, InboxSyncStatus status, string error,
         InboxWriteFence fence, CancellationToken ct)
     {
-        if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id))
+        if (!InboxStore.IsOwnedBy(fence, user.Id))
         {
             return false;
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);

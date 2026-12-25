@@ -48,7 +48,7 @@ internal sealed partial class CleanupPlanStore
     /// </summary>
     public async Task<CleanupApplyStart> BeginApplyAsync(Guid applyJobId, JobLease lease, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         switch (await platform.LockAsync(lease, db, ct))
@@ -138,7 +138,7 @@ internal sealed partial class CleanupPlanStore
     private async Task<(CleanupStartResult Result, Uri? Endpoint)> AuthorizeAttemptAsync(Guid planId, string messageId, JobLease lease,
         bool retry, bool unsubscribe, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.AsNoTracking().SingleOrDefaultAsync(p => p.Id == planId && p.ApplyJobId == lease.JobId, ct);
@@ -217,7 +217,7 @@ internal sealed partial class CleanupPlanStore
         CancellationToken ct)
     {
         var messageId = applied.MessageId;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.AsNoTracking().Where(p => p.Id == planId).Select(p => new { p.MailboxAlias }).SingleAsync(ct);
@@ -266,7 +266,7 @@ internal sealed partial class CleanupPlanStore
     /// </summary>
     public async Task<CleanupPlanView?> FinishApplyAsync(Guid planId, string notAttemptedReason, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId, ct);

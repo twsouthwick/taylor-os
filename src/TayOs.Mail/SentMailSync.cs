@@ -8,8 +8,8 @@ namespace TayOs.Mail;
 /// writes, on the grant and the job's lease. Sent rows never join the Inbox copy, so they aren't triaged, briefed or cleaned
 /// up. Nothing here writes to the provider.
 /// </summary>
-internal sealed class SentMailStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache, MailPlatform platform,
-    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser)
+internal sealed class SentMailStore(ITayOsUser user, TimeProvider time, ProtectedCache cache, MailPlatform platform,
+    IOwnerChangePublisher ownerChanges)
 {
     internal const string PreviewField = "sent-preview";
     private const string CursorField = "sent-cursor";
@@ -17,7 +17,7 @@ internal sealed class SentMailStore(IUserDbContextFactory contexts, TimeProvider
     /// <summary>The saved cursor for <paramref name="folderId"/>, or null to take a snapshot.</summary>
     public async Task<string?> GetCursorAsync(string alias, string folderId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var state = await db.SentMailStates.AsNoTracking().Where(s => s.MailboxAlias == alias)
             .Select(s => new { s.FolderId, s.Cursor }).SingleOrDefaultAsync(ct);
@@ -32,12 +32,12 @@ internal sealed class SentMailStore(IUserDbContextFactory contexts, TimeProvider
     public async Task<InboxWriteResult> ApplyAsync(string alias, string folderId, MailFolderSyncBatch batch, InboxWriteFence fence,
         CancellationToken ct)
     {
-        if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id))
+        if (!InboxStore.IsOwnedBy(fence, user.Id))
         {
             return InboxWriteResult.LeaseLost;
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);
@@ -117,12 +117,12 @@ internal sealed class SentMailStore(IUserDbContextFactory contexts, TimeProvider
     public async Task<bool> RecordFailureAsync(string alias, string folderId, InboxSyncStatus status, string error, InboxWriteFence fence,
         CancellationToken ct)
     {
-        if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id))
+        if (!InboxStore.IsOwnedBy(fence, user.Id))
         {
             return false;
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);
         if (!InboxStore.CanRecordFailure(fenced, onlyIfCancelRequested: false))
@@ -290,22 +290,6 @@ internal sealed class SentMailSync(SentMailStore sent, MessageBodyStore bodies, 
         catch (Exception ex) when (failures.IsTransient(ex))
         {
             logger.LogWarning("Could not record the Sent sync failure.");
-        }
-    }
-}
-
-internal static class SentMailRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        /// <summary>Registers Sent folder sync and the message body backfill, which run with each Inbox sync.</summary>
-        internal ITayOsBuilder AddSentMailAndBodies()
-        {
-            var services = builder.Builder.Services;
-            services.TryAddScoped<SentMailStore>();
-            services.TryAddScoped<MessageBodyStore>();
-            services.TryAddScoped<SentMailSync>();
-            return builder;
         }
     }
 }

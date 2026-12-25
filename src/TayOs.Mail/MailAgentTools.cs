@@ -1,6 +1,6 @@
 namespace TayOs.Mail;
 
-internal sealed class MailAgentScope(IInboxBriefings inbox, ITayOsUser user, IConnectedAccountRevisions accounts)
+internal sealed class MailAgentScope(ITayOsUser user, IConnectedAccountRevisions accounts)
     : AgentToolScopeProvider<AgentAccountResource>
 {
     public override string ToolLabel => "Mail";
@@ -17,7 +17,7 @@ internal sealed class MailAgentScope(IInboxBriefings inbox, ITayOsUser user, ICo
                 choices.Add(new(account.Alias, $"{account.DisplayName} (no read mail access)", Disabled: true));
             }
         }
-        foreach (var mailbox in await inbox.MailboxesAsync(ct))
+        foreach (var mailbox in await user.Mail.Briefings.MailboxesAsync(ct))
         {
             if (mailbox.LastSuccessAtUtc is not null && mailbox.Status != InboxSyncStatus.Reconnect
                 && await accounts.ReadAsync<IInboxChangesFeature>(mailbox.Alias, ct) is not null)
@@ -35,7 +35,7 @@ internal sealed class MailAgentScope(IInboxBriefings inbox, ITayOsUser user, ICo
     public override string Describe(AgentAccountResource resource) => $"Account: {resource.Alias}";
 }
 
-internal sealed class ReadAgentMail(IMailContentSource mail, ITayOsUser user)
+internal sealed class ReadAgentMail(ITayOsUser user)
     : IAgentToolHandler<AgentAccountResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentAccountResource> context, RecentItemsArguments arguments,
@@ -45,7 +45,7 @@ internal sealed class ReadAgentMail(IMailContentSource mail, ITayOsUser user)
         bool includeLinks, CancellationToken ct)
     {
         var count = arguments.GetCount();
-        var messages = await mail.ReadMessagesAsync(resource.Alias, count, ct);
+        var messages = await user.Mail.Content.ReadMessagesAsync(resource.Alias, count, ct);
         var account = includeLinks ? await user.ReadAccountAsync(resource.Alias, ct) : null;
         var links = account?.Features.Get<IMessageLinkFeature>();
         return [.. messages.Take(count).Select(message => new AgentReadItem(
@@ -58,12 +58,22 @@ internal static class MailAgentTools
 {
     extension(ITayOsBuilder builder)
     {
-        internal ITayOsBuilder AddMailAgentTools() =>
-            builder.Builder.Services.Any(service => service.ServiceType == typeof(ReadAgentMail)) ? builder
-            : builder.AddAgentToolScope<AgentAccountResource, MailAgentScope>()
-                .AddAgentTool<ReadAgentMail, AgentAccountResource, RecentItemsArguments, AgentExcerpts>(
-                    "tayos.mail", "Read recent synced Inbox excerpts from the selected mailbox. Limit 1-10, default 5.",
-                    RecentItemsArguments.Valid, AgentExcerpts.Valid,
-                    (reader, context, ct) => reader.ReadItemsAsync(context.Resource, new(), true, ct));
+        /// <summary>
+        /// Registers the Mail agent scope and read tool. Both are the user's, created by the Mail owner link; these
+        /// registrations forward to the scope's user for the agent host, which still resolves them from DI.
+        /// </summary>
+        internal ITayOsBuilder AddMailAgentTools()
+        {
+            var services = builder.Builder.Services;
+            if (services.Any(service => service.ServiceType == typeof(ReadAgentMail)))
+                return builder;
+            services.TryAddKeyedScoped<AgentToolScopeProvider>(typeof(AgentAccountResource),
+                (provider, _) => UserMail.Of(provider.GetRequiredService<ITayOsUser>()).AgentScope);
+            services.TryAddScoped(provider => UserMail.Of(provider.GetRequiredService<ITayOsUser>()).AgentMail);
+            return builder.AddAgentTool<ReadAgentMail, AgentAccountResource, RecentItemsArguments, AgentExcerpts>(
+                "tayos.mail", "Read recent synced Inbox excerpts from the selected mailbox. Limit 1-10, default 5.",
+                RecentItemsArguments.Valid, AgentExcerpts.Valid,
+                (reader, context, ct) => reader.ReadItemsAsync(context.Resource, new(), true, ct));
+        }
     }
 }

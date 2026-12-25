@@ -14,6 +14,7 @@ using TayOs.Models;
 using TayOs.News;
 using TayOs.Services;
 using TayOs.Services.Agents;
+using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -98,16 +99,16 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
         services.AddSingleton(grants);
         services.AddSingleton<IChatClient>(chat);
-        services.AddScoped(sp => TestUsers.Features(sp.GetRequiredService<ICurrentUser>().User.Id, accounts));
+        services.AddSingleton(new AccountsLink(accounts));
+        services.AddSingleton(new UserMailOverrides { Content = _ => mail, Briefings = _ => inbox });
         services.AddJobSystemStore();
         builder.TayOs.AddPlatform().AddSystemDbContextFactory().AddAgents().AddBuiltInAgent(new(
             "test.module-reads", "1", "Module reads", "Read selected sources.", "Summarize selected sources.",
             [.. sources.Select(source => new BuiltInAgentTool(source.Id, Required: false))]));
-        if (omitted != Mail) builder.TayOs.AddMail();
+        builder.TayOs.AddFeatureProvider<IUserFeatureContext, AccountsLink>(order: -10);
+        if (omitted != Mail) UserMailOverrides.Register(builder.TayOs.AddMail());
         if (omitted != News) builder.TayOs.AddNews();
         if (omitted != Calendar) builder.TayOs.AddCalendar();
-        services.AddSingleton(mail);
-        services.AddSingleton(inbox);
         services.AddSingleton(agenda);
 
         await using var host = services.BuildServiceProvider();
@@ -199,6 +200,17 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
             var result = Assert.IsType<AgentRunResult>(run.Result);
             Assert.Equal(text, result.Text);
             return result;
+        }
+    }
+
+    /// <summary>Adds the synthetic accounts to each built user.</summary>
+    private sealed class AccountsLink(IConnectedAccount[] accounts) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            foreach (var account in accounts)
+                context.Host.Features.AddKeyed(account.Alias, account);
+            return next();
         }
     }
 

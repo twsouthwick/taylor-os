@@ -13,11 +13,11 @@ internal interface IMessageDigestStore : IMessageDigests
 }
 
 /// <summary>Owner-scoped storage for the Messages digest. Generated text is protected at rest.</summary>
-internal sealed class MessageDigestStore(IUserDbContextFactory contexts, ProtectedCache cache, MailPlatform platform) : IMessageDigestStore
+internal sealed class MessageDigestStore(ITayOsUser user, ProtectedCache cache, MailPlatform platform) : IMessageDigestStore
 {
     public async Task<MessageDigest?> ReadAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         // The record and its thread rows come from one snapshot, so a concurrent save is never seen half-applied.
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
@@ -76,7 +76,7 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
 
     public async Task SaveAsync(JobLease lease, MessageDigest digest, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
@@ -197,7 +197,7 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
 
     public async Task<IReadOnlyDictionary<string, ActionItemState>> ReadActionItemStatesAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var rows = await db.MessageActionItemStates.AsNoTracking().ToListAsync(ct);
         return rows.Select(row => (row.ItemKey, State: ParseState(row.State)))
             .Where(row => row.State != ActionItemState.Open)
@@ -212,7 +212,7 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
             throw new ArgumentOutOfRangeException(nameof(state), state, "Unknown action item state.");
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
@@ -273,18 +273,4 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
     };
 
     private sealed record StoredTopic(string Title, string[] Keys);
-}
-
-internal static class MessageDigestRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        /// <summary>The Messages digest is saved owner-scoped, with generated text protected at rest.</summary>
-        internal ITayOsBuilder AddMessageDigests()
-        {
-            builder.Builder.Services.TryAddScoped<IMessageDigestStore, MessageDigestStore>();
-            builder.Builder.Services.TryAddScoped<IMessageDigests>(provider => provider.GetRequiredService<IMessageDigestStore>());
-            return builder;
-        }
-    }
 }

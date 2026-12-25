@@ -75,6 +75,19 @@ internal static class TestUsers
     public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IEnumerable<IConnectedAccount>? accounts = null) =>
         services.AddSingleton(Features(owner, accounts));
 
+    /// <summary>Runs the registered user links on <paramref name="user"/>, as opening the user would, and returns it.</summary>
+    public static async ValueTask<ITayOsUser> AddLinkedFeaturesAsync(this ITayOsUser user, IServiceProvider services,
+        CancellationToken ct = default)
+    {
+        await services.GetRequiredService<IFeatureChain<IUserFeatureContext>>().AddFeaturesAsync(new LinkContext(user, services), ct);
+        return user;
+    }
+
+    private sealed record LinkContext(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
+    {
+        public void Watch(ChangeTopic topic) { }
+    }
+
     /// <summary>Opens a user scope for <paramref name="owner"/> and builds its user, as a job would; the caller disposes it.</summary>
     public static ValueTask<AsyncServiceScope> CreateUserScopeAsync(this IServiceProvider services, Guid owner,
         CancellationToken ct = default) =>

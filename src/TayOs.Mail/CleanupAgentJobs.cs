@@ -350,11 +350,15 @@ internal sealed class CleanupAgentRunner(IChatClient agents, ICleanupAgentMail m
 /// preview is saved, Taylor OS verifies one-click unsubscribe for its deleted groups with read-only raw reads; the agent
 /// never sees or chooses an unsubscribe address. Only a separately confirmed ApplyCleanupPlan job moves mail.
 /// </summary>
-internal sealed class AgenticCleanupTurnJobHandler(MailAccounts accounts, CleanupAgentRunner runner, CleanupPlanStore plans,
-    CleanupInstructionStore instructions, MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<JobPayload<CleanupChatTurn>>
+internal sealed class AgenticCleanupTurnJobHandler(IChatClient agents, TimeProvider time, MailEmbeddings embeddings)
+    : IJobHandler<JobPayload<CleanupChatTurn>>
 {
     public async Task<JobOutcome> RunAsync(JobPayload<CleanupChatTurn> payload, JobContext context, CancellationToken ct)
     {
+        var mail = UserMail.Of(context.User);
+        var (accounts, plans, instructions, unsubscribe) = (mail.Accounts, mail.CleanupPlanStore, mail.CleanupInstructionStore,
+            mail.UnsubscribeChecks);
+        var runner = new CleanupAgentRunner(agents, mail.CleanupAgent, time);
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Agentic cleanup requires a connection.");
         var chat = payload.Input;
         var grant = await accounts.GetGrantAsync(alias, ct)
@@ -454,8 +458,6 @@ internal static class AgenticCleanupRegistration
         internal ITayOsBuilder AddAgenticCleanup()
         {
             var services = builder.Builder.Services;
-            services.TryAddScoped<ICleanupAgentMail, CleanupAgentStore>();
-            services.TryAddScoped<CleanupAgentRunner>();
             services.AddJob<JobPayload<CleanupChatTurn>, AgenticCleanupTurnJobHandler>(MailJobKinds.AgenticCleanupTurn, replaySafe: true,
                 createPayload: CreatePayload, reconnect: JobReconnect.DeleteAll, requestInputType: typeof(CleanupChatTurn),
                 readPayload: json => JobPayload<CleanupChatTurn>.Read(json, "CleanupChat"));

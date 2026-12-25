@@ -1,7 +1,7 @@
 
 namespace TayOs.Mail;
 
-internal sealed class DigestMessagesJobHandler(IChatClient agents, MessageDigestWorkflow workflow, IMessageDigestStore store) : IJobHandler<DashboardJobPayload>
+internal sealed class DigestMessagesJobHandler(IChatClient agents, TimeProvider time) : IJobHandler<DashboardJobPayload>
 {
     internal const string DefaultModel = "copilot-default";
 
@@ -11,6 +11,8 @@ internal sealed class DigestMessagesJobHandler(IChatClient agents, MessageDigest
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
         var ownerId = context.User.Id;
+        var store = UserMail.Of(context.User).DigestStore;
+        var workflow = new MessageDigestWorkflow(context.User.Mail.Threads, time);
         var model = agents.GetService<ChatClientMetadata>()?.DefaultModelId is { Length: > 0 } configured ? configured : DefaultModel;
         var previous = await store.ReadAsync(cancellationToken);
         (MessageDigest Digest, string Message) result;

@@ -8,21 +8,18 @@ namespace TayOs.Mail;
 /// the provider. Pages are applied in one transaction, so a failed refresh keeps the last good snapshot.
 /// </summary>
 internal sealed class SyncInboxJobHandler(
-    MailAccounts accounts,
-    IInboxStore inbox,
     IAgentOrchestratorService orchestrator,
     MailEmbeddings embeddings,
     ILogger<SyncInboxJobHandler> logger,
-    ITransientFailureDetector failures,
-    InboxTriageStore? triage = null,
-    MailFolderSync? folderSync = null,
-    SentMailSync? sentSync = null) : IJobHandler<DashboardJobPayload>
+    ITransientFailureDetector failures) : IJobHandler<DashboardJobPayload>
 {
     internal const int MaxPages = 200;
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         var ownerId = context.User.Id;
+        var mail = UserMail.Of(context.User);
+        var (accounts, inbox) = (mail.Accounts, mail.InboxStore);
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Inbox sync requires a connection.");
         // Until the grant is read, failures are bound only to the lease; afterwards also to the grant revision.
         var fence = new InboxWriteFence(null, context.Job.Lease);
@@ -42,7 +39,7 @@ internal sealed class SyncInboxJobHandler(
             }
             var changes = account?.Inbox ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
-            var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(alias, grant.Revision, ct);
+            var (consent, snapshot) = await mail.TriageStore.SyncConsentAsync(alias, grant.Revision, ct);
             var cursor = snapshot ? null : await inbox.GetCursorAsync(alias, ct);
             InboxSyncBatch batch;
             try
@@ -65,7 +62,7 @@ internal sealed class SyncInboxJobHandler(
             {
                 // The transaction rolled back, so the last good snapshot stays. Show the failure instead of a silently stale Inbox.
                 logger.LogWarning("Inbox sync job {JobId} could not save the mailbox changes: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
-                await RecordFailureAsync(alias, InboxSyncStatus.Failed, "Taylor OS could not save the latest Inbox changes. Sync will retry.", fence);
+                await RecordFailureAsync(inbox, alias, InboxSyncStatus.Failed, "Taylor OS could not save the latest Inbox changes. Sync will retry.", fence);
                 throw;
             }
 
@@ -75,7 +72,7 @@ internal sealed class SyncInboxJobHandler(
                     // Read with a superseded grant; the next attempt reads with the current one.
                     throw ConnectionChanged();
                 case InboxWriteResult.CancelRequested:
-                    await RecordCancellationAsync(alias, fence);
+                    await RecordCancellationAsync(inbox, alias, fence);
                     throw new OperationCanceledException("The Inbox sync was cancelled.");
                 case InboxWriteResult.LeaseLost:
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
@@ -89,28 +86,26 @@ internal sealed class SyncInboxJobHandler(
             }
 
             // Watched folders sync after the Inbox, each from its own cursor. A rejected grant stops the whole sync.
-            var folders = folderSync is null ? new MailFolderSyncSummary(0, 0, false)
-                : await folderSync.SyncAsync(alias, account.Folders, fence, context.Job.Id, ct);
+            var folders = await mail.FolderSync.SyncAsync(alias, account.Folders, fence, context.Job.Id, ct);
             switch (folders.Stopped)
             {
                 case InboxWriteResult.ConnectionChanged:
                     throw ConnectionChanged();
                 case InboxWriteResult.CancelRequested:
-                    await RecordCancellationAsync(alias, fence);
+                    await RecordCancellationAsync(inbox, alias, fence);
                     throw new OperationCanceledException("The Inbox sync was cancelled.");
                 case InboxWriteResult.LeaseLost:
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
             }
 
             // Sent syncs from its own cursor for conversation threads only, then missing bodies are read in a bounded batch.
-            var extras = sentSync is null ? new MailExtrasSyncSummary(false, 0, false)
-                : await sentSync.SyncAsync(alias, account.Folders, account.MessageBodies, fence, context.Job.Id, ct);
+            var extras = await mail.SentSync.SyncAsync(alias, account.Folders, account.MessageBodies, fence, context.Job.Id, ct);
             switch (extras.Stopped)
             {
                 case InboxWriteResult.ConnectionChanged:
                     throw ConnectionChanged();
                 case InboxWriteResult.CancelRequested:
-                    await RecordCancellationAsync(alias, fence);
+                    await RecordCancellationAsync(inbox, alias, fence);
                     throw new OperationCanceledException("The Inbox sync was cancelled.");
                 case InboxWriteResult.LeaseLost:
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
@@ -140,7 +135,7 @@ internal sealed class SyncInboxJobHandler(
                 AccountProviderFailure.Incomplete => (InboxSyncStatus.Failed, "The provider or sync limit prevented a complete Inbox snapshot. The previous briefing is unchanged."),
                 _ => (InboxSyncStatus.Failed, "The provider was temporarily unavailable. Sync will retry.")
             };
-            await RecordFailureAsync(alias, status, message, fence);
+            await RecordFailureAsync(inbox, alias, status, message, fence);
             if (status == InboxSyncStatus.Reconnect)
             {
                 // The grant was rejected or revoked; cached content read with it must not be served again.
@@ -155,20 +150,20 @@ internal sealed class SyncInboxJobHandler(
             || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
             logger.LogWarning("Inbox sync job {JobId} could not read the provider: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
-            await RecordFailureAsync(alias, InboxSyncStatus.Failed, "The provider could not be reached. Sync will retry.", fence);
+            await RecordFailureAsync(inbox, alias, InboxSyncStatus.Failed, "The provider could not be reached. Sync will retry.", fence);
             throw new TransientJobException();
         }
         catch (Exception ex) when (failures.IsTransient(ex) && !ct.IsCancellationRequested)
         {
             // The database is temporarily unavailable; nothing was saved. Let the durable retry policy try again.
             logger.LogWarning("Inbox sync job {JobId} hit a temporary database failure: {ExceptionType}.", context.Job.Id, ex.GetType().Name);
-            await RecordFailureAsync(alias, InboxSyncStatus.Failed, "Taylor OS could not save the Inbox right now. Sync will retry.", fence);
+            await RecordFailureAsync(inbox, alias, InboxSyncStatus.Failed, "Taylor OS could not save the Inbox right now. Sync will retry.", fence);
             throw new TransientJobException("Taylor OS could not save the Inbox right now.", "database_unavailable");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Recorded only if the owner cancelled this attempt; shutdown and lease loss leave the state to the next attempt.
-            await RecordCancellationAsync(alias, fence);
+            await RecordCancellationAsync(inbox, alias, fence);
             throw;
         }
     }
@@ -221,7 +216,7 @@ internal sealed class SyncInboxJobHandler(
             : AccountProviderFailure.CursorExpired);
     }
 
-    private async Task RecordFailureAsync(string alias, InboxSyncStatus status, string message, InboxWriteFence fence)
+    private async Task RecordFailureAsync(IInboxStore inbox, string alias, InboxSyncStatus status, string message, InboxWriteFence fence)
     {
         try
         {
@@ -237,7 +232,7 @@ internal sealed class SyncInboxJobHandler(
         }
     }
 
-    private async Task RecordCancellationAsync(string alias, InboxWriteFence fence)
+    private async Task RecordCancellationAsync(IInboxStore inbox, string alias, InboxWriteFence fence)
     {
         try
         {

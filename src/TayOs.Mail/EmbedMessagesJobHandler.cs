@@ -3,9 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace TayOs.Mail;
 
-internal sealed class EmbedMessagesJobHandler(
-    IMessageEmbeddingStore store,
-    MailEmbeddings embeddings) : IJobHandler<DashboardJobPayload>
+internal sealed class EmbedMessagesJobHandler(MailEmbeddings embeddings) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
@@ -14,6 +12,7 @@ internal sealed class EmbedMessagesJobHandler(
             throw new JobFailedException("embeddings_not_configured", "The semantic Inbox index isn't configured on this server.");
         }
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Embedding requires a connection.");
+        var store = UserMail.Of(context.User).EmbeddingStore;
         var count = 0;
         // Each page is bounded; a lease is checked at the commit boundary, not while calling the provider.
         string? after = null;

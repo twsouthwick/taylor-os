@@ -12,7 +12,7 @@ namespace TayOs.Mail;
 /// (<see cref="IMailContentSource.ReadThreadAsync"/>): the latest <see cref="MessageThreadLimits.MaxMessages"/> synced
 /// messages that share a provider thread id, oldest first.
 /// </summary>
-internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrentUser currentUser, TimeProvider time,
+internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ITayOsUser user, TimeProvider time,
     MailPlatform platform) : IMessageThreadSource
 {
     private const string KeyPrefix = "mail";
@@ -33,7 +33,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrent
 
         var connections = await ReadConnectionsAsync(cancellationToken);
         var messages = await index.ListThreadMessagesAsync(null, since, cancellationToken);
-        var heads = Group(currentUser.User.Id, messages.Where(m => connections.ContainsKey(m.MailboxAlias)))
+        var heads = Group(user.Id, messages.Where(m => connections.ContainsKey(m.MailboxAlias)))
             .Where(h => h.LatestActivity >= since)
             .OrderByDescending(h => h.NeedsYou).ThenByDescending(h => h.LatestActivity).ThenBy(h => h.Key, StringComparer.Ordinal)
             .Take(maxThreads)
@@ -57,7 +57,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrent
         }
 
         // The key hashes the owner and connection, so a key from either never matches here.
-        var head = Group(currentUser.User.Id, await index.ListThreadMessagesAsync(alias, null, cancellationToken))
+        var head = Group(user.Id, await index.ListThreadMessagesAsync(alias, null, cancellationToken))
             .FirstOrDefault(h => string.Equals(h.Key, threadKey, StringComparison.Ordinal));
         return head is null ? null : (await ReadAsync([head], connections, includeBodies: true, cancellationToken)).SingleOrDefault();
     }

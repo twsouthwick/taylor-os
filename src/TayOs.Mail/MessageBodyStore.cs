@@ -16,8 +16,8 @@ internal sealed class MessageBodyFenceException(InboxWriteResult result) : Excep
 /// under the same grant and job lease fence as sync, so a stale read can't recreate a purged body. Bodies of messages that left
 /// every synced folder are purged in the transaction that removed them. Nothing here contacts or writes to a provider.
 /// </summary>
-internal sealed class MessageBodyStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache, MailPlatform platform,
-    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser)
+internal sealed class MessageBodyStore(ITayOsUser user, TimeProvider time, ProtectedCache cache, MailPlatform platform,
+    IOwnerChangePublisher ownerChanges)
 {
     internal const string BodyField = "body";
     internal const int MaxAttempts = 3;
@@ -29,7 +29,7 @@ internal sealed class MessageBodyStore(IUserDbContextFactory contexts, TimeProvi
     /// </summary>
     public async Task<IReadOnlyList<string>> ListPendingAsync(string alias, int max, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var retryBefore = time.GetUtcNow() - RetryAfter;
         var bodies = db.MessageBodies.Where(b => b.MailboxAlias == alias
             && (b.Status != MessageBodyStatus.Failed || b.Attempts >= MaxAttempts || b.ReadAtUtc > retryBefore));
@@ -53,11 +53,11 @@ internal sealed class MessageBodyStore(IUserDbContextFactory contexts, TimeProvi
     /// <summary>Throws <see cref="MessageBodyFenceException"/> unless <paramref name="fence"/> still holds.</summary>
     public async Task CheckAsync(string alias, InboxWriteFence fence, CancellationToken ct)
     {
-        if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id))
+        if (!InboxStore.IsOwnedBy(fence, user.Id))
         {
             throw new MessageBodyFenceException(InboxWriteResult.LeaseLost);
         }
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);
         await transaction.CommitAsync(ct);
@@ -74,7 +74,7 @@ internal sealed class MessageBodyStore(IUserDbContextFactory contexts, TimeProvi
     public async Task<InboxWriteResult> SaveAsync(string alias, IReadOnlyList<MessageBodyRead> reads, InboxWriteFence fence,
         CancellationToken ct)
     {
-        if (!InboxStore.IsOwnedBy(fence, currentUser.User.Id))
+        if (!InboxStore.IsOwnedBy(fence, user.Id))
         {
             return InboxWriteResult.LeaseLost;
         }
@@ -83,7 +83,7 @@ internal sealed class MessageBodyStore(IUserDbContextFactory contexts, TimeProvi
             return InboxWriteResult.Saved;
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);

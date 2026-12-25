@@ -110,7 +110,7 @@ internal sealed class OwnerLockedDb : IAsyncDisposable
     public TayOsDbContextBase Db { get; }
     private Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction Transaction { get; }
 
-    public static async Task<OwnerLockedDb> OpenAsync(IUserDbContextFactory contexts, CancellationToken ct)
+    public static async Task<OwnerLockedDb> OpenAsync(IUserData contexts, CancellationToken ct)
     {
         var db = await contexts.CreateDbContextAsync(ct);
         try
