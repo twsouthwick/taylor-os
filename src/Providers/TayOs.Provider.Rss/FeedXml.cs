@@ -95,7 +95,9 @@ internal static partial class FeedXml
             var title = Required(root.Element(Atom + "title"), "The Atom feed is missing its title.");
             credential?.CheckParsedText(title);
             Required(root.Element(Atom + "id"), "The Atom feed is missing its id.");
-            var updated = Required(root.Element(Atom + "updated"), "The Atom feed is missing its updated time.");
+            // YouTube's feeds carry only a feed-level published time, so it stands in for a missing updated time.
+            var updated = Required(root.Element(Atom + "updated") ?? root.Element(Atom + "published"),
+                "The Atom feed is missing its updated time.");
             try
             {
                 XmlConvert.ToDateTimeOffset(updated);

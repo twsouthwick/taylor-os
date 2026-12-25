@@ -186,7 +186,7 @@ with a reading list that changes, choose **Follow list** with the OPML file's UR
 the feeds newly listed and unfollows the ones removed from it. You can rename, group, pause, or remove
 subscriptions; a list's feeds are removed by editing the list or unfollowing it. To follow a site
 without knowing its feed address, choose a source helper and type a name or paste a page link: a
-subreddit (`r/name`), the Hacker News front page, a GitHub repository (`owner/repo`, for its
+YouTube channel or playlist, a subreddit (`r/name`), the Hacker News front page, a GitHub repository (`owner/repo`, for its
 releases, tags or default-branch commits), a Mastodon profile (`@user@server`) or a Bluesky handle.
 Each suggested feed is previewed before you follow it, and it then behaves like any other feed. If a
 site blocks or rate-limits anonymous feed readers, its source shows the usual failure state. Active feeds refresh in the background every 15
