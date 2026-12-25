@@ -184,7 +184,12 @@ retrying. If a creation isn't confirmed, refresh and check the list before creat
 In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds
 the feeds newly listed and unfollows the ones removed from it. You can rename, group, pause, or remove
-subscriptions; a list's feeds are removed by editing the list or unfollowing it. Active feeds refresh in the background every 15
+subscriptions; a list's feeds are removed by editing the list or unfollowing it. To follow a site
+without knowing its feed address, choose a source helper and type a name or paste a page link: a
+subreddit (`r/name`), the Hacker News front page, a GitHub repository (`owner/repo`, for its
+releases, tags or default-branch commits), a Mastodon profile (`@user@server`) or a Bluesky handle.
+Each suggested feed is previewed before you follow it, and it then behaves like any other feed. If a
+site blocks or rate-limits anonymous feed readers, its source shows the usual failure state. Active feeds refresh in the background every 15
 minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Queue** shows
 progress and lets you cancel. Select a job to follow its recent log as it runs. Logs expire from the
 cache one hour after the last entry for each attempt. **All stories** shows saved feed excerpts and
