@@ -49,11 +49,16 @@ internal sealed partial class BlueskySourceHelper : IFeedSourceHelper
 
         if (actor.StartsWith("did:", StringComparison.OrdinalIgnoreCase))
         {
-            if (!DidRegex().IsMatch(actor))
+            if (PlcDidRegex().IsMatch(actor))
             {
-                return FeedSourceResolution.Failed("That DID isn't valid. " + Invalid);
+                return Found(actor, actor);
             }
-            return Found(actor, actor);
+            if (actor.StartsWith("did:web:", StringComparison.Ordinal) && SourceInput.IsDomainName(actor[8..], out var web)
+                && actor[8..] == web)
+            {
+                return Found(actor, actor);
+            }
+            return FeedSourceResolution.Failed("That DID isn't valid. " + Invalid);
         }
 
         if (!actor.Contains('.') && NameRegex().IsMatch(actor))
@@ -73,6 +78,6 @@ internal sealed partial class BlueskySourceHelper : IFeedSourceHelper
     [GeneratedRegex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")]
     private static partial Regex NameRegex();
 
-    [GeneratedRegex("^did:(?:plc:[a-z2-7]{24}|web:[a-z0-9.-]{1,253})$")]
-    private static partial Regex DidRegex();
+    [GeneratedRegex("^did:plc:[a-z2-7]{24}$")]
+    private static partial Regex PlcDidRegex();
 }

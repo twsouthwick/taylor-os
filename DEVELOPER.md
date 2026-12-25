@@ -1318,7 +1318,7 @@ addresses without a lookup request, so they never call `pages`:
 
 Input that looks like a link must use HTTPS on the default port and carry no user name or password.
 Names are checked against each site's allowed characters, server names and handles must be public
-DNS names (not IP addresses or single labels), and invalid input gets a message that says what to
+DNS names (not IP addresses, single labels or a last label that starts with a digit), and invalid input gets a message that says what to
 change. Limits: Hacker News publishes a feed only for its front page; GitHub's commits feed follows
 the default branch only; Mastodon servers can turn off profile RSS. These helpers get no robots.txt
 exemption, so a site whose robots.txt disallows its feeds fails the preview, and a site that

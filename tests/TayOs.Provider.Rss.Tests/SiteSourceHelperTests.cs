@@ -91,6 +91,7 @@ public sealed class SiteSourceHelperTests
     [InlineData("example.com", "example.com", "@example.com")]
     [InlineData("https://bsky.app/profile/alice.bsky.social/post/3abc", "alice.bsky.social", "@alice.bsky.social")]
     [InlineData("https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx", "did:plc:abcdefghijklmnopqrstuvwx", "did:plc:abcdefghijklmnopqrstuvwx")]
+    [InlineData("did:web:example.com", "did:web:example.com", "did:web:example.com")]
     public async Task BlueskyMapsAProfileToItsFeed(string input, string actor, string name) =>
         Assert.Equal([new(new Uri($"https://bsky.app/profile/{actor}/rss"), $"{name} on Bluesky")],
             await ResolveAsync("bluesky", input));
@@ -128,6 +129,12 @@ public sealed class SiteSourceHelperTests
     [InlineData("bluesky", "did:plc:NOTVALID", "DID isn't valid")]
     [InlineData("bluesky", "bad_handle.bsky.social", "handle isn't valid")]
     [InlineData("bluesky", "10.0.0.1", "handle isn't valid")]
+    [InlineData("bluesky", "alice.1example", "handle isn't valid")]
+    [InlineData("bluesky", "did:web:127.0.0.1", "DID isn't valid")]
+    [InlineData("bluesky", "did:web:localhost", "DID isn't valid")]
+    [InlineData("bluesky", "did:web:---", "DID isn't valid")]
+    [InlineData("bluesky", "did:web:Example.com", "DID isn't valid")]
+    [InlineData("mastodon", "@alice@server.1example", "server name isn't valid")]
     public async Task InvalidInputGetsASpecificMessageAndNoCandidates(string helperId, string input, string message)
     {
         var pages = new NoPages();

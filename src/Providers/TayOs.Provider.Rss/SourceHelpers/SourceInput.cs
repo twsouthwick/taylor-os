@@ -56,7 +56,7 @@ internal static class SourceInput
 
     /// <summary>
     /// True when <paramref name="value"/> is a public DNS name with at least two labels, made of letters, digits and
-    /// hyphens, whose last label isn't numeric. IP addresses and single-label names are rejected.
+    /// hyphens, whose last label starts with a letter. IP addresses and single-label names are rejected.
     /// </summary>
     public static bool IsDomainName(string value, [NotNullWhen(true)] out string? domain)
     {
@@ -79,7 +79,7 @@ internal static class SourceInput
 
         var labels = ascii.Split('.');
         if (labels.Length < 2 || labels.Any(label => label.Length is 0 or > 63 || label.StartsWith('-') || label.EndsWith('-')
-            || !label.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-')) || labels[^1].All(char.IsAsciiDigit))
+            || !label.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-')) || !char.IsAsciiLetter(labels[^1][0]))
         {
             return false;
         }
