@@ -1,6 +1,9 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Primitives;
 using NSubstitute;
 using TayOs.Cards;
 using TayOs.Components.Panes;
@@ -14,6 +17,25 @@ namespace TayOs.Panes.Tests.AgentRuns;
 [Trait("Category", "Unit")]
 public sealed class AgentRunsTabTests
 {
+    [Fact]
+    public async Task WithoutSettingsSectionsAgentRunsStillNeedsOwnerAgentWork()
+    {
+        var user = new PresenceUser();
+        var visibility = new AgentRunsPaneView().Visibility.Requirement!;
+        var failures = Substitute.For<IPaneFailures>();
+
+        Assert.False(await visibility.ReadAsync(user, failures, NullLogger.Instance, default));
+        user.Features.Set(OwnerAgentWork.Instance);
+        Assert.True(await visibility.ReadAsync(user, failures, NullLogger.Instance, default));
+    }
+
+    private sealed class PresenceUser : ITayOsUser
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public IFeatureCollection Features { get; } = new FeatureCollection();
+        public IChangeToken ChangeToken => new CancellationChangeToken(CancellationToken.None);
+    }
+
     private static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]

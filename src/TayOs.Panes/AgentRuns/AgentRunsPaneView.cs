@@ -22,10 +22,8 @@ public sealed class AgentRunsPaneView : ControlPaneView<AgentRunsTab>, IPaneView
     [ActivatorUtilitiesConstructor]
     public AgentRunsPaneView(IEnumerable<ISettingsSection> sections)
     {
-        Visibility = SettingsSections.AnyConfigured(sections) is { } configured
-            ? new(UserFeatureRequirement.Any<OwnerAgentWork>(static (user, ct) => user.ReadPresenceAsync<OwnerAgentWork>(ct))
-                .Or(configured))
-            : PaneVisibility.Always;
+        var work = UserFeatureRequirement.Any<OwnerAgentWork>(static (user, ct) => user.ReadPresenceAsync<OwnerAgentWork>(ct));
+        Visibility = new(SettingsSections.AnyConfigured(sections) is { } configured ? work.Or(configured) : work);
     }
 
     public override string Id => PaneId;
