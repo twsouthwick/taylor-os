@@ -17,8 +17,7 @@ internal sealed class AgentRunOptions
     public TimeSpan RunTimeout { get; set; } = TimeSpan.FromMinutes(2);
 }
 
-internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindings tools,
-    IChatClient chat, IOptionsMonitor<AgentRunOptions> options, TimeProvider time,
+internal sealed class AgentRunJobHandler(IChatClient chat, IOptionsMonitor<AgentRunOptions> options, TimeProvider time,
     BuiltInAgentCatalog definitions, AgentWorkflows workflows, ITransientFailureDetector failures)
     : IJobHandler<AgentRunPayload>
 {
@@ -59,7 +58,8 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         {
             throw AgentRunToolBindings.AccessChanged();
         }
-        if (await store.FindAsync(context.Job.Id, ct) is not { } saved || saved.Input.SnapshotId != snapshotId)
+        var agents = UserAgents.Of(context.User);
+        if (await agents.RunStore.FindAsync(context.Job.Id, ct) is not { } saved || saved.Input.SnapshotId != snapshotId)
         {
             throw AgentRunStore.UnreadableConfiguration();
         }
@@ -83,12 +83,15 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         {
             throw AgentRunToolBindings.AccessChanged();
         }
+        var tools = agents.Tools;
         var bound = await tools.BindApprovedAsync(approval, ct);
         if (workflow is not null)
         {
             return await workflow.Value.Step(definition.Instructions, context, RecheckAsync, ct);
         }
-        var toolSession = tools.OpenSession(approval, () => RequireInference(saved.Input), ct);
+        var timeZone = saved.Input.Schedule?.TimeZoneId is { } id && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone)
+            ? zone : null;
+        var toolSession = tools.OpenSession(approval, () => RequireInference(saved.Input), ct, timeZone);
         var preRead = builtIn?.Mode == BuiltInAgentMode.PreRead ? builtIn : null;
         var card = definition.CardOutput && preRead is null;
         var chatOptions = new ChatOptions

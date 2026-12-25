@@ -279,10 +279,12 @@ internal sealed class MailAgentRunner(IChatClient agents, IMailContentSource mai
     private sealed record RecommendationEntry(string? Action, string? Rationale);
 }
 
-internal sealed class ClassifyMessagesJobHandler(MailAgentRunner runner, IMailClassificationStore store) : IJobHandler<DashboardJobPayload>
+internal sealed class ClassifyMessagesJobHandler(IChatClient agents) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
+        var mail = context.User.Mail;
+        var (runner, store) = (new MailAgentRunner(agents, mail.Content), mail.Classifications);
         var classifications = await AiJobFailures.RunAsync(
             () => runner.ClassifyAsync(context.Job.ConnectionAlias, cancellationToken), cancellationToken);
         await store.SaveAsync(context.Job.ConnectionAlias, classifications, cancellationToken);
@@ -317,10 +319,11 @@ internal sealed class ClassifyMessagesJobHandler(MailAgentRunner runner, IMailCl
     };
 }
 
-internal sealed class SummarizeMessagesJobHandler(MailAgentRunner runner) : IJobHandler<DashboardJobPayload>
+internal sealed class SummarizeMessagesJobHandler(IChatClient agents) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
+        var runner = new MailAgentRunner(agents, context.User.Mail.Content);
         var summary = await AiJobFailures.RunAsync(
             () => runner.SummarizeAsync(context.Job.ConnectionAlias, payload.MessageId, payload.Thread,
                 cancellationToken),
@@ -378,13 +381,11 @@ internal static class MailAgentJobsRegistration
         internal ITayOsBuilder AddMailAgentJobs()
         {
             var services = builder.Builder.Services;
-            services.TryAddScoped<MailAgentRunner>();
             // Read-only work, so a retry after a transient failure is safe.
             services.AddJob<DashboardJobPayload, ClassifyMessagesJobHandler>(MailJobKinds.ClassifyMessages, replaySafe: true);
             services.AddJob<DashboardJobPayload, SummarizeMessagesJobHandler>(MailJobKinds.SummarizeMessages, replaySafe: true);
             // The Messages digest reads saved threads and replaces the owner's saved digest, so a replay saves one copy. It
             // covers every connection, so it runs in its own lane, one at a time.
-            services.TryAddScoped<MessageDigestWorkflow>();
             services.AddJob<DashboardJobPayload, DigestMessagesJobHandler>(MailJobKinds.DigestMessages, replaySafe: true,
                 lane: ":messages", coalescing: JobCoalescing.SameKind, connection: JobConnection.None);
             services.AddJob<DashboardJobPayload, DigestInboxBriefingJobHandler>(MailJobKinds.DigestInboxBriefing, replaySafe: true);

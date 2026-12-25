@@ -50,7 +50,7 @@ public sealed class WeatherPlaceTests
     public async Task ALaterLinkCanWrapTheForecastAndRemoveRadar()
     {
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddOpenMeteo().AddNoaa()
-            .AddFeatureProvider<IWeatherPlaceFeatureContext, OverrideLink>(order: 10), new NoClients(), TimeProvider.System);
+            .AddFeatureProvider<IWeatherPlaceFeatureContext, OverrideLink>(order: 200), new NoClients(), TimeProvider.System);
 
         var place = await WeatherTestServices.PlaceAsync(services, 45.52, -122.68);
 
@@ -69,14 +69,12 @@ public sealed class WeatherPlaceTests
         var places = new FakePlaces([new(oregon, "Home", true)]);
         var owner = new WeatherTestUser();
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        WeatherTestUser.Register(builder.Services, places, owner);
+        WeatherTestUser.Register(builder.TayOs, places, owner);
         builder.TayOs.AddWeather().AddOpenMeteo().AddNoaa()
             .AddFeatureProvider<IWeatherPlaceFeatureContext, TrackLifetime>();
         builder.Services.AddLogging().AddSingleton<IHttpClientFactory>(new NoClients());
         using var root = builder.Services.BuildServiceProvider();
-        var scope = await WeatherTestUser.OpenAsync(root);
-        using var scopeLifetime = (IDisposable)scope;
-        var user = scope.GetRequiredService<ITayOsUser>();
+        var user = await WeatherTestUser.OpenAsync(root);
 
         Assert.Equal(0, places.Reads);
         var home = Assert.Single(await user.WeatherPlaces.ListAsync(default));
@@ -99,7 +97,11 @@ public sealed class WeatherPlaceTests
         Assert.Equal("Portland", user.Features.GetKeyed<IWeatherPlace>("1")!.Name);
         Assert.Equal(2, places.Reads);
         Assert.True(homeResource.Disposed);
-        Assert.False(rebuilt.Features.GetRequiredFeature<PlaceResource>().Disposed);
+        var rebuiltResource = rebuilt.Features.GetRequiredFeature<PlaceResource>();
+        Assert.False(rebuiltResource.Disposed);
+
+        await user.DisposeAsync();
+        Assert.True(rebuiltResource.Disposed);
     }
 
     private sealed class TrackLifetime : IFeatureProvider<IWeatherPlaceFeatureContext>

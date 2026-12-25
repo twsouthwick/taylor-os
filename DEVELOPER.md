@@ -28,25 +28,27 @@ For self-hosting, see [README.md](README.md).
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, and composition. It's the only production project that references platform services, modules and providers. `Services` holds only host concerns (sign-in, OAuth, current user, owner sessions, shared cache, HTTP policy, origins and composition), and each `Components/Panes/<Pane>` folder holds only that pane's input adapter. The host declares no feature code; see [assembly layering](#assembly-layering). |
 | `src/TayOs.Agents` | Agent runs: the run job and its admission, tool bindings and source access, the built-in catalog and Daily Briefing, private agents, cron schedules, card output and the `agents` schema. Only references Core, `TayOs.Plugins` and its own packages (`Microsoft.Extensions.AI` for the model); registers through `builder.TayOs.AddAgents()` and exposes only the Core agent contracts in `TayOs.Services.Agents`. It uses the read tools and scope providers registered by modules, so any optional source module can be left out. Only the host references it. |
 | `src/TayOs.AI` | Copilot and AI services: the Copilot SDK adapter, the `IChatClient` and `IEmbeddingGenerator` registrations, and Copilot session journaling with its `ai` schema model. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddAI()`. Only the host references it; modules depend on `Microsoft.Extensions.AI` abstractions instead. |
-| `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
-| `src/TayOs.Tasks` | Owner- and connection-scoped task snapshots, refresh jobs, user-initiated writes, and a read-only Today Paper contribution. The Paper includes up to four incomplete overdue or due-today tasks from saved snapshots; the contribution never sends task text to the model. It works with any account provider that binds Tasks features. |
-| `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox operations, the HTML-to-text conversion that connected accounts' mail features use for message bodies, and the `mail` schema. Only references Core, `TayOs.Plugins` and its allowlisted packages (such as AngleSharp); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
+| `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Its owner link binds the settings and preview stores, `user.CalendarAgenda` and `user.CalendarAgentScope`; jobs use the stores on `JobContext.User`. The existing pane, Paper and agent registrations forward to those user features. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
+| `src/TayOs.Tasks` | Owner- and connection-scoped task snapshots, refresh jobs, user-initiated writes, and a read-only Today Paper contribution. The Paper includes up to four incomplete overdue or due-today tasks from saved snapshots; the contribution never sends task text to the model. It works with any account provider that binds Tasks features. Its user link adds `user.Tasks`. |
+| `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox operations, the HTML-to-text conversion that connected accounts' mail features use for message bodies, and the `mail` schema. Only references Core, `TayOs.Plugins` and its allowlisted packages (such as AngleSharp); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. Its user link adds `user.Mail`. |
 | `src/TayOs.News` | News: owner-scoped feed subscriptions and followed OPML lists, refresh and its schedule, public fetching with the SSRF policy and robots handling, article reading, publisher sign-in, the News digest agent and the `news` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNews()` and exposes only Core interfaces. Only the host references it. |
 | `src/TayOs.Today` | The Today Paper's curation: the edition built from saved sources, the `CurateTodayPaper` job, its daily schedule and admission policy, and the `today` schema. Reads mail, calendar, News and weather only through the Core contracts those modules register (`ISavedTodayInbox`, `ICalendarAgenda`, `INewsGroupedDigestReader`, `IDailyWeather`) and shows a section as disabled when its module isn't added; reaches the model only through `IChatClient`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddToday()`. The host keeps the Today Paper page and the Today pane input adapter. |
-| `src/TayOs.Weather` | Saved weather places, the °C/°F preference and the default place behind the Today weather summary, in the `weather` schema. Implements Core's `IWeatherPlaces` and `IDailyWeather` (`TayOs.Services.Weather`), the default place's forecast for one date in the owner's unit, which the Today Paper reads from the place's `IForecastFeature`. Its user link adds `user.WeatherPlaces`, which builds each saved place as an `IWeatherPlace` host. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWeather()`. |
+| `src/TayOs.Weather` | Saved weather places, the °C/°F preference and the default place behind the Today weather summary, in the `weather` schema. Its owner link adds each opened user's store, Core's `IWeatherPlaces` (`user.SavedWeatherPlaces`), and `IDailyWeather` (`TayOs.Services.Weather`, `user.DailyWeather`), the default place's forecast for one date in the owner's unit, which the Today Paper reads from the place's `IForecastFeature`. It also adds `user.WeatherPlaces`, which builds each saved place as an `IWeatherPlace` host. No Weather service reads an ambient current user. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWeather()`. |
 | `src/Providers/TayOs.Provider.OpenMeteo` | Open-Meteo place search and forecasts, with the shared request budget. Implements Core's `IWeatherPlaceSearch` and a place link that binds `IForecastFeature` with Open-Meteo's credit to every place. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddOpenMeteo()`. |
 | `src/Providers/TayOs.Provider.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Place links bind `IRadarFeature` and `IAlertFeature` only to places inside NOAA/NWS coverage, checked without a network call. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNoaa()`. Each weather provider applies the same outbound HTTP policy to its named clients, covered by `WeatherHttpPolicyTests`. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces, and the contracts a module's providers implement live with them (such as the weather provider contracts in `TayOs.Weather`). Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention, startup migration orchestration, the Data Protection key repository and EF readiness check registration. Exports no public types. |
 | `src/TayOs.Data.Postgres` | PostgreSQL operations (including atomic key inserts), model mappings, all production migrations and their design-time tooling, and the probe's PostgreSQL connection settings. The host selects it with `builder.TayOs.AddPostgres()`. |
+| `src/Providers/TayOs.Provider.CalDav` | Read-only CalDAV calendars and to-do lists through a server credential account: principal and calendar-home discovery, `calendar-query` reads, and `sync-collection` or CTag change checks for event calendars. Binds `ICalendarReadFeature` and `ITaskReadFeature` for its own row according to the grant. Uses the provider SDK, BCL `System.Xml` for WebDAV multistatus and Ical.Net for iCalendar data. |
+| `src/Providers/Shared/ICalendar` | Not a project: bounded iCalendar loading and Ical.Net recurrence and time-zone expansion, compiled into the ICS and CalDAV providers because providers can't reference each other. |
 | `src/Providers/TayOs.Provider.Google` | Google OAuth registration data and Gmail, Calendar and Tasks features. Uses the provider SDK and the Gmail, Calendar and Tasks SDKs, not the web host. Named for its vendor because it serves several modules. |
 | `src/Providers/TayOs.Provider.Microsoft` | Microsoft OAuth registration data and Outlook mail, calendar and Microsoft To Do features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/Providers/TayOs.Provider.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its source because it serves only News. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in `TayOs.Jobs`. |
-| `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.AI`'s owner-scoped `ICopilotSessionReader`. |
+| `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads the user's `ICopilotSessionReader` (`user.CopilotSessions`). |
 | `src/TayOs.Panes/AgentRuns` | The Agent runs pane opens to owner-scoped run history and results. Its navigation separates built-in agents, private definitions and cron schedules, preserving open drafts when switching between views. It reads and acts through the Core agent contracts (`IAgentRunHistory`, `IBuiltInAgents`, `IPrivateAgents`, `IAgentSchedules`), which `TayOs.Agents` implements. |
 | `src/TayOs.Panes/Accounts` | The Accounts Settings section in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations, and `ICalendarPaneSource` for the owner's calendar selection. The web host owns OAuth, provider configuration and the antiforgery-protected POST endpoints. |
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It opens on the **Inbox** tab, the whole saved Inbox newest first (`PaneInboxOverview.Inbox`) with synced folders and no triage status or actions; the **Analysis** tab (`/mail/analysis`) holds the triage folders, Briefing, Cleanup and the reading pane's analysis actions. Plain message links open in Inbox and `PaneDestination.MailAnalysisMessage` links open under `analysis/`. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
@@ -65,7 +67,8 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Agents.Tests` | Agent runs module tests: admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.News.Tests` | News module tests: fetching and the SSRF policy, robots handling, refresh, OPML, subscriptions, publishers, the digest agent and the news stores, plus the News pane against the module's real inputs. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.Today.Tests` | Today module tests: the saved-source edition with modules left out, curation validation and dispatch through a recording `IChatClient`, and the daily schedule. Compiles the module's source so it can test internal types without friend access. Scheduler cases use `[PostgresFact]`. |
-| `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, reading features from places built by their links; coverage-based binding, an override link and the user's place entries; each provider's HTTP client policy; and `IDailyWeather` through `AddWeather()` with fake places and a fake forecast link. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
+| `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, reading features from places built by their links; coverage-based binding, an override link and the user's place entries; each provider's HTTP client policy; and `user.DailyWeather` through `AddWeather()` with fake places and a fake forecast link. Tests open users through the registered user links (`WeatherTestUser`) rather than binding a current user. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
+| `tests/TayOs.Provider.CalDav.Tests` | Database-free CalDAV tests against a fake server with synthetic multistatus responses. |
 | `tests/TayOs.Provider.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render Queue from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
@@ -95,7 +98,7 @@ does not run Inbox triage or offer cleanup actions.
 |---|---|
 | Compose registered pane descriptors in the Blazor host. | `Home.razor` gives `PaneViewManager` a `PaneViewContext` with live job state and callbacks. The manager turns descriptors into tabs for `DashboardShell`. Panes use narrow inputs instead of reaching into the host or another pane, so they can render with fakes. |
 | Put long-running work behind `IAgentOrchestratorService` and a PostgreSQL queue. | Jobs, progress, and outcomes outlive a Blazor circuit. The worker owns execution and retries; the pane submits work and renders its status. |
-| Bind the user at the request, circuit or job boundary. | Normal stores and topic subscribers take their owner from the scope, not from an ID supplied by UI code or a job payload. Cross-owner operations require a separate system scope. |
+| Bind the user at the request, circuit or job boundary. | Normal stores and topic subscribers take their owner from the scope or an opened user, not from an ID supplied by UI code or a job payload. Cross-owner operations use owner-agnostic system services that take owner IDs explicitly. |
 | Bind provider capabilities to each connected account. | A provider can support a feature that a particular grant doesn't allow. Callers ask for the typed feature instead of branching on Outlook versus Gmail. |
 | Invalidate saved data by owner and topic. | Panes reread only their inputs when data changes; PostgreSQL records, not process-local notifications, are the source of truth. |
 | Keep runtime wiring in Aspire and provider SDKs behind provider features. | Libraries can be tested without running the stack. Hosted environments supply the same web-host configuration without depending on local development resources. |
@@ -109,7 +112,7 @@ Every project under `src/` has one layer, listed in [`Directory.Build.targets`](
 | Host | `os-web` | Anything below. It's the only production consumer of modules and providers, and the only direct project reference to `TayOs.Data.Postgres`. |
 | Platform services | `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`, `TayOs.Data.Postgres` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET and ASP.NET Core shared frameworks. The PostgreSQL provider also references `TayOs.Data`. |
 | Modules | `TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Agents`, `TayOs.Tasks`, `TayOs.Weather`, `TayOs.Today` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET shared framework. |
-| Providers | `TayOs.Provider.Google`, `TayOs.Provider.Microsoft`, `TayOs.Provider.Rss`, `TayOs.Provider.OpenMeteo`, `TayOs.Provider.Noaa` | The same as modules. |
+| Providers | `TayOs.Provider.CalDav`, `TayOs.Provider.Google`, `TayOs.Provider.Ics`, `TayOs.Provider.Microsoft`, `TayOs.Provider.Rss`, `TayOs.Provider.OpenMeteo`, `TayOs.Provider.Noaa` | The same as modules. |
 | Shared | `TayOs.Core`, `TayOs.Plugins`, `TayOs.Panes`, `TayOs.ServiceDefaults`, `TayOs.AppHost` | What their own project checks allow. None references the layers above. |
 
 A module never references another module or a provider, and a provider never references its module:
@@ -225,6 +228,12 @@ internal: it's the Copilot SDK seam that `CopilotChatClient` and the session jou
 consumer contract. Agent runs pass their per-run tools, instructions, response schema and the pre-dispatch
 recheck through `ChatOptions`.
 
+`TayOs.AI`'s owner link creates each user's Copilot chat client and Copilot session journal. Read the client
+from the user's `IChatClient` feature and the journal with `user.CopilotSessions`, whose contracts live in Core.
+The client closes with the user. Until each module takes its user, the shared `IChatClient` and
+`ICopilotSessionReader` registrations forward to the scope's user; they bind no owner themselves, and the
+embedding generator stays owner-agnostic.
+
 ### Service registration
 
 [`Program.cs`](src/os-web/Program.cs) only composes the host: `AddServiceDefaults()`,
@@ -256,20 +265,26 @@ inserts itself ahead of every hosted service, wherever it's registered.
 
 ### Durable jobs
 
-Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `TayOs.Jobs` registers
-`AgentOrchestrator`, `JobQueue` and `JobWorker` through `builder.TayOs.AddJobs()`.
-The orchestrator uses the queue for user-scoped enqueue, reads, cancellation and retry. `JobWorker`
-claims work in a system scope, then binds the claimed owner in a separate scope before resolving
-and running the handler. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
-context, ct)`. `context.User` is the owner's `ITayOsUser` from that scope, not an identity from the
+Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `TayOs.Jobs` registers its owner link,
+the job state and log stores and `JobWorker` through `builder.TayOs.AddJobs()`. The owner link creates each
+user's `JobQueue` and `AgentOrchestrator`, which use the user's ID and `user.Data` for enqueue, reads,
+cancellation and retry. Read the work items with `user.Jobs` (Core), and the owner's latest jobs and job
+logs with `user.JobStates` and `user.JobLogs` (`TayOs.Plugins`). Until each module and the host take
+their user, the shared `IAgentOrchestratorService`, `IJobStateStore` and `IJobLogReader` registrations
+forward to the scope's user when called; the rest of `IJobStateStore` works on the caller's context and
+binds no owner. Claims, leases and `AccountSyncScheduler`'s due-account listing are owner-agnostic and take
+owner IDs explicitly; the scheduler then opens each owner's user to queue its jobs. `JobWorker`
+claims work in a system scope, then opens the claimed owner's user around the handler and disposes
+it afterwards. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
+context, ct)`. `context.User` is that opened `ITayOsUser`, not an identity from the
 payload, so `context.User.Accounts`, `context.User.Feeds` and the other user features read only
 the job owner's data. `context.Job` has the job's ID, execution ID, kind, attempt, connection
 alias and lease. `context.Connection` resolves the job's connected account from its alias in the
 user's scope with `GetAsync` or `ResolveAsync`. It is null for kinds registered with
 `JobConnection.None`, and its account is null when the connection is missing or its provider is
 unavailable; the handler maps that to its reconnect or failure outcome. Don't inject
-`ICurrentUser` or `ITayOsUser` into a handler, or check the owner yourself:
-`JobRegistration.RunAsync` rejects a context whose user isn't the scope's, and a host that calls
+`ICurrentUser` or `ITayOsUser` into a handler, or check the owner yourself: the worker resolves
+the handler from the scope of the user it opened for the job's owner, and a host that calls
 `AddJobs()` without registering the user features fails at startup. `TayOs.Jobs` models the `jobs`
 schema using EF Core; `TayOs.Data.Postgres` owns its PostgreSQL migrations. The worker keeps
 lease maintenance separate, and progress checkpoints and results are fenced by the lease so an
@@ -840,7 +855,7 @@ Keep components small and single-purpose. The controller owns feature data and l
 
 `JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot. It watches only the Jobs topic and re-renders the dashboard only when the snapshot changes. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
 
-Panes reload their own saved data by watching the topics it comes from. In the controller, call `Watch(topic, reload)` during initialization, or pass several topics to reload once for any of them. The watch follows the current user's changes, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Queue and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. Override `DisposeControls()` for additional controller cleanup; `ControlPane` cancels `Lifetime` automatically.
+Panes reload their own saved data by watching the topics it comes from. In the controller, call `Watch(topic, reload)` during initialization, or pass several topics to reload once for any of them. The watch follows the cascaded user's changes through `User.Changes`, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Queue and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. Override `DisposeControls()` for additional controller cleanup; `ControlPane` cancels `Lifetime` automatically.
 
 Stores publish through `IOwnerChangePublisher` after the write commits. `ChangeTopic` is a
 case-sensitive name, optionally narrowed to one connection alias. Consumers use the scoped
@@ -858,13 +873,25 @@ loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `
 
 ## Current user and persistence
 
-Inject scoped `ICurrentUser` and read `User` for the `TayOsUser` bound to the current request,
-Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there is no valid owner.
-In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims
-directly. Controllers and specialized controls can use their inherited `User` property. A circuit
-stays bound to its original owner and rejects activity if that owner changes. In job handlers use
-`JobContext.User` when the identity itself is needed. Don't accept a caller-provided owner ID
-to select a user's data.
+Entry points hand code the user they opened, so components, endpoints and handlers don't resolve it
+from DI:
+
+- **Blazor.** `TayOsUserBoundary`, the app's interactive root (`App.razor` renders it and it renders
+  `Routes`), cascades the signed-in owner's `ITayOsUser` with `IsFixed="true"`. Components take `[CascadingParameter] ITayOsUser User`; panes inherit
+  `PaneComponent.User`. Static and prerendered pages use the request's user, so they render without
+  a loading state. An interactive circuit opens its own user behind a loading state, or before its
+  first render when it continues a prerender, and disposes it when the circuit ends.
+  `CircuitCurrentUser` only verifies the circuit's owner: it keeps the first owner, rejects a change,
+  and dispatches no circuit event until the latest authentication state is verified.
+- **Requests.** Middleware opens the signed-in owner's user, sets it with
+  `HttpContext.Features.Set<ITayOsUser>(…)` and disposes it after the request. Read it with
+  `HttpContext.GetTayOsUser()`.
+- **Jobs.** The worker opens the job owner's user around each handler; handlers read it only from
+  `JobContext.User`.
+
+Don't accept a caller-provided owner ID to select a user's data. Until their stores move onto the
+user, services can still inject scoped `ICurrentUser` for the owner bound to the request, circuit or
+job scope; its `User` throws `UnauthorizedAccessException` when there is no valid owner.
 
 User stores inject [`IUserDbContextFactory`](src/TayOs.Plugins/TayOsDbContextBase.cs)
 and open and dispose a context per operation. The factory binds the current owner to the context;
@@ -876,19 +903,28 @@ stores in `TayOs.Data` use the internal `CreatePlatformDbContextAsync()` to get 
 `TayOsDbContext`. Use resource keys such as a connection alias or job ID within that scope;
 don't add an owner parameter to a normal store API or bypass those filters.
 
-Inject `ITayOsUser` for the current owner's features, such as `user.Accounts` and `user.Feeds`. The
-platform builds it once per scope by running the `IUserFeatureContext` chain when the scope binds its
-owner: `CreateUserScopeAsync` (jobs, schedulers and other system-to-user hops), the HTTP request
-middleware, and the Blazor circuit handler before the circuit's components run. A circuit keeps the
-same user for its lifetime. The chain never runs in a DI factory, so resolving `ITayOsUser` in a scope
-that hasn't built it, such as a system scope, throws `InvalidOperationException`. Add user features
+The user carries the owner's features, such as `user.Accounts` and `user.Feeds`, built by the
+`IUserFeatureContext` chain. Services that haven't moved onto the handed user can still inject
+`ITayOsUser`: `CreateUserScopeAsync` (schedulers and other system-to-user hops) builds it for its
+scope, and requests and circuits expose the user their entry point opened. The chain never runs in a
+DI factory, so resolving `ITayOsUser` in a scope without one, such as a system scope or a circuit
+before its boundary opens the user, throws `InvalidOperationException`. Add user features
 with a link; see [Feature hosts and feature chains](#feature-hosts-and-feature-chains).
 
-Cross-owner work such as claiming jobs or retention starts a separate, explicit system scope
-with `CreateSystemScopeAsync()` and resolves the relevant system service there. A system scope
-has no `TayOsUser` and can't open a user context. When a scheduler finds work for one owner,
-start a user scope with the user returned from the system query before calling ordinary stores.
-Never substitute an empty GUID for either scope.
+Code that is handed an owner opens the user explicitly with the singleton
+`TayOsUsers.OpenAsync(owner, ct)`, or `IOwnerScopeFactory.OpenUserAsync(ownerId, ct)` from a
+module's system work. The result is an `IAsyncDisposable` `ITayOsUser`; dispose it when the work
+completes to release the resources its feature hosts registered, then its service scope. Before the
+user chain runs, the platform seeds two owner-bound features: `user.Data` (`IUserData`, which opens
+contexts with the owner set) and `user.Changes` (`IUserChanges`, which watches that owner's change
+topics). They stay bound to the user's owner whichever scope reads them. `CreateUserScopeAsync`
+opens its user the same way, and disposing the scope disposes the user.
+
+Cross-owner work such as claiming jobs or retention uses owner-agnostic system services, such as
+`ISystemDbContextFactory`, that take any owner ID they act on explicitly. `CreateSystemScopeAsync()`
+opens a scope bound to no owner: it has no `TayOsUser` and can't open a user context. When a
+scheduler finds work for one owner, open that owner's user or user scope from the owner ID the
+system query returned before calling ordinary stores. Never substitute an empty GUID for an owner.
 
 ## Dashboard themes
 
@@ -1153,12 +1189,14 @@ own `calendar.__ef_migrations_calendar` history. Calendar events live only in th
 `TayOs.Tasks` owns the `tasks.sources`, `tasks.lists` and `tasks.items` tables, with its own
 `tasks.__ef_migrations_tasks` history. Queue `TaskJobKinds.Refresh` for an owned connection.
 Providers implementing `ITaskReadFeature` return complete results or fail; a failed refresh keeps
-the last good data, while a revoked or replaced grant cannot serve it. `ITaskSnapshots` supplies
-the saved lists, last-good time and source status without making provider reads. Watch
+the last good data, while a revoked or replaced grant cannot serve it. The Tasks user link creates
+the module's stores for each user and sets them as `user.Tasks`; nothing resolves them from DI.
+`user.Tasks.Snapshots` supplies the saved lists, last-good time and source status without making
+provider reads, and Tasks jobs read the same stores from `JobContext.User`. Watch
 `TaskChangeTopics.Sources()` and account changes when displaying that data.
 
 User-initiated writes pass the snapshot's `TaskSourceKey` and the selected list or task (and its
-version for existing tasks) to `ITaskMutations`. The provider's write feature prepares its token
+version for existing tasks) to `user.Tasks.Mutations`. The provider's write feature prepares its token
 before the owner lock, then sends one request under the lock with no retry. An unconfirmed outcome
 requires a fresh read, never a replay. Date-only values never shift; classify timed values with
 `TaskDue.InTimeZone`. A timed value can be kept unchanged or replaced with a date-only value or
@@ -1178,6 +1216,14 @@ module names its tables with the `mail.` schema. The platform reaches mail only 
 hooks: job registrations (lanes, coalescing and admission policies), `IAccountReconnectObserver`
 for a replaced grant, `IJobCompletionObserver` and account feature links; no platform query
 reads a mail table.
+
+The Mail user link creates the module's stores, syncs and agent scope and tool for each user, bound to
+that user, and sets the read APIs as `user.Mail` (`IUserMail`). Mail's jobs read the same stores from
+`JobContext.User`, and the Today Paper contribution reads them from `PaperReadContext.User`. Owner
+locks, write fences, approvals and capability checks stay in the stores at write time. A decorator
+link at a positive order can replace one of the user's read APIs, as the tests' `UserMailOverrides`
+does. The DI registrations of the Core read interfaces only forward to the scope's user for host
+pane inputs that still resolve them, and go away when those inputs take the user explicitly.
 
 `TayOs.Agents` owns private agent definitions and revisions and agent schedules in the `agents` schema, with its own
 `agents.__ef_migrations_agents` history. Runs themselves are jobs and live in `jobs.jobs`.
@@ -1327,16 +1373,17 @@ not the entire user, when their change tokens invalidate a read.
 
 ### User scopes
 
-The user chain runs when `CreateUserScopeAsync`, the HTTP request middleware or the Blazor circuit
-binds its owner (`TayOsUserHost` in `TayOs.Data`). It doesn't run in a DI factory; resolving
+The user chain runs when `TayOsUsers.OpenAsync`, `CreateUserScopeAsync`, the HTTP request middleware
+or the Blazor circuit binds its owner (`TayOsUserHost` in `TayOs.Data`). The owner-bound `IUserData`
+and `IUserChanges` features are set before the first link runs. It doesn't run in a DI factory; resolving
 `ITayOsUser` before the owner is bound throws. User links can resolve optional dependencies only
 when needed. In particular, the account link doesn't resolve the binder or its OAuth settings if
 there are no readable grants, and weather places aren't loaded until a place read.
 
 ### Account hosts and keyed entries
 
-The host's user link loads the owner's grants in one query per registered provider and binds
-readable grants under their aliases. `user.Accounts` lists them and `user.Account(alias)` looks up
+The host's user link loads the owner's grants through the user's account stores, in one query per
+registered provider, and binds readable grants under their aliases. `user.Accounts` lists them and `user.Account(alias)` looks up
 one. In a long-lived scope, `await user.ReadAccountsAsync(ct)` or
 `await user.ReadAccountAsync(alias, ct)` reconciles changed, added or removed entries before reading.
 User links own entries they replace or remove; use an account-chain decorator for a customization
@@ -1358,8 +1405,10 @@ Implement `ICredentialAccountProvider` and register it with
 the declared fields and send their values in an antiforgery-protected POST. Declare an address as
 a secret field if even its URL is sensitive. `Validate` returns an address and optional HTTP
 Authorization header; `VerifyAsync` must check the selected access with a successful read using
-the supplied client before returning a stable, non-secret identity. Don't include input or
-upstream response text in errors. The host displays only the normalized server origin.
+the supplied client before returning a stable, non-secret identity and safe default display name. Don't include input or
+upstream response text in errors. The host displays only the normalized server origin. A field's
+optional `Help` text is shown with it, so a provider can explain, for example, that its server needs an
+app-specific password without the shared form naming a vendor.
 
 Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`
 in that provider's schema. `ProviderAccountStore<TRow>` protects the entire address and credential
@@ -1367,7 +1416,7 @@ under the owner, provider and account identity. Renewal resets the reconnect mar
 the same grant revision that jobs check. Register each feature with `AddCredentialAccountAccess`
 and bind it from `context.Http`, not `context.Tokens`. That client uses public HTTPS, pins the dial
 to an approved address, keeps authentication on the account's origin (including on checked
-redirects), and bounds response size and request time. A 401 marks that revision for a credential
+redirects, which it follows for GET, HEAD and WebDAV PROPFIND), and bounds response size and request time. A 401 marks that revision for a credential
 update and raises `ReconnectRequired`; it does not remove the connection. A 403 is returned to the
 provider to interpret because it can mean valid credentials lack access to just one resource.
 
@@ -1396,12 +1445,14 @@ projection (`longitude + 180`, `90 - latitude`) with coordinates rounded to 0.1 
 on a phone share one cluster pin, which expands into a list of those places below the map.
 
 Each saved weather place is an `IWeatherPlace` host (`Id`, `Name`, `Latitude` and `Longitude`) built by
-the `IWeatherPlaceFeatureContext` chain. The Weather module's `IUserFeatureContext` link adds
-`IUserWeatherPlaces`, read as `user.WeatherPlaces`. Places load on its first `ListAsync` or `GetAsync`,
-not when the user scope opens, so requests, jobs and hosts that never read weather don't query the
-weather store. Each place is then added to the user's features with `AddKeyed(id, place)`, in list order.
-The store publishes an owner change when a place is saved, renamed, removed or made the default; the
-places' `ChangeToken` fires and the next read rebuilds them all.
+the `IWeatherPlaceFeatureContext` chain, whose `OwnerId` is the owner who saved it. The Weather module's
+`IUserFeatureContext` owner link creates the user's store with `ActivatorUtilities`, opening contexts through
+`user.Data`, and adds it as `user.SavedWeatherPlaces`, with `user.DailyWeather` and `IUserWeatherPlaces`, read as
+`user.WeatherPlaces`. Places load on its first `ListAsync` or `GetAsync`, not when the user opens, so requests, jobs
+and hosts that never read weather don't query the weather store. Each place is then added to the user's features with
+`AddKeyed(id, place)`, in list order. The store publishes an owner change when a place is saved, renamed, removed or
+made the default; the places' `ChangeToken`, watched through `user.Changes`, fires and the next read rebuilds them
+all. Replacing a place releases the resources its links registered, and disposing the user releases the rest.
 
 `TayOs.Provider.OpenMeteo` binds `IForecastFeature`, which carries its `WeatherCredit`, everywhere.
 `TayOs.Provider.Noaa` binds `IRadarFeature` and
@@ -1497,9 +1548,12 @@ references Core; neither the host nor tests need access to a provider's internal
 Each account provider owns its grant rows, such as `google.accounts` and `microsoft.accounts`.
 Each row points to the platform's `account_connections` by `(OwnerId, Alias)`; module tables still point
 to that same connection. The shared `ProviderAccountStore<TRow>` handles owner locking, reconnect
-matching, ciphertext protection, revision-fenced refresh and removal. The host resolves
-`IProviderAccountStore` by provider ID. `LoadAllAsync(ct)` loads and decrypts the owner's grants in one
-query for that provider. The binder accepts those grants without querying the store again.
+matching, ciphertext protection, revision-fenced refresh and removal. Stores are features on the user,
+not DI services: a platform user link that runs before every other user link adds `IUserAccountStores`,
+which creates each provider's store for the user it is handed on first use. Read one with
+`user.AccountStore(provider)` or, for a credential provider, `user.CredentialAccountStore(provider)`; the
+store reads the user's ID and `user.Data`, never an ambient current user. `LoadAllAsync(ct)` loads and
+decrypts the owner's grants in one query for that provider. The binder accepts those grants without querying the store again.
 `IConnectedAccountState` concatenates provider projections into a composable query for modules;
 they get access, revision and cache generation, but not tokens. The migration from the old shared
 table removes the legacy connections and their dependent rows rather than copying grants; users

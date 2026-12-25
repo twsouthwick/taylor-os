@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
 
@@ -29,12 +28,12 @@ internal sealed record SavedPrivateAgent(Guid Id, int Revision, bool Archived, P
     };
 }
 
-internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataProtectionProvider protection,
+internal sealed class PrivateAgentStore(ITayOsUser user, IDataProtectionProvider protection,
     IOwnerChangePublisher changes, ILogger<PrivateAgentStore> logger)
 {
     public async Task<IReadOnlyList<SavedPrivateAgent>> ListAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var rows = await (from definition in db.PrivateAgentDefinitions.AsNoTracking()
                           join revision in db.PrivateAgentRevisions.AsNoTracking()
                               on new { definition.OwnerId, DefinitionId = definition.Id, Version = definition.CurrentRevision }
@@ -47,7 +46,7 @@ internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataPro
     public async Task<SavedPrivateAgent> SaveAsync(Guid? id, int? expectedRevision, PrivateAgentConfiguration configuration,
         CancellationToken ct)
     {
-        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
         var definition = id is { } existing
             ? await FindActiveAsync(db, existing, ct)
@@ -77,7 +76,7 @@ internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataPro
 
     public async Task ArchiveAsync(Guid id, int expectedRevision, CancellationToken ct)
     {
-        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var definition = await FindActiveAsync(locked.Db, id, ct);
         if (definition.CurrentRevision != expectedRevision)
         {
@@ -96,7 +95,7 @@ internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataPro
 
     public async Task<AgentDefinitionSnapshot> ReadForStartAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await ReadActiveSnapshotAsync(db, id, ct);
     }
 
@@ -165,16 +164,4 @@ internal sealed class PrivateAgentStore(IUserDbContextFactory contexts, IDataPro
 
     internal static JobFailedException Stale() => new("agent_definition_stale",
         "This agent changed since you opened it. Refresh and review the current revision before trying again.");
-}
-
-internal static class PrivateAgentStoreRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddPrivateAgentStore()
-        {
-            builder.Builder.Services.TryAddScoped<PrivateAgentStore>();
-            return builder;
-        }
-    }
 }

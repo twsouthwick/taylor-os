@@ -2,8 +2,7 @@ using System.Text.Json;
 
 namespace TayOs.Mail;
 
-internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBriefingSource source,
-    TimeProvider clock) : IJobHandler<DashboardJobPayload>
+internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, TimeProvider clock) : IJobHandler<DashboardJobPayload>
 {
     private const int Limit = 40;
     private static readonly AgentRequest Request = new("tayos-inbox-briefing", """
@@ -29,6 +28,7 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("An Inbox briefing requires a connection.");
+        var source = UserMail.Of(context.User).BriefingStore;
         var snapshot = await source.ReadInputsAsync(alias, Limit + 1, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before refreshing the briefing.");
         var rows = snapshot.Messages;
@@ -123,11 +123,12 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, IInboxBr
 /// Saves a preview of the briefing selection, then verifies one-click unsubscribe for its deleted groups with read-only
 /// raw reads. Nothing is written to the mailbox.
 /// </summary>
-internal sealed class PrepareBriefingCleanupJobHandler(MailAccounts accounts, CleanupPlanStore plans,
-    MailEmbeddings embeddings, CleanupUnsubscribeChecks unsubscribe) : IJobHandler<JobPayload<BriefingCleanupRequest>>
+internal sealed class PrepareBriefingCleanupJobHandler(MailEmbeddings embeddings) : IJobHandler<JobPayload<BriefingCleanupRequest>>
 {
     public async Task<JobOutcome> RunAsync(JobPayload<BriefingCleanupRequest> payload, JobContext context, CancellationToken ct)
     {
+        var mail = UserMail.Of(context.User);
+        var (accounts, plans, unsubscribe) = (mail.Accounts, mail.CleanupPlanStore, mail.UnsubscribeChecks);
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("A briefing preview requires a connection.");
         var request = payload.Input;
         var grant = await accounts.GetGrantAsync(alias, ct)
@@ -163,10 +164,6 @@ internal static class InboxBriefingRegistration
         internal ITayOsBuilder AddInboxBriefing()
         {
             var services = builder.Builder.Services;
-            services.TryAddScoped<InboxBriefingStore>();
-            services.TryAddScoped<IInboxBriefingSource>(provider => provider.GetRequiredService<InboxBriefingStore>());
-            services.TryAddScoped<IInboxBriefings>(provider => provider.GetRequiredService<InboxBriefingStore>());
-            services.TryAddScoped<ISavedTodayInbox, SavedTodayInbox>();
             services.AddJob<JobPayload<BriefingCleanupRequest>, PrepareBriefingCleanupJobHandler>(MailJobKinds.PrepareBriefingCleanup, replaySafe: true,
                 createPayload: request => new(request.Source, request.Title, request.Description, PrepareBriefingCleanupAdmission.RequireSelection(request)),
                 requestInputType: typeof(BriefingCleanupRequest), readPayload: ReadCleanupPayload);
@@ -176,10 +173,4 @@ internal static class InboxBriefingRegistration
 
     internal static JobPayload<BriefingCleanupRequest> ReadCleanupPayload(string json) =>
         JobPayload<BriefingCleanupRequest>.Read(json, "BriefingCleanup");
-
-    private sealed class SavedTodayInbox(InboxStore inbox, InboxBriefingStore briefings) : ISavedTodayInbox
-    {
-        public Task<InboxToday> ReadNeedsYouAsync(CancellationToken ct) => inbox.GetTodayAsync(ct);
-        public Task<InboxBriefing?> ReadBriefingAsync(string alias, CancellationToken ct) => briefings.ReadAsync(alias, ct);
-    }
 }

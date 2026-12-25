@@ -141,13 +141,13 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await using var context = new BunitContext();
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
-        AddMail(context, test);
+        var poll = new FakeTimeProvider();
+        var changes = new CurrentUserChanges(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance), TestUsers.User(test.OwnerId));
+        AddMail(context, test, changes);
         context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
-        var poll = new FakeTimeProvider();
-        context.Services.AddSingleton<IOwnerChanges>(
-            new CurrentUserChanges(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance), TestUsers.User(test.OwnerId)));
+        context.Services.AddSingleton<IOwnerChanges>(changes);
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         test.Faults.Arm(sql => sql.Contains("inbox_sync_states", StringComparison.Ordinal));
         var paneContext = EmptyPaneContext() with { OwnerId = test.OwnerId };
@@ -166,11 +166,16 @@ public sealed class MailTabTests(PostgresFixture postgres)
         Assert.NotEmpty(tab.FindAll(".inbox-mailbox button"));
     }
 
-    // The signed-in owner's mail module services, as the dashboard's pane inputs resolve them.
-    private static void AddMail(BunitContext context, InboxDatabaseTest test)
+    // The signed-in owner's mail module services, as the dashboard's pane inputs resolve them, and the user the dashboard
+    // cascades, watching changes through the given clock when one is passed.
+    private static void AddMail(BunitContext context, InboxDatabaseTest test, IOwnerChanges? changes = null)
     {
         context.Services.AddSingleton(new MailboxToolsFactory(test.Alice.GetRequiredService<IMailboxOperationStore>()));
         context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
+        if (changes is null)
+            context.Services.AddCascadingValue(_ => test.Alice.GetRequiredService<ITayOsUser>());
+        else
+            context.CascadeUser(test.OwnerId, changes);
         context.Services.AddSingleton(test.Alice.GetRequiredService<IMailboxSelectionStore>());
         foreach (var service in new[] { typeof(IMailInbox), typeof(IMessageSimilarity), typeof(ICleanupPlans), typeof(ICleanupInstructions),
             typeof(IInboxBriefings), typeof(IInboxTriage), typeof(IMailContentSource), typeof(IMessageDigests), typeof(IMailFolderBrowsing) })

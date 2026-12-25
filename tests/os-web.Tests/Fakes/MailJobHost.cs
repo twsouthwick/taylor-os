@@ -13,7 +13,9 @@ namespace TayOs.Tests.Fakes;
 
 /// <summary>
 /// The mail module's job registrations from <c>AddMail()</c>, with the host's Copilot chat client and whatever public
-/// fakes a test registers first. No database is configured, so only jobs whose inputs the fakes provide can run.
+/// fakes a test registers first. A registered <see cref="IMailContentSource"/> or <see cref="IMailClassificationStore"/>
+/// instance replaces that read API on the user the jobs run as. No database is configured, so only jobs whose inputs the
+/// fakes provide can run.
 /// </summary>
 internal static class MailJobHost
 {
@@ -22,10 +24,18 @@ internal static class MailJobHost
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Services.AddLogging();
         configure(builder.Services);
+        var content = Instance<IMailContentSource>(builder.Services);
+        var classifications = Instance<IMailClassificationStore>(builder.Services);
+        builder.Services.AddSingleton(new UserMailOverrides
+        {
+            Content = content is null ? null : _ => content,
+            Classifications = classifications is null ? null : _ => classifications
+        });
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddScoped<IChatClient, CopilotChatClient>();
-        builder.TayOs.AddMail();
+        UserMailOverrides.Register(builder.TayOs.AddMail());
         builder.Services.AddJobTestUser();
+        builder.Services.AddTaylorOsExecutionScopes();
         return builder.Services.BuildServiceProvider();
     }
 
@@ -49,7 +59,12 @@ internal static class MailJobHost
         JobContext execution, CancellationToken ct)
     {
         var registration = Assert.Single(services.GetServices<JobRegistration>(), registration => registration.Kind == kind);
-        await using var scope = services.CreateAsyncScope();
+        // As the worker does, the handler runs in the scope of the job owner's opened user.
+        await using var user = await services.GetRequiredService<TayOsUsers>()
+            .OpenAsync(TestUsers.Identity(execution.User.Id), ct);
+        var scope = Assert.IsAssignableFrom<IServiceScope>(user);
+        if (execution.User.Features.Get<IUserMail>() is null)
+            await execution.User.AddLinkedFeaturesAsync(scope.ServiceProvider, ct);
         return await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(payload), execution, ct);
     }
 
@@ -59,6 +74,9 @@ internal static class MailJobHost
         public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext execution, CancellationToken ct) =>
             services.RunJobAsync(kind, payload, execution, ct);
     }
+
+    private static T? Instance<T>(IServiceCollection services) where T : class =>
+        services.LastOrDefault(service => service.ServiceType == typeof(T))?.ImplementationInstance as T;
 
     /// <summary>Keeps every saved classification batch, in order.</summary>
     public sealed class RecordingClassifications : IMailClassificationStore

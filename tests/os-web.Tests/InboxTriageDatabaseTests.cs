@@ -227,7 +227,8 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
         await run.QueueAsync();
         var queuedBeforeReconnect = await run.ClaimAsync();
-        var accounts = test.Services.For<AccountConnections>(test.OwnerId);
+        await using var users = new OpenedUsers(test.Services);
+        var accounts = await users.AccountsAsync(test.OwnerId);
         var grant = (await accounts.GetGrantAsync(alias, default))!;
         Assert.Equal("reconnected", await accounts.SaveAsync("graph", new(alias, grant.Revision),
             new("mail", "mail"), grant.Tokens, default));
@@ -467,7 +468,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         private Guid Owner => test.OwnerId;
         public IInboxTriage Store => test.Alice.GetRequiredService<IInboxTriage>();
         public IInboxBriefings Briefs => test.Alice.GetRequiredService<IInboxBriefings>();
-        public JobQueue Queue => test.Alice.GetRequiredService<JobQueue>();
+        public IJobQueue Queue => test.Alice.GetRequiredService<ITayOsUser>().JobQueue;
 
         public async Task<InboxTriageStatus> StatusAsync() => Assert.IsType<InboxTriageStatus>(await Store.StatusAsync(alias, default));
         public async Task<bool> EnableAsync() => await Store.SetConsentAsync(alias, (await StatusAsync()).GrantRevision, true, default);

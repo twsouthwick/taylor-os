@@ -7,13 +7,18 @@ using TayOs.Models;
 
 namespace TayOs.Jobs;
 
-internal sealed class JobLogStore(ISharedCache cache, IJobQueue queue, IOwnerChangePublisher changes, TimeProvider time,
-    ILogger<JobLogStore> logger) : IJobLogReader
+/// <summary>
+/// Caches each job attempt's application-authored logs under the job's owner. Owners read them through their own
+/// <see cref="JobLogReader"/>, which only finds the owner's jobs.
+/// </summary>
+internal sealed class JobLogStore(ISharedCache cache, IOwnerChangePublisher changes, TimeProvider time,
+    ILogger<JobLogStore> logger)
 {
     private const int RetainedAttempts = 3;
     private const int EntriesPerAttempt = 40;
 
-    public async Task<IReadOnlyList<JobLogEntry>> ReadAsync(string jobId, CancellationToken ct)
+    /// <summary>Reads <paramref name="jobId"/>'s recent logs when <paramref name="queue"/>'s owner has that job.</summary>
+    public async Task<IReadOnlyList<JobLogEntry>> ReadAsync(IJobQueue queue, string jobId, CancellationToken ct)
     {
         if (!Guid.TryParse(jobId, out var id) || await queue.GetAsync(id, ct) is not { } job)
         {
@@ -113,4 +118,15 @@ internal sealed class JobLogStore(ISharedCache cache, IJobQueue queue, IOwnerCha
             await _publisher;
         }
     }
+}
+
+/// <summary>One user's job logs, created for the user by <see cref="UserJobsLink"/>.</summary>
+internal sealed class JobLogReader(IJobQueue queue, Func<JobLogStore> store) : IJobLogReader
+{
+    public JobLogReader(IJobQueue queue, JobLogStore store) : this(queue, () => store)
+    {
+    }
+
+    // The store is resolved on first read, so hosts without the shared log cache can still open users.
+    public Task<IReadOnlyList<JobLogEntry>> ReadAsync(string jobId, CancellationToken ct) => store().ReadAsync(queue, jobId, ct);
 }

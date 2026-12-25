@@ -467,13 +467,13 @@ public sealed class ConnectedAccountResolverTests
             http.CreateClient(TestAccountProviders.GoogleCalendarClient).Returns(_ => googleCalendar ?? new HttpClient());
             services.AddSingleton(http);
         }
-        foreach (var key in new[] { ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google })
+        services.AddSingleton(TestAccountStores.User(user, new Dictionary<string, IProviderAccountStore>
         {
-            services.RemoveAllKeyed<IProviderAccountStore>(key);
-            services.AddKeyedSingleton(key, _accounts[user]);
-        }
+            [ConnectedAccountProviders.Graph] = _accounts[user],
+            [ConnectedAccountProviders.Google] = _accounts[user]
+        }));
         var changes = new CurrentUserChanges(_changes, TestUsers.User(user));
-        services.AddSingleton(sp => new ConnectedAccountResolver(sp.GetRequiredService<AccountConnections>(), settings,
+        services.AddSingleton(sp => new ConnectedAccountResolver(settings,
             sp.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, sp,
             sp.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), _time, changes, NullLogger<ConnectedAccountResolver>.Instance));
         var provider = services.BuildServiceProvider();

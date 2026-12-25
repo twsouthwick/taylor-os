@@ -5,6 +5,9 @@ public enum AccountCredentialFieldKind { Text, Address, Secret }
 /// <summary>Form metadata only. Submitted values are never put back into this model.</summary>
 public sealed record AccountCredentialField(string Name, string Label, AccountCredentialFieldKind Kind, bool Required = true)
 {
+    /// <summary>Optional provider guidance shown with the field, such as which kind of password the server needs.</summary>
+    public string? Help { get; init; }
+
     public string FormName => $"credential.{Name}";
 }
 
@@ -24,7 +27,7 @@ public interface ICredentialAccountProvider : IAccountProvider
 
     /// <summary>
     /// Verify the selected access through a read using the supplied authenticated client.
-    /// Return a stable, non-secret account identity, or null if verification failed.
+    /// Return a stable, non-secret identity and safe default display name, or null if verification failed.
     /// </summary>
-    Task<string?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct);
+    Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct);
 }

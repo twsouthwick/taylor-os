@@ -11,9 +11,11 @@ namespace TayOs.Components.Panes.Weather;
 /// contracts. A place without radar or alerts reads as not covered. When the saved places can't be loaded, each read is
 /// unavailable, like a provider failure.
 /// </summary>
-internal sealed class WeatherPaneSource(Module.IWeatherPlaces places, Module.IWeatherPlaceSearch search, ITayOsUser owner,
+internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayOsUser owner,
     ICurrentUser user, IOwnerChangePublisher changes, TimeProvider clock, IPaneFailures failures) : IWeatherPaneInputs, IWeatherSettingsInputs
 {
+    private Module.IWeatherPlaces places => owner.SavedWeatherPlaces;
+
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
         (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
             .ToList();

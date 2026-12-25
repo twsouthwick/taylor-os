@@ -5,8 +5,8 @@ using TayOs.Models;
 namespace TayOs.Jobs;
 
 /// <summary>
-/// Runs every registered <see cref="AccountSyncSchedule"/>: it lists due connections, opens one scope per owner
-/// and queues the schedule's job when an account has the schedule's feature. It never reads account
+/// Runs every registered <see cref="AccountSyncSchedule"/>: it lists every owner's due connections in a system scope, opens
+/// each owner's user and queues the schedule's job when an account has the schedule's feature. It never reads account
 /// data itself.
 /// </summary>
 internal sealed class AccountSyncScheduler(
@@ -66,20 +66,18 @@ internal sealed class AccountSyncScheduler(
         var queued = 0;
         foreach (var owner in due.GroupBy(connection => connection.OwnerId))
         {
-            AsyncServiceScope ownerScope;
+            IOpenTayOsUser opened;
             try
             {
-                ownerScope = await scopes.CreateOwnerScopeAsync(owner.Key, ct);
+                opened = await scopes.OpenUserAsync(owner.Key, ct);
             }
             catch (InvalidOperationException ex)
             {
-                logger.LogDebug(ex, "Could not open an owner scope for scheduled {Kind} jobs.", schedule.Kind);
+                logger.LogDebug(ex, "Could not open the owner's user for scheduled {Kind} jobs.", schedule.Kind);
                 continue;
             }
 
-            await using var userScope = ownerScope;
-            var services = userScope.ServiceProvider;
-            var user = services.GetRequiredService<ITayOsUser>();
+            await using var user = opened;
             foreach (var (_, alias) in owner)
             {
                 var account = await user.ReadAccountAsync(alias, ct);
@@ -88,10 +86,9 @@ internal sealed class AccountSyncScheduler(
                     continue;
                 }
 
-                var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
                 try
                 {
-                    await orchestrator.QueueAsync(new TabWorkRequest(
+                    await user.Jobs.QueueAsync(new TabWorkRequest(
                         $"account-sync:{schedule.Kind}:{alias}:{slot}", schedule.Source, schedule.Title,
                         Kind: schedule.Kind, ConnectionAlias: alias), ct);
                     queued++;

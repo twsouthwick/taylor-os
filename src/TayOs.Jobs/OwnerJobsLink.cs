@@ -14,9 +14,9 @@ internal sealed class OwnerJobsLink : UserPresenceLink<OwnerJobs>
     protected override IReadOnlyList<ChangeTopic> Topics => JobTopics;
     protected override OwnerJobs Marker => OwnerJobs.Instance;
 
-    protected override async Task<bool> HasAsync(IServiceProvider services, CancellationToken ct)
+    protected override async Task<bool> HasAsync(ITayOsUser user, IServiceProvider services, CancellationToken ct)
     {
-        await using var db = await services.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.Jobs.AnyAsync(ct);
     }
 }

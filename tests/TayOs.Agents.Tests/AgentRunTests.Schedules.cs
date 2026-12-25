@@ -36,8 +36,14 @@ public sealed partial class AgentRunTests
         await using var aliceScope = await services.CreateUserScopeAsync(alice);
         await using var bobScope = await services.CreateUserScopeAsync(bob);
         var owner = aliceScope.ServiceProvider;
-        var schedules = owner.GetRequiredService<IAgentSchedules>();
-        var history = owner.GetRequiredService<IAgentRunHistory>();
+        var aliceUser = owner.GetRequiredService<ITayOsUser>();
+        var bobUser = bobScope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var aliceAgents = UserAgents.Of(aliceUser);
+        var schedules = aliceUser.Agents.Schedules;
+        var history = aliceUser.Agents.History;
+        Assert.Same(schedules, owner.GetRequiredService<IAgentSchedules>());
+        Assert.Same(history, owner.GetRequiredService<IAgentRunHistory>());
+        Assert.Same(aliceUser.Agents.PrivateAgents, owner.GetRequiredService<IPrivateAgents>());
 
         var page = await schedules.LoadAsync(default);
         var choice = Assert.Single(page.Agents);
@@ -47,8 +53,6 @@ public sealed partial class AgentRunTests
         Assert.NotNull((await schedules.PreviewAsync("0 25 * * *", Pacific, default)).Error);
         var draft = new AgentScheduleDraft(null, null, choice.Key, "0 9 * * *", Pacific,
             new Dictionary<string, string> { [TestAgentTools.Feed] = source });
-        var aliceUser = await BindAgentWorkAsync(owner);
-        var bobUser = await BindAgentWorkAsync(bobScope.ServiceProvider);
         await aliceUser.ReadPresenceAsync<OwnerAgentWork>(default);
         Assert.Null(aliceUser.Features.Get<OwnerAgentWork>());
         await Assert.ThrowsAsync<AgentScheduleException>(() => schedules.SaveAsync(draft with { Cron = "0 9 * *" }, default));
@@ -61,7 +65,7 @@ public sealed partial class AgentRunTests
         Assert.False(saved.Enabled);
         Assert.Equal(preview.Upcoming, saved.Upcoming);
         var id = saved.Draft.Id!.Value;
-        var bobSchedules = bobScope.ServiceProvider.GetRequiredService<IAgentSchedules>();
+        var bobSchedules = bobUser.Agents.Schedules;
         Assert.Empty((await bobSchedules.LoadAsync(default)).Schedules);
         await Assert.ThrowsAsync<AgentScheduleException>(() => bobSchedules.EnableAsync(id, 1, true, default));
         await Assert.ThrowsAsync<AgentScheduleException>(() => schedules.EnableAsync(id, 1, false, default));
@@ -84,9 +88,9 @@ public sealed partial class AgentRunTests
         var enabled = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.Equal(("Tue 2026-12-22 09:00 (UTC-08:00)", run.Id), (enabled.LastDispatch, enabled.LastRunId));
         Assert.Equal("Wed 2026-12-23 09:00 (UTC-08:00)", enabled.Upcoming[0]);
-        var store = owner.GetRequiredService<AgentScheduleStore>();
+        var store = aliceAgents.ScheduleStore;
         var current = (await store.FindAsync(id, default))!;
-        var replay = await Assert.ThrowsAsync<JobFailedException>(() => owner.GetRequiredService<AgentRunService>().QueueAsync(
+        var replay = await Assert.ThrowsAsync<JobFailedException>(() => aliceAgents.Runs.QueueAsync(
             "replayed-slot", current.Run!.Definition, AgentRunTrigger.Cron, true, default, current.Run.Authorization,
             new(id, current.Revision, new DateTimeOffset(2026, 12, 22, 17, 0, 0, TimeSpan.Zero))));
         Assert.Equal(AgentScheduleStore.HandledCode, replay.ErrorCode);
@@ -115,7 +119,7 @@ public sealed partial class AgentRunTests
         var beforeEdit = (await store.FindAsync(id, default))!;
         await schedules.SaveAsync(caughtUp.Draft with { Cron = "30 9 * * *" }, default);
         clock.Advance(TimeSpan.FromDays(1));
-        var stale = await Assert.ThrowsAsync<JobFailedException>(() => owner.GetRequiredService<AgentRunService>().QueueAsync(
+        var stale = await Assert.ThrowsAsync<JobFailedException>(() => aliceAgents.Runs.QueueAsync(
             "stale-slot", beforeEdit.Run!.Definition, AgentRunTrigger.Cron, true, default, beforeEdit.Run.Authorization,
             new(id, beforeEdit.Revision, new DateTimeOffset(2026, 12, 27, 17, 0, 0, TimeSpan.Zero))));
         Assert.Equal(AgentScheduleStore.ChangedCode, stale.ErrorCode);
@@ -167,7 +171,7 @@ public sealed partial class AgentRunTests
         });
         await using var scope = await services.CreateUserScopeAsync(alice);
         var owner = scope.ServiceProvider;
-        var schedules = owner.GetRequiredService<IAgentSchedules>();
+        var schedules = owner.GetRequiredService<ITayOsUser>().Agents.Schedules;
         var choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
         await schedules.SaveAsync(new(null, null, choice.Key, "0 9 * * *", Pacific,
             new Dictionary<string, string> { [TestAgentTools.Feed] = Assert.Single(choice.Sources[0].Options).Value }), default);
@@ -225,10 +229,12 @@ public sealed partial class AgentRunTests
             configure: builder => builder.Services.AddSingleton<TimeProvider>(clock));
         await using var scope = await services.CreateUserScopeAsync(alice);
         var owner = scope.ServiceProvider;
-        var agents = owner.GetRequiredService<IPrivateAgents>();
+        var user = owner.GetRequiredService<ITayOsUser>();
+        var stores = UserAgents.Of(user);
+        var agents = user.Agents.PrivateAgents;
         await agents.SaveAsync(new(null, null, "Mine", "Read my feed.", [new(TestAgentTools.Feed, true, feed.ToString())]), default);
         var agent = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;
-        var schedules = owner.GetRequiredService<IAgentSchedules>();
+        var schedules = user.Agents.Schedules;
         var key = Assert.Single((await schedules.LoadAsync(default)).Agents).Key;
         await schedules.SaveAsync(new(null, null, key, "*/5 * * * *", "UTC", new Dictionary<string, string>()), default);
         var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules);
@@ -236,9 +242,9 @@ public sealed partial class AgentRunTests
         await schedules.EnableAsync(schedule.Draft.Id!.Value, 1, true, default);
         await schedules.SaveAsync(new(null, null, key, "0 9 * * *", "UTC", new Dictionary<string, string>()), default);
         var paused = (await schedules.LoadAsync(default)).Schedules.Single(card => !card.Enabled).Draft;
-        var store = owner.GetRequiredService<AgentScheduleStore>();
-        var snapshot = await owner.GetRequiredService<PrivateAgentStore>().ReadForStartAsync(agent.Id!.Value, default);
-        var prepared = new AgentScheduleRun(snapshot, await owner.GetRequiredService<AgentRunService>().AuthorizeAsync(snapshot, default));
+        var store = stores.ScheduleStore;
+        var snapshot = await stores.PrivateStore.ReadForStartAsync(agent.Id!.Value, default);
+        var prepared = new AgentScheduleRun(snapshot, await stores.Runs.AuthorizeAsync(snapshot, default));
 
         await agents.ArchiveAsync(agent.Id!.Value, agent.Revision!.Value, default);
         clock.Advance(TimeSpan.FromMinutes(10));
@@ -252,18 +258,6 @@ public sealed partial class AgentRunTests
         Assert.Equal("Mine (archived)", archived.AgentTitle);
         await Assert.ThrowsAsync<AgentScheduleException>(() =>
             schedules.EnableAsync(archived.Draft.Id!.Value, archived.Draft.Revision!.Value, true, default));
-        Assert.Empty((await owner.GetRequiredService<IAgentRunHistory>().ListAsync(null, default)).Runs);
-    }
-
-    private static async Task<ITayOsUser> BindAgentWorkAsync(IServiceProvider scope)
-    {
-        var user = scope.GetRequiredService<ITayOsUser>();
-        await new OwnerAgentWorkLink().AddFeaturesAsync(new UserContext(user, scope), () => ValueTask.CompletedTask, default);
-        return user;
-    }
-
-    private sealed record UserContext(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
-    {
-        public void Watch(Models.ChangeTopic topic) { }
+        Assert.Empty((await user.Agents.History.ListAsync(null, default)).Runs);
     }
 }

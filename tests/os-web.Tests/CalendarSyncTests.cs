@@ -46,9 +46,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var cache = new ProtectedJobData(protection);
         var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
-        var system = new CurrentUserScope();
-        system.MarkSystem();
-        var systemJobs = new JobSystemStore(new SystemDbContextFactory(system, factory), options, changes, signals, cache);
+        var systemJobs = new JobSystemStore(new SystemDbContextFactory(factory), options, changes, signals, cache);
         services.AddLogging();
         services.AddSingleton(changes);
         services.AddOwnerChanges();
@@ -58,9 +56,6 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(signals);
         services.AddSingleton(cache);
-        services.AddScoped<JobQueue>();
-        services.AddScoped<IJobQueue>(sp => sp.GetRequiredService<JobQueue>());
-        services.AddScoped<AgentOrchestrator>();
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(clock);
         services.AddHybridCache();
@@ -90,11 +85,9 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountProviders.Google)!, fake));
         builder.TayOs.AddUserFeatures().AddConnectedAccountResolver().UseFakeAccountLinks();
         await using var provider = services.BuildServiceProvider();
-        AccountConnections connections(Guid owner) => provider.For<AccountConnections>(owner);
+        await using var users = new OpenedUsers(provider);
+        Task<AccountConnections> connections(Guid owner) => users.AccountsAsync(owner);
         var owner = await CreateOwnerAsync();
-        var currentUser = new TestCurrentUser(owner);
-        var currentContexts = new UserDbContextFactory(currentUser, contexts.Factory);
-        var orchestrator = JobsFor(owner);
         var other = await CreateOwnerAsync();
         var graphAlias = await ConnectAsync(owner, ConnectedAccountProviders.Graph, "outlook");
         var secondAlias = await ConnectAsync(owner, ConnectedAccountProviders.Graph, "second-outlook");
@@ -102,11 +95,12 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var gmailAlias = await ConnectAsync(owner, ConnectedAccountProviders.Google, "gmail");
         var googleOwner = await CreateOwnerAsync();
         var googleAlias = await ConnectAsync(googleOwner, ConnectedAccountProviders.Google, "google-calendar", MailAndCalendar);
-        await using var ownerScope = await provider.CreateUserScopeAsync(owner);
-        await using var otherScope = await provider.CreateUserScopeAsync(other);
-        await using var googleScope = await provider.CreateUserScopeAsync(googleOwner);
-        ICalendarPaneSource calendars(Guid id) =>
-            (id == owner ? ownerScope : id == other ? otherScope : googleScope).ServiceProvider.GetRequiredService<ICalendarPaneSource>();
+        await using var ownerUser = await OpenUserAsync(owner);
+        await using var otherUser = await OpenUserAsync(other);
+        await using var googleUser = await OpenUserAsync(googleOwner);
+        var orchestrator = JobsFor(owner);
+        ICalendarPaneSource calendars(Guid id) => Services(id == owner ? ownerUser : id == other ? otherUser : googleUser)
+            .GetRequiredService<ICalendarPaneSource>();
         var googleMailbox = fake.Seed(googleOwner, "google-calendar", "Synthetic Google");
         var mailbox = fake.Seed(owner, "outlook", "Synthetic Outlook");
         var secondMailbox = fake.Seed(owner, "second-outlook", "Second Outlook");
@@ -152,7 +146,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         {
             ui.Services.AddSingleton(calendars(owner));
             ui.Services.AddSingleton(new TodayPaneFeatures(Mail: true, Calendar: true, News: false));
-            ui.Services.AddSingleton<IOwnerChanges>(new CurrentUserChanges(changes, currentUser));
+            ui.Services.AddSingleton<IOwnerChanges>(ownerUser.Changes);
+            ui.Services.AddCascadingValue<ITayOsUser>(_ => ownerUser);
             ui.Services.AddSingleton(settings);
             // No mailbox is connected; Today shows only the agenda.
             var inbox = Substitute.For<IMailInbox>();
@@ -210,7 +205,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             && sql.Contains("\"ProtectedTokens\"", StringComparison.Ordinal) && sql.Contains("LIMIT 2", StringComparison.Ordinal),
             async () =>
             {
-                var accounts = connections(owner);
+                var accounts = await connections(owner);
                 var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Graph, graphAlias, default);
                 Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
                     new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
@@ -233,8 +228,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var revoked = await Assert.ThrowsAsync<JobReconnectException>(RunNextAsync);
         Assert.Equal("calendar_reconnect", revoked.ErrorCode);
         Assert.Null((await ReadCalendarAccountAsync(secondAlias)).Snapshot);
-        var secondTarget = await connections(owner).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
-        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountProviders.Graph, secondTarget,
+        var secondTarget = await (await connections(owner)).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
+        Assert.Equal("reconnected", await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, secondTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
             access: GraphMailAndCalendar));
@@ -244,12 +239,12 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Contains(calendarJobs, job => job.Status == WorkItemStatus.Failed && job.Message.StartsWith("Reconnected.", StringComparison.Ordinal));
 
         // A reconnect whose grant lacks calendar access keeps mail but drops the account from calendars and refreshes.
-        var mailOnlyTarget = await connections(owner).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
-        Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountProviders.Graph, mailOnlyTarget,
+        var mailOnlyTarget = await (await connections(owner)).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
+        Assert.Equal("reconnected", await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, mailOnlyTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
         Assert.Equal(ConnectedAccountAccess.MailRead,
-            Assert.Single(await connections(owner).LoadAllAsync(default), a => a.ConnectionId == secondAlias).Access);
+            Assert.Single(await (await connections(owner)).LoadAllAsync(default), a => a.ConnectionId == secondAlias).Access);
         Assert.DoesNotContain(await calendars(owner).ReadAsync(default), account => account.Id == secondAlias);
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, secondAlias));
 
@@ -267,26 +262,30 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
 
         async Task<string> ConnectAsync(Guid id, string providerName, string subject, ConnectedAccountAccess? capabilities = null)
         {
-            Assert.Equal("connected", await connections(id).SaveAsync(providerName, null, new(subject, subject),
+            Assert.Equal("connected", await (await connections(id)).SaveAsync(providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
                 access: capabilities ?? (providerName == ConnectedAccountProviders.Graph ? GraphMailAndCalendar : ConnectedAccountAccess.MailRead)));
-            return Assert.Single(await connections(id).GetStore(providerName).LoadAllAsync(default),
+            return Assert.Single(await (await connections(id)).GetStore(providerName).LoadAllAsync(default),
                 a => a.DisplayName == subject).ConnectionId;
         }
 
-        AgentOrchestrator JobsFor(Guid id) => provider.For<AgentOrchestrator>(id);
+        ValueTask<IOpenTayOsUser> OpenUserAsync(Guid id) => provider.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(id));
+
+        IAgentOrchestratorService JobsFor(Guid id) => (id == owner ? ownerUser : id == other ? otherUser : googleUser).Jobs;
 
         Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: alias));
 
         async Task RunNextAsync()
         {
             var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-            await using var scope = await provider.CreateUserScopeAsync(job.OwnerId);
-            var handler = Assert.Single(scope.ServiceProvider.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
+            await using var user = await OpenUserAsync(job.OwnerId);
+            var jobServices = Services(user);
+            var handler = Assert.Single(jobServices.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
             JobOutcome outcome;
             try
             {
-                outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, TestUsers.ExecutionIn(scope.ServiceProvider, handler, job, systemJobs), default);
+                outcome = await handler.RunAsync(jobServices, job.Payload,
+                    new WorkerJobContext(job, user, handler.Connection, systemJobs), default);
             }
             catch (JobFailureException ex)
             {
@@ -298,6 +297,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             Assert.True(await systemJobs.FinishAsync(job, WorkItemStatus.Completed, outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
         }
     }
+
+    private static IServiceProvider Services(ITayOsUser user) => ((IServiceScope)user).ServiceProvider;
 
     private sealed class TestClock : TimeProvider
     {

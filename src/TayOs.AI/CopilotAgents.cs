@@ -445,7 +445,6 @@ internal static class CopilotServiceCollectionExtensions
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IAgentFactory, CopilotAgentFactory>();
-        services.AddCopilotChatClient();
         return services;
     }
 

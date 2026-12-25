@@ -55,7 +55,7 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
             notes.Add(new(Missing, "No calendar accounts are connected."));
 
         var included = new List<CalendarSnapshot>();
-        var origins = new Dictionary<CalendarEvent, PaperCalendarSource>(ReferenceEqualityComparer.Instance);
+        var origins = new Dictionary<CalendarEvent, PaperCalendarSource>();
         var terminal = accounts.Length > 0 ? await ReadJobStatusesAsync(CalendarJobKinds.SyncCalendar, "Calendar sync", notes, ct) : [];
         foreach (var account in accounts)
         {
@@ -76,7 +76,7 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
             included.Add(snapshot);
             foreach (var calendar in snapshot.Calendars)
             foreach (var entry in calendar.Events)
-                origins.TryAdd(entry, new(account.Id, calendar.Id, calendar.Name));
+                origins.TryAdd(entry.ResolveFloating(zone), new(account.Id, calendar.Id, calendar.Name));
         }
 
         if (included.Count == 0 && accounts.Length > 0 && accounts.All(account => account.Snapshot is not null))

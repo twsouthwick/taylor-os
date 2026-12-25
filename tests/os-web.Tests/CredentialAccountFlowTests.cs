@@ -69,8 +69,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var aliceBrowser = await host.SignInAsync(alice);
         using var bobBrowser = await host.SignInAsync(bob);
         await using var scope = await host.Services.CreateUserScopeAsync(alice);
-        var store = scope.ServiceProvider.GetRequiredKeyedService<IProviderAccountStore>(ProviderId);
         var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var store = user.AccountStore(ProviderId);
 
         using (var denied = await PostAsync(aliceBrowser, Connect, Address, OldSecret, antiforgery: false))
             Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
@@ -110,10 +110,11 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal(AccountProviderFailure.ReconnectRequired, rejected.Failure);
         Assert.NotNull((await user.ReadAccountAsync(alias, default))!.Features.Get<AccountCredentialUpdateRequired>());
         Assert.True((await store.GetGrantAsync(alias, default))!.CredentialRejected);
-        await AssertOutcomeAsync(aliceBrowser, reconnect, Address, NewSecret, "credential-updated");
+        await AssertOutcomeAsync(aliceBrowser, reconnect, Address, NewSecret, "credential-updated", displayName: "School calendar");
         var renewed = (await store.GetGrantAsync(alias, default))!;
+        Assert.Equal("School calendar", renewed.DisplayName);
         Assert.NotEqual(original.Revision, renewed.Revision);
-        await scope.ServiceProvider.GetRequiredKeyedService<ICredentialAccountStore>(ProviderId)
+        await user.CredentialAccountStore(ProviderId)
             .MarkCredentialRejectedAsync(alias, original.Revision, default);
         Assert.False((await store.GetGrantAsync(alias, default))!.CredentialRejected);
         account = (await user.ReadAccountAsync(alias, default))!;
@@ -146,6 +147,9 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal("password", password.GetAttribute("type"));
         Assert.Null(address.GetAttribute("value"));
         Assert.Null(password.GetAttribute("value"));
+        Assert.Equal("Use an app-specific password.", form.Find($"#{password.GetAttribute("aria-describedby")}").TextContent);
+        Assert.Null(address.GetAttribute("aria-describedby"));
+        Assert.Null(form.Find("input[name='displayName']").GetAttribute("value"));
         Assert.Equal("Verify and update", form.Find("button[type='submit']").TextContent);
     }
 
@@ -174,6 +178,28 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var error = await Assert.ThrowsAsync<AccountProviderException>(() => client.SendAsync(request));
         Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
         Assert.Equal([Address, "https://calendar.example.test/same-origin"], addresses);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task CredentialClientFollowsSameOriginPropfindRedirectsWithTheirBody()
+    {
+        var requests = new List<(string Method, string Path, string Body)>();
+        using var transport = new ResponseTransport(request =>
+        {
+            requests.Add((request.Method.Method, request.RequestUri!.AbsolutePath, request.Content!.ReadAsStringAsync().Result));
+            Assert.Equal(OldSecret, request.Headers.Authorization?.Parameter);
+            return request.RequestUri.AbsolutePath == "/.well-known/caldav"
+                ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("/dav/", UriKind.Relative) } }
+                : new HttpResponseMessage(HttpStatusCode.MultiStatus);
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider());
+        using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"));
+        using var request = new HttpRequestMessage(new HttpMethod("PROPFIND"), "/.well-known/caldav") { Content = new StringContent("<propfind/>") };
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.MultiStatus, response.StatusCode);
+        Assert.Equal([("PROPFIND", "/.well-known/caldav", "<propfind/>"), ("PROPFIND", "/dav/", "<propfind/>")], requests);
+        Assert.Equal("https://calendar.example.test/dav/", response.RequestMessage?.RequestUri?.AbsoluteUri);
     }
 
     [Fact]
@@ -211,17 +237,20 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal(AccountProviderFailure.Transient, error.Failure);
     }
 
-    private static async Task AssertOutcomeAsync(Browser browser, string path, string address, string secret, string outcome)
+    private static async Task AssertOutcomeAsync(Browser browser, string path, string address, string secret, string outcome,
+        string? displayName = null)
     {
-        using var response = await PostAsync(browser, path, address, secret);
+        using var response = await PostAsync(browser, path, address, secret, displayName: displayName);
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal($"/settings/accounts?accounts={outcome}", response.Headers.Location?.OriginalString);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
     }
 
-    private static Task<HttpResponseMessage> PostAsync(Browser browser, string path, string address, string secret, bool antiforgery = true) =>
+    private static Task<HttpResponseMessage> PostAsync(Browser browser, string path, string address, string secret,
+        bool antiforgery = true, string? displayName = null) =>
         browser.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent([
             new("access", "2"), new("credential.address", address), new("credential.password", secret),
+            .. displayName is not null ? new[] { KeyValuePair.Create("displayName", displayName) } : [],
             .. antiforgery ? new[] { KeyValuePair.Create("__RequestVerificationToken", browser.Session.AntiforgeryToken) } : []
         ]));
 
@@ -238,14 +267,18 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     {
         public static readonly AccountProviderKind ServerKind = new(ProviderId, "Synthetic server");
         public static readonly AccountCredentialField[] Fields =
-            [new("address", "Server address", AccountCredentialFieldKind.Address), new("password", "Password", AccountCredentialFieldKind.Secret)];
+            [
+                new("address", "Server address", AccountCredentialFieldKind.Address),
+                new("password", "Password", AccountCredentialFieldKind.Secret) { Help = "Use an app-specific password." }
+            ];
         public AccountProviderKind Kind => ServerKind;
 
         public ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields) =>
             Uri.TryCreate(fields["address"], UriKind.Absolute, out var address) ? new(address, $"Bearer {fields["password"]}") : null;
 
-        public async Task<string?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
-            await client.GetStringAsync(client.BaseAddress!, ct) == "verified" ? "stable-user-id" : null;
+        public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
+            await client.GetStringAsync(client.BaseAddress!, ct) == "verified"
+                ? new("stable-user-id", client.BaseAddress!.GetLeftPart(UriPartial.Authority)) : null;
     }
 
     private sealed class FakeLink : IFeatureProvider<IAccountFeatureContext>

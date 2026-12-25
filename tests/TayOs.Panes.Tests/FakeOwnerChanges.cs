@@ -13,6 +13,8 @@ internal sealed class FakeOwnerChanges(Guid currentUser) : IOwnerChanges
 {
     private readonly List<(Guid Owner, ChangeTopic Topic, Token Token)> _pending = [];
 
+    public Guid Owner => currentUser;
+
     public List<(Guid Owner, ChangeTopic Topic)> Watches { get; } = [];
 
     public int ActiveCallbacks => _pending.Sum(pending => pending.Token.Callbacks.Count);

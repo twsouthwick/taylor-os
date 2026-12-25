@@ -15,6 +15,8 @@ using TayOs.Ai;
 using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Provider.Google;
+using TayOs.Provider.CalDav;
+using TayOs.Provider.Ics;
 using TayOs.Jobs;
 using TayOs.Mail;
 using TayOs.Models;
@@ -36,7 +38,7 @@ namespace TayOs.Tests.Unit;
 public sealed partial class ProviderBoundaryTests
 {
     private static readonly Type[] ProviderEntryPoints =
-        [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions), typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
+        [typeof(CalDavExtensions), typeof(GoogleExtensions), typeof(IcsExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions), typeof(OpenMeteoExtensions), typeof(NoaaExtensions)];
     private static readonly Type[] ModuleEntryPoints =
         [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TasksModule), typeof(TodayModule)];
 
@@ -47,8 +49,7 @@ public sealed partial class ProviderBoundaryTests
         [typeof(JobsModule).Assembly] = [typeof(JobsModule)],
         [typeof(AiRegistration).Assembly] =
         [
-            typeof(AiRegistration), typeof(CopilotOptions), typeof(CopilotSessionOptions), typeof(ICopilotSessionReader),
-            typeof(CopilotSessionView), typeof(CopilotSessionEventView), typeof(CopilotSessionStatus), typeof(CopilotSessionEventType),
+            typeof(AiRegistration), typeof(CopilotOptions), typeof(CopilotSessionOptions),
             typeof(CopilotSessionExport), typeof(CopilotSessionRedaction),
         ],
         [typeof(TayOsDbContext).Assembly] = [],

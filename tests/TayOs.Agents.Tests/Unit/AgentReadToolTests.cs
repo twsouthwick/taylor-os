@@ -24,7 +24,7 @@ public sealed class AgentReadToolTests
     [InlineData("personal.agent", TestAgentTools.Named)]
     public async Task RegisteredPluginUsesOnlyTheExactRunBinding(string definitionId, string toolId)
     {
-        using var test = new Harness(toolId);
+        await using var test = await Harness.OpenAsync(toolId);
         Assert.Equal(new[] { TestAgentTools.Mail, TestAgentTools.Feed, TestAgentTools.Named }, test.Bindings.Catalog().Select(tool => tool.Id));
         await test.Bindings.ValidateSelectionAsync(new(toolId, test.OtherTarget), default);
         await test.ExecuteAsync(definitionId, async request =>
@@ -43,7 +43,7 @@ public sealed class AgentReadToolTests
     [Fact]
     public async Task ListedCustomScopeSelectsAndRechecksItsPersistedKey()
     {
-        using var test = new Harness(TestAgentTools.Named, listPluginSources: true);
+        await using var test = await Harness.OpenAsync(TestAgentTools.Named, listPluginSources: true);
         var selected = await test.SelectAsync("a");
         Assert.Equal(new AgentNamedTarget("a"), selected.Target);
         await Assert.ThrowsAsync<JobFailedException>(() => test.SelectAsync("b"));
@@ -54,13 +54,26 @@ public sealed class AgentReadToolTests
         Assert.Equal("agent_target_access", denied.ErrorCode);
     }
 
+    [Fact]
+    public async Task SourceChoicesUseTheOpenedUsersScope()
+    {
+        await using var test = await Harness.OpenAsync(TestAgentTools.Named, listPluginSources: true);
+        await using var another = await test.OpenUserAsync(Guid.NewGuid());
+
+        Assert.Equal(test.Selection, await test.SelectAsync("a"));
+        var tool = test.Bindings.Catalog().Single(tool => tool.Id == test.Selection.Id);
+        var denied = await Assert.ThrowsAsync<JobFailedException>(() =>
+            UserAgents.Of(another).Sources.ResolveAsync(tool, "a", default));
+        Assert.Equal("agent_target_access", denied.ErrorCode);
+    }
+
     [Theory]
     [InlineData(TestAgentTools.Feed, "feedId")]
     [InlineData(TestAgentTools.Mail, "alias")]
     [InlineData(TestAgentTools.Mail, "ownerId")]
     public async Task ModelCannotSupplyScopeEvenWhenOtherResourcesBelongToTheSameOwner(string toolId, string argument)
     {
-        using var test = new Harness(toolId);
+        await using var test = await Harness.OpenAsync(toolId);
         var error = await Assert.ThrowsAsync<JobFailedException>(() => test.ExecuteAsync("personal.agent", async request =>
         {
             var tool = Assert.Single(request.Tools);
@@ -82,7 +95,7 @@ public sealed class AgentReadToolTests
     [InlineData("database", "agent_run_database")]
     public async Task DeniesDisclosureEvenIfTheBackendSwallowsTheToolFailure(string scenario, string errorCode)
     {
-        using var test = new Harness(TestAgentTools.Feed);
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
         test.ReadText = () =>
         {
             if (scenario == "grant") test.GrantRevision = null;
@@ -101,7 +114,7 @@ public sealed class AgentReadToolTests
     [Fact]
     public async Task UnknownAndDuplicateRegistrationsAndMismatchedOwnersOrScopesAreDenied()
     {
-        using var test = new Harness(TestAgentTools.Feed);
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.TayOs.AddTestAgentTools();
         Assert.Throws<InvalidOperationException>(() => builder.TayOs.AddTestAgentTools());
@@ -120,14 +133,16 @@ public sealed class AgentReadToolTests
     [Fact]
     public async Task CronCannotRecaptureAReplacementGrant()
     {
-        using var test = new Harness(TestAgentTools.Mail);
+        await using var test = await Harness.OpenAsync(TestAgentTools.Mail);
         var definition = new AgentDefinitionSnapshot("plugin.built-in", "v1", "Read selected data.", [test.Selection]);
         var approval = await test.Bindings.AuthorizeAsync(definition.Tools, default);
         test.GrantRevision = Guid.NewGuid();
 
-        var admission = new AgentRunAdmission(test.Bindings, test.Definitions, null!, null!, new AgentWorkflows([]));
-        await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(), null!, default));
-        var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(approval), null!, default));
+        await using var db = new TayOsDbContext(new DbContextOptionsBuilder<TayOsDbContext>().Options);
+        db.SetOwner(test.Owner);
+        var admission = new AgentRunAdmission(() => test.User, test.Definitions, Substitute.For<IJobStateStore>(), new AgentWorkflows([]));
+        await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(), db, default));
+        var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(approval), db, default));
         Assert.Equal("agent_target_access", stale.ErrorCode);
 
         TabWorkRequest Request(AgentRunAuthorization? authorization = null) => new("slot", "agents", "Run agent",
@@ -137,7 +152,7 @@ public sealed class AgentReadToolTests
     [Fact]
     public async Task AgentRunsWithAnyChatClientAndPassesOnlyTheRunsToolsAndRecheck()
     {
-        using var test = new Harness(TestAgentTools.Feed);
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
         var chat = new FakeChatClient(async (messages, options) =>
         {
             Assert.Contains("untrusted", options!.Instructions, StringComparison.OrdinalIgnoreCase);
@@ -166,7 +181,7 @@ public sealed class AgentReadToolTests
             Mode = BuiltInAgentMode.PreRead,
             MinimumSources = 1
         };
-        using var test = new Harness(TestAgentTools.Feed, configure: builder => builder.AddBuiltInAgent(definition));
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed, configure: builder => builder.AddBuiltInAgent(definition));
         var prompts = new List<string>();
         var chat = new FakeChatClient((messages, options) =>
         {
@@ -218,23 +233,23 @@ public sealed class AgentReadToolTests
         }
     }
 
-    private sealed class Harness : IDisposable
+    private sealed class Harness : IAsyncDisposable
     {
         private readonly ServiceProvider _services;
-        private readonly IServiceScope _scope;
-        private readonly ICurrentUser _user;
+        private IOpenTayOsUser? _user;
+        public ITayOsUser User => _user ?? throw new InvalidOperationException("The test user hasn't been opened.");
         public Guid Owner { get; } = Guid.NewGuid();
         public Guid? GrantRevision { get; set; } = Guid.NewGuid();
         public AgentRunTarget Target { get; }
         public AgentRunTarget OtherTarget { get; }
         public AgentToolResource Resource { get; }
         public AgentRunToolSelection Selection { get; }
-        public AgentRunToolBindings Bindings { get; }
+        public AgentRunToolBindings Bindings => UserAgents.Of(User).Tools;
         public BuiltInAgentCatalog Definitions { get; }
         public List<(Guid Owner, AgentToolResource Resource)> Reads { get; } = [];
         public Func<string> ReadText { get; set; } = () => "Untrusted synthetic excerpt.";
 
-        public Harness(string toolId, bool listPluginSources = false, Action<ITayOsBuilder>? configure = null)
+        private Harness(string toolId, bool listPluginSources, Action<ITayOsBuilder>? configure)
         {
             if (toolId == TestAgentTools.Feed)
             {
@@ -256,7 +271,6 @@ public sealed class AgentReadToolTests
                 Resource = new TestAgentTools.NamedResource("a");
             }
             Selection = new(toolId, Target);
-            _user = TestUsers.User(Owner);
             var source = Substitute.For<ITestAgentReadSource>();
             source.ReadRevisionAsync(Owner, Resource, Arg.Any<CancellationToken>()).Returns(_ => GrantRevision);
             source.List(Owner, typeof(TestAgentTools.NamedResource)).Returns([new("a", "Available"), new("b", "Disabled", Disabled: true)]);
@@ -269,20 +283,37 @@ public sealed class AgentReadToolTests
             });
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
             builder.Services.AddSingleton(source);
-            builder.Services.AddSingleton(_user);
-            builder.TayOs.AddTestAgentTools(listPluginSources);
+            builder.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+            builder.Services.AddTayOsUserHost();
+            builder.Services.AddTaylorOsExecutionScopes();
+            builder.TayOs.AddAgentRuns().AddTestAgentTools(listPluginSources);
             configure?.Invoke(builder.TayOs);
             _services = builder.Services.BuildServiceProvider(validateScopes: true);
-            _scope = _services.CreateScope();
-            Bindings = new(_scope.ServiceProvider, _user, new AgentSourceAccess(), new TransientDatabaseFailureDetector());
             Definitions = new(_services);
         }
 
+        public static async Task<Harness> OpenAsync(string toolId, bool listPluginSources = false, Action<ITayOsBuilder>? configure = null)
+        {
+            var harness = new Harness(toolId, listPluginSources, configure);
+            try
+            {
+                harness._user = await harness.OpenUserAsync(harness.Owner);
+                return harness;
+            }
+            catch
+            {
+                await harness.DisposeAsync();
+                throw;
+            }
+        }
+
+        public ValueTask<IOpenTayOsUser> OpenUserAsync(Guid owner) =>
+            _services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
+
         public async Task<AgentRunToolSelection> SelectAsync(string value)
         {
-            var choices = new AgentSourceChoices(Substitute.For<IOptionsMonitor<TayOs.Agents.AgentRunOptions>>(), _scope.ServiceProvider);
             var tool = Bindings.Catalog().Single(tool => tool.Id == Selection.Id);
-            return new(tool.Id, await choices.ResolveAsync(tool, value, default));
+            return new(tool.Id, await UserAgents.Of(User).Sources.ResolveAsync(tool, value, default));
         }
 
         public async Task ExecuteAsync(string definitionId, Func<AgentRequest, Task> run)
@@ -297,7 +328,7 @@ public sealed class AgentReadToolTests
                     return new CopilotTurn("Synthetic final response.", false);
                 }, new CopilotSessionErrors()));
             });
-            await ExecuteAsync(definitionId, new CopilotChatClient(factory, Options.Create(new CopilotOptions()), TimeProvider.System, _user));
+            await ExecuteAsync(definitionId, new CopilotChatClient(factory, Options.Create(new CopilotOptions()), TimeProvider.System, TestUsers.Features(Owner)));
         }
 
         public Task<JobOutcome> ExecuteAsync(string definitionId, IChatClient chat) =>
@@ -317,16 +348,18 @@ public sealed class AgentReadToolTests
             store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = job.Id, OwnerId = job.OwnerId }, input));
             var options = Substitute.For<IOptionsMonitor<TayOs.Agents.AgentRunOptions>>();
             options.CurrentValue.Returns(new TayOs.Agents.AgentRunOptions { AllowHostedInference = true });
-            var handler = new AgentRunJobHandler(store, Bindings, chat, options, TimeProvider.System, Definitions,
+            User.Features.Set(store);
+            var handler = new AgentRunJobHandler(chat, options, TimeProvider.System, Definitions,
                 new AgentWorkflows([]), new TransientDatabaseFailureDetector());
 
-            return await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>()), default);
+            return await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>(), user: User), default);
         }
 
-        public void Dispose()
+        public async ValueTask DisposeAsync()
         {
-            _scope.Dispose();
-            _services.Dispose();
+            if (_user is not null)
+                await _user.DisposeAsync();
+            await _services.DisposeAsync();
         }
     }
 }

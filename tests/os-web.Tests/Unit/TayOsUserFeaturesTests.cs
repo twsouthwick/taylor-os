@@ -9,6 +9,7 @@ using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Plugins;
+using TayOs.Provider.Google;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -69,7 +70,7 @@ public sealed class TayOsUserFeaturesTests
         scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(TestUsers.Identity(Guid.NewGuid()));
 
         var error = Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<ITayOsUser>());
-        Assert.Contains("hasn't been built", error.Message);
+        Assert.Contains("hasn't been opened", error.Message);
         Assert.Empty(scope.ServiceProvider.GetRequiredService<LinkLog>().Ran);
     }
 
@@ -118,6 +119,83 @@ public sealed class TayOsUserFeaturesTests
         Assert.False(nextToken.HasChanged);
         changes.Publish(alice, topic);
         Assert.True(nextToken.HasChanged);
+    }
+
+    [Fact]
+    public async Task OpenedUsersWatchOnlyTheirOwnersChangesFromTheFirstLink()
+    {
+        var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, SeededChangesLink>(order: -10);
+        using var host = builder.Build();
+        var users = host.Services.GetRequiredService<TayOsUsers>();
+
+        await using var aliceUser = await users.OpenAsync(TestUsers.Identity(alice));
+        await using var bobUser = await users.OpenAsync(TestUsers.Identity(bob));
+        var topic = new ChangeTopic("test.feature");
+        var seeded = aliceUser.Features.Get<IChangeToken>()!;
+        var aliceToken = aliceUser.Changes.Watch(topic);
+        var bobToken = bobUser.Changes.Watch(topic);
+        host.Services.GetRequiredService<IOwnerChangePublisher>().Publish(alice, topic);
+
+        Assert.Equal(alice, aliceUser.Id);
+        Assert.True(seeded.HasChanged);
+        Assert.True(aliceToken.HasChanged);
+        Assert.False(bobToken.HasChanged);
+        Assert.False(bobUser.Features.Get<IChangeToken>()!.HasChanged);
+    }
+
+    [Fact]
+    public async Task DisposingAnOpenedUserDisposesItsResourcesInReverseOrderBeforeItsScope()
+    {
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, DisposableLink>();
+        builder.Services.AddScoped<ScopedService>();
+        using var host = builder.Build();
+
+        var user = await host.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(Guid.NewGuid()));
+        var resources = user.Features.Get<DisposalLog>()!;
+        Assert.Empty(resources.Disposed);
+
+        await user.DisposeAsync();
+        await user.DisposeAsync();
+
+        Assert.Equal(["second", "first", "scope"], resources.Disposed);
+    }
+
+    [Fact]
+    public async Task AFailedOpenReleasesKeyedHostsBeforeItsScope()
+    {
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures()
+            .AddFeatureProvider<IUserFeatureContext, ChildHostLink>()
+            .AddFeatureProvider<IUserFeatureContext, FailingLink>(order: 10);
+        builder.Services.AddScoped<ScopedService>();
+        builder.Services.AddSingleton<DisposalLog>();
+        using var host = builder.Build();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await host.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(Guid.NewGuid())));
+
+        Assert.Equal(["child", "scope"], host.Services.GetRequiredService<DisposalLog>().Disposed);
+    }
+
+    [Fact]
+    public async Task DisposingAUserScopeDisposesItsOpenedUsersResources()
+    {
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, DisposableLink>();
+        builder.Services.AddScoped<ScopedService>();
+        using var host = builder.Build();
+
+        DisposalLog resources;
+        await using (var scope = await host.Services.CreateUserScopeAsync(Guid.NewGuid()))
+        {
+            resources = scope.ServiceProvider.GetRequiredService<ITayOsUser>().Features.Get<DisposalLog>()!;
+            Assert.Empty(resources.Disposed);
+        }
+
+        Assert.Equal(["second", "first", "scope"], resources.Disposed);
     }
 
     [Fact]
@@ -205,6 +283,33 @@ public sealed class TayOsUserFeaturesTests
     }
 
     [Fact]
+    public async Task RefreshedAndDisconnectedAccountsReleaseTheirProviderResources()
+    {
+        var owner = Guid.NewGuid();
+        var builder = NewAccountBuilder();
+        var grant = Grant("a", "home");
+        var store = AddAccountStore(builder, "home", grant);
+        var log = new DisposalLog();
+        builder.Services.AddSingleton(log).AddScoped<IConnectedAccountBinder, ResourceBinder>();
+        using var host = builder.Build();
+        await using var scope = await host.Services.CreateUserScopeAsync(owner);
+        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
+        Assert.NotNull(user.Account("a"));
+        Assert.Empty(log.Disposed);
+
+        store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { grant with { Revision = Guid.NewGuid() } });
+        publisher.Publish(owner, ChangeTopic.Account("a"));
+        Assert.NotNull(await user.ReadAccountAsync("a", default));
+        Assert.Equal(["a:1"], log.Disposed);
+
+        store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<AccountGrant>());
+        publisher.Publish(owner, ChangeTopic.Account("a"));
+        Assert.Empty(await user.ReadAccountsAsync(default));
+        Assert.Equal(["a:1", "a:2"], log.Disposed);
+    }
+
+    [Fact]
     public async Task UnavailableGrantsAreMarkedButNotEnumerated()
     {
         var builder = NewAccountBuilder();
@@ -248,20 +353,53 @@ public sealed class TayOsUserFeaturesTests
         Assert.Equal("New name", (await user.ReadAccountAsync("a", default))?.DisplayName);
     }
 
+    [Fact]
+    public async Task EachOpenedUserGetsItsOwnAccountStoresBeforeOwnerLinksRun()
+    {
+        var builder = NewBuilder();
+        builder.Services.AddLogging()
+            .AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
+                new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())
+            .AddSingleton(Substitute.For<IJobLifecycleStore>());
+        builder.TayOs.AddGoogle().AddUserFeatures().AddFeatureProvider<IUserFeatureContext, StoreReader>();
+        using var host = builder.Build();
+        var users = host.Services.GetRequiredService<TayOsUsers>();
+        await using var alice = await users.OpenAsync(TestUsers.Identity(Guid.NewGuid()));
+        await using var bob = await users.OpenAsync(TestUsers.Identity(Guid.NewGuid()));
+
+        var store = alice.AccountStore(ConnectedAccountProviders.Google);
+        Assert.Same(store, alice.Features.Get<StoreReader.Seen>()?.Store);
+        Assert.Same(store, alice.AccountStore(ConnectedAccountProviders.Google));
+        Assert.NotSame(store, bob.AccountStore(ConnectedAccountProviders.Google));
+        Assert.Throws<InvalidOperationException>(() => alice.AccountStore("unregistered"));
+        Assert.Throws<InvalidOperationException>(() => alice.CredentialAccountStore(ConnectedAccountProviders.Google));
+    }
+
+    private sealed class StoreReader : IFeatureProvider<IUserFeatureContext>
+    {
+        public sealed record Seen(IProviderAccountStore Store);
+
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set(new Seen(context.Host.AccountStore(ConnectedAccountProviders.Google)));
+            return next();
+        }
+    }
+
     private static IProviderAccountStore AddAccountStore(HostApplicationBuilder builder, string provider, params AccountGrant[] grants)
     {
         var store = Substitute.For<IProviderAccountStore>();
         store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(grants);
         var kind = new AccountProviderKind(provider, provider);
         builder.Services.AddSingleton(new AccountProviderDefinition(kind, _ => AccountProviderConfiguration.NotConfigured(kind)));
-        builder.Services.AddKeyedSingleton(provider, store);
+        builder.TayOs.UseAccountStores((_, key) => key == provider ? store : null);
         return store;
     }
 
     private static void AddAccountBinder(HostApplicationBuilder builder)
     {
         var binder = Substitute.For<IConnectedAccountBinder>();
-        binder.BindAsync(Arg.Any<AccountGrant>(), Arg.Any<IChangeToken>(), Arg.Any<CancellationToken>())
+        binder.BindAsync(Arg.Any<ITayOsUser>(), Arg.Any<AccountGrant>(), Arg.Any<IChangeToken>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
                 var grant = call.Arg<AccountGrant>();
@@ -335,6 +473,101 @@ public sealed class TayOsUserFeaturesTests
             context.Services.GetRequiredService<LinkLog>().Ran.Add(nameof(Remover));
             context.Host.Features.Set<RemovedFeature>(null);
             return next();
+        }
+    }
+
+    private sealed class SeededChangesLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set(context.Host.Changes.Watch(new("test.feature")));
+            return next();
+        }
+    }
+
+    private sealed class DisposalLog
+    {
+        public List<string> Disposed { get; } = [];
+    }
+
+    private sealed class ScopedService : IAsyncDisposable
+    {
+        public DisposalLog? Log { get; set; }
+
+        public ValueTask DisposeAsync()
+        {
+            Log?.Disposed.Add("scope");
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class DisposableLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            var log = new DisposalLog();
+            context.Host.Features.Set(log);
+            context.Services.GetRequiredService<ScopedService>().Log = log;
+            context.RegisterForDispose(new Resource(log, "first"));
+            context.RegisterForDispose(new Resource(log, "second"));
+            return next();
+        }
+    }
+
+    private sealed class ChildHostLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            var log = context.Services.GetRequiredService<DisposalLog>();
+            context.Services.GetRequiredService<ScopedService>().Log = log;
+            IFeatureContext<ChildHost> child = new ChildContext(
+                new ChildHost(context.Services.GetRequiredService<FeatureHostLifetime>().CreateFeatures()), context.Services);
+            child.RegisterForDispose(new Resource(log, "child"));
+            return next();
+        }
+    }
+
+    private sealed class FailingLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct) =>
+            throw new InvalidOperationException("Synthetic link failure.");
+    }
+
+    private sealed record ChildHost(IFeatureCollection Features) : IFeatureHost
+    {
+        public IChangeToken ChangeToken => NullChangeToken.Singleton;
+    }
+
+    private sealed record ChildContext(ChildHost Host, IServiceProvider Services) : IFeatureContext<ChildHost>;
+
+    /// <summary>Binds each grant to a host that owns one provider resource, as a provider's HTTP client would be.</summary>
+    private sealed class ResourceBinder(FeatureHostLifetime lifetime, IServiceProvider services, DisposalLog log) : IConnectedAccountBinder
+    {
+        private int _bound;
+
+        public Task<IConnectedAccount?> BindAsync(AccountGrant grant, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<IConnectedAccount?> BindAsync(AccountGrant grant, IChangeToken changed, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<IConnectedAccount?> BindAsync(ITayOsUser user, AccountGrant grant, IChangeToken changed, CancellationToken ct)
+        {
+            var account = new ConnectedAccount(grant.ConnectionId, new(grant.Provider, grant.Provider), grant.DisplayName!,
+                lifetime.CreateFeatures(), changed);
+            IFeatureContext<IConnectedAccount> context = new Context(account, services);
+            context.RegisterForDispose(new Resource(log, $"{grant.ConnectionId}:{++_bound}"));
+            return Task.FromResult<IConnectedAccount?>(account);
+        }
+
+        private sealed record Context(IConnectedAccount Host, IServiceProvider Services) : IFeatureContext<IConnectedAccount>;
+    }
+
+    private sealed class Resource(DisposalLog log, string name) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            log.Disposed.Add(name);
+            return ValueTask.CompletedTask;
         }
     }
 

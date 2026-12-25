@@ -62,10 +62,16 @@ public sealed class PaneWatchTests
         var boundary = context.Render<ErrorBoundary>(parameters => parameters
             .Add(b => b.ChildContent, builder =>
             {
-                builder.OpenComponent<WatchingPane>(0);
-                builder.AddComponentParameter(1, nameof(WatchingPane.Context), Context(Owner));
-                builder.AddComponentParameter(2, nameof(WatchingPane.Topics), new[] { ChangeTopic.News });
-                builder.AddComponentParameter(3, nameof(WatchingPane.Failure), new InvalidOperationException("Unexpected."));
+                builder.OpenComponent<CascadingValue<ITayOsUser>>(0);
+                builder.AddComponentParameter(1, nameof(CascadingValue<ITayOsUser>.Value), new TestCurrentUser(Owner, changes));
+                builder.AddComponentParameter(2, nameof(CascadingValue<ITayOsUser>.ChildContent), (RenderFragment)(pane =>
+                {
+                    pane.OpenComponent<WatchingPane>(0);
+                    pane.AddComponentParameter(1, nameof(WatchingPane.Context), Context(Owner));
+                    pane.AddComponentParameter(2, nameof(WatchingPane.Topics), new[] { ChangeTopic.News });
+                    pane.AddComponentParameter(3, nameof(WatchingPane.Failure), new InvalidOperationException("Unexpected."));
+                    pane.CloseComponent();
+                }));
                 builder.CloseComponent();
             })
             .Add(b => b.ErrorContent, error => builder => builder.AddContent(0, $"Failed: {error.Message}")));
@@ -103,17 +109,21 @@ public sealed class PaneWatchTests
         Assert.Empty(changes.Watches);
     }
 
+    // Panes watch through the cascaded user's change feature, so nothing is registered in DI.
     private static BunitContext CreateContext(FakeOwnerChanges changes)
     {
         var context = new BunitContext();
-        context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.Services.AddSingleton(changes);
         return context;
     }
 
     private static IRenderedComponent<WatchingPane> Render(BunitContext context, Guid? owner, ChangeTopic[] topics) =>
-        context.Render<WatchingPane>(parameters => parameters
-            .Add(p => p.Context, Context(owner))
-            .Add(p => p.Topics, topics));
+        context.Render<WatchingPane>(parameters =>
+        {
+            parameters.Add(p => p.Context, Context(owner)).Add(p => p.Topics, topics);
+            if (owner is { } id)
+                parameters.Add(p => p.User, new TestCurrentUser(id, context.Services.GetRequiredService<FakeOwnerChanges>()));
+        });
 
     private static PaneViewContext Context(Guid? owner) => new([], null, default, default, OwnerId: owner);
 

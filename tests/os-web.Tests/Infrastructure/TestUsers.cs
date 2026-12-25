@@ -53,15 +53,49 @@ internal static class TestUsers
         return user;
     }
 
-    /// <summary>Gives each user scope a user with its owner's ID and no accounts, for hosts that run jobs without user features.</summary>
+    /// <summary>
+    /// Registers the user features, so the worker can open each job's user, for hosts that run jobs without the rest of
+    /// the platform.
+    /// </summary>
     public static IServiceCollection AddJobTestUser(this IServiceCollection services)
     {
-        services.TryAddScoped(sp => Features(sp.GetRequiredService<ICurrentUser>().User.Id));
+        services.AddTayOsUserHost();
+        services.TryAddSingleton(TimeProvider.System);
         return services;
+    }
+
+    /// <summary>
+    /// Cascades <paramref name="owner"/>'s user to the rendered components, as the dashboard's user boundary does. Its
+    /// change feature watches <paramref name="changes"/>.
+    /// </summary>
+    public static ITayOsUser CascadeUser(this BunitContext context, Guid owner, IOwnerChanges changes)
+    {
+        var user = Features(owner);
+        user.Features.Set<IUserChanges>(new UserChanges(changes));
+        context.Services.AddCascadingValue(_ => user);
+        return user;
+    }
+
+    private sealed class UserChanges(IOwnerChanges changes) : IUserChanges
+    {
+        public IChangeToken Watch(ChangeTopic topic) => changes.Watch(topic);
     }
 
     public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IEnumerable<IConnectedAccount>? accounts = null) =>
         services.AddSingleton(Features(owner, accounts));
+
+    /// <summary>Runs the registered user links on <paramref name="user"/>, as opening the user would, and returns it.</summary>
+    public static async ValueTask<ITayOsUser> AddLinkedFeaturesAsync(this ITayOsUser user, IServiceProvider services,
+        CancellationToken ct = default)
+    {
+        await services.GetRequiredService<IFeatureChain<IUserFeatureContext>>().AddFeaturesAsync(new LinkContext(user, services), ct);
+        return user;
+    }
+
+    private sealed record LinkContext(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
+    {
+        public void Watch(ChangeTopic topic) { }
+    }
 
     /// <summary>Opens a user scope for <paramref name="owner"/> and builds its user, as a job would; the caller disposes it.</summary>
     public static ValueTask<AsyncServiceScope> CreateUserScopeAsync(this IServiceProvider services, Guid owner,
@@ -69,14 +103,26 @@ internal static class TestUsers
         services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(Identity(owner), ct);
 
     /// <summary>
-    /// Binds <paramref name="owner"/> as the component's signed-in user and cascades it, as the circuit does. Call after the
-    /// other registrations, since it resolves services.
+    /// Binds <paramref name="owner"/> to the context's scope for services that still read the owner from DI, and cascades
+    /// the owner's user as the dashboard's user boundary does. Call after the other registrations, since it resolves services.
     /// </summary>
     public static void BindCurrentUser(this BunitContext context, Guid owner)
     {
         context.Services.AddTaylorOsExecutionScopes();
-        context.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
+        context.Services.AddCascadingValue(services =>
+        {
+            var user = Features(owner);
+            user.Features.Set<IUserChanges>(new UserChanges(new LazyChanges(services)));
+            return user;
+        });
         context.Services.GetRequiredService<CurrentUserScope>().Bind(Identity(owner));
+    }
+
+    private sealed class LazyChanges(IServiceProvider services) : IOwnerChanges
+    {
+        // Without registered changes the pane's watches never fire.
+        public IChangeToken Watch(ChangeTopic topic) => services.GetService<IOwnerChanges>()?.Watch(topic)
+            ?? new CancellationChangeToken(CancellationToken.None);
     }
 
     /// <summary>Resolves <typeparamref name="T"/> from a new scope bound to <paramref name="owner"/>.</summary>

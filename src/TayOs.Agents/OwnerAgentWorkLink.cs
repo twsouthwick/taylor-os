@@ -14,10 +14,10 @@ internal sealed class OwnerAgentWorkLink : UserPresenceLink<OwnerAgentWork>
     protected override IReadOnlyList<ChangeTopic> Topics => WorkTopics;
     protected override OwnerAgentWork Marker => OwnerAgentWork.Instance;
 
-    protected override async Task<bool> HasAsync(IServiceProvider services, CancellationToken ct)
+    protected override async Task<bool> HasAsync(ITayOsUser user, IServiceProvider services, CancellationToken ct)
     {
         var kinds = services.GetRequiredService<AgentWorkflows>().RunKinds;
-        await using var db = await services.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await services.GetRequiredService<IJobStateStore>().Query(db).AnyAsync(job => kinds.Contains(job.Kind), ct)
             || await db.PrivateAgentDefinitions.AnyAsync(ct)
             || await db.AgentSchedules.AnyAsync(ct);

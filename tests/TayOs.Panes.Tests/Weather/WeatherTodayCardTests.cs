@@ -279,6 +279,7 @@ public sealed class WeatherTodayCardTests
             .AddSingleton<TimeProvider>(clock ?? new(WeatherFakes.Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId))
             .AddSingleton(new PaneRoutes([new WeatherPaneView()]));
+        context.AddCurrentUser();
         return context;
     }
 }

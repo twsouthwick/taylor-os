@@ -107,14 +107,7 @@ public abstract class ControlPane : PaneComponent
 
     private bool IsCurrentOwner(Guid? owner)
     {
-        try
-        {
-            return owner is { } id && id == Context.OwnerId && CurrentUser?.User.Id == id;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
+        return owner is { } id && id == Context.OwnerId && User?.Id == id;
     }
 
     protected sealed override void BuildRenderTree(RenderTreeBuilder builder)

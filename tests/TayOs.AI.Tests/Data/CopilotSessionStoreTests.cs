@@ -27,8 +27,8 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var time = new FakeTimeProvider(Now);
         var protection = new EphemeralDataProtectionProvider();
         var jobData = new ProtectedJobData(protection);
-        CopilotSessionStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner),
-            protection, time, new JobStateStore(contexts.For(owner), jobData));
+        CopilotSessionStore store(Guid owner) => new(contexts.User(owner), protection, time,
+            new UserJobStateStore(contexts.User(owner), jobData));
         var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
         var aliceJob = await AddJobAsync(contexts, alice, WorkItemStatus.Running, attempts: 1);
         var bobJob = await AddJobAsync(contexts, bob, WorkItemStatus.Running, attempts: 1);
@@ -106,7 +106,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var recent = await AddSessionAsync(contexts, alice, finished, 1, CopilotSessionStatus.Failed, Now - TimeSpan.FromDays(6));
         var bobSession = await AddSessionAsync(contexts, bob, bobJob, 1, CopilotSessionStatus.Completed, Now - TimeSpan.FromDays(1));
 
-        var jobStates = new JobStateStore(contexts.For(alice), new ProtectedJobData(new EphemeralDataProtectionProvider()));
+        var jobStates = new UserJobStateStore(contexts.User(alice), new ProtectedJobData(new EphemeralDataProtectionProvider()));
         await new CopilotSessionRetention(new UnboundContexts(factory), jobStates,
             Options.Create(new CopilotSessionOptions { Retention = TimeSpan.FromDays(7) })).PruneAsync(Now, default);
 
@@ -150,8 +150,8 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var protection = new EphemeralDataProtectionProvider();
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var jobStates = new JobStateStore(contexts.For(alice), new ProtectedJobData(protection));
-        var accounts = PostgresTestDatabase.CreateAccountStore("graph", contexts.For(alice), new TestCurrentUser(alice),
+        var jobStates = new UserJobStateStore(contexts.User(alice), new ProtectedJobData(protection));
+        var accounts = await PostgresTestDatabase.CreateAccountStoreAsync("graph", alice, contexts.For(alice),
             protection, clock, changes, jobStates, new CopilotSessionLifecycle(jobStates));
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
         await accounts.SaveGrantAsync(null, new ProviderAccount("first", "first@example.test"), tokens, default);
@@ -193,14 +193,11 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var changes = new OwnerChanges(new FakeTimeProvider(Now), NullLogger<OwnerChanges>.Instance);
         var signals = new JobSignals();
         var (owner, other) = (Guid.NewGuid(), Guid.NewGuid());
-        JobStateStore jobs(Guid id) => new(contexts.For(id), jobData);
+        UserJobStateStore jobs(Guid id) => new(contexts.User(id), jobData);
         CopilotSessionStore sessions(Guid id) =>
-            new(contexts.For(id), new TestCurrentUser(id), protection, TimeProvider.System, jobs(id));
-        JobQueue queue(Guid id) => new(new UserDbContextFactory(new TestCurrentUser(id), factory), new TestCurrentUser(id),
-            signals, jobData, changes, registrations: TestJobRegistrations.Platform);
-        var system = new CurrentUserScope();
-        system.MarkSystem();
-        var systemJobs = new JobSystemStore(new SystemDbContextFactory(system, factory),
+            new(contexts.User(id), protection, TimeProvider.System, jobs(id));
+        JobQueue queue(Guid id) => new(contexts.User(id), signals, jobData, changes, registrations: TestJobRegistrations.Platform);
+        var systemJobs = new JobSystemStore(new SystemDbContextFactory(factory),
             Options.Create(new JobRunnerOptions { MaxConcurrency = 1 }), changes, signals, jobData,
             attemptObservers: [new CopilotSessionLifecycle(jobs(owner))]);
         foreach (var id in new[] { owner, other })

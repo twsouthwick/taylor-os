@@ -26,6 +26,7 @@ weather place search stays a module service. Account rows already belong to prov
 internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderPlugin`, using
 `ProviderAccountRow.Configure` for the common columns and connection foreign key. Register it with
 `AddAccountProvider<TProvider, TRow>()`; `ProviderAccountStore<TRow>` handles protections and fences.
+The platform creates each user's store from a user link; read it with `user.AccountStore(provider)`, not from DI.
 Add columns only for durable provider-specific state. `LoadAllAsync` reads one provider's grants in
 one query; binding a loaded grant does not reread it. `ProviderRow<TRow>()` gives only the matching
 provider's links their row; the context exposes no grant.
@@ -68,9 +69,10 @@ provider.
   `CredentialAccountRow`, and use `ProviderAccountRow.Configure` in the provider's schema.
   Register with `AddCredentialAccountProvider<TProvider, TRow>(kind, fields)` and
   `AddCredentialAccountAccess(...)` for every feature's access area instead of OAuth scopes.
-- Declare Settings form fields by name, label and kind. Validate submitted values, then verify
+- Declare Settings form fields by name, label and kind, with optional `Help` guidance. Validate submitted values, then verify
   the selected access with a successful read through the host-supplied client. Return only a
-  stable, non-secret account identity, never the address, payload or secret in diagnostics.
+  stable, non-secret account identity and a safe default display name. Never include the
+  address, payload or secret in diagnostics.
 - Match `context.ProviderRow<TRow>()` before binding. Capture `context.Http`, which is already
   authenticated and origin-bound; do not read `context.Tokens`. The host handles public HTTPS
   checks, bounded reads, and revision-fenced credential rejection. Never put an address with a
@@ -164,7 +166,8 @@ Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>
    Create the host's collection with the scope's `FeatureHostLifetime.CreateFeatures()`.
    Construct the context and await `IFeatureChain<TContext>` in the owning
    scope before publishing the host. Do not do async binding in a DI factory. The user chain runs
-   in `CreateUserScopeAsync`, the HTTP request middleware and the circuit handler; resolving
+   in `TayOsUsers.OpenAsync` (and `CreateUserScopeAsync` on top of it), the HTTP request middleware
+   and the circuit handler, after owner-bound `user.Data` and `user.Changes` are seeded; resolving
    `ITayOsUser` before then throws. Preserve owner isolation       and rebuild invalidated entries in long-lived scopes. Keyed replacement and removal release
    the old host's resources; use the async keyed APIs. Remaining resources are released in
    reverse registration order per host at scope disposal.

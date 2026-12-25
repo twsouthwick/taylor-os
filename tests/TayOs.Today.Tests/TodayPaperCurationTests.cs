@@ -101,7 +101,10 @@ public sealed class TodayPaperCurationTests
 
         async Task<TodayPaperEdition> ReadWith(IDailyWeather weather)
         {
-            await using var services = new ServiceCollection().AddSingleton(weather).BuildServiceProvider();
+            var user = Substitute.For<ITayOsUser>();
+            user.Features.Returns(new FeatureCollection());
+            user.Features.Set(weather);
+            await using var services = new ServiceCollection().AddSingleton(user).BuildServiceProvider();
             return await Source(services).ReadAsync(Pacific, null, default);
         }
 
@@ -457,8 +460,14 @@ public sealed class TodayPaperCurationTests
         var revisions = Substitute.For<IConnectedAccountRevisions>();
         foreach (var source in sources)
             revisions.ReadAsync<ITaskReadFeature>(source.Source.AccountAlias, default).Returns(source.Source.Revision);
+        var tasks = Substitute.For<IUserTasks>();
+        tasks.Snapshots.Returns(snapshots);
+        var features = new FeatureCollection();
+        features.Set(tasks);
+        var user = Substitute.For<ITayOsUser>();
+        user.Features.Returns(features);
         host.TayOs.AddTasks();
-        host.Services.AddSingleton(snapshots).AddSingleton(revisions);
+        host.Services.AddSingleton(user).AddSingleton(revisions);
         if (gaps is not null)
             host.Services.AddSingleton(gaps);
         return BuildSourceServices(host);
@@ -473,12 +482,22 @@ public sealed class TodayPaperCurationTests
     private static ServiceProvider BuildSourceServices(HostApplicationBuilder host, IJobStateStore? jobs = null)
     {
         var features = new FeatureCollection();
+        if (host.Services.LastOrDefault(service => service.ServiceType == typeof(ISavedTodayInbox))?.ImplementationInstance
+            is ISavedTodayInbox inbox)
+            features.Set(MailFor(inbox));
         var user = Substitute.For<ITayOsUser>();
         user.Features.Returns(features);
         host.Services.TryAddSingleton(user);
         host.Services.TryAddSingleton(jobs ?? Substitute.For<IJobStateStore>());
         host.Services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         return host.Services.BuildServiceProvider();
+    }
+
+    private static IUserMail MailFor(ISavedTodayInbox inbox)
+    {
+        var mail = Substitute.For<IUserMail>();
+        mail.SavedToday.Returns(inbox);
+        return mail;
     }
 
     private static ServiceProvider CandidateServices()
@@ -527,7 +546,6 @@ public sealed class TodayPaperCurationTests
             ITodayPaperContributor? extra = null)
         {
             var source = Substitute.For<ITodayPaperSource>();
-            source.ReadAsync(Arg.Any<TimeZoneInfo>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(edition);
             Chat = new RecordingChatClient(reply);
             Inbox.ReadNeedsYouAsync(Arg.Any<CancellationToken>()).Returns(new InboxToday(
                 [new("office", "test", "Office", InboxSyncStatus.Succeeded, Now, Now, null)],
@@ -542,6 +560,8 @@ public sealed class TodayPaperCurationTests
             account.Features.Returns(accountFeatures);
             var userFeatures = new FeatureCollection();
             userFeatures.AddKeyed("office", account);
+            if (mail)
+                userFeatures.Set(MailFor(Inbox));
             _user = Substitute.For<ITayOsUser>();
             _user.Id.Returns(_owner);
             _user.Features.Returns(userFeatures);
@@ -550,13 +570,18 @@ public sealed class TodayPaperCurationTests
                 .AddSingleton(Substitute.For<INewsGroupedDigestReader>()).AddSingleton(Substitute.For<INewsPreferenceSettings>());
             host.TayOs.AddCalendar().AddNews();
             if (mail)
-            {
-                host.Services.AddSingleton(Inbox);
                 host.TayOs.AddMail();
-            }
             if (extra is not null)
                 host.Services.AddSingleton(extra);
-            _handler = new(source, Chat, BuildSourceServices(host).GetServices<ITodayPaperContributor>(), new FakeTimeProvider(Now));
+            var contributors = BuildSourceServices(host).GetServices<ITodayPaperContributor>().ToArray();
+            // As the real source does, the Mail section is read for the edition's user before curation rechecks it.
+            source.ReadAsync(Arg.Any<TimeZoneInfo>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(async _ =>
+            {
+                foreach (var contributor in contributors.Where(contributor => contributor.Section.Id == "mail"))
+                    await contributor.ReadAsync(new PaperReadContext(Now, Pacific) { User = _user }, default);
+                return edition;
+            });
+            _handler = new(source, Chat, contributors, new FakeTimeProvider(Now));
         }
 
         public ISavedTodayInbox Inbox { get; } = Substitute.For<ISavedTodayInbox>();

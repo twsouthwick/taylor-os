@@ -1,15 +1,14 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.Weather;
 
 namespace TayOs.Weather;
 
 /// <summary>Reads the default place's forecast through its <see cref="IForecastFeature"/>, in the owner's unit.</summary>
-internal sealed class DailyWeatherReader(IWeatherPlaces places, ITayOsUser user) : IDailyWeather
+internal sealed class DailyWeatherReader(ITayOsUser user) : IDailyWeather
 {
     public async Task<DailyWeather?> ReadAsync(DateOnly date, CancellationToken ct)
     {
+        var places = user.SavedWeatherPlaces;
         var saved = (await places.ListAsync(ct)).FirstOrDefault(saved => saved.IsDefault);
         if (saved is null)
             return null;
@@ -34,16 +33,4 @@ internal sealed class DailyWeatherReader(IWeatherPlaces places, ITayOsUser user)
     }
 
     private static double? InUnit(double? celsius, bool fahrenheit) => fahrenheit ? celsius * 9 / 5 + 32 : celsius;
-}
-
-internal static class DailyWeatherRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddDailyWeather()
-        {
-            builder.Builder.Services.TryAddScoped<IDailyWeather, DailyWeatherReader>();
-            return builder;
-        }
-    }
 }

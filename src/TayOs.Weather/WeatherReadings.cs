@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using TayOs.Models;
@@ -49,8 +48,7 @@ internal sealed class WeatherReadingStore(TimeProvider clock)
 
 /// <summary>
 /// Records each forecast, alert and radar read on a saved place, after the provider links have bound them, and adds
-/// <see cref="ILatestWeatherFeature"/> so readers can show the latest readings without another provider call. A place
-/// built outside an owner's scope records nothing.
+/// <see cref="ILatestWeatherFeature"/> so readers can show the latest readings without another provider call.
 /// </summary>
 internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeatureProvider<IWeatherPlaceFeatureContext>
 {
@@ -58,11 +56,8 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
 
     public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        if (context.Services.GetService<ITayOsUser>() is not { } user)
-            return next();
-
         var features = context.Host.Features;
-        var reading = new Reading(store, user.Id, context.Host.Id);
+        var reading = new Reading(store, context.OwnerId, context.Host.Id);
         if (features.Get<IForecastFeature>() is { } forecast)
             features.Set<IForecastFeature>(new Forecast(forecast, reading));
         if (features.Get<IAlertFeature>() is { } alerts)

@@ -6,10 +6,12 @@ using static TayOs.Today.PaperSourceState;
 
 namespace TayOs.Mail;
 
-internal sealed class MailPaperContributor(ISavedTodayInbox saved, ITayOsUser user, ITransientFailureDetector transient,
-    ILogger<MailPaperContributor> logger) : ITodayPaperContributor
+internal sealed class MailPaperContributor(ITransientFailureDetector transient, ILogger<MailPaperContributor> logger)
+    : ITodayPaperContributor
 {
     private const int MaxStories = 6;
+
+    private ITayOsUser? _user;
 
     public PaperSectionDescriptor Section => new("mail", "Inbox", 20, PaperSectionPresentation.Correspondence,
         Display: new("Needs you", "From your Inbox", "Needs you", "No saved Needs you items.",
@@ -36,7 +38,8 @@ internal sealed class MailPaperContributor(ISavedTodayInbox saved, ITayOsUser us
     public async Task<bool> HasAccessAsync(IReadOnlyList<PaperStory> stories, CancellationToken ct)
     {
         var aliases = stories.Cast<PaperCorrespondence>().Select(item => item.Facts.MailboxAlias).ToHashSet(StringComparer.Ordinal);
-        var inbox = await saved.ReadNeedsYouAsync(ct);
+        var user = _user ?? throw new InvalidOperationException("Read the Mail section before checking its access.");
+        var inbox = await user.Mail.SavedToday.ReadNeedsYouAsync(ct);
         return aliases.IsSubsetOf(inbox.Mailboxes.Where(mailbox => mailbox.CanReadMail).Select(mailbox => mailbox.Alias));
     }
 
@@ -49,6 +52,8 @@ internal sealed class MailPaperContributor(ISavedTodayInbox saved, ITayOsUser us
     public async Task<PaperSection<PaperStory>> ReadAsync(PaperReadContext context, CancellationToken ct)
     {
         var now = context.Now;
+        var user = _user = context.User ?? throw new InvalidOperationException("Reading Mail for the paper requires its user.");
+        var saved = user.Mail.SavedToday;
 
         var inbox = await saved.ReadNeedsYouAsync(ct);
         var notes = new List<PaperSourceNotice>();
@@ -149,7 +154,7 @@ internal sealed class MailPaperContributor(ISavedTodayInbox saved, ITayOsUser us
 
         async Task AuthorizeAsync(CancellationToken token)
         {
-            var inbox = await saved.ReadNeedsYouAsync(token);
+            var inbox = await user.Mail.SavedToday.ReadNeedsYouAsync(token);
             if (!inbox.Mailboxes.Any(mailbox => mailbox.Alias == facts.MailboxAlias && mailbox.CanReadMail)
                 || !inbox.NeedsYou.Messages.Any(message => message.MailboxAlias == facts.MailboxAlias
                     && message.MessageId == facts.MessageId && message.ContentVersion == facts.ContentVersion))

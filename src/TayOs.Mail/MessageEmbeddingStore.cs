@@ -24,12 +24,12 @@ internal sealed class MessageSimilarity(IMessageEmbeddingStore store, MailEmbedd
         CancellationToken ct) => Enabled ? await store.FindSimilarMessagesAsync(alias, messageId, limit, ct) : [];
 }
 
-internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, ProtectedCache cache, MailPlatform platform,
+internal sealed class MessageEmbeddingStore(ITayOsUser user, ProtectedCache cache, MailPlatform platform,
     IDatabaseVectorQueries vectors) : IMessageEmbeddingStore
 {
     public async Task<EmbeddingPage?> ReadPageAsync(string alias, string? after, string model, int? dimensions, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         var page = await InboxQueries.ReadableMessages(db, platform).Where(m => m.MailboxAlias == alias
                 && (after == null || string.Compare(m.ProviderMessageId, after) > 0))
@@ -96,7 +96,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
     {
         var validated = ValidateVectors(pending.Count, vectors, dimensions);
         var count = 0;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         if (await platform.LockAsync(lease, db, ct) != JobLeaseState.Held)
@@ -148,7 +148,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
         {
             return [];
         }
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var source = await Current(db, alias).SingleOrDefaultAsync(e => e.ProviderMessageId == messageId, ct);
         if (source is null)
         {
@@ -184,7 +184,7 @@ internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, Prot
         {
             throw new ArgumentOutOfRangeException(nameof(limit));
         }
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         // Only vectors of each message's current content are compared, so a sync never leaves stale matches.
         var source = await Current(db, alias).SingleOrDefaultAsync(e => e.ProviderMessageId == messageId, ct);

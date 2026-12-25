@@ -234,7 +234,9 @@ Tests must not contact real providers or use real accounts.
   `MailMoveFeature`, so the account's token source runs as it does in production.
   Mail module types are internal to `TayOs.Mail`, so its tests compose `AddMail()` in
   `Infrastructure/InboxDatabaseTest` and go through the public mail interfaces and real jobs
-  against PostgreSQL. `InboxSyncScenarioTests` drive syncs over the fake's Inbox change log
+  against PostgreSQL. Jobs run as the owner's user, built through the registered user links;
+  `Fakes/UserMailOverrides` is a decorator link that replaces a user's Mail content,
+  classifications or threads, and `MailJobHost` uses it for the fakes a test registers. `InboxSyncScenarioTests` drive syncs over the fake's Inbox change log
   (paging, cursor expiry, mid-sync failures, token refresh and reconnects),
   `InboxStoreScenarioTests` cover owner isolation, paging, write fences and rollback,
   `MessageEmbeddingScenarioTests` cover indexing and vector invalidation, and

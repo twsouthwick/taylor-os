@@ -224,20 +224,3 @@ internal sealed class MailFolderSelection(MailAccounts accounts, MailFolderStore
         return (await accounts.ResolveAsync(alias, ct))?.Folders;
     }
 }
-
-internal static class MailFolderRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        /// <summary>Registers the watched-folder selection and per-folder sync, which runs with each Inbox sync.</summary>
-        internal ITayOsBuilder AddMailFolders()
-        {
-            var services = builder.Builder.Services;
-            services.TryAddScoped<MailFolderStore>();
-            services.TryAddScoped<MailFolderSync>();
-            services.TryAddScoped<IMailFolderSelection, MailFolderSelection>();
-            services.TryAddScoped<IMailFolderBrowsing, MailFolderBrowsing>();
-            return builder;
-        }
-    }
-}

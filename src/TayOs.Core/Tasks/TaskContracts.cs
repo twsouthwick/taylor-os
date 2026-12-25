@@ -1,4 +1,5 @@
 using TayOs.Models;
+using TayOs.Services;
 
 namespace TayOs.Tasks;
 
@@ -19,7 +20,11 @@ public union TaskDue(DateDue, TimedDue)
 
 public sealed record TaskDraft(string Title, string? Notes, TaskDue? Due);
 public sealed record TaskListInfo(TaskListKey Key, string Name);
-public sealed record TaskItem(TaskKey Key, TaskDraft Fields, bool IsCompleted, string Version);
+public sealed record TaskItem(TaskKey Key, TaskDraft Fields, bool IsCompleted, string Version)
+{
+    /// <summary>Optional provider-reported priority on a scale of 1 (highest) to 9 (lowest).</summary>
+    public int? Priority { get; init; }
+}
 
 public sealed record TaskConflict(TaskItem Current);
 public sealed record TaskAccessLost(bool Reconnect);
@@ -84,6 +89,22 @@ public interface ITaskMutations
     Task<TaskMutationResult> CreateAsync(TaskSourceKey source, TaskListKey list, TaskDraft draft, CancellationToken ct);
     Task<TaskMutationResult> EditAsync(TaskSourceKey source, TaskKey task, string version, TaskDraft updated, CancellationToken ct);
     Task<TaskMutationResult> SetCompletedAsync(TaskSourceKey source, TaskKey task, string version, bool completed, CancellationToken ct);
+}
+
+/// <summary>The user's saved Tasks snapshots and writes, which the Tasks module adds to the user. Read it with <c>user.Tasks</c>.</summary>
+public interface IUserTasks
+{
+    ITaskSnapshots Snapshots { get; }
+    ITaskMutations Mutations { get; }
+}
+
+public static class TaskUserExtensions
+{
+    extension(ITayOsUser user)
+    {
+        public IUserTasks Tasks => user.Features.Get<IUserTasks>()
+            ?? throw new InvalidOperationException("Tasks aren't available for this user.");
+    }
 }
 
 public enum TaskWriteAction { Create, Edit, Complete, Reopen }

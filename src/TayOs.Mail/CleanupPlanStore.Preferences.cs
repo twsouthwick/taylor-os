@@ -15,7 +15,7 @@ internal sealed partial class CleanupPlanStore
     /// </summary>
     public async Task<CleanupPlanView?> ExcludeGroupAsync(Guid planId, string groupKey, bool keepSender, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var now = time.GetUtcNow();
@@ -136,7 +136,7 @@ internal sealed partial class CleanupPlanStore
     /// </summary>
     public async Task<bool> KeepSenderAsync(string alias, string messageId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var sender = await db.InboxMessages.Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId)
@@ -169,7 +169,7 @@ internal sealed partial class CleanupPlanStore
 
     public async Task<IReadOnlyList<SenderPreferenceView>> ListPreferencesAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var preferences = await db.InboxSenderPreferences.AsNoTracking().Where(p => p.MailboxAlias == alias)
             .OrderBy(p => p.SenderKey).ToListAsync(ct);
         return preferences.Select(p => new SenderPreferenceView(p.SenderKey, p.KeepAlways, p.IsLearnedKeep,
@@ -179,7 +179,7 @@ internal sealed partial class CleanupPlanStore
     /// <summary>Forgets what Taylor OS kept or learned for one sender in one mailbox, including its learned vectors.</summary>
     public async Task<bool> ForgetSenderAsync(string alias, string senderKey, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.InboxSenderPreferences.Where(p => p.MailboxAlias == alias && p.SenderKey == senderKey)
             .ExecuteDeleteAsync(ct) == 1;
     }
@@ -187,7 +187,7 @@ internal sealed partial class CleanupPlanStore
     /// <summary>Forgets every keep rule, learned behavior and learned vector for one mailbox.</summary>
     public async Task<int> ResetPreferencesAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.InboxSenderPreferences.Where(p => p.MailboxAlias == alias).ExecuteDeleteAsync(ct);
     }
 

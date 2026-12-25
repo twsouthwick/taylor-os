@@ -37,7 +37,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         var savedToday = await test.Inbox.GetTodayAsync(default);
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
         var outlookMessage = Assert.Single(savedToday.NeedsYou.Messages, message => message.MailboxAlias == outlook);
-        var queue = test.Alice.GetRequiredService<JobQueue>();
+        var queue = test.Alice.GetRequiredService<ITayOsUser>().JobQueue;
         var grant = await test.Alice.GetRequiredService<AccountConnections>().GetGrantAsync(outlook, default);
         await queue.EnqueueAsync(new("briefing", "mail", "Refresh briefing", Kind: MailJobKinds.DigestInboxBriefing,
             ConnectionAlias: outlook), replaySafe: true, default);

@@ -14,9 +14,9 @@ internal sealed class OwnerCopilotSessionsLink : UserPresenceLink<OwnerCopilotSe
     protected override IReadOnlyList<ChangeTopic> Topics => SessionTopics;
     protected override OwnerCopilotSessions Marker => OwnerCopilotSessions.Instance;
 
-    protected override async Task<bool> HasAsync(IServiceProvider services, CancellationToken ct)
+    protected override async Task<bool> HasAsync(ITayOsUser user, IServiceProvider services, CancellationToken ct)
     {
-        await using var db = await services.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.CopilotSessions.AnyAsync(ct);
     }
 }

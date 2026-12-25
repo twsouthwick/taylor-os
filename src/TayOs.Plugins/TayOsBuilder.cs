@@ -173,13 +173,9 @@ public static class TayOsBuilderExtensions
         var services = tayOs.Builder.Services;
         services.AddSingleton(definition);
         services.TryAddKeyedSingleton<IAccountProvider, TProvider>(id);
-        services.TryAddKeyedScoped<IProviderAccountStore>(id, (sp, _) =>
-            ActivatorUtilities.CreateInstance<ProviderAccountStore<TRow>>(sp, id));
-        if (definition.CredentialFields is not null)
-        {
-            services.TryAddKeyedScoped<ICredentialAccountStore>(id, (sp, _) =>
-                (ICredentialAccountStore)sp.GetRequiredKeyedService<IProviderAccountStore>(id));
-        }
+        services.AddSingleton(new AccountStoreRegistration(id, definition.CredentialFields is not null,
+            (sp, user) => ActivatorUtilities.CreateInstance<ProviderAccountStore<TRow>>(sp, id, user)));
+        tayOs.AddFeatureProvider<IUserFeatureContext, UserAccountStoresLink>(UserAccountStoresLink.Order);
         services.AddSingleton(ProviderAccountStateQuery.For<TRow>(id));
         if (metadata is not null)
         {

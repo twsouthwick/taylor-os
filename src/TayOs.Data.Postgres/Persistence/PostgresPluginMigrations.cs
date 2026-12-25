@@ -9,8 +9,10 @@ internal static class PostgresPluginMigrations
     {
         services.AddPostgresPluginMigrations<AgentsMigrationsDbContext>(AgentsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<AiMigrationsDbContext>(AiMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<CalDavMigrationsDbContext>(CalDavMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<CalendarMigrationsDbContext>(CalendarMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<GoogleMigrationsDbContext>(GoogleMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<IcsMigrationsDbContext>(IcsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<JobsMigrationsDbContext>(JobsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MailMigrationsDbContext>(MailMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MicrosoftMigrationsDbContext>(MicrosoftMigrationsDbContext.PluginName);
@@ -81,6 +83,20 @@ internal sealed class GoogleMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "google";
+}
+
+internal sealed class CalDavMigrationsDbContext(
+    DbContextOptions<CalDavMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "caldav";
+}
+
+internal sealed class IcsMigrationsDbContext(
+    DbContextOptions<IcsMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "ics";
 }
 
 internal sealed class MailMigrationsDbContext(

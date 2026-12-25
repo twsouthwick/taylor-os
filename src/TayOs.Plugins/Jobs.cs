@@ -245,7 +245,7 @@ public interface IJobExecutionJournal
     IDisposable Begin(Guid ownerId, Guid jobId, int attempt);
 }
 
-/// <summary>Reads the recent application-authored logs for one of the current owner's jobs.</summary>
+/// <summary>Reads the recent application-authored logs for one of a user's jobs. Read it from <c>user.JobLogs</c>.</summary>
 public interface IJobLogReader
 {
     Task<IReadOnlyList<JobLogEntry>> ReadAsync(string jobId, CancellationToken ct);
@@ -391,17 +391,13 @@ public sealed record JobRegistration
     public string LaneFor(string? alias) => Lane ?? alias ?? "";
 
     /// <summary>
-    /// Deserializes the payload and runs the handler resolved from <paramref name="services"/>, which must be the user
-    /// scope of the context's owner.
+    /// Deserializes the payload and runs the handler resolved from <paramref name="services"/>, which must be the scope of
+    /// the user the context carries. The job worker resolves it from the user it opened for the job's owner; the handler
+    /// reads that user only from the context.
     /// </summary>
-    /// <exception cref="UnauthorizedAccessException">The scope's user isn't the job's owner.</exception>
     public Task<JobOutcome> RunAsync(IServiceProvider services, string payload, JobContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (services.GetRequiredService<ITayOsUser>().Id != context.User.Id)
-        {
-            throw new UnauthorizedAccessException("A job's handler runs only in its owner's scope.");
-        }
         return _run(services, payload, context, ct);
     }
 

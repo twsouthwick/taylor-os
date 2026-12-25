@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Cards;
 using TayOs.Data;
 using TayOs.Models;
@@ -9,7 +8,7 @@ using TayOs.Services;
 
 namespace TayOs.Agents;
 
-internal sealed class AgentRunHistory(IUserDbContextFactory contexts, IJobStateStore jobStates,
+internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
     IAgentOrchestratorService jobs, AgentWorkflows workflows, ILogger<AgentRunHistory> logger) : IAgentRunHistory
 {
     private const int PageSize = 50;
@@ -17,7 +16,7 @@ internal sealed class AgentRunHistory(IUserDbContextFactory contexts, IJobStateS
 
     public async Task<AgentRunPage> ListAsync(long? beforeSequence, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var query = Runs(db);
         if (beforeSequence is { } cursor)
         {
@@ -30,7 +29,7 @@ internal sealed class AgentRunHistory(IUserDbContextFactory contexts, IJobStateS
 
     public async Task<AgentRunDetail?> ReadAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var runs = Runs(db);
         if (await runs.SingleOrDefaultAsync(job => job.Id == id, ct) is not { } current)
         {
@@ -93,7 +92,7 @@ internal sealed class AgentRunHistory(IUserDbContextFactory contexts, IJobStateS
 
     public async Task<bool> CancelAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await Runs(db).AnyAsync(job => job.Id == id, ct) && await jobs.CancelAsync(id.ToString(), ct);
     }
 
@@ -184,16 +183,4 @@ internal sealed class AgentRunHistory(IUserDbContextFactory contexts, IJobStateS
 
     private sealed record SuccessMatch(Guid Id, string Revision);
     private sealed record SuccessLookup(string DefinitionId, Guid[] Candidates, SuccessMatch? Match);
-}
-
-internal static class AgentRunHistoryRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddAgentRunHistory()
-        {
-            builder.Builder.Services.TryAddScoped<IAgentRunHistory, AgentRunHistory>();
-            return builder;
-        }
-    }
 }

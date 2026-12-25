@@ -17,15 +17,15 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
 {
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 
-    private readonly IUserDbContextFactory _contexts;
+    private readonly ITayOsUser _user;
     private readonly TimeProvider _time;
     private readonly MailPlatform _platform;
     private readonly IForeignKeyViolationDetector _foreignKeys;
 
-    public MailboxOperationService(IUserDbContextFactory contexts, TimeProvider time, MailPlatform platform,
+    public MailboxOperationService(ITayOsUser user, TimeProvider time, MailPlatform platform,
         IForeignKeyViolationDetector foreignKeys)
     {
-        _contexts = contexts;
+        _user = user;
         _time = time;
         _platform = platform;
         _foreignKeys = foreignKeys;
@@ -118,7 +118,7 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
             return JsonSerializer.Serialize(new { message = "operationId is required." });
         }
 
-        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await _user.Data.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.LockUserAsync(cancellationToken);
         // Retention takes row locks when deleting expired approvals. Hold this row until the decision commits.
@@ -182,7 +182,7 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
 
     public async Task<string> CancelOperationAsync(string operationId, CancellationToken cancellationToken = default)
     {
-        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await _user.Data.CreateDbContextAsync(cancellationToken);
         var cancelled = await db.PreparedMailboxOperations
             .Where(o => o.OperationId == operationId && o.Status == PreparedOperationStatus.Prepared)
             .ExecuteUpdateAsync(update => update.SetProperty(o => o.Status, PreparedOperationStatus.Canceled), cancellationToken);
@@ -191,7 +191,7 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
 
     private async Task<string> StoreAndPreviewAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
     {
-        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        await using var db = await _user.Data.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.LockUserAsync(cancellationToken);
         db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
@@ -250,16 +250,4 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
     private static string NewOperationId() => $"mail-{Guid.NewGuid():N}";
 
     private static string NormalizeAlias(string? alias) => string.IsNullOrWhiteSpace(alias) ? "workiq" : alias;
-}
-
-internal static class MailboxOperationRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddMailboxOperations()
-        {
-            builder.Builder.Services.TryAddScoped<IMailboxOperationStore, MailboxOperationService>();
-            return builder;
-        }
-    }
 }

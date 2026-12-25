@@ -34,13 +34,21 @@
     {
         <fieldset class="account-access__credentials">
             <legend>Connection details</legend>
+            <label>
+                Display name (optional)
+                <input name="displayName" value="@DisplayName" maxlength="256" placeholder="Use the provider's name" />
+            </label>
             @foreach (var field in fields)
             {
                 <label @key="field.Name">
                     @field.Label
                     <input name="@field.FormName" type="@FieldType(field.Kind)" required="@field.Required"
                            maxlength="4096" autocomplete="@(field.Kind == AccountCredentialFieldKind.Secret ? "new-password" : "off")"
-                           spellcheck="false" autocapitalize="none" />
+                           spellcheck="false" autocapitalize="none" aria-describedby="@HelpId(field)" />
+                    @if (field.Help is { } help)
+                    {
+                        <small id="@HelpId(field)" class="account-access__help">@help</small>
+                    }
                 </label>
             }
         </fieldset>
@@ -74,6 +82,7 @@
 </form>
 
 @code {
+    [Parameter] public string? DisplayName { get; set; }
     [Parameter, EditorRequired] public AccountProvider Provider { get; set; } = default!;
     [Parameter, EditorRequired] public string Action { get; set; } = "";
     [Parameter, EditorRequired] public ConnectedAccountAccess Initial { get; set; }
@@ -85,6 +94,8 @@
 
     private string SubmitLabel => Provider.CredentialFields is null ? $"Continue to {Provider.SignInService} sign-in"
         : AddingAccount ? "Verify and connect" : "Verify and update";
+
+    private static string? HelpId(AccountCredentialField field) => field.Help is null ? null : $"credential-help-{field.Name}";
 
     private static string FieldType(AccountCredentialFieldKind kind) => kind switch
     {

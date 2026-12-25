@@ -75,16 +75,16 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
         bool needsUpdate = false) =>
         CreateClient(credential, new RequestHandler(credential, handlers.CreateHandler(ClientName), time, rejected, needsUpdate));
 
-    public async Task<string?> VerifyAsync(ICredentialAccountProvider provider, ServerAccountCredential credential,
+    public async Task<ProviderAccount?> VerifyAsync(ICredentialAccountProvider provider, ServerAccountCredential credential,
         ConnectedAccountAccess access, CancellationToken ct)
     {
         using var deadline = new CancellationTokenSource(Timeout, time);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var handler = new RequestHandler(credential, handlers.CreateHandler(ClientName), time, null, false, verifying: true);
         using var client = CreateClient(credential, handler);
-        var id = await provider.VerifyAsync(client, access, cancellation.Token);
+        var profile = await provider.VerifyAsync(client, access, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
-        return handler.Verified ? id : null;
+        return handler.Verified ? profile : null;
     }
 
     private static HttpClient CreateClient(ServerAccountCredential credential, HttpMessageHandler handler) =>
@@ -141,13 +141,17 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
                         if (response.StatusCode is HttpStatusCode.Moved or HttpStatusCode.Redirect or HttpStatusCode.RedirectMethod
                             or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
                         {
+                            // WebDAV discovery (RFC 6764) redirects PROPFIND, which reads like GET.
                             if (redirects == 3 || request.Method != HttpMethod.Get && request.Method != HttpMethod.Head
+                                    && request.Method.Method != "PROPFIND"
                                 || response.Headers.Location is not { } location || !Uri.TryCreate(normalized, location, out address!))
                                 throw new AccountProviderException(AccountProviderFailure.Incomplete);
                             response.Dispose();
                             continue;
                         }
                         await response.Content.LoadIntoBufferAsync(MaxResponseBytes, token);
+                        // Callers resolve relative WebDAV hrefs against the final, rechecked address.
+                        response.RequestMessage = request;
                         if (response.IsSuccessStatusCode)
                             Interlocked.Exchange(ref _verified, 1);
                         return response;

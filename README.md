@@ -53,10 +53,31 @@ until you confirm that review. For deleted junk whose sender signed a one-click 
 It's off until you choose it, sends one HTTPS request to the signed address and never sends email or
 opens a link. Activity reports the outcome with the signing domain only, never the unsubscribe address.
 
-Open **Calendar** for a read-only week or day view of your selected Outlook and Google calendars.
+Open **Calendar** for a read-only week or day view of your selected Outlook, Google and subscribed calendars.
 Open an event to see its details. The **Calendars** drawer shows sync freshness and lets you
 refresh your calendars or change which ones Taylor OS uses. The Calendar pane doesn't offer
 import or clear actions.
+
+To subscribe to a calendar feed, go to **Settings → Accounts → Add account → ICS calendar** and
+paste its `https://` or `webcal://` link. The calendar's published name is used unless you enter a
+display name. You can change it under **Update credentials**. Taylor OS hides the saved link and
+keeps the last cached agenda if a refresh fails. Accounts shows a warning until a later refresh
+succeeds. Events published without a time zone use your device's zone in Calendar and Today.
+Scheduled agents use their schedule's zone; agents without a known zone report those events as local times.
+
+To see iCloud, Fastmail, Nextcloud or other CalDAV calendars, go to **Settings → Accounts → Add account →
+CalDAV calendar** and enter the server address, your username and an app-specific password (iCloud and
+Fastmail require one). Choose calendar access, task access, or both. If the server rejects the password,
+Accounts asks you to update it. Taylor OS keeps credentials on the configured server origin, so a server
+that advertises a calendar home on another host can't be connected yet. This can affect iCloud discovery
+for both calendars and to-do lists.
+
+Nextcloud Tasks and some older iCloud Reminders lists are exposed as CalDAV to-do lists. Newer iCloud
+Reminders and calendar-only servers may not expose any. After refreshing the account in **Tasks**, a
+successful discovery with no lists displays **No task lists found**, not an account error. CalDAV tasks
+are read-only and due items can appear on Today. Taylor OS reads the recurring tasks and exceptions the
+server returns; it doesn't generate future tasks from recurrence rules. Timed due dates without a time
+zone use the calendar's default zone when supplied, and otherwise UTC.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the header's theme picker to
 choose **System** (follows your device), **Paper** (light blue and white), or **Midnight** (dark navy).

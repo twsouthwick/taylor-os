@@ -23,6 +23,7 @@ using TayOs.Feeds;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
 
@@ -202,6 +203,35 @@ public sealed class TodaySetupBrowserTests
             """));
     }
 
+    [BrowserTheory]
+    [InlineData(1280)]
+    public async Task ThePrerenderedDashboardStaysVisibleWhileTheCircuitOpensItsUser(int width)
+    {
+        var fixture = new Fixture();
+        fixture.CircuitOpening.Clear();
+        await using var app = await StartAsync(fixture);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var origin = new Uri(app.Urls.Single());
+        var circuitStarted = page.WaitForWebSocketAsync();
+
+        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
+        await circuitStarted;
+        var heading = page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 });
+        await Expect(heading).ToBeVisibleAsync();
+
+        // While the circuit's user is still opening, the interactive root holds its first render over the prerendered page.
+        await page.WaitForTimeoutAsync(1000);
+        await Expect(heading).ToBeVisibleAsync();
+        await Expect(page.Locator(".user-loading")).ToHaveCountAsync(0);
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToHaveCountAsync(0);
+
+        fixture.CircuitOpening.Release();
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await Expect(heading).ToBeVisibleAsync();
+    }
+
     private static async Task<WebApplication> StartAsync(Fixture fixture)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -215,12 +245,12 @@ public sealed class TodaySetupBrowserTests
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
-        builder.Services.AddCascadingValue<ICurrentUser>(_ => new FixtureUser());
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<WeatherPaneView>().AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
             .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<AppearanceSection>();
         builder.Services.AddScoped<ITayOsUser>(_ => fixture.CreateUser());
+        builder.Services.AddFixtureUsers(fixture.CreateUser, () => fixture.CircuitOpening.Task);
 
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
@@ -256,6 +286,7 @@ public sealed class TodaySetupBrowserTests
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseFixtureUser();
         app.UseAntiforgery();
         app.MapStaticAssets();
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
@@ -280,6 +311,7 @@ public sealed class TodaySetupBrowserTests
         public PaneInboxToday Inbox { get; set; } = new([], new(PaneInboxGroup.NeedsYou, 0, []));
         public SavedWeatherPlace[] Places { get; set; } = [];
         public NewsSubscriptionView[] Feeds { get; set; } = [];
+        public Gate CircuitOpening { get; } = new();
 
         public void ChangePlaces(SavedWeatherPlace[] places)
         {
@@ -319,18 +351,28 @@ public sealed class TodaySetupBrowserTests
         }
     }
 
+    private sealed class Gate
+    {
+        private TaskCompletionSource _open = Opened();
+
+        public Task Task => Volatile.Read(ref _open).Task;
+        public void Clear() => Volatile.Write(ref _open, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        public void Release() => Volatile.Read(ref _open).TrySetResult();
+
+        private static TaskCompletionSource Opened()
+        {
+            var open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            open.SetResult();
+            return open;
+        }
+    }
+
     private sealed class FixtureAccounts : IAccountsPaneSource
     {
         public AccountProvider[] Providers { get; set; } = [];
         public PaneAccount[] Accounts { get; set; } = [];
         public IReadOnlyList<AccountProvider> EnabledProviders => Providers;
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
-    }
-
-    private sealed class FixtureUser : ICurrentUser
-    {
-        public TayOsUser User { get; } = TayOsUser.FromAuthenticatedPrincipal(new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(TayOsUser.OwnerClaimType, FixtureAuthentication.Owner)], "fixture")))!;
     }
 
     private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)

@@ -100,8 +100,7 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
         {
             get
             {
-                var user = new TestCurrentUser(OwnerId);
-                return new(new UserDbContextFactory(user, Factory), user, _signals, JobData, Changes,
+                return new(new OwnerContexts(Factory).User(OwnerId), _signals, JobData, Changes,
                     registrations: TestJobRegistrations.Platform);
             }
         }
@@ -110,15 +109,13 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
         {
             get
             {
-                var scope = new CurrentUserScope();
-                scope.MarkSystem();
-                return new(new SystemDbContextFactory(scope, Factory), Options.Create(new JobRunnerOptions { MaxConcurrency = 1 }),
+                return new(new SystemDbContextFactory(Factory), Options.Create(new JobRunnerOptions { MaxConcurrency = 1 }),
                     Changes, _signals, JobData);
             }
         }
 
         public NewsGroupedDigestStore NewsDigests(Guid owner) =>
-            new(new OwnerContexts(Factory).For(owner), new JobStateStore(new OwnerContexts(Factory).For(owner), JobData));
+            new(new OwnerContexts(Factory).For(owner), new UserJobStateStore(new OwnerContexts(Factory).User(owner), JobData));
 
         public static async Task<JobTest> CreateAsync(PostgresFixture postgres)
         {

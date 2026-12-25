@@ -50,18 +50,15 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
 
         var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var options = Options.Create(new JobRunnerOptions());
-        var currentUser = new TestCurrentUser(reader);
         var jobSignals = new JobSignals();
         var jobCache = new ProtectedJobData(new EphemeralDataProtectionProvider());
-        var queue = new JobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes, registrations: TestJobRegistrations.Platform);
-        var systemScope = new CurrentUserScope();
-        systemScope.MarkSystem();
-        var systemJobs = new JobSystemStore(new SystemDbContextFactory(systemScope, factory), options, changes, jobSignals, jobCache);
+        var queue = new JobQueue(contexts.User(reader), jobSignals, jobCache, changes, registrations: TestJobRegistrations.Platform);
+        var systemJobs = new JobSystemStore(new SystemDbContextFactory(factory), options, changes, jobSignals, jobCache);
         var enqueued = await queue.EnqueueAsync(
             new("refresh", "news", "Refresh news feeds", Kind: NewsJobKinds.RefreshNews), replaySafe: true, default);
         var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(enqueued.Id, job.Id);
-        var jobStates = new JobStateStore(contexts.For(reader), jobCache);
+        var jobStates = new UserJobStateStore(contexts.User(reader), jobCache);
         NewsRefreshStore store(Guid owner) => new(contexts.For(owner), time, changes, jobStates);
         var article = new SourceArticle(ArticleAvailability.FullArticle, "Fixture article",
             new("Publisher title", "New article text", null, null));

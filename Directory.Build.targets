@@ -19,7 +19,7 @@
     <TayOsHostProjects>os-web</TayOsHostProjects>
     <TayOsPlatformProjects>TayOs.Jobs;TayOs.AI;TayOs.Data;TayOs.Data.Postgres</TayOsPlatformProjects>
     <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.News;TayOs.Tasks;TayOs.Today;TayOs.Weather</TayOsModuleProjects>
-    <TayOsProviderProjects>TayOs.Provider.Google;TayOs.Provider.Microsoft;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo</TayOsProviderProjects>
+    <TayOsProviderProjects>TayOs.Provider.CalDav;TayOs.Provider.Google;TayOs.Provider.Ics;TayOs.Provider.Microsoft;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo</TayOsProviderProjects>
     <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
     <_TayOsImplementationProjects>;$(TayOsPlatformProjects);$(TayOsModuleProjects);$(TayOsProviderProjects);</_TayOsImplementationProjects>
     <_TayOsSourceDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'src'))</_TayOsSourceDirectory>
@@ -45,7 +45,9 @@
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient;AngleSharp</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.News'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;AngleSharp</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Today'">Microsoft.Extensions.AI</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.CalDav'">Ical.Net</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Google'">Microsoft.Extensions.Http;Google.Apis.Calendar.v3;Google.Apis.Gmail.v1;Google.Apis.Tasks.v1</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Ics'">Ical.Net</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Microsoft'">AngleSharp;Microsoft.Extensions.Http;Microsoft.Graph</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Noaa'">Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.OpenMeteo'">Microsoft.Extensions.Http</TayOsAllowedPackages>

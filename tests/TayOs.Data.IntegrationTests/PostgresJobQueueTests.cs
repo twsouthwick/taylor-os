@@ -455,16 +455,13 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
 
         public JobQueue QueueFor(Guid ownerId, IEnumerable<JobRegistration>? registrations = null)
         {
-            var user = new TestCurrentUser(ownerId);
-            return new(new UserDbContextFactory(user, Factory), user, _signals, JobData, Changes,
+            return new(new OwnerContexts(Factory).User(ownerId), _signals, JobData, Changes,
                 registrations: registrations ?? TestJobRegistrations.Platform);
         }
 
         public JobSystemStore CreateSystemJobs(int capacity)
         {
-            var scope = new CurrentUserScope();
-            scope.MarkSystem();
-            return new(new SystemDbContextFactory(scope, Factory), QueueOptions(capacity), Changes, _signals, JobData);
+            return new(new SystemDbContextFactory(Factory), QueueOptions(capacity), Changes, _signals, JobData);
         }
 
         private static IOptions<JobRunnerOptions> QueueOptions(int capacity) =>

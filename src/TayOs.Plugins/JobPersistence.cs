@@ -118,6 +118,20 @@ public interface IJobStateStore
     Task<bool> SetResultAsync(TayOsDbContextBase db, Guid jobId, JobResult result, CancellationToken ct);
 }
 
+public static class JobStateUserExtensions
+{
+    extension(ITayOsUser user)
+    {
+        /// <summary>The user's job state, including the user's latest jobs of a kind, added by the Jobs module.</summary>
+        public IJobStateStore JobStates => user.Features.Get<IJobStateStore>()
+            ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with jobs.");
+
+        /// <summary>The recent application-authored logs of the user's jobs, added by the Jobs module.</summary>
+        public IJobLogReader JobLogs => user.Features.Get<IJobLogReader>()
+            ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with jobs.");
+    }
+}
+
 /// <summary>Owns lifecycle operations for the job tables, called by platform persistence within its active transaction.</summary>
 public interface IJobLifecycleStore
 {

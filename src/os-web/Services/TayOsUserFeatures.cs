@@ -26,7 +26,7 @@ internal sealed class UserAccountLink : IFeatureProvider<IUserFeatureContext>
     public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Watch(ChangeTopic.Account());
-        var connections = context.Services.GetRequiredService<AccountConnections>();
+        var connections = new AccountConnections(context.Host, context.Services.GetServices<AccountProviderDefinition>());
         if (connections.HasProviders)
         {
             var entries = new UserAccountEntries(context.Host, connections, context.Services);
@@ -121,7 +121,7 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
                     accountChanged = new CompositeChangeToken([accountChanged, changed]);
                 // Hosts without readable grants don't need the binder or its OAuth settings.
                 var binder = services.GetRequiredService<IConnectedAccountBinder>();
-                var account = await binder.BindAsync(grant, accountChanged, ct);
+                var account = await binder.BindAsync(user, grant, accountChanged, ct);
                 var unavailable = account is null
                     ? new AccountProviderUnavailable(alias, grant.Provider, grant.DisplayName ?? grant.Provider, grant.Access)
                     : null;

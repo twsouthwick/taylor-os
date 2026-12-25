@@ -92,7 +92,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task SystemScopeCannotOpenUserContextsButCanResolveSignInAndStoreSharedKeys()
+    public async Task SystemScopeHasNoUserButCanResolveSignInAndStoreSharedKeys()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
@@ -115,11 +115,31 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         Bind(user.ServiceProvider, owner);
         await using var db = await user.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
         Assert.Empty(await db.DataProtectionKeys.ToListAsync());
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            user.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            user.ServiceProvider.GetRequiredService<IAccountSyncScheduleStore>()
-                .ListDueAsync(JobKind.AnalyzeDashboard, DateTimeOffset.UnixEpoch, default));
+    }
+
+    [PostgresFact]
+    public async Task OpenedUsersReadAndWriteOnlyTheirOwnersData()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        await using var services = CreateServices(database);
+        var (alice, bob) = await CreateOwnersAsync(services);
+        await using var aliceUser = await services.GetRequiredService<TayOsUsers>().OpenAsync(Identity(alice));
+        await using var bobUser = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(bob);
+
+        var id = Guid.NewGuid().ToString("N");
+        await using (var db = await aliceUser.Data.CreatePlatformDbContextAsync())
+        {
+            var connection = new AccountConnection { Alias = id, DisplayName = "Alice's account", CreatedAtUtc = DateTimeOffset.UnixEpoch };
+            db.AccountConnections.Add(connection);
+            await db.SaveChangesAsync();
+            Assert.Equal(alice, connection.OwnerId);
+        }
+
+        await using var bobDb = await bobUser.Data.CreatePlatformDbContextAsync();
+        Assert.Empty(await bobDb.AccountConnections.ToListAsync());
+        Assert.Equal(bob, (await bobDb.AppUsers.SingleAsync()).OwnerId);
+        await using var aliceDb = await aliceUser.Data.CreatePlatformDbContextAsync();
+        Assert.Equal("Alice's account", (await aliceDb.AccountConnections.SingleAsync()).DisplayName);
     }
 
     private static ServiceProvider CreateServices(PostgresTestDatabase database)
@@ -133,6 +153,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
             new Dictionary<string, string?> { ["ConnectionStrings:taylordb"] = database.ConnectionString }).Build(), isDevelopment: true);
         builder.TayOs.AddSystemDbContextFactory().AddJobs();
         services.AddOwnerChanges();
+        services.AddTayOsUserHost();
         return services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -144,9 +165,9 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
             await users.ResolveAsync("https://login.example.test", "bob", null, default));
     }
 
-    private static void Bind(IServiceProvider services, Guid owner)
-    {
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(TayOsUser.OwnerClaimType, owner.ToString())], "test"));
-        services.GetRequiredService<CurrentUserScope>().Bind(TayOsUser.FromAuthenticatedPrincipal(principal)!);
-    }
+    private static void Bind(IServiceProvider services, Guid owner) =>
+        services.GetRequiredService<CurrentUserScope>().Bind(Identity(owner));
+
+    private static TayOsUser Identity(Guid owner) => TayOsUser.FromAuthenticatedPrincipal(
+        new ClaimsPrincipal(new ClaimsIdentity([new Claim(TayOsUser.OwnerClaimType, owner.ToString())], "test")))!;
 }

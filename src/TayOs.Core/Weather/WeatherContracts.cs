@@ -14,7 +14,7 @@ public sealed record DailyWeather(string Place, DateOnly Date, double? High, dou
 /// </summary>
 public sealed record WeatherCredit(string Source, string SourceUrl, string Licence, string LicenceUrl);
 
-/// <summary>The current user's daily forecast, registered by the Weather module.</summary>
+/// <summary>A user's daily forecast, added to the user by the Weather module and read with <c>user.DailyWeather</c>.</summary>
 public interface IDailyWeather
 {
     /// <summary>Reads the forecast for <paramref name="date"/> at the owner's default place.</summary>

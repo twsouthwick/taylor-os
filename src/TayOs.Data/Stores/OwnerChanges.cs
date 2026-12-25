@@ -91,6 +91,12 @@ internal sealed class CurrentUserChanges(OwnerChanges changes, ICurrentUser curr
     public IChangeToken Watch(ChangeTopic topic) => changes.Watch(currentUser.User.Id, topic);
 }
 
+/// <summary>Watches one opened user's changes, regardless of the scope that reads it.</summary>
+internal sealed class OwnerUserChanges(Guid ownerId, OwnerChanges changes) : IUserChanges
+{
+    public IChangeToken Watch(ChangeTopic topic) => changes.Watch(ownerId, topic);
+}
+
 internal static class OwnerChangeRegistration
 {
     public static IServiceCollection AddOwnerChanges(this IServiceCollection services)

@@ -3,8 +3,7 @@ using System.Text.Json;
 
 namespace TayOs.Mail;
 
-internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInference inference, MailAccounts accounts,
-    TimeProvider clock, ITransientFailureDetector failures) : IJobHandler<JobPayload<Guid>>
+internal sealed class InboxTriageJob(InboxTriageInference inference, TimeProvider clock, ITransientFailureDetector failures) : IJobHandler<JobPayload<Guid>>
 {
     private const int BatchSize = 8;
     private static readonly TimeSpan ThreadDeadline = TimeSpan.FromMinutes(3);
@@ -17,6 +16,8 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
         var consent = payload.Input;
         var owner = context.User.Id;
         var lease = context.Job.Lease;
+        var mail = UserMail.Of(context.User);
+        var (store, accounts) = (mail.TriageStore, mail.Accounts);
         try
         {
             if (await store.BeginAsync(lease, alias, consent, ct) is not { } attempt)

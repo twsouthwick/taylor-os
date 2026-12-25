@@ -15,9 +15,9 @@ public sealed class UserPresenceLinkTests
     public async Task ReadsOnFirstRefreshAndAgainOnlyAfterAWatchedTopicChanges()
     {
         var changes = new Changes();
-        using var services = new ServiceCollection().AddSingleton<IOwnerChanges>(changes).BuildServiceProvider();
+        using var services = new ServiceCollection().BuildServiceProvider();
         var link = new TestLink();
-        var context = new Context(TestUsers.Features(Guid.NewGuid()), services);
+        var context = new Context(User(changes), services);
 
         await link.AddFeaturesAsync(context, () => ValueTask.CompletedTask, default);
 
@@ -44,9 +44,9 @@ public sealed class UserPresenceLinkTests
     public async Task AFailedReadKeepsThePreviousMarkerAndRetries()
     {
         var changes = new Changes();
-        using var services = new ServiceCollection().AddSingleton<IOwnerChanges>(changes).BuildServiceProvider();
+        using var services = new ServiceCollection().BuildServiceProvider();
         var link = new TestLink { Has = true };
-        var context = new Context(TestUsers.Features(Guid.NewGuid()), services);
+        var context = new Context(User(changes), services);
         await link.AddFeaturesAsync(context, () => ValueTask.CompletedTask, default);
         await context.Host.ReadPresenceAsync<Marker>(default);
 
@@ -64,22 +64,30 @@ public sealed class UserPresenceLinkTests
     [Fact]
     public async Task SingletonPresenceLinkKeepsEachUsersScopeForRefresh()
     {
-        using var root = new ServiceCollection().AddScoped<IOwnerChanges, Changes>().BuildServiceProvider(validateScopes: true);
+        using var root = new ServiceCollection().BuildServiceProvider(validateScopes: true);
         using var first = root.CreateScope();
         using var second = root.CreateScope();
         var link = new TestLink();
-        var firstContext = new Context(TestUsers.Features(Guid.NewGuid()), first.ServiceProvider);
-        var secondContext = new Context(TestUsers.Features(Guid.NewGuid()), second.ServiceProvider);
+        var firstChanges = new Changes();
+        var firstContext = new Context(User(firstChanges), first.ServiceProvider);
+        var secondContext = new Context(User(new Changes()), second.ServiceProvider);
 
         await link.AddFeaturesAsync(firstContext, () => ValueTask.CompletedTask, default);
         await link.AddFeaturesAsync(secondContext, () => ValueTask.CompletedTask, default);
         await firstContext.Host.ReadPresenceAsync<Marker>(default);
         await secondContext.Host.ReadPresenceAsync<Marker>(default);
-        ((Changes)first.ServiceProvider.GetRequiredService<IOwnerChanges>()).Fire(ChangeTopic.Jobs);
+        firstChanges.Fire(ChangeTopic.Jobs);
         await secondContext.Host.ReadPresenceAsync<Marker>(default);
         await firstContext.Host.ReadPresenceAsync<Marker>(default);
 
         Assert.Equal([first.ServiceProvider, second.ServiceProvider, first.ServiceProvider], link.ReadScopes);
+    }
+
+    private static ITayOsUser User(Changes changes)
+    {
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.Set<IUserChanges>(changes);
+        return user;
     }
 
     private sealed class Marker;
@@ -110,7 +118,7 @@ public sealed class UserPresenceLinkTests
         public void Watch(ChangeTopic topic) => Watched.Add(topic);
     }
 
-    private sealed class Changes : IOwnerChanges
+    private sealed class Changes : IUserChanges
     {
         private readonly Dictionary<ChangeTopic, CancellationTokenSource> _sources = [];
 

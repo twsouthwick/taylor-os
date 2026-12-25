@@ -432,7 +432,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     }
 
     internal static async Task<long> GenerationAsync(InboxDatabaseTest test, string alias, string provider = ConnectedAccountProviders.Google) =>
-        (await test.Alice.GetRequiredKeyedService<IProviderAccountStore>(provider).GetCacheScopeAsync(alias, default))!.Value.Generation;
+        (await test.Alice.GetRequiredService<ITayOsUser>().AccountStore(provider).GetCacheScopeAsync(alias, default))!.Value.Generation;
 
     private static async Task<InboxMailboxView> MailboxAsync(InboxDatabaseTest test) =>
         Assert.Single((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Mailboxes);
