@@ -31,7 +31,7 @@ public sealed class NewsSourcesSettingsTab : ControlPane
     {
         _state = new(Subscriptions, Credentials, PublisherSettings, Orchestrator, Failures, Logger,
             Services.GetService<INewsSourceHelpers>());
-        Watch([ChangeTopic.News, ChangeTopic.FeedSources], _state.ReloadChangedAsync);
+        Watch([ChangeTopic.News, ChangeTopic.FeedSources, IUserProviders.Changed, IIntegrationProviderFeatures.Changed], _state.ReloadChangedAsync);
         await _state.InitializeAsync((await AuthenticationStateTask).User, Context.WorkItems);
     }
 

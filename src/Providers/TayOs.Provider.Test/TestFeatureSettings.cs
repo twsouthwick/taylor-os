@@ -10,7 +10,19 @@ namespace TayOs.Provider.Test;
 internal sealed record TestFeature(string Id, string DisplayName)
 {
     internal static TestFeature Tasks { get; } = new("tasks", "Sample Tasks");
-    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks];
+    internal static TestFeature News { get; } = new("news", "Sample News");
+    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks, News];
+
+    internal async Task<bool> IsEnabledAsync(ITayOsUser user, CancellationToken ct)
+    {
+        return await user.Providers.IsEnabledAsync(TestAccounts.Provider.Id, ct) && await HasChoiceAsync(user, ct);
+    }
+
+    internal async Task<bool> HasChoiceAsync(ITayOsUser user, CancellationToken ct)
+    {
+        await using var db = await user.Data.CreateDbContextAsync(ct);
+        return await db.Set<TestFeatureChoice>().AnyAsync(choice => choice.FeatureId == Id, ct);
+    }
 }
 
 internal sealed class TestFeatureChoice : IOwnedEntity

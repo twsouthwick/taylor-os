@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using TayOs.Accounts;
 using TayOs.Data;
+using TayOs.Feeds;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tasks;
@@ -24,6 +25,8 @@ public static class TestProviderExtensions
                 .AddDbModelPlugin<TestFeatureModel>()
                 .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.TasksRead, typeof(ITaskReadFeature))
                 .AddFeatureProvider<IUserFeatureContext, TestSettingsLink>()
+                .AddFeatureProvider<IUserFeatureContext, TestNewsSources>(order: 1)
+                .AddFeatureProvider<IFeedFeatureContext, TestNewsLink>()
                 .AddFeatureProvider<IAccountFeatureContext, TestTasksLink>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ILocalAccountSource, TestAccounts>());
             services.AddSingleton(new ProviderAccountStateQuery(TestAccounts.Query) { RequiredProviderOptIn = TestAccounts.Kind.Id });

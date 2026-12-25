@@ -1015,6 +1015,18 @@ Tasks; disabling the Test provider does the same without resetting the Sample Ta
 Sample tasks are not copied into saved Today Paper editions. The provider and its data are unavailable
 outside Development, even if the database was previously used in Development.
 
+### Try News without an external feed
+
+In Development, enable **Test provider** and **Sample News** under **Settings → Providers**.
+**Sample News (Test provider)** appears alongside your other News sources. In **News**, select
+**Refresh** to load three fictional stories and select any story to read its local excerpt.
+Sample stories have no external links, are not sent to AI summaries, and require no URL, login,
+or network setup.
+
+Sample News starts off and is independent of the other sample settings. Turning it off or
+disabling the Test provider hides the source and saved stories without affecting your other
+feeds. Re-enabling restores the same source and stories. They're never shown outside Development.
+
 ### Registering integrations
 
 Account registrations declare provider identity automatically. Other provider registrations call

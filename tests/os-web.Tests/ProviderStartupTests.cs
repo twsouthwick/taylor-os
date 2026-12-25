@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -26,6 +27,7 @@ using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
+using TayOs.Feeds;
 using TayOs.Jobs;
 using TayOs.Provider.Google;
 using TayOs.Models;
@@ -415,10 +417,10 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await Assert.ThrowsAsync<ProviderDisabledException>(() => settings.SetEnabledAsync(featureId, true, default));
 
         await alice.Providers.SetEnabledAsync(providerId, true, default);
-        Assert.False(Assert.Single(await settings.ListAsync(default)).Enabled);
+        Assert.False(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
         await alice.Providers.SetEnabledAsync(providerId, false, default);
         await alice.Providers.SetEnabledAsync(providerId, true, default);
-        Assert.False(Assert.Single(await settings.ListAsync(default)).Enabled);
+        Assert.False(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
         Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(alice));
 
@@ -429,7 +431,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var read = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
         var list = Assert.Single(await read.ListListsAsync(default));
         await bob.Providers.SetEnabledAsync(providerId, true, default);
-        Assert.False(Assert.Single(await FeatureSettings(bob).ListAsync(default)).Enabled);
+        Assert.False(Assert.Single(await FeatureSettings(bob).ListAsync(default), choice => choice.Id == featureId).Enabled);
         Assert.Empty(await bob.Tasks.Snapshots.ReadAsync(default));
         Assert.Null(await bob.ReadAccountAsync(alias, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(bob));
@@ -473,7 +475,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(!disableProvider, await resumed.Providers.IsEnabledAsync(providerId, default));
         if (disableProvider)
             await resumed.Providers.SetEnabledAsync(providerId, true, default);
-        Assert.Equal(disableProvider, Assert.Single(await FeatureSettings(resumed).ListAsync(default)).Enabled);
+        Assert.Equal(disableProvider, Assert.Single(await FeatureSettings(resumed).ListAsync(default), choice => choice.Id == featureId).Enabled);
         if (!disableProvider)
             await FeatureSettings(resumed).SetEnabledAsync(featureId, true, default);
         var restored = Assert.Single(await resumed.Tasks.Snapshots.ReadAsync(default));
@@ -498,6 +500,138 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             user.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: alias));
         static IIntegrationProviderFeatures FeatureSettings(ITayOsUser user) =>
             Assert.IsAssignableFrom<IIntegrationProviderFeatures>(user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+    }
+
+    [PostgresFact]
+    public async Task TestProviderNewsRefreshAndSavedReadsFollowTheCurrentOwnerChoices()
+    {
+        const string providerId = "test-provider";
+        const string featureId = "news";
+        const string rssUrl = "https://feeds.example.test/news.xml";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var ct = timeout.Token;
+        await using var database = await fixture.CreateEmptyAsync();
+        var builder = NewBuilder(database.ConnectionString);
+        var transport = new UnexpectedNewsHttp();
+        var chat = Substitute.For<IChatClient>();
+        builder.Services.AddSingleton<IHttpMessageHandlerBuilderFilter>(transport);
+        builder.Services.AddSingleton(chat);
+        await using var app = DashboardHost.Build(builder);
+        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(ct);
+        var owners = app.Services.GetRequiredService<AppUserStore>();
+        var aliceId = await owners.ResolveAsync("https://issuer.example.test", "alice", null, ct);
+        var bobId = await owners.ResolveAsync("https://issuer.example.test", "bob", null, ct);
+        var factory = database.CreateNewsContextFactory();
+        var rss = await NewsTestData.AddFeedAsync(factory, aliceId, rssUrl, "Unrelated RSS");
+        await NewsTestData.AddEntryAsync(factory, aliceId, rss, "rss-story", "Unrelated story",
+            "https://feeds.example.test/story", TimeProvider.System.GetUtcNow(), false);
+        await using (var db = await factory.CreateDbContextAsync(ct))
+            await db.Database.ExecuteSqlAsync($"UPDATE news.subscriptions SET \"IsPaused\" = TRUE WHERE \"Id\" = {rss}", ct);
+
+        var users = app.Services.GetRequiredService<TayOsUsers>();
+        await using var alice = await users.OpenAsync(TestUsers.Identity(aliceId));
+        await using var bob = await users.OpenAsync(TestUsers.Identity(bobId));
+        var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(alice.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+        var news = alice.News.Subscriptions;
+        Assert.Equal(rss, Assert.Single(await news.ListAsync(ct)).Id);
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => settings.SetEnabledAsync(featureId, true, ct));
+        await alice.Providers.SetEnabledAsync(providerId, true, ct);
+        await bob.Providers.SetEnabledAsync(providerId, true, ct);
+        Assert.All(await settings.ListAsync(ct), choice => Assert.False(choice.Enabled));
+        Assert.Equal(rss, Assert.Single(await news.ListAsync(ct)).Id);
+
+        await settings.SetEnabledAsync(featureId, true, ct);
+        var sample = Assert.Single(await news.ListAsync(ct), feed => feed.Id != rss);
+        Assert.Equal("Sample News (Test provider)", sample.Title);
+        Assert.Null(sample.LastSuccessfulRefreshAtUtc);
+        Assert.Empty(sample.FeedUrl);
+        var source = Assert.IsAssignableFrom<IFeedSource>(await alice.ReadFeedAsync(sample.Id, ct));
+        var read = Assert.IsAssignableFrom<IFeedEntriesFeature>(source.Features.Get<IFeedEntriesFeature>());
+        Assert.Equal(3, (await read.ReadAsync(ct)).Entries?.Count);
+        Assert.Null(await bob.ReadFeedAsync(sample.Id, ct));
+        await Assert.ThrowsAsync<FeedInputException>(() => news.AddAsync(source.Url.AbsoluteUri, ct));
+
+        var worker = app.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
+        var first = await RunRefreshAsync(alice, worker, await QueueAsync(alice));
+        Assert.Equal((WorkItemStatus.Completed, 1, 0), (first.Status, first.SuccessfulSteps, first.FailedSteps));
+        var saved = (await news.ReadDigestAsync(ct)).Where(entry => entry.SubscriptionId == sample.Id).ToArray();
+        Assert.Equal(3, saved.Length);
+        Assert.All(saved, entry =>
+        {
+            Assert.StartsWith("Sample:", entry.Title);
+            Assert.False(string.IsNullOrWhiteSpace(entry.Excerpt));
+            Assert.Null(entry.Url);
+            Assert.Equal(ArticleAvailability.FeedExcerptOnly, entry.ArticleStatus);
+        });
+
+        var queued = await QueueAsync(alice);
+        await settings.SetEnabledAsync(featureId, false, ct);
+        await Assert.ThrowsAsync<FeedInputException>(() => read.ReadAsync(ct));
+        await AssertHiddenAsync(alice);
+        var skipped = await RunRefreshAsync(alice, worker, queued);
+        Assert.Equal((WorkItemStatus.Completed, 0, 0), (skipped.Status, skipped.SuccessfulSteps, skipped.FailedSteps));
+
+        await settings.SetEnabledAsync(featureId, true, ct);
+        var beforeOptOut = Assert.Single(await news.ListAsync(ct), feed => feed.Id == sample.Id);
+        var repeat = await RunRefreshAsync(alice, worker, await QueueAsync(alice));
+        Assert.Equal("No new or updated news.", repeat.Message);
+        Assert.Equal(saved, (await news.ReadDigestAsync(ct)).Where(entry => entry.SubscriptionId == sample.Id));
+
+        await alice.Providers.SetEnabledAsync(providerId, false, ct);
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => read.ReadAsync(ct));
+        await AssertHiddenAsync(alice);
+        await alice.Providers.SetEnabledAsync(providerId, true, ct);
+        Assert.True(Assert.Single(await settings.ListAsync(ct), choice => choice.Id == featureId).Enabled);
+        Assert.Equal(sample.Id, Assert.Single(await news.ListAsync(ct), feed => feed.Id != rss).Id);
+        Assert.NotNull(beforeOptOut.LastSuccessfulRefreshAtUtc);
+        Assert.Empty(await bob.News.Subscriptions.ListAsync(ct));
+        Assert.Empty(await bob.News.Subscriptions.ReadDigestAsync(ct));
+
+        var pending = await QueueAsync(alice);
+        await using var production = BuildProduction(database.ConnectionString);
+        await using var productionUser = await production.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(aliceId));
+        await AssertHiddenAsync(productionUser);
+        var productionWorker = production.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
+        Assert.Equal(0, (await RunRefreshAsync(productionUser, productionWorker, pending)).SuccessfulSteps);
+        Assert.Equal(0, transport.Calls);
+        Assert.Empty(chat.ReceivedCalls());
+
+        Task<WorkItemProgress> QueueAsync(ITayOsUser user) =>
+            user.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
+
+        async Task<WorkItemProgress> RunRefreshAsync(ITayOsUser user, JobWorker jobWorker, WorkItemProgress job)
+        {
+            Assert.True(await jobWorker.ClaimAndRunAsync(ct));
+            return Assert.IsType<WorkItemProgress>(await user.Jobs.GetByIdAsync(job.Id, ct));
+        }
+
+        async Task AssertHiddenAsync(ITayOsUser user)
+        {
+            Assert.Null(await user.ReadFeedAsync(sample.Id, ct));
+            Assert.Equal(rss, Assert.Single(await user.News.Subscriptions.ListAsync(ct)).Id);
+            Assert.Equal(rss, Assert.Single(await user.News.Subscriptions.ReadDigestAsync(ct)).SubscriptionId);
+        }
+    }
+
+    private sealed class UnexpectedNewsHttp : IHttpMessageHandlerBuilderFilter
+    {
+        internal int Calls;
+
+        public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder =>
+        {
+            next(builder);
+            if (builder.Name == "news-public")
+                builder.AdditionalHandlers.Add(new Fail(this));
+        };
+
+        private sealed class Fail(UnexpectedNewsHttp owner) : DelegatingHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                Interlocked.Increment(ref owner.Calls);
+                throw new InvalidOperationException("Sample News must not fetch HTTP.");
+            }
+        }
     }
 
     private static WebApplication BuildProduction(string connectionString)

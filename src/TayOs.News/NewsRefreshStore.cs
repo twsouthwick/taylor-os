@@ -15,6 +15,7 @@ internal sealed record NewsRefreshAccess(Guid Revision, bool FeedSignInRequired,
 internal interface INewsRefreshStore
 {
     Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct);
+    Task<NewsRefreshOutcome?> RefreshLocalAsync(JobContext context, Guid id, CancellationToken ct);
     Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, IFeedStateUpdate? stateUpdate,
         IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
         string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null);
@@ -32,7 +33,7 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
     public async Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        return await db.NewsSubscriptions.Where(feed => feed.Id == id && !feed.IsPaused)
+        return await NewsLocalFeeds.WebSubscriptions(db).Where(feed => feed.Id == id && !feed.IsPaused)
             .Select(feed => new NewsRefreshState(feed.LastRefreshExecutionId, feed.LastRefreshJobId, feed.LastRefreshChangedEntries, feed.RefreshError,
                 feed.RefreshErrorIsTransient, feed.CredentialRevision, feed.FeedSignInRequired,
                 Credential(db, id, NewsCredentialUse.Feed).FirstOrDefault(),
@@ -42,6 +43,48 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
     private static IQueryable<NewsCredentialView> Credential(TayOsDbContextBase db, Guid id, NewsCredentialUse use) =>
         db.NewsCredentials.Where(row => row.SubscriptionId == id && row.Use == use)
             .Select(row => new NewsCredentialView(row.SubscriptionId, row.Use, row.Origin, row.Status, row.AllowRemoteArticleText));
+
+    public async Task<NewsRefreshOutcome?> RefreshLocalAsync(JobContext context, Guid id, CancellationToken ct)
+    {
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        var db = locked.Db;
+        var lease = context.Job.Lease;
+        RequireLeaseOwner(db, lease);
+        var source = await context.User.ReadFeedAsync(id, ct);
+        if (source is null || !NewsLocalFeeds.IsLocal(source) || source.Features.Get<IFeedEntriesFeature>() is not { } read)
+            return null;
+
+        var feed = await db.NewsSubscriptions.SingleOrDefaultAsync(feed => feed.Id == id, ct);
+        if (feed is not null && feed.FeedUrl != source.Url.AbsoluteUri)
+            throw new InvalidOperationException("A local News source conflicts with an existing subscription.");
+        if (feed?.LastRefreshExecutionId == context.Job.ExecutionId)
+            return new NewsRefreshOutcome(feed.LastRefreshChangedEntries, null, false);
+
+        if (jobs is null || await jobs.LockLeaseAsync(db, lease, ct) != JobLeaseState.Held)
+            throw new OperationCanceledException("The news refresh was cancelled or lost its lease.", ct);
+
+        // Only the typed local reader runs here; local entries never enter the article fetch pipeline.
+        var response = await read.ReadAsync(ct);
+        if (feed is null)
+        {
+            feed = new NewsSubscription { OwnerId = db.RequiredOwnerId, Id = id, FeedUrl = source.Url.AbsoluteUri, Title = source.Title };
+            db.NewsSubscriptions.Add(feed);
+        }
+        var now = time.GetUtcNow();
+        var items = response.Entries?.Select(item => item with { Url = null }).ToArray() ?? [];
+        var articles = items.ToDictionary(item => item.Key, item => item.Excerpt is null
+            ? new SourceArticle(ArticleAvailability.Unavailable, "This local source did not provide an excerpt.", null)
+            : new SourceArticle(ArticleAvailability.FeedExcerptOnly, "This local source provides an excerpt only.", null));
+        var changed = await SaveEntriesAsync(db, feed, items, articles, now, privateFeed: false, ct);
+        feed.LastSuccessfulRefreshAtUtc = now;
+        feed.LastRefreshExecutionId = context.Job.ExecutionId;
+        feed.LastRefreshJobId = lease.JobId;
+        feed.LastRefreshChangedEntries = changed;
+        await db.SaveChangesAsync(ct);
+        await locked.CommitAsync(ct);
+        changes.Publish(lease.OwnerId, ChangeTopic.News);
+        return new NewsRefreshOutcome(changed, null, false);
+    }
 
     public async Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, IFeedStateUpdate? stateUpdate,
         IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,

@@ -124,7 +124,13 @@ internal sealed class NewsRefresh(
         CancellationToken ct)
     {
         var previous = await store.ReadAsync(id, ct);
-        if (previous is null || previous.FeedSignInRequired)
+        if (previous is null)
+        {
+            var local = await context.User.ReadFeedAsync(id, ct);
+            return local is not null && NewsLocalFeeds.IsLocal(local)
+                ? await store.RefreshLocalAsync(context, id, ct) : null;
+        }
+        if (previous.FeedSignInRequired)
         {
             return null;
         }

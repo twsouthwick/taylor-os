@@ -71,7 +71,7 @@ internal sealed class UserFeedEntries(ITayOsUser user) : IUserFeedRefresh
     private async Task<List<IFeedSource>> BindAllAsync(IChangeToken changed, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        var feeds = await db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Id)
+        var feeds = await NewsLocalFeeds.WebSubscriptions(db).AsNoTracking().OrderBy(feed => feed.Id)
             .Select(feed => new
             {
                 feed.Id, feed.FeedUrl, feed.Title, feed.CredentialRevision, feed.FeedSignInRequired, feed.IsPaused,
