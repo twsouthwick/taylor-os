@@ -62,7 +62,7 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
 
     private sealed class SavedTodayInbox(InboxStore inbox, InboxBriefingStore briefings) : ISavedTodayInbox
     {
-        public Task<InboxToday> ReadNeedsYouAsync(CancellationToken ct) => inbox.GetTodayAsync(ct);
+        public Task<InboxToday> ReadNeedsYouAsync(CancellationToken ct) => inbox.ReadForPaperAsync(ct);
         public Task<InboxBriefing?> ReadBriefingAsync(string alias, CancellationToken ct) => briefings.ReadAsync(alias, ct);
     }
 }

@@ -542,7 +542,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Contains(inbox.Inbox.Messages, message => message.MailboxAlias == real && message.Subject == SyncProvider.Subject);
         var selected = Assert.IsType<InboxMessageView>(await alice.Mail.Inbox.GetMessageAsync(alias, messageId, ct));
         Assert.StartsWith("Sample:", selected.Subject, StringComparison.Ordinal);
-        Assert.Contains("dashboard", (await alice.Mail.Content.ReadMessageAsync(alias, messageId, ct))?.Body);
+        var content = Assert.IsType<MailContent>(await alice.Mail.Content.ReadMessageAsync(alias, messageId, ct));
+        Assert.Contains("dashboard", content.Body);
+        await alice.Mail.Classifications.SaveAsync(null, [new(content.Id, content.Subject, MailCategory.Read, "Sample reason.")], ct);
+        var liveInbox = await alice.Mail.Inbox.GetTodayAsync(ct);
+        Assert.Contains(liveInbox.NeedsYou.Messages, message => message.MailboxAlias == alias && message.MessageId == messageId);
         var bodies = Assert.IsAssignableFrom<IMessageBodyFeature>(mailAccount.Features.Get<IMessageBodyFeature>());
         Assert.Contains("Open Mail", (await bodies.ReadBodyAsync(messageId, _ => Task.CompletedTask, ct)).Body);
         Assert.Null(await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
@@ -563,6 +567,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             .Days[0].Events, entry => entry.Id == "sample-demo-day");
         var paper = await aliceScope.ServiceProvider.GetRequiredService<ITodayPaperSource>().ReadAsync(TimeZoneInfo.Utc, null, ct);
         Assert.Empty(paper.Agenda.Items);
+        Assert.DoesNotContain(paper.Correspondence.Items, item => item.Facts.MailboxAlias == alias);
 
         var staleMailJob = await QueueAsync(alias, MailJobKinds.SyncInbox);
         await settings.SetEnabledAsync("mail", false, ct);
