@@ -861,8 +861,8 @@ loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `
 Entry points hand code the user they opened, so components, endpoints and handlers don't resolve it
 from DI:
 
-- **Blazor.** A root `TayOsUserBoundary` in `Routes.razor` cascades the signed-in owner's `ITayOsUser`
-  with `IsFixed="true"`. Components take `[CascadingParameter] ITayOsUser User`; panes inherit
+- **Blazor.** `TayOsUserBoundary`, the app's interactive root (`App.razor` renders it and it renders
+  `Routes`), cascades the signed-in owner's `ITayOsUser` with `IsFixed="true"`. Components take `[CascadingParameter] ITayOsUser User`; panes inherit
   `PaneComponent.User`. Static and prerendered pages use the request's user, so they render without
   a loading state. An interactive circuit opens its own user behind a loading state, or before its
   first render when it continues a prerender, and disposes it when the circuit ends.

@@ -8,10 +8,11 @@ using TayOs.Services;
 namespace TayOs.Components;
 
 /// <summary>
-/// Hands its content the signed-in owner's <see cref="ITayOsUser"/>, cascaded with <c>IsFixed</c>. Static and prerendered
-/// renders use the user the request opened. An interactive circuit opens its own user behind a loading state and disposes
-/// it when the circuit ends; a circuit that continues a prerender opens it before its first render, so the prerendered
-/// page stays in place instead of flashing the loading state.
+/// The app's root component: hands its content, <see cref="Routes"/> by default, the signed-in owner's
+/// <see cref="ITayOsUser"/>, cascaded with <c>IsFixed</c>. Static and prerendered renders use the user the request opened.
+/// An interactive circuit opens its own user behind a loading state and disposes it when the circuit ends. A circuit that
+/// continues a prerender opens it before its first render; because the boundary is the interactive root, rendering
+/// nothing until then keeps the prerendered page on screen instead of flashing the loading state.
 /// </summary>
 public sealed class TayOsUserBoundary : ComponentBase, IAsyncDisposable
 {
@@ -21,10 +22,12 @@ public sealed class TayOsUserBoundary : ComponentBase, IAsyncDisposable
     private PersistingComponentStateSubscription? _persisting;
     private IOpenTayOsUser? _owned;
     private ITayOsUser? _user;
+    private Task? _opening;
     private bool _started;
     private bool _ready;
     private bool _disposed;
 
+    /// <summary>The content to hand the user to. Defaults to <see cref="Routes"/>.</summary>
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
 
@@ -67,14 +70,17 @@ public sealed class TayOsUserBoundary : ComponentBase, IAsyncDisposable
             else if (State.TryTakeFromJson<bool>(PrerenderedKey, out var prerendered) && prerendered)
             {
                 // Rendering nothing until the user opens keeps the prerendered markup on screen.
-                await OpenAsync();
+                await Open();
             }
         }
 
         await base.SetParametersAsync(ParameterView.Empty);
     }
 
-    protected override Task OnInitializedAsync() => _ready ? Task.CompletedTask : OpenAsync();
+    protected override Task OnInitializedAsync() => _ready ? Task.CompletedTask : Open();
+
+    // A parameter delivery that arrives while the first one awaits shares its opening rather than opening another user.
+    private Task Open() => _opening ??= OpenAsync();
 
     private async Task OpenAsync()
     {
@@ -122,17 +128,25 @@ public sealed class TayOsUserBoundary : ComponentBase, IAsyncDisposable
         }
         else if (_user is null)
         {
-            builder.AddContent(5, ChildContent);
+            builder.AddContent(5, Content);
         }
         else
         {
             builder.OpenComponent<CascadingValue<ITayOsUser>>(6);
             builder.AddComponentParameter(7, nameof(CascadingValue<ITayOsUser>.Value), _user);
             builder.AddComponentParameter(8, nameof(CascadingValue<ITayOsUser>.IsFixed), true);
-            builder.AddComponentParameter(9, nameof(CascadingValue<ITayOsUser>.ChildContent), ChildContent);
+            builder.AddComponentParameter(9, nameof(CascadingValue<ITayOsUser>.ChildContent), Content);
             builder.CloseComponent();
         }
     }
+
+    private RenderFragment Content => ChildContent ?? RenderRoutes;
+
+    private static readonly RenderFragment RenderRoutes = builder =>
+    {
+        builder.OpenComponent<Routes>(0);
+        builder.CloseComponent();
+    };
 
     public async ValueTask DisposeAsync()
     {

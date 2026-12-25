@@ -59,6 +59,24 @@ public sealed class TayOsUserBoundaryTests
     }
 
     [Fact]
+    public async Task AParameterDeliveryDuringAPendingOpenSharesItInsteadOfOpeningAnotherUser()
+    {
+        var users = new PendingUsers();
+        await using var ui = CreateContext(users, prerendered: true);
+        var boundary = Render(ui);
+
+        // The first delivery still awaits the open when the next one reaches the component's lifecycle.
+        boundary.Render(parameters => parameters.Add(p => p.ChildContent, ReadUser));
+        var user = users.Complete();
+
+        boundary.WaitForAssertion(() => Assert.Equal(Owner.ToString(), boundary.Find("output").TextContent));
+        Assert.Single(users.Opened);
+        Assert.Same(user, boundary.FindComponent<UserReader>().Instance.User);
+        await ui.DisposeComponentsAsync();
+        Assert.True(user.Disposed);
+    }
+
+    [Fact]
     public async Task APrerenderUsesTheRequestsUserWithoutOpeningOrDisposingOne()
     {
         var users = new PendingUsers();

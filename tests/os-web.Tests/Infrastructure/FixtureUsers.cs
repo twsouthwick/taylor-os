@@ -10,13 +10,14 @@ namespace TayOs.Tests.Infrastructure;
 /// <summary>
 /// Hands a browser fixture's pages their user as the platform does: middleware sets it in <c>HttpContext.Features</c> for
 /// prerendering, and the user boundary opens it for the circuit through <see cref="TayOsUsers"/>. A user without a change
-/// feature watches the host's <see cref="IOwnerChanges"/>.
+/// feature watches the host's <see cref="IOwnerChanges"/>. <paramref name="circuitOpening"/> lets a test hold the circuit's open.
 /// </summary>
 internal static class FixtureUsers
 {
-    public static IServiceCollection AddFixtureUsers(this IServiceCollection services, Func<ITayOsUser> create) =>
+    public static IServiceCollection AddFixtureUsers(this IServiceCollection services, Func<ITayOsUser> create,
+        Func<Task>? circuitOpening = null) =>
         services.AddSingleton(new Factory(create))
-            .AddSingleton<TayOsUsers>(provider => new Users(provider.GetRequiredService<Factory>(), provider));
+            .AddSingleton<TayOsUsers>(provider => new Users(provider.GetRequiredService<Factory>(), provider, circuitOpening));
 
     public static IApplicationBuilder UseFixtureUser(this IApplicationBuilder app) => app.Use(async (context, next) =>
     {
@@ -36,10 +37,14 @@ internal static class FixtureUsers
         }
     }
 
-    private sealed class Users(Factory factory, IServiceProvider services) : TayOsUsers
+    private sealed class Users(Factory factory, IServiceProvider services, Func<Task>? opening) : TayOsUsers
     {
-        public override ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default) =>
-            ValueTask.FromResult(factory.Open(services));
+        public override async ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
+        {
+            if (opening is not null)
+                await opening().WaitAsync(ct);
+            return factory.Open(services);
+        }
     }
 
     private sealed class Opened(ITayOsUser user) : IOpenTayOsUser
