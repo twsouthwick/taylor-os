@@ -85,7 +85,7 @@ internal sealed class NewsSourceHelpers(IEnumerable<IFeedSourceHelper> registere
     public async Task<NewsFeedPreview> PreviewAsync(string url, CancellationToken ct)
     {
         var uri = PublicHttpFetcher.ParseUrl(url);
-        var feed = await binder.ValidateFeedAsync(uri, ct);
+        var feed = await binder.ValidateFeedInputAsync(uri, ct);
         var existing = await store.ExistingAsync([.. new[] { uri.AbsoluteUri, feed.Url }.Distinct(StringComparer.Ordinal)], ct);
         return new(feed.Url, feed.Metadata.Title, feed.Metadata.SiteUrl, existing.Count != 0);
     }

@@ -84,18 +84,26 @@ internal sealed class FeedSourceBinder(ITayOsUser user, PublicHttpFetcher fetche
             return new(result.CanonicalUrl.AbsoluteUri, result.Metadata
                 ?? throw new FeedInputException("The feed returned no metadata."));
         }
-        catch (ProviderDisabledException ex)
-        {
-            throw new FeedInputException(ex.Message);
-        }
         finally
         {
             await FeatureHostLifetime.ReleaseAsync(source);
         }
     }
 
+    internal async Task<ValidatedFeed> ValidateFeedInputAsync(Uri url, CancellationToken ct)
+    {
+        try
+        {
+            return await ValidateFeedAsync(url, ct);
+        }
+        catch (ProviderDisabledException ex)
+        {
+            throw new FeedInputException(ex.Message);
+        }
+    }
+
     Task<ValidatedFeed> INewsFeedValidator.ValidateFeedAsync(string url, CancellationToken ct) =>
-        ValidateFeedAsync(PublicHttpFetcher.ParseUrl(url), ct);
+        ValidateFeedInputAsync(PublicHttpFetcher.ParseUrl(url), ct);
 
     private async ValueTask<IFeedSource> BindAsync(Source source, Guid revision, bool credentialRequired,
         NewsRequestCredential? credential, bool paused, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> fetch,

@@ -39,6 +39,11 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, FeedSourceBinder bi
                 ? NewsOpmlSyncResult.Unchanged(read.StateUpdate)
                 : await ResolveAsync(state, source.Title, read.StateUpdate, read.Metadata, read.Entries, ct);
         }
+        catch (ProviderDisabledException ex)
+        {
+            await lists.FailAsync(context.Job.Lease, id, ex.Message, ct);
+            throw;
+        }
         catch (FeedInputException ex)
         {
             await lists.FailAsync(context.Job.Lease, id, ex.Message, ct);

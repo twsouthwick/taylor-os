@@ -110,7 +110,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddJobSystemStore();
         builder.TayOs.AddConnectedAccountResolver();
         services.AddSingleton<ConnectedAccountScopes>();
-        services.TryAddSingleton(TestAccountProviders.Settings(name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
+        services.TryAddSingleton(new ConnectedAccountSettings(builder.TayOs.AccountProviders,
+            name => name == "GOOGLE_CLIENT_ID" ? GoogleClientId : null));
         foreach (var definition in builder.TayOs.AccountProviders.ToArray())
         {
             var provider = definition.Kind.Id;

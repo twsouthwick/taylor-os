@@ -176,6 +176,6 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
     public Task<bool> UnfollowOpmlAsync(Guid id, CancellationToken ct = default) => lists.RemoveAsync(id, ct);
 
     private Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct) =>
-        binder.ValidateFeedAsync(uri, ct);
+        binder.ValidateFeedInputAsync(uri, ct);
 
 }
