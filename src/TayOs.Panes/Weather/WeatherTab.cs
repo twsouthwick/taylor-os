@@ -10,8 +10,8 @@ namespace TayOs.Components.Panes.Weather;
 
 public sealed class WeatherTab : ControlPane
 {
-    [Inject] private IWeatherPaneInputs Inputs { get; set; } = default!;
-    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
+    private IWeatherPaneInputs Inputs => RequireUserFeature<IWeatherPaneInputs>();
+    private IAgentOrchestratorService Orchestrator => RequireUserFeature<IAgentOrchestratorService>();
     [Inject] private IJSRuntime Js { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;

@@ -44,3 +44,18 @@
     --on-accent: #fff;
     --shadow: #1838250d;
 }
+
+:root[data-theme="violet"] {
+    color-scheme: light;
+    --canvas: #f2eae3;
+    --surface: #fdf9f5;
+    --surface-muted: #efe4dc;
+    --text: #33231d;
+    --text-muted: #665249;
+    --line: #e2d4ca;
+    --control-border: #8b7369;
+    --accent: #7b4868;
+    --accent-soft: #f5dfe4;
+    --on-accent: #fff;
+    --shadow: #3a22190d;
+}

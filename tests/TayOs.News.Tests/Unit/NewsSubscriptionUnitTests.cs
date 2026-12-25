@@ -46,7 +46,6 @@ public sealed class NewsSubscriptionUnitTests
         factory.CreateDbContextAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException(
             "An exception has been raised that is likely due to a transient failure.", new SyntheticDbException()));
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Loading subscriptions must not fetch feeds."));
-        context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
         context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         var owner = Guid.NewGuid();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));

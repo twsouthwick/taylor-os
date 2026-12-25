@@ -10,8 +10,8 @@ public partial class AccountFolders
 {
     [Parameter, EditorRequired] public string Alias { get; set; } = "";
 
-    [Inject] private IMailFolderSelection Selection { get; set; } = default!;
-    [Inject] private IAccountFolderTree Tree { get; set; } = default!;
+    private IMailFolderSelection Selection => RequireUserFeature<IUserMail>().FolderSelection;
+    private IAccountFolderTree Tree => RequireUserFeature<IAccountFolderTree>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<AccountFolders> Logger { get; set; } = default!;
 

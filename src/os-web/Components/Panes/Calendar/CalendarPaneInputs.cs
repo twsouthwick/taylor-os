@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes.Calendar;
@@ -9,13 +8,28 @@ internal static class CalendarPaneInputs
     {
         if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(ICalendarAgenda)))
             return services;
-        services.TryAddScoped<ICalendarPaneSource, CalendarPaneSource>();
-        return services.AddConnectedAccountAccessGaps().AddPaneView<CalendarPaneView>();
+        return services.AddPaneView<CalendarPaneView>();
+    }
+
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
+    {
+        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            await next();
+            CalendarPaneSource.Attach(context.Host, context.Services);
+        }
     }
 
     // Calendar and Today share this adapter; neither needs the module's internal types.
     private sealed class CalendarPaneSource(ICalendarAgenda agenda, IConnectedAccountAccessGaps gaps) : ICalendarPaneSource
     {
+        internal static void Attach(ITayOsUser user, IServiceProvider services)
+        {
+            if (user.Features.Get<ICalendarAgenda>() is { } agenda)
+                user.Features.Set<ICalendarPaneSource>(new CalendarPaneSource(agenda,
+                    ActivatorUtilities.CreateInstance<ConnectedAccountAccessGaps>(services, user)));
+        }
+
         public Task<CalendarAccount[]> ReadAsync(CancellationToken ct) => agenda.ReadAsync(ct);
         public Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) => agenda.ReadUnsuccessfulSyncsAsync(ct);
 

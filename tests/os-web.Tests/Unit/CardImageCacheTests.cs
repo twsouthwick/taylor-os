@@ -14,6 +14,7 @@ using TayOs.Cards;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -243,6 +244,14 @@ public sealed class CardImageCacheTests
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
             policy => policy.RequireAuthenticatedUser().RequireAssertion(context => OwnerIdentity.GetOwnerId(context.User) is not null));
         var app = builder.Build();
+        app.UseAuthentication();
+        app.Use((HttpContext context, RequestDelegate next) =>
+        {
+            if (OwnerIdentity.GetOwnerId(context.User) is { } owner)
+                context.Features.Set(TestUsers.Features(owner));
+            return next(context);
+        });
+        app.UseAuthorization();
         app.MapCardImages();
         app.MapGet("/test/sign-in/{owner:bool}", (bool owner, Guid? id, HttpContext context) => context.SignInAsync(
             new ClaimsPrincipal(new ClaimsIdentity(owner ? [new Claim(OwnerIdentity.ClaimType, (id ?? Guid.NewGuid()).ToString())] : [], scheme))));

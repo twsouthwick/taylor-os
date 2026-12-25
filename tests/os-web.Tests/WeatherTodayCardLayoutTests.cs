@@ -10,6 +10,7 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using WeatherCondition = TayOs.Weather.WeatherCondition;
 
@@ -157,11 +158,13 @@ public sealed class WeatherTodayCardLayoutTests : IAsyncLifetime
             inputs.ReadWeatherAsync(default!, default).ReturnsForAnyArgs(report);
             inputs.ReadAlertsAsync(default!, default).ReturnsForAnyArgs(new AlertReport(Now, AlertCoverage.Covered, alerts));
             await using var ui = new BunitContext();
-            ui.Services.AddLogging().AddSingleton(inputs).AddSingleton<TimeProvider>(new FakeTimeProvider(Now.AddMinutes(10)))
-                .AddSingleton(Substitute.For<IPaneFailures>()).AddSingleton<IOwnerChanges>(new NoChanges())
+            var owner = Guid.NewGuid();
+            ui.CascadeUser(owner, new NoChanges()).Features.Set(inputs);
+            ui.Services.AddLogging().AddSingleton<TimeProvider>(new FakeTimeProvider(Now.AddMinutes(10)))
+                .AddSingleton(Substitute.For<IPaneFailures>())
                 .AddSingleton(new PaneRoutes([new WeatherPaneView()]));
             var card = ui.Render<WeatherTodayCard>(parameters => parameters
-                .Add(p => p.Context, new PaneViewContext([], null, default, default, OwnerId: Guid.NewGuid())));
+                .Add(p => p.Context, new PaneViewContext([], null, default, default, OwnerId: owner)));
             card.WaitForAssertion(() => Assert.NotEmpty(card.FindAll(".weather-today__place, [data-state=weather-today-no-default]")));
             cards.Add($"""<div class="side" data-case="{name}">{card.Markup}</div>""");
         }

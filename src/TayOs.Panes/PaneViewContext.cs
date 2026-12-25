@@ -38,6 +38,9 @@ public abstract class PaneComponent : ComponentBase, IDisposable
     [CascadingParameter]
     public ITayOsUser? User { get; set; }
 
+    protected T RequireUserFeature<T>() where T : class => User?.Features.Get<T>()
+        ?? throw new InvalidOperationException($"The pane's user is missing the {typeof(T).Name} feature.");
+
     /// <summary>
     /// Reloads and re-renders whenever <paramref name="topic"/> changes for the cascaded user, until the pane is disposed.
     /// Overlapping changes run one more reload after the current one. Does nothing without a user.

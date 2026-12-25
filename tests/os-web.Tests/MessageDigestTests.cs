@@ -396,17 +396,14 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         await using var ui = new BunitContext();
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         var alice = host.Test.Alice;
+        var user = alice.GetRequiredService<ITayOsUser>();
+        ui.Services.AddCascadingValue(_ => user);
         ui.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, host.Test.OwnerId.ToString()));
         ui.Services.AddLogging()
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now))
-            .AddSingleton(alice.GetRequiredService<IOwnerChanges>())
-            .AddSingleton(alice.GetRequiredService<IMessageThreadSource>())
-            .AddSingleton(alice.GetRequiredService<IMessageDigests>())
-            .AddSingleton(alice.GetRequiredService<ICurrentUser>())
-            .AddSingleton(Substitute.For<IAgentOrchestratorService>())
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
-            .AddSharedPaneInputs()
-            .AddMessagesPaneInputs();
+            .AddSharedPaneInputs();
+        await new MessagesPaneInputs.Link().BindAsync(user, ui.Services);
         var tab = ui.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
             new PaneViewContext([], null, default, default, OwnerId: host.Test.OwnerId)));
 

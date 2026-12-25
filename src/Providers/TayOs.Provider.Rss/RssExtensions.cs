@@ -17,6 +17,7 @@ public static class RssExtensions
                 .AddFeatureProvider<IFeedFeatureContext, RssFeedProvider>()
                 .AddDbModelPlugin<RssFeedStateModel>()
                 .AddFeedSourceHelper<YouTubeSourceHelper>()
+                .AddFeedSourceHelper<WsdotSourceHelper>()
                 .AddFeedRobotsExemption(YouTubeSourceHelper.FeedBase);
         }
     }

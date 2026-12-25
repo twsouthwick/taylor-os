@@ -7,7 +7,7 @@ namespace TayOs.Components.Panes.Weather;
 
 public sealed class WeatherPlacesSettingsTab : ControlPane
 {
-    [Inject] private IWeatherSettingsInputs Inputs { get; set; } = default!;
+    private IWeatherSettingsInputs Inputs => RequireUserFeature<IWeatherSettingsInputs>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<WeatherPlacesSettingsTab> Logger { get; set; } = default!;
     [Inject] private PaneRoutes Routes { get; set; } = default!;

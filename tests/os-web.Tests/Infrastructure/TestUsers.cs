@@ -125,6 +125,9 @@ internal static class TestUsers
         return user;
     }
 
+    public static ValueTask BindAsync(this IFeatureProvider<IUserFeatureContext> link, ITayOsUser user, IServiceProvider services) =>
+        link.AddFeaturesAsync(new LinkContext(user, services), () => ValueTask.CompletedTask, default);
+
     private sealed record LinkContext(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
     {
         public void Watch(ChangeTopic topic) { }

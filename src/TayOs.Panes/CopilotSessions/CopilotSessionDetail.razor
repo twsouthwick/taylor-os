@@ -1,6 +1,5 @@
 @using Microsoft.Extensions.Logging
 @inherits PaneControlComponent<CopilotSessionDetailData>
-@inject ICopilotSessionsPaneSource Sessions
 @inject IPaneFailures Failures
 @inject TimeProvider Clock
 @inject ILogger<CopilotSessionDetail> Logger
@@ -98,6 +97,7 @@ else
 }
 
 @code {
+    private ICopilotSessionsPaneSource Sessions => RequireUserFeature<ICopilotSessionsPaneSource>();
     public const int PageSize = 100;
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 

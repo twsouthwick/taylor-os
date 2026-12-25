@@ -54,7 +54,6 @@ internal static class CardImageRegistration
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(CardImageCache.HttpClientName),
                 sp.GetRequiredService<CardImagePolicy>(), sp.GetRequiredService<TimeProvider>(),
                 sp.GetRequiredService<ILogger<CardImageCache>>()));
-            services.TryAddScoped<ICardImageStore, CardImageCache.OwnerImages>();
             return services;
         }
     }
