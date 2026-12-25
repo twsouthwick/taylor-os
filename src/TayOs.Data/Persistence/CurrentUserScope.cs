@@ -4,9 +4,6 @@ namespace TayOs.Services;
 
 internal sealed class CurrentUserScope : ICurrentUser
 {
-    private static readonly Func<TayOsUser> SystemScope = () =>
-        throw new UnauthorizedAccessException("A system scope has no Taylor OS user.");
-
     private Func<TayOsUser>? _getUser;
 
     public TayOsUser User => Volatile.Read(ref _getUser)?.Invoke()
@@ -29,15 +26,5 @@ internal sealed class CurrentUserScope : ICurrentUser
         var scope = new CurrentUserScope();
         scope.Bind(TayOsUser.ForTest(ownerId));
         return scope;
-    }
-
-    internal void MarkSystem() => Bind(SystemScope);
-
-    internal void RequireSystem()
-    {
-        if (!ReferenceEquals(Volatile.Read(ref _getUser), SystemScope))
-        {
-            throw new UnauthorizedAccessException("A Taylor OS system scope is required.");
-        }
     }
 }

@@ -198,9 +198,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
             new(contexts.For(id), new TestCurrentUser(id), protection, TimeProvider.System, jobs(id));
         JobQueue queue(Guid id) => new(new UserDbContextFactory(new TestCurrentUser(id), factory), new TestCurrentUser(id),
             signals, jobData, changes, registrations: TestJobRegistrations.Platform);
-        var system = new CurrentUserScope();
-        system.MarkSystem();
-        var systemJobs = new JobSystemStore(new SystemDbContextFactory(system, factory),
+        var systemJobs = new JobSystemStore(new SystemDbContextFactory(factory),
             Options.Create(new JobRunnerOptions { MaxConcurrency = 1 }), changes, signals, jobData,
             attemptObservers: [new CopilotSessionLifecycle(jobs(owner))]);
         foreach (var id in new[] { owner, other })

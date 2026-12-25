@@ -33,13 +33,12 @@ public sealed class JobWorkerTests
         claims.ClaimAsync(default).Returns(alice, bob);
         var registrations = new ServiceCollection().AddScoped<IJobClaimStore>(sp =>
         {
-            sp.GetRequiredService<CurrentUserScope>().RequireSystem();
             Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
             return claims;
         });
         registrations.AddScoped<IJobLeaseStore>(sp =>
         {
-            sp.GetRequiredService<CurrentUserScope>().RequireSystem();
+            Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
             return queue;
         });
         Func<IServiceProvider, JobContext, Task<JobOutcome>>? run = null;
@@ -61,7 +60,6 @@ public sealed class JobWorkerTests
             Assert.Equal(execution.Job.Id == alice.Id ? alice.OwnerId : bob.OwnerId, user.User.Id);
             Assert.Equal(user.User.Id, execution.User.Id);
             Assert.Same(sp.GetRequiredService<ITayOsUser>(), execution.User);
-            Assert.Throws<UnauthorizedAccessException>(sp.GetRequiredService<CurrentUserScope>().RequireSystem);
             return new(Partial, "Done.");
         };
         var handler = JobRegistration.For<DashboardJobPayload>(kind, replaySafe: true);

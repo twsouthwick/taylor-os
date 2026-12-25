@@ -462,9 +462,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
 
         public JobSystemStore CreateSystemJobs(int capacity)
         {
-            var scope = new CurrentUserScope();
-            scope.MarkSystem();
-            return new(new SystemDbContextFactory(scope, Factory), QueueOptions(capacity), Changes, _signals, JobData);
+            return new(new SystemDbContextFactory(Factory), QueueOptions(capacity), Changes, _signals, JobData);
         }
 
         private static IOptions<JobRunnerOptions> QueueOptions(int capacity) =>
