@@ -1,5 +1,7 @@
 using TayOs.Plugins;
 
+using TayOs.Services;
+
 namespace TayOs.Calendar;
 
 public static class CalendarModule
@@ -8,14 +10,12 @@ public static class CalendarModule
     {
         public ITayOsBuilder AddCalendar() => builder
             .AddCalendarModel()
-            .AddCalendarStore()
+            .AddFeatureProvider<IUserFeatureContext, UserCalendarLink>()
             .AddCalendarAgenda()
-            .AddCalendarAgendaCache()
             .AddTodayPaperContributor<CalendarPaperContributor>()
             .AddCalendarAgentTools()
             .AddCalendarSync()
-            .AddCalendarChangePlans()
-            .AddCalendarChangeSafety()
+            .AddRetentionPolicy<CalendarRetention>()
             .AddCalendarChangeJobs();
     }
 }

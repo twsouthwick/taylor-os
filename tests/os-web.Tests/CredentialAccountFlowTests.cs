@@ -147,6 +147,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal("password", password.GetAttribute("type"));
         Assert.Null(address.GetAttribute("value"));
         Assert.Null(password.GetAttribute("value"));
+        Assert.Equal("Use an app-specific password.", form.Find($"#{password.GetAttribute("aria-describedby")}").TextContent);
+        Assert.Null(address.GetAttribute("aria-describedby"));
         Assert.Null(form.Find("input[name='displayName']").GetAttribute("value"));
         Assert.Equal("Verify and update", form.Find("button[type='submit']").TextContent);
     }
@@ -176,6 +178,28 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var error = await Assert.ThrowsAsync<AccountProviderException>(() => client.SendAsync(request));
         Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
         Assert.Equal([Address, "https://calendar.example.test/same-origin"], addresses);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task CredentialClientFollowsSameOriginPropfindRedirectsWithTheirBody()
+    {
+        var requests = new List<(string Method, string Path, string Body)>();
+        using var transport = new ResponseTransport(request =>
+        {
+            requests.Add((request.Method.Method, request.RequestUri!.AbsolutePath, request.Content!.ReadAsStringAsync().Result));
+            Assert.Equal(OldSecret, request.Headers.Authorization?.Parameter);
+            return request.RequestUri.AbsolutePath == "/.well-known/caldav"
+                ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("/dav/", UriKind.Relative) } }
+                : new HttpResponseMessage(HttpStatusCode.MultiStatus);
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider());
+        using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"));
+        using var request = new HttpRequestMessage(new HttpMethod("PROPFIND"), "/.well-known/caldav") { Content = new StringContent("<propfind/>") };
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.MultiStatus, response.StatusCode);
+        Assert.Equal([("PROPFIND", "/.well-known/caldav", "<propfind/>"), ("PROPFIND", "/dav/", "<propfind/>")], requests);
+        Assert.Equal("https://calendar.example.test/dav/", response.RequestMessage?.RequestUri?.AbsoluteUri);
     }
 
     [Fact]
@@ -243,7 +267,10 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     {
         public static readonly AccountProviderKind ServerKind = new(ProviderId, "Synthetic server");
         public static readonly AccountCredentialField[] Fields =
-            [new("address", "Server address", AccountCredentialFieldKind.Address), new("password", "Password", AccountCredentialFieldKind.Secret)];
+            [
+                new("address", "Server address", AccountCredentialFieldKind.Address),
+                new("password", "Password", AccountCredentialFieldKind.Secret) { Help = "Use an app-specific password." }
+            ];
         public AccountProviderKind Kind => ServerKind;
 
         public ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields) =>

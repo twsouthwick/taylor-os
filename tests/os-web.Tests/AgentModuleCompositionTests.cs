@@ -99,13 +99,13 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
         services.AddSingleton(grants);
         services.AddSingleton<IChatClient>(chat);
-        services.AddSingleton(new AccountsLink(accounts));
+        services.AddSingleton(accounts);
         services.AddSingleton(new UserMailOverrides { Content = _ => mail, Briefings = _ => inbox });
         services.AddJobSystemStore();
         builder.TayOs.AddPlatform().AddSystemDbContextFactory().AddAgents().AddBuiltInAgent(new(
             "test.module-reads", "1", "Module reads", "Read selected sources.", "Summarize selected sources.",
-            [.. sources.Select(source => new BuiltInAgentTool(source.Id, Required: false))]));
-        builder.TayOs.AddFeatureProvider<IUserFeatureContext, AccountsLink>(order: -10);
+            [.. sources.Select(source => new BuiltInAgentTool(source.Id, Required: false))]))
+            .AddFeatureProvider<IUserFeatureContext, SyntheticSources>(order: 100);
         if (omitted != Mail) UserMailOverrides.Register(builder.TayOs.AddMail());
         if (omitted != News) builder.TayOs.AddNews();
         if (omitted != Calendar) builder.TayOs.AddCalendar();
@@ -203,13 +203,14 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         }
     }
 
-    /// <summary>Adds the synthetic accounts to each built user.</summary>
-    private sealed class AccountsLink(IConnectedAccount[] accounts) : IFeatureProvider<IUserFeatureContext>
+    private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda) : IFeatureProvider<IUserFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             foreach (var account in accounts)
                 context.Host.Features.AddKeyed(account.Alias, account);
+            if (context.Host.Features.Get<ICalendarAgenda>() is not null)
+                context.Host.Features.Set(agenda);
             return next();
         }
     }

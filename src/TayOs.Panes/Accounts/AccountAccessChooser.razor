@@ -44,7 +44,11 @@
                     @field.Label
                     <input name="@field.FormName" type="@FieldType(field.Kind)" required="@field.Required"
                            maxlength="4096" autocomplete="@(field.Kind == AccountCredentialFieldKind.Secret ? "new-password" : "off")"
-                           spellcheck="false" autocapitalize="none" />
+                           spellcheck="false" autocapitalize="none" aria-describedby="@HelpId(field)" />
+                    @if (field.Help is { } help)
+                    {
+                        <small id="@HelpId(field)" class="account-access__help">@help</small>
+                    }
                 </label>
             }
         </fieldset>
@@ -90,6 +94,8 @@
 
     private string SubmitLabel => Provider.CredentialFields is null ? $"Continue to {Provider.SignInService} sign-in"
         : AddingAccount ? "Verify and connect" : "Verify and update";
+
+    private static string? HelpId(AccountCredentialField field) => field.Help is null ? null : $"credential-help-{field.Name}";
 
     private static string FieldType(AccountCredentialFieldKind kind) => kind switch
     {

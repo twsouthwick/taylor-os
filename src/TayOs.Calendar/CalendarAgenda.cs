@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Models;
 using TayOs.Plugins;
@@ -20,7 +21,7 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
         for (var i = 0; i < settings.Length; i++)
         {
             var (account, excluded, syncedAt) = settings[i];
-            var snapshot = await cache.ReadAsync(CacheScope.Connection(user.Id, account.Alias, account.CacheGeneration), ct);
+            var snapshot = await cache.ReadAsync(account.Alias, account.CacheGeneration, ct);
             var now = clock.GetUtcNow();
             var due = syncedAt is { } synced && (snapshot is null || now - synced >= CalendarAgendaCache.RefreshInterval);
             accounts[i] = new(account.Alias, account.DisplayName, snapshot, excluded, syncedAt)
@@ -39,7 +40,7 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
         {
             return null;
         }
-        var snapshot = await cache.ReadAsync(CacheScope.Connection(user.Id, alias, settings.Account.CacheGeneration), ct);
+        var snapshot = await cache.ReadAsync(alias, settings.Account.CacheGeneration, ct);
         return snapshot?.Calendars.SingleOrDefault(calendar => calendar.Id == calendarId) is { } calendar
             ? new(calendar, CalendarStore.ReadSelectionRevisions(settings.AgentSelectionRevisions).GetValueOrDefault(calendarId))
             : null;
@@ -52,7 +53,7 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
         {
             return false;
         }
-        var snapshot = await cache.ReadAsync(CacheScope.Connection(user.Id, alias, connection.Generation), ct);
+        var snapshot = await cache.ReadAsync(alias, connection.Generation, ct);
         if (snapshot?.Calendars.Any(calendar => calendar.Id == calendarId) != true
             || !await store.SetIncludedAsync(connection, calendarId, included, ct))
         {
@@ -69,7 +70,8 @@ internal static class CalendarAgendaRegistration
     {
         internal ITayOsBuilder AddCalendarAgenda()
         {
-            builder.Builder.Services.TryAddScoped<ICalendarAgenda, CalendarAgenda>();
+            // Existing pane, Paper and agent tool consumers still take the agenda from their scope.
+            builder.Builder.Services.TryAddScoped(provider => provider.GetRequiredService<ITayOsUser>().CalendarAgenda);
             return builder;
         }
     }
