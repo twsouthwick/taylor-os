@@ -4,6 +4,7 @@ using TayOs.Accounts;
 using TayOs.Calendar;
 using TayOs.Data;
 using TayOs.Plugins;
+using TayOs.Tasks;
 
 namespace TayOs.Provider.CalDav;
 
@@ -22,6 +23,8 @@ public static class CalDavExtensions
                     CalDavAccountProvider.Fields)
                 .AddCredentialAccountAccess(CalDavAccountProvider.ProviderKind.Id, ConnectedAccountAccess.CalendarRead,
                     typeof(ICalendarReadFeature))
+                .AddCredentialAccountAccess(CalDavAccountProvider.ProviderKind.Id, ConnectedAccountAccess.TasksRead,
+                    typeof(ITaskReadFeature))
                 .AddFeatureProvider<IAccountFeatureContext, CalDavAccountFeatures>();
         }
     }
