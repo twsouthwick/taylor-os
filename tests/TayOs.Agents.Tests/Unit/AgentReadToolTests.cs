@@ -297,7 +297,7 @@ public sealed class AgentReadToolTests
                     return new CopilotTurn("Synthetic final response.", false);
                 }, new CopilotSessionErrors()));
             });
-            await ExecuteAsync(definitionId, new CopilotChatClient(factory, Options.Create(new CopilotOptions()), TimeProvider.System, _user));
+            await ExecuteAsync(definitionId, new CopilotChatClient(factory, Options.Create(new CopilotOptions()), TimeProvider.System, TestUsers.Features(Owner)));
         }
 
         public Task<JobOutcome> ExecuteAsync(string definitionId, IChatClient chat) =>

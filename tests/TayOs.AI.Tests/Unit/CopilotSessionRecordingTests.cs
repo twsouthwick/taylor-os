@@ -2,10 +2,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Data;
@@ -37,8 +39,11 @@ public sealed class CopilotSessionRecordingTests
             var session = await agent.CreateSessionAsync();
             var reply = await agent.RunAsync($"Count mail. Authorization: Bearer {Secret}", session);
             Assert.Equal("Done counting.", reply.Text);
+            Assert.Equal(1, test.OpenUsers);
         }
 
+        // The attempt opened the job owner's user for its store and disposed it when the attempt ended.
+        Assert.Equal(0, test.OpenUsers);
         var started = Assert.Single(test.Store.Sessions);
         Assert.Equal((job.OwnerId, job.Id, job.Attempts, "synthetic-agent", "synthetic-model"),
             (started.OwnerId, started.JobId, started.Attempt, started.Agent, started.Model));
@@ -167,18 +172,18 @@ public sealed class CopilotSessionRecordingTests
         {
             var services = new ServiceCollection()
                 .AddSingleton<IAgentFactory>(new ScriptedFactory(this, failure))
-                .AddScoped<ICopilotSessionStore>(sp => Store.For(sp.GetRequiredService<ICurrentUser>()))
+                .AddSingleton<IOwnerScopeFactory>(new Users(this))
                 .AddSingleton(logger ?? NullLogger<CopilotSessionJournal>.Instance)
                 .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
                 .Configure<CopilotOptions>(options => options.Model = "synthetic-model");
             services.AddTayOsCopilotSessions();
-            services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
         }
 
         public FakeSessionStore Store { get; } = new();
         public int Created { get; set; }
         public int Runs { get; set; }
+        public int OpenUsers { get; set; }
         public IAgentFactory Agents => _services.GetRequiredService<IAgentFactory>();
         public CopilotSessionJournal Journal => _services.GetRequiredService<CopilotSessionJournal>();
 
@@ -193,6 +198,34 @@ public sealed class CopilotSessionRecordingTests
         }
 
         public ValueTask DisposeAsync() => _services.DisposeAsync();
+    }
+
+    /// <summary>Opens each owner's user with the session store the AI owner link would add.</summary>
+    private sealed class Users(Harness harness) : IOwnerScopeFactory
+    {
+        public ValueTask<IOpenTayOsUser> OpenUserAsync(Guid ownerId, CancellationToken ct)
+        {
+            harness.OpenUsers++;
+            var features = new FeatureCollection();
+            features.Set(harness.Store.For(ownerId));
+            return ValueTask.FromResult<IOpenTayOsUser>(new OpenUser(harness, ownerId, features));
+        }
+
+        public ValueTask<AsyncServiceScope> CreateSystemScopeAsync() => throw new NotSupportedException();
+
+        public ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed record OpenUser(Harness Harness, Guid Id, IFeatureCollection Features) : IOpenTayOsUser
+    {
+        public IChangeToken ChangeToken => new CancellationChangeToken(CancellationToken.None);
+
+        public ValueTask DisposeAsync()
+        {
+            Harness.OpenUsers--;
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>Calls the request's first tool, if any, with a synthetic sender, then replies or fails as scripted.</summary>
@@ -219,7 +252,7 @@ public sealed class CopilotSessionRecordingTests
         }
     }
 
-    /// <summary>Records what each user's scoped session store saves.</summary>
+    /// <summary>Records what each user's session store saves.</summary>
     internal sealed class FakeSessionStore
     {
         public List<CopilotSession> Sessions { get; } = [];
@@ -227,7 +260,7 @@ public sealed class CopilotSessionRecordingTests
         public bool FailAppends { get; set; }
         public bool RefuseAppends { get; set; }
 
-        public ICopilotSessionStore For(ICurrentUser user) => new Scoped(this, user);
+        public ICopilotSessionStore For(Guid owner) => new Scoped(this, owner);
 
         private Task<Guid> StartAsync(Guid ownerId, Guid jobId, int attempt, string agent, string? model, CancellationToken ct)
         {
@@ -255,13 +288,13 @@ public sealed class CopilotSessionRecordingTests
             return Task.FromResult(true);
         }
 
-        private sealed class Scoped(FakeSessionStore log, ICurrentUser user) : ICopilotSessionStore
+        private sealed class Scoped(FakeSessionStore log, Guid owner) : ICopilotSessionStore
         {
             public Task<Guid> StartAsync(Guid jobId, int attempt, string agent, string? model, CancellationToken ct) =>
-                log.StartAsync(user.User.Id, jobId, attempt, agent, model, ct);
+                log.StartAsync(owner, jobId, attempt, agent, model, ct);
 
             public Task<bool> AppendAsync(Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload,
-                CancellationToken ct) => log.AppendAsync(user.User.Id, sessionId, sequence, type, payload);
+                CancellationToken ct) => log.AppendAsync(owner, sessionId, sequence, type, payload);
 
             public Task<IReadOnlyList<CopilotSessionView>> ListAsync(int limit, CancellationToken ct) =>
                 throw new NotSupportedException();
