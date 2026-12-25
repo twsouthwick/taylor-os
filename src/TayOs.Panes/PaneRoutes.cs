@@ -79,6 +79,7 @@ public sealed class PaneRoutes
     private readonly Dictionary<string, IPaneView> _byId;
     private readonly Dictionary<string, IPaneView> _bySegment;
     private readonly IPaneView? _default;
+    private readonly IPaneView? _setup;
 
     public PaneRoutes(IEnumerable<IPaneView> panes)
     {
@@ -86,6 +87,7 @@ public sealed class PaneRoutes
         _byId = views.ToDictionary(pane => pane.Id, StringComparer.Ordinal);
         _bySegment = views.ToDictionary(pane => pane.RouteSegment, StringComparer.OrdinalIgnoreCase);
         _default = views.SingleOrDefault(pane => pane.IsDefaultRoute);
+        _setup = views.SingleOrDefault(pane => pane.IsSetupLanding);
 
         foreach (var pane in views)
         {
@@ -119,6 +121,19 @@ public sealed class PaneRoutes
                 return bound;
 
         return null;
+    }
+
+    /// <summary>
+    /// The root path's destination when its default pane is hidden: the setup landing, if it is among the
+    /// <paramref name="available"/> panes.
+    /// </summary>
+    public PaneDestination? RootFallback(string relativeUri, IEnumerable<string> available)
+    {
+        var end = relativeUri.AsSpan().IndexOfAny('?', '#');
+        if ((end >= 0 ? end : relativeUri.Length) != 0 || _setup is null)
+            return null;
+        var panes = available.ToHashSet(StringComparer.Ordinal);
+        return _default is not null && !panes.Contains(_default.Id) && panes.Contains(_setup.Id) ? _setup.LandingDestination : null;
     }
 
     public AccountSetupIntent? FindAccountSetupIntent(string? key) =>

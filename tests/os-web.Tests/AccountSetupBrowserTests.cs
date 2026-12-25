@@ -48,9 +48,10 @@ public sealed class AccountSetupBrowserTests
         var origin = new Uri(app.Urls.Single());
 
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
-        await EnterSetupAsync(page, "Connect an account");
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 })).ToBeVisibleAsync();
+        await EnterSetupAsync(page, "Add account");
         await Expect(page.Locator(".account-card")).ToHaveCountAsync(0);
-        await CancelAsync(page, origin, "/#dashboard-heading");
+        await CancelAsync(page, origin, "/settings/accounts#dashboard-heading");
 
         accounts.Accounts = [Saved("first", Other), Saved("second", Source)];
         await page.GotoAsync(new Uri(origin, "/settings/accounts").AbsoluteUri);

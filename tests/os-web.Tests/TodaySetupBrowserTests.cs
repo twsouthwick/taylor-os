@@ -53,43 +53,35 @@ public sealed class TodaySetupBrowserTests
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
 
-        // Zero sources: one primary step, then the independent options, in keyboard order.
-        await OpenTodayAsync(page, origin);
-        var setup = page.Locator("section[aria-labelledby=today-setup-heading]");
-        await Expect(setup.GetByRole(AriaRole.Heading, new() { Name = "Get started" })).ToBeVisibleAsync();
-        Assert.Equal(["Connect an account", "Add a weather place", "Follow a feed"], await setup.Locator("a").AllTextContentsAsync());
-        Assert.Equal("primary", await setup.Locator("a").First.GetAttributeAsync("data-action"));
-        await setup.Locator("a").First.FocusAsync();
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(setup.GetByRole(AriaRole.Link, new() { Name = "Add a weather place" })).ToBeFocusedAsync();
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(setup.GetByRole(AriaRole.Link, new() { Name = "Follow a feed" })).ToBeFocusedAsync();
-        await Expect(page.Locator("a[href='today/paper'], .today-sources-toggle, .today-add-sources, #today-now-next-heading, "
-            + "#today-needs-you-heading, #today-agenda-heading, #weather-today-title")).ToHaveCountAsync(0);
+        // Zero sources: the root lands in Settings source management, and Today isn't offered.
+        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 })).ToBeVisibleAsync();
+        await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Settings");
+        await Expect(page.Locator("#pane-list a[href='./today'], .today-overview")).ToHaveCountAsync(0);
         await AssertNoGapsAsync(page, width);
 
-        await setup.GetByRole(AriaRole.Link, new() { Name = "Add a weather place" }).PressAsync("Enter");
+        await page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })
+            .GetByRole(AriaRole.Link, new() { Name = "Weather places" }).PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Weather places", Level = 2 })).ToBeVisibleAsync();
         await AssertSettingsKeyboardAsync(page, origin, width);
 
-        await OpenTodayAsync(page, origin);
+        // The first source adds Today and its reader without moving the owner out of Settings.
         var weatherPane = page.Locator("#pane-list a[href='./weather']");
+        var todayPane = page.Locator("#pane-list a[href='./today']");
         await Expect(weatherPane).ToHaveCountAsync(0);
         fixture.ChangePlaces([Place]);
         await Expect(weatherPane).ToHaveCountAsync(1);
-        await Expect(page.Locator("a[href='today/paper']")).ToHaveCountAsync(1);
+        await Expect(todayPane).ToHaveCountAsync(1);
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/news").AbsoluteUri);
         fixture.ChangePlaces([]);
         await Expect(weatherPane).ToHaveCountAsync(0);
-        await Expect(setup.GetByRole(AriaRole.Heading, new() { Name = "Get started" })).ToBeVisibleAsync();
+        await Expect(todayPane).ToHaveCountAsync(0);
 
-        // Account integration disabled: the first available alternative leads.
-        fixture.Accounts.Providers = [];
-        await OpenTodayAsync(page, origin);
-        Assert.Equal(["Add a weather place", "Follow a feed"], await setup.Locator("a").AllTextContentsAsync());
-        Assert.Equal("primary", await setup.Locator("a").First.GetAttributeAsync("data-action"));
-        await AssertNoGapsAsync(page, width);
-        fixture.Accounts.Providers = [Provider];
+        await page.GetByRole(AriaRole.Link, new() { Name = "Taylor OS", Exact = true }).PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/").AbsoluteUri);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 })).ToBeVisibleAsync();
 
         // Weather only works without a mailbox, and setup discovery moves to a compact entry.
         fixture.Places = [Place];
