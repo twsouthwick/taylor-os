@@ -69,7 +69,7 @@ public sealed class NewsFeedTests
             : Ok(new StringContent(Rss)));
         using var services = TestFeedSources.Services();
         var owner = Guid.NewGuid();
-        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
+        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.Features(owner));
         const string opml = """
             <opml version="2.0"><body>
                 <outline xmlUrl="https://corrupt.example/feed"/>
@@ -104,7 +104,7 @@ public sealed class NewsFeedTests
 
         var owner = Guid.NewGuid();
         using var services = TestFeedSources.Services();
-        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
+        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.Features(owner));
         const string opml = """
             <opml version="2.0"><body>
                 <outline xmlUrl="https://old.example/feed"/>
@@ -222,7 +222,7 @@ public sealed class NewsFeedTests
             (_, _) => throw new InvalidOperationException("The public transport must not dial the private address."), ct);
         using var fetcher = new PublicHttpFetcher(new HttpClient(publicHandler), TimeProvider.System, TimeSpan.Zero, feeds);
         using var services = TestFeedSources.Services();
-        var subscriptions = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
+        var subscriptions = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.Features(owner));
 
         var rows = await subscriptions.PreviewRowsAsync(Xml($"""<opml version="2.0"><body><outline xmlUrl="{url}"/></body></opml>"""),
             (_, _) => Task.FromResult(new HashSet<string>()), default);
@@ -335,7 +335,7 @@ public sealed class NewsFeedTests
         });
         using var services = TestFeedSources.Services();
         var owner = Guid.NewGuid();
-        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
+        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.Features(owner));
 
         var rows = await service.PreviewRowsAsync(Xml(opml), (_, _) => Task.FromResult(
             new HashSet<string>(StringComparer.Ordinal) { "https://existing.example/feed" }), default);
@@ -378,7 +378,7 @@ public sealed class NewsFeedTests
         using var fetcher = FakeFetcher(_ => throw new InvalidOperationException("Invalid OPML must not fetch feeds."));
         using var services = TestFeedSources.Services();
         var owner = Guid.NewGuid();
-        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
+        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.Features(owner));
         var error = await Assert.ThrowsAsync<FeedInputException>(() => service.PreviewRowsAsync(document,
             (_, _) => throw new InvalidOperationException("Invalid OPML must not query subscriptions."), default));
         Assert.Contains(reason, error.Message);

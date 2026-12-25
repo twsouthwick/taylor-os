@@ -8,7 +8,7 @@ internal sealed class UserFeedsLink : IFeatureProvider<IUserFeatureContext>
     public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Watch(ChangeTopic.FeedSources);
-        var entries = new UserFeedEntries(context.Host, context.Services);
+        var entries = new UserFeedEntries(context.Host);
         await entries.LoadAsync(ct);
         context.Host.Features.Set<IUserFeedRefresh>(entries);
         await next();
@@ -20,7 +20,7 @@ internal sealed class UserFeedsLink : IFeatureProvider<IUserFeatureContext>
 /// Feed credentials are read in one query, only for sources that need them. Once the feed-source change token fires, the
 /// next refresh rebinds only these entries; the user's other features are left alone.
 /// </summary>
-internal sealed class UserFeedEntries(ITayOsUser user, IServiceProvider services) : IUserFeedRefresh
+internal sealed class UserFeedEntries(ITayOsUser user) : IUserFeedRefresh
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IChangeToken? _changed;
@@ -49,7 +49,7 @@ internal sealed class UserFeedEntries(ITayOsUser user, IServiceProvider services
             }
 
             // Watch before reading, so a change that commits during the read still fires the sources' token.
-            var changed = services.GetRequiredService<IOwnerChanges>().Watch(ChangeTopic.FeedSources);
+            var changed = user.Changes.Watch(ChangeTopic.FeedSources);
             var sources = await BindAllAsync(changed, ct);
             foreach (var id in _ids)
             {
@@ -70,8 +70,7 @@ internal sealed class UserFeedEntries(ITayOsUser user, IServiceProvider services
 
     private async Task<List<IFeedSource>> BindAllAsync(IChangeToken changed, CancellationToken ct)
     {
-        var binder = services.GetRequiredService<FeedSourceBinder>();
-        await using var db = await services.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var feeds = await db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Id)
             .Select(feed => new
             {
@@ -82,10 +81,15 @@ internal sealed class UserFeedEntries(ITayOsUser user, IServiceProvider services
         var lists = await db.NewsOpmlLists.AsNoTracking().OrderBy(list => list.Id)
             .Select(list => new { list.Id, list.Url, list.Title }).ToListAsync(ct);
 
+        if (feeds.Count + lists.Count == 0)
+            return [];
+
+        var news = UserNews.Of(user);
+        var binder = news.Binder;
         var needed = feeds.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired && feed.Origin is not null)
             .Select(feed => (feed.Id, feed.CredentialRevision, feed.Origin!)).ToArray();
         // The credential store and its data protection are resolved only when a source has a feed credential.
-        var store = needed.Length == 0 ? null : services.GetRequiredService<NewsCredentialStore>();
+        var store = needed.Length == 0 ? null : news.CredentialStore;
         var inputs = store is null ? new Dictionary<Guid, NewsCredentialInput>() : await store.ReadFeedCredentialsAsync(needed, ct);
 
         var sources = new List<IFeedSource>(feeds.Count + lists.Count);

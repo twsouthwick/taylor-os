@@ -3,6 +3,23 @@ using System.Collections.Concurrent;
 namespace TayOs.News;
 
 internal sealed class NewsRefreshJobHandler(
+    IArticleReader articleReader,
+    ILogger<NewsRefreshJobHandler> logger,
+    NewsFetchCancellation cancellation,
+    ITransientFailureDetector failures) : IJobHandler<NewsRefreshPayload>
+{
+    internal static void AddServices(IServiceCollection services) =>
+        services.TryAddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
+
+    public Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobContext context, CancellationToken ct)
+    {
+        var news = UserNews.Of(context.User);
+        return new NewsRefresh(news.RefreshStore, articleReader, logger, news.CredentialStore, cancellation, failures,
+            news.OpmlSync, news.PublisherCatalog).RunAsync(payload, context, ct);
+    }
+}
+
+internal sealed class NewsRefresh(
     INewsRefreshStore store,
     IArticleReader articleReader,
     ILogger<NewsRefreshJobHandler> logger,
@@ -10,27 +27,9 @@ internal sealed class NewsRefreshJobHandler(
     NewsFetchCancellation cancellation,
     ITransientFailureDetector failures,
     NewsOpmlSync? opmlSync = null,
-    NewsPublisherCatalog? publishers = null) : IJobHandler<NewsRefreshPayload>
+    NewsPublisherCatalog? publishers = null)
 {
-    internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
-
-    /// <summary>
-    /// Registers the handler with the dependencies it needs, so any host that runs news jobs can resolve it, whether or
-    /// not it also hosts the News pane.
-    /// </summary>
-    internal static void AddServices(IServiceCollection services)
-    {
-        services.TryAddScoped<NewsOpmlListStore>();
-        services.TryAddScoped<INewsOpmlSyncStore>(sp => sp.GetRequiredService<NewsOpmlListStore>());
-        services.TryAddScoped<NewsOpmlSync>();
-        services.TryAddScoped<FeedSourceBinder>();
-        services.TryAddScoped<NewsPublisherStore>();
-        services.TryAddScoped<INewsPublisherEntries>(sp => sp.GetRequiredService<NewsPublisherStore>());
-        services.TryAddScoped<NewsPublisherCatalog>();
-        services.TryAddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
-    }
-
-    public async Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobContext context, CancellationToken ct)
+    internal async Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobContext context, CancellationToken ct)
     {
         if (payload.SubscriptionIds is null || payload.OpmlListIds is null)
         {

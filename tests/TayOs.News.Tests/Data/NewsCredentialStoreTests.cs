@@ -28,8 +28,8 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var contexts = new OwnerContexts(factory);
         var protection = new EphemeralDataProtectionProvider();
-        NewsCredentialStore credentials(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection);
-        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner));
+        NewsCredentialStore credentials(Guid owner) => new(contexts.User(owner), protection);
+        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.User(owner).Data);
 
         var uri = new Uri("https://feeds.example.test/fixture.xml");
         Assert.Equal(1, await subscriptions(alice).InsertAsync([(new(uri.AbsoluteUri, new("Fixture", null)), null)], default));
@@ -46,7 +46,7 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         Assert.DoesNotContain(token, Encoding.UTF8.GetString(stored.ProtectedCredential!));
         var time = new FakeTimeProvider();
         var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var revision = Assert.IsType<NewsRefreshState>(await new NewsRefreshStore(contexts.For(alice), time, changes)
+        var revision = Assert.IsType<NewsRefreshState>(await new NewsRefreshStore(contexts.User(alice).Data, time, changes)
             .ReadAsync(subscription, default)).CredentialRevision;
         Assert.Equal(input, await credentials(alice).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, origin, default));
         Assert.Null(await credentials(bob).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, origin, default));

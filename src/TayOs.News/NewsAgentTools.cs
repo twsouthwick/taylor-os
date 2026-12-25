@@ -30,11 +30,19 @@ internal static class NewsAgentTools
 {
     extension(ITayOsBuilder builder)
     {
-        internal ITayOsBuilder AddNewsAgentTools() =>
-            builder.AddAgentToolScope<AgentFeedResource, NewsAgentScope>()
-                .AddAgentTool<ReadAgentNews, AgentFeedResource, RecentItemsArguments, AgentExcerpts>(
-                    "tayos.news", "Read recent saved public News excerpts from the selected feed. Limit 1-10, default 5.",
-                    RecentItemsArguments.Valid, AgentExcerpts.Valid,
-                    (reader, context, ct) => reader.ReadItemsAsync(context.Resource, new(), ct));
+        internal ITayOsBuilder AddNewsAgentTools()
+        {
+            var services = builder.Builder.Services;
+            if (services.Any(service => service.ServiceType == typeof(ReadAgentNews)))
+                return builder;
+
+            services.TryAddKeyedScoped<AgentToolScopeProvider>(typeof(AgentFeedResource),
+                (provider, _) => UserNews.Of(provider.GetRequiredService<ITayOsUser>()).AgentScope);
+            services.TryAddScoped(provider => UserNews.Of(provider.GetRequiredService<ITayOsUser>()).AgentReader);
+            return builder.AddAgentTool<ReadAgentNews, AgentFeedResource, RecentItemsArguments, AgentExcerpts>(
+                "tayos.news", "Read recent saved public News excerpts from the selected feed. Limit 1-10, default 5.",
+                RecentItemsArguments.Valid, AgentExcerpts.Valid,
+                (reader, context, ct) => reader.ReadItemsAsync(context.Resource, new(), ct));
+        }
     }
 }

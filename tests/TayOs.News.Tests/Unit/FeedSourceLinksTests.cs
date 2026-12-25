@@ -80,7 +80,7 @@ public sealed class FeedSourceLinksTests
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddRss().AddNewsFeedSources();
         configure(builder.TayOs);
-        return builder.Services.AddSingleton(Substitute.For<IUserDbContextFactory>()).BuildServiceProvider();
+        return builder.Services.BuildServiceProvider();
     }
 
     /// <summary>A module decorator that wraps the provider's entries feature.</summary>
