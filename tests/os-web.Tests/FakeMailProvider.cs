@@ -447,18 +447,17 @@ internal static class TestAccountResolver
         var services = builder.Services.AddOptions().AddSingleton<ConnectedAccountScopes>();
         var settings = TestAccountProviders.Settings();
         var kind = settings.Kind(ConnectedAccountProviders.Google)!;
-        var definition = new AccountProviderDefinition(kind, _ => AccountProviderConfiguration.NotConfigured(kind));
-        services.AddKeyedSingleton(kind.Id, accounts);
         services.AddKeyedSingleton<IAccountProvider>(kind.Id, new TestAccountProvider(kind));
+        var user = TestAccountStores.User(Guid.NewGuid(), new Dictionary<string, IProviderAccountStore> { [kind.Id] = accounts });
         await using var built = services.BuildServiceProvider();
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
-        var binder = new ConnectedAccountResolver(new AccountConnections(built, [definition]), settings, built.GetRequiredService<ConnectedAccountScopes>(),
+        var binder = new ConnectedAccountResolver(settings, built.GetRequiredService<ConnectedAccountScopes>(),
             Substitute.For<IDelegatedTokenRefresher>(), http, built, built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(),
             TimeProvider.System, Substitute.For<IOwnerChanges>(), NullLogger<ConnectedAccountResolver>.Instance);
         List<IConnectedAccount> bound = [];
         foreach (var grant in await accounts.LoadAllAsync(default))
-            bound.Add(await binder.BindAsync(grant, Microsoft.Extensions.FileProviders.NullChangeToken.Singleton, default)
+            bound.Add(await binder.BindAsync(user, grant, Microsoft.Extensions.FileProviders.NullChangeToken.Singleton, default)
                 ?? throw new InvalidOperationException("Test account provider is unavailable."));
         return [.. bound];
     }

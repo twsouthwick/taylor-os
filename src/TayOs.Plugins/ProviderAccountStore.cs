@@ -35,8 +35,12 @@ public interface ICredentialAccountStore
     Task MarkCredentialRejectedAsync(string alias, Guid revision, CancellationToken ct);
 }
 
+/// <summary>
+/// One user's grants for one provider. The platform's user link creates it for the user it is handed, so it reads that
+/// user's owner and data rather than an ambient current user; read it with <c>user.AccountStore(provider)</c>.
+/// </summary>
 public sealed class ProviderAccountStore<TRow>(string provider,
-    IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection, TimeProvider time,
+    ITayOsUser user, IDataProtectionProvider protection, TimeProvider time,
     IOwnerChangePublisher changes, IJobLifecycleStore jobLifecycle, ILogger<ProviderAccountStore<TRow>> logger,
     IEnumerable<JobRegistration> jobs, IEnumerable<IAccountReconnectObserver> reconnectObservers,
     IEnumerable<IAccountRemovalObserver> removalObservers) : IProviderAccountStore, ICredentialAccountStore
@@ -44,7 +48,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
 {
     public async Task<AccountGrant[]> LoadAllAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var rows = await db.Set<TRow>().AsNoTracking().Include(a => a.Connection)
             .OrderBy(a => a.Connection.DisplayName).ThenBy(a => a.Alias).ToArrayAsync(ct);
         return rows.Select(ReadGrant).OfType<AccountGrant>().ToArray();
@@ -52,7 +56,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
 
     public async Task<ReconnectTarget?> GetReconnectTargetAsync(string id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.Set<TRow>().Where(a => a.Alias == id)
             .Select(a => new ReconnectTarget(a.Alias, a.Revision)).SingleOrDefaultAsync(ct);
     }
@@ -79,8 +83,8 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     private async Task<ConnectedAccountSave> SaveAsync<T>(ReconnectTarget? target, ProviderAccount profile, T secret,
         ConnectedAccountAccess access, string purpose, Action<TRow, byte[]> saveSecret, CancellationToken ct)
     {
-        var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = user.Id;
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
 
@@ -146,8 +150,8 @@ public sealed class ProviderAccountStore<TRow>(string provider,
 
     public async Task<bool> RemoveAsync(string id, CancellationToken ct)
     {
-        var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = user.Id;
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
         var account = await db.Set<TRow>().Include(a => a.Connection).SingleOrDefaultAsync(a => a.Alias == id, ct);
@@ -178,7 +182,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
 
     public async Task MarkCredentialRejectedAsync(string alias, Guid revision, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
         var row = await db.Set<TRow>().SingleOrDefaultAsync(a => a.Alias == alias && a.Revision == revision, ct);
@@ -190,7 +194,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         await ConnectedAccountCacheGeneration.BumpAsync(db, alias, ct);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        changes.Publish(currentUser.User.Id, ChangeTopic.Account(alias));
+        changes.Publish(user.Id, ChangeTopic.Account(alias));
     }
 
     /// <summary>
@@ -199,8 +203,8 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     /// </summary>
     public async Task<CacheScope?> GetCacheScopeAsync(string connectionId, CancellationToken ct)
     {
-        var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = user.Id;
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         if (!await db.Set<TRow>().AnyAsync(a => a.Alias == connectionId, ct))
         {
             return null;
@@ -213,7 +217,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     /// <summary>Makes the connection's cached entries unreachable, for example after its credentials were revoked.</summary>
     public async Task BumpCacheGenerationAsync(string connectionId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
         await ConnectedAccountCacheGeneration.BumpAsync(db, connectionId, ct);
@@ -223,7 +227,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     /// <summary>Reads the delegated grant for one owner's connection, or null when it is missing or unreadable.</summary>
     public async Task<AccountGrant?> GetGrantAsync(string connectionId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var account = await db.Set<TRow>().AsNoTracking().Include(a => a.Connection)
             .SingleOrDefaultAsync(a => a.Alias == connectionId, ct);
         return account is null ? null : ReadGrant(account);
@@ -236,13 +240,13 @@ public sealed class ProviderAccountStore<TRow>(string provider,
             if (account is CredentialAccountRow credentialRow)
             {
                 var credential = JsonSerializer.Deserialize<ServerAccountCredential>(
-                    Protector(CredentialPurpose, currentUser.User.Id, account.ProviderAccountId).Unprotect(credentialRow.ProtectedCredential))
+                    Protector(CredentialPurpose, user.Id, account.ProviderAccountId).Unprotect(credentialRow.ProtectedCredential))
                     ?? throw new JsonException("The stored grant has no credential.");
                 return new AccountGrant(account.Alias, provider, account.ProviderAccountId, account.Revision, account.Access,
                     account.Connection.DisplayName, credential, credentialRow.CredentialRejected) { ProviderRow = account };
             }
             var tokens = JsonSerializer.Deserialize<DelegatedTokens>(
-                Protector(TokenPurpose, currentUser.User.Id, account.ProviderAccountId).Unprotect(account.ProtectedTokens))
+                Protector(TokenPurpose, user.Id, account.ProviderAccountId).Unprotect(account.ProtectedTokens))
                 ?? throw new JsonException("The stored grant has no tokens.");
             return new AccountGrant(account.Alias, provider, account.ProviderAccountId, account.Revision, tokens,
                 account.ProtectedTokens, account.Access, account.Connection.DisplayName) { ProviderRow = account };
@@ -265,8 +269,8 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         {
             throw new ArgumentException("The grant belongs to another provider.", nameof(grant));
         }
-        var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = user.Id;
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
         var ciphertext = Protector(TokenPurpose, ownerId, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));

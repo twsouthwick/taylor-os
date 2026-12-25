@@ -1349,8 +1349,8 @@ there are no readable grants, and weather places aren't loaded until a place rea
 
 ### Account hosts and keyed entries
 
-The host's user link loads the owner's grants in one query per registered provider and binds
-readable grants under their aliases. `user.Accounts` lists them and `user.Account(alias)` looks up
+The host's user link loads the owner's grants through the user's account stores, in one query per
+registered provider, and binds readable grants under their aliases. `user.Accounts` lists them and `user.Account(alias)` looks up
 one. In a long-lived scope, `await user.ReadAccountsAsync(ct)` or
 `await user.ReadAccountAsync(alias, ct)` reconciles changed, added or removed entries before reading.
 User links own entries they replace or remove; use an account-chain decorator for a customization
@@ -1515,9 +1515,12 @@ references Core; neither the host nor tests need access to a provider's internal
 Each account provider owns its grant rows, such as `google.accounts` and `microsoft.accounts`.
 Each row points to the platform's `account_connections` by `(OwnerId, Alias)`; module tables still point
 to that same connection. The shared `ProviderAccountStore<TRow>` handles owner locking, reconnect
-matching, ciphertext protection, revision-fenced refresh and removal. The host resolves
-`IProviderAccountStore` by provider ID. `LoadAllAsync(ct)` loads and decrypts the owner's grants in one
-query for that provider. The binder accepts those grants without querying the store again.
+matching, ciphertext protection, revision-fenced refresh and removal. Stores are features on the user,
+not DI services: a platform user link that runs before every other user link adds `IUserAccountStores`,
+which creates each provider's store for the user it is handed on first use. Read one with
+`user.AccountStore(provider)` or, for a credential provider, `user.CredentialAccountStore(provider)`; the
+store reads the user's ID and `user.Data`, never an ambient current user. `LoadAllAsync(ct)` loads and
+decrypts the owner's grants in one query for that provider. The binder accepts those grants without querying the store again.
 `IConnectedAccountState` concatenates provider projections into a composable query for modules;
 they get access, revision and cache generation, but not tokens. The migration from the old shared
 table removes the legacy connections and their dependent rows rather than copying grants; users

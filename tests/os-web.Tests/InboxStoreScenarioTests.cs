@@ -362,7 +362,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
             .Select(async _ =>
             {
                 await using var scope = await test.Services.CreateUserScopeAsync(test.OwnerId);
-                await scope.ServiceProvider.GetRequiredKeyedService<IProviderAccountStore>(ConnectedAccountProviders.Google)
+                await scope.ServiceProvider.GetRequiredService<ITayOsUser>().AccountStore(ConnectedAccountProviders.Google)
                     .BumpCacheGenerationAsync(alias, default);
             })
             .Append(InboxSyncScenarioTests.ReconnectAsync(test, alias, "alice", "synthetic-access-alice", DateTimeOffset.UtcNow.AddHours(1))));

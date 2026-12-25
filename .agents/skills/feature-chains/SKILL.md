@@ -26,6 +26,7 @@ weather place search stays a module service. Account rows already belong to prov
 internal `ProviderAccountRow` in the provider's schema through `IDbModelBuilderPlugin`, using
 `ProviderAccountRow.Configure` for the common columns and connection foreign key. Register it with
 `AddAccountProvider<TProvider, TRow>()`; `ProviderAccountStore<TRow>` handles protections and fences.
+The platform creates each user's store from a user link; read it with `user.AccountStore(provider)`, not from DI.
 Add columns only for durable provider-specific state. `LoadAllAsync` reads one provider's grants in
 one query; binding a loaded grant does not reread it. `ProviderRow<TRow>()` gives only the matching
 provider's links their row; the context exposes no grant.

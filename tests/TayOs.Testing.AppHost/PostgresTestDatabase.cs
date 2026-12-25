@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -106,20 +107,46 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         return CreateContextFactory(services.GetServices<IDbModelBuilderPlugin>());
     }
 
-    internal static IProviderAccountStore CreateAccountStore(string provider, IUserDbContextFactory contexts, ICurrentUser user,
+    /// <summary>
+    /// Creates <paramref name="owner"/>'s store for <paramref name="provider"/> the way the platform's user link does, for a
+    /// user whose data opens <paramref name="contexts"/>.
+    /// </summary>
+    internal static async Task<IProviderAccountStore> CreateAccountStoreAsync(string provider, Guid owner, IUserDbContextFactory contexts,
         IDataProtectionProvider protection, TimeProvider clock, IOwnerChangePublisher changes, IJobLifecycleStore jobs,
         params IAccountRemovalObserver[] observers)
     {
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddGoogle().AddMicrosoft();
-        builder.Services.AddLogging().AddSingleton(contexts).AddSingleton(user).AddSingleton(protection)
-            .AddSingleton(clock).AddSingleton(changes).AddSingleton(jobs);
+        builder.Services.AddLogging().AddSingleton(protection).AddSingleton(clock).AddSingleton(changes).AddSingleton(jobs);
         foreach (var observer in observers)
         {
             builder.Services.AddSingleton(observer);
         }
-        using var services = builder.Services.BuildServiceProvider();
-        return services.GetRequiredKeyedService<IProviderAccountStore>(provider);
+        var services = builder.Services.BuildServiceProvider();
+        var user = new AccountStoreUser(owner, new FeatureCollection());
+        user.Features.Set<IUserData>(new UserData(contexts));
+        await services.GetRequiredService<IFeatureChain<IUserFeatureContext>>()
+            .AddFeaturesAsync(new AccountStoreUserContext(user, services), default);
+        return user.AccountStore(provider);
+    }
+
+    private sealed record AccountStoreUser(Guid Id, IFeatureCollection Features) : ITayOsUser
+    {
+        public Microsoft.Extensions.Primitives.IChangeToken ChangeToken =>
+            Microsoft.Extensions.FileProviders.NullChangeToken.Singleton;
+    }
+
+    private sealed record AccountStoreUserContext(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
+    {
+        public void Watch(TayOs.Models.ChangeTopic topic)
+        {
+        }
+    }
+
+    private sealed class UserData(IUserDbContextFactory contexts) : IUserData
+    {
+        public Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            contexts.CreateDbContextAsync(cancellationToken);
     }
 
     public IDbContextFactory<TayOsDbContext> CreateContextFactory(IEnumerable<IDbModelBuilderPlugin> plugins, params IInterceptor[] interceptors)
