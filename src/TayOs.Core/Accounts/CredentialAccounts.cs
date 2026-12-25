@@ -1,0 +1,30 @@
+namespace TayOs.Accounts;
+
+public enum AccountCredentialFieldKind { Text, Address, Secret }
+
+/// <summary>Form metadata only. Submitted values are never put back into this model.</summary>
+public sealed record AccountCredentialField(string Name, string Label, AccountCredentialFieldKind Kind, bool Required = true)
+{
+    public string FormName => $"credential.{Name}";
+}
+
+/// <summary>An HTTPS address (which may itself be secret) and an optional HTTP Authorization header.</summary>
+public sealed record ServerAccountCredential(Uri Address, string? Authorization = null)
+{
+    public override string ToString() => nameof(ServerAccountCredential);
+}
+
+/// <summary>Safe marker for Settings; carries no credential or endpoint details.</summary>
+public sealed record AccountCredentialUpdateRequired;
+
+public interface ICredentialAccountProvider : IAccountProvider
+{
+    /// <summary>Validates and normalizes submitted values. Return null for invalid input; never include it in errors.</summary>
+    ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields);
+
+    /// <summary>
+    /// Verify the selected access through a read using the supplied authenticated client.
+    /// Return a stable, non-secret account identity, or null if verification failed.
+    /// </summary>
+    Task<string?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct);
+}

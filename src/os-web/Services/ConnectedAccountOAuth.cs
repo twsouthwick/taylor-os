@@ -8,6 +8,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -66,6 +67,8 @@ internal static class ConnectedAccountOAuth
                 .ConfigureProviderHttpClients(client => ProviderHttpPolicy.ConfigureReadClient(services.AddHttpClient(client.Name)))
                 .ConfigureAccountProviders(provider =>
                 {
+                    if (provider.CredentialFields is not null)
+                        return;
                     if (new ConnectedAccountSettings([provider], read).Find(provider.Kind.Id) is { } registration)
                     {
                         AddConnectFlow(auth, registration);
@@ -139,6 +142,7 @@ internal static class ConnectedAccountOAuth
                 AccountConnections store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, store, settings, scopes, time));
             routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
                 AccountConnections store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, store, settings, scopes, time));
+            CredentialAccountEndpoints.Map(routes);
             routes.MapPost("/{provider}/enable-cleanup/{id:guid}", RetiredAsync);
             routes.MapPost("/{provider}/connect-mail", RetiredAsync);
             routes.MapPost("/{provider}/reconnect-mail/{id:guid}", RetiredAsync);
@@ -150,6 +154,8 @@ internal static class ConnectedAccountOAuth
                 }
 
                 var removed = await store.RemoveAsync(id.ToString("N"), context.RequestAborted);
+                if (removed is not null && settings.CredentialProviders.Any(provider => provider.Kind.Id == removed))
+                    return Results.LocalRedirect(AccountsUrl(context, "removed-credential"));
                 return removed is null ? Results.NotFound() : Results.LocalRedirect(AccountsUrl(context, $"removed-{removed}"));
             });
         }
@@ -182,54 +188,7 @@ internal static class ConnectedAccountOAuth
             return Results.BadRequest();
         }
         var form = await context.Request.ReadFormAsync(context.RequestAborted);
-        AccountSetupContext? setup = null;
-        if (form.TryGetValue(SetupKey, out var setupField))
-        {
-            if (setupField.Count != 1 || setupField[0] != "1" || form[IntentKey].Count > 1 || form[ReturnToKey].Count > 1)
-            {
-                return Results.BadRequest();
-            }
-            var routes = context.RequestServices.GetRequiredService<PaneRoutes>();
-            setup = AccountSetupContext.Read(routes, form[IntentKey].FirstOrDefault(), form[ReturnToKey].FirstOrDefault());
-            if (setup.Unavailable || form.ContainsKey(ReturnToKey) && setup.ReturnTo is null
-                || setup.Intent is { } intent && !scopes.SupportsArea(provider, intent.ReadAccess))
-            {
-                return Results.BadRequest();
-            }
-        }
-        else if (form.ContainsKey(IntentKey) || form.ContainsKey(ReturnToKey))
-        {
-            return Results.BadRequest();
-        }
-
-        var selected = ConnectedAccountAccess.None;
-        foreach (var value in form[AccessKey])
-        {
-            if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var area)
-                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
-            {
-                return Results.BadRequest();
-            }
-            selected |= (ConnectedAccountAccess)area;
-        }
-        // Post the native radio values so a quick submit cannot send a stale choice from the Blazor circuit.
-        foreach (var (name, read, write) in AccessFields)
-        {
-            var values = form[name];
-            if (values.Count == 0 || (values.Count == 1 && values[0] == "0"))
-            {
-                continue;
-            }
-            if (values.Count != 1 || !int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out var area)
-                || ((ConnectedAccountAccess)area != read && (ConnectedAccountAccess)area != write)
-                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
-            {
-                return Results.BadRequest();
-            }
-            selected |= (ConnectedAccountAccess)area;
-        }
-        selected = selected.IncludingReads();
-        if ((selected & ~scopes.Supported(provider)) != 0)
+        if (!TryReadSelection(provider, context, form, scopes, out var setup, out var selected))
         {
             return Results.BadRequest();
         }
@@ -238,14 +197,7 @@ internal static class ConnectedAccountOAuth
         {
             RedirectUri = AccountsUrl(context, "failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration, selected)
         };
-        if (setup is not null)
-        {
-            properties.SetString(SetupKey, "1");
-            if (setup.IntentKey is { } intentKey)
-                properties.SetString(IntentKey, intentKey);
-            if (setup.ReturnTo is { } returnTo)
-                properties.SetString(ReturnToKey, returnTo);
-        }
+        SetSetup(properties, setup);
         properties.Items.Add(AccessKey, ((int)selected).ToString(CultureInfo.InvariantCulture));
         properties.Items.Add(OwnerKey, ownerId.ToString("N"));
         properties.Items.Add(SessionKey, sessionId);
@@ -268,7 +220,72 @@ internal static class ConnectedAccountOAuth
         return Results.Challenge(properties, [registration.Scheme]);
     }
 
-    private static string AccountsUrl(HttpContext context, string outcome, AuthenticationProperties? properties = null) =>
+    internal static bool TryReadSelection(string provider, HttpContext context, IFormCollection form, ConnectedAccountScopes scopes,
+        out AccountSetupContext? setup, out ConnectedAccountAccess selected)
+    {
+        setup = null;
+        selected = ConnectedAccountAccess.None;
+        if (form.TryGetValue(SetupKey, out var setupField))
+        {
+            if (setupField.Count != 1 || setupField[0] != "1" || form[IntentKey].Count > 1 || form[ReturnToKey].Count > 1)
+            {
+                return false;
+            }
+            var routes = context.RequestServices.GetRequiredService<PaneRoutes>();
+            setup = AccountSetupContext.Read(routes, form[IntentKey].FirstOrDefault(), form[ReturnToKey].FirstOrDefault());
+            if (setup.Unavailable || form.ContainsKey(ReturnToKey) && setup.ReturnTo is null
+                || setup.Intent is { } intent && !scopes.SupportsArea(provider, intent.ReadAccess))
+            {
+                return false;
+            }
+        }
+        else if (form.ContainsKey(IntentKey) || form.ContainsKey(ReturnToKey))
+        {
+            return false;
+        }
+
+        foreach (var value in form[AccessKey])
+        {
+            if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var area)
+                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
+            {
+                return false;
+            }
+            selected |= (ConnectedAccountAccess)area;
+        }
+        // Post the native radio values so a quick submit cannot send a stale choice from the Blazor circuit.
+        foreach (var (name, read, write) in AccessFields)
+        {
+            var values = form[name];
+            if (values.Count == 0 || (values.Count == 1 && values[0] == "0"))
+            {
+                continue;
+            }
+            if (values.Count != 1 || !int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out var area)
+                || ((ConnectedAccountAccess)area != read && (ConnectedAccountAccess)area != write)
+                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
+            {
+                return false;
+            }
+            selected |= (ConnectedAccountAccess)area;
+        }
+        selected = selected.IncludingReads();
+        return (selected & ~scopes.Supported(provider)) == 0;
+    }
+
+    internal static void SetSetup(AuthenticationProperties properties, AccountSetupContext? setup)
+    {
+        if (setup is not null)
+        {
+            properties.SetString(SetupKey, "1");
+            if (setup.IntentKey is { } intentKey)
+                properties.SetString(IntentKey, intentKey);
+            if (setup.ReturnTo is { } returnTo)
+                properties.SetString(ReturnToKey, returnTo);
+        }
+    }
+
+    internal static string AccountsUrl(HttpContext context, string outcome, AuthenticationProperties? properties = null) =>
         properties?.GetString(SetupKey) == "1"
         ? QueryHelpers.AddQueryString($"{context.Request.PathBase}/{AccountSetupLinks.AddPath}", new Dictionary<string, string?>
         {
@@ -286,6 +303,115 @@ internal static class ConnectedAccountOAuth
     {
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    }
+}
+
+internal static class CredentialAccountEndpoints
+{
+    private const int MaxFormBytes = 32 * 1024;
+    internal const string RouteSegment = "/credentials";
+
+    internal static void Map(RouteGroupBuilder accounts)
+    {
+        var routes = accounts.MapGroup(RouteSegment);
+        routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
+            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, AccountConnections connections,
+            CredentialAccountHttp http, OwnerSessions sessions) =>
+            SaveAsync(provider, null, context, antiforgery, settings, scopes, connections, http, sessions));
+        routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
+            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, AccountConnections connections,
+            CredentialAccountHttp http, OwnerSessions sessions) =>
+            SaveAsync(provider, id, context, antiforgery, settings, scopes, connections, http, sessions));
+    }
+
+    private static async Task<IResult> SaveAsync(string providerId, Guid? id, HttpContext context, IAntiforgery antiforgery,
+        ConnectedAccountSettings settings, ConnectedAccountScopes scopes, AccountConnections connections,
+        CredentialAccountHttp http, OwnerSessions sessions)
+    {
+        var fields = settings.CredentialProviders.SingleOrDefault(provider => provider.Kind.Id == providerId)?.CredentialFields;
+        if (fields is null || context.RequestServices.GetKeyedService<IAccountProvider>(providerId) is not ICredentialAccountProvider provider)
+            return Results.NotFound();
+        if (OwnerIdentity.GetOwnerId(context.User) is null || OwnerSessions.GetSessionId(context.User) is not { } sessionId)
+            return Results.Forbid();
+
+        ConnectedAccountOAuth.SetResponseHeaders(context);
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit
+            && (limit.MaxRequestBodySize is null || limit.MaxRequestBodySize > MaxFormBytes))
+            limit.MaxRequestBodySize = MaxFormBytes;
+        if (!context.Request.HasFormContentType || context.Request.ContentLength > MaxFormBytes
+            || !await antiforgery.IsRequestValidAsync(context))
+            return Results.BadRequest();
+
+        var ct = context.RequestAborted;
+        var form = await context.Request.ReadFormAsync(ct);
+        if (!ConnectedAccountOAuth.TryReadSelection(providerId, context, form, scopes, out var setup, out var access))
+            return Results.BadRequest();
+
+        var properties = new AuthenticationProperties();
+        ConnectedAccountOAuth.SetSetup(properties, setup);
+        if (id is { } connectionId)
+            properties.SetString(ConnectedAccountOAuth.ConnectionKey, connectionId.ToString("N"));
+        IResult Outcome(string outcome) => Results.LocalRedirect(ConnectedAccountOAuth.AccountsUrl(context, outcome, properties));
+
+        if (access == ConnectedAccountAccess.None || setup?.Intent is { } intent && !access.HasFlag(intent.ReadAccess))
+            return Outcome("select-access");
+
+        ReconnectTarget? target = null;
+        if (id is { } alias)
+        {
+            target = await connections.GetReconnectTargetAsync(providerId, alias.ToString("N"), ct);
+            if (target is null)
+                return Results.NotFound();
+        }
+
+        var input = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var field in fields)
+        {
+            var posted = form[field.FormName];
+            var value = posted.FirstOrDefault();
+            if (posted.Count > 1 || value is { Length: > 4096 } || field.Required && string.IsNullOrWhiteSpace(value))
+                return Outcome("credential-invalid");
+            if (value is { Length: > 0 })
+                input.Add(field.Name, value);
+        }
+
+        ServerAccountCredential? credential;
+        try
+        {
+            credential = provider.Validate(input) is { } submitted ? CredentialAccountHttp.Normalize(submitted) : null;
+        }
+        catch (FormatException)
+        {
+            return Outcome("credential-invalid");
+        }
+        if (credential is null)
+            return Outcome("credential-invalid");
+
+        string? identity;
+        try
+        {
+            identity = await http.VerifyAsync(provider, credential, access, ct);
+        }
+        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or FormatException
+            || ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            return Outcome("credential-verification-failed");
+        }
+        if (string.IsNullOrWhiteSpace(identity) || identity.Length > 255)
+            return Outcome("credential-verification-failed");
+
+        if (!sessions.IsActive(sessionId))
+            return Results.Forbid();
+        var store = context.RequestServices.GetRequiredKeyedService<ICredentialAccountStore>(providerId);
+        var display = credential.Address.GetLeftPart(UriPartial.Authority);
+        var saved = await store.SaveCredentialAsync(target, new(identity, display), credential, access, ct);
+        return Outcome(saved.Outcome switch
+        {
+            "already-connected" => "credential-already-connected",
+            "account-mismatch" => "credential-account-mismatch",
+            "reconnected" => "credential-updated",
+            _ => saved.Outcome,
+        });
     }
 }
 

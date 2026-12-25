@@ -18,6 +18,7 @@ public sealed record AccountProvider(string Label, string ConnectAction, IReadOn
     public string? PersonalPermissionsUrl { get; init; }
     public string SignInService { get; init; } = Label;
     public string? AccountTypeHint { get; init; }
+    public IReadOnlyList<AccountCredentialField>? CredentialFields { get; init; }
 }
 public sealed record PaneAccount(string Alias, string DisplayName, string ProviderLabel, string? ChangeAccessAction, string RemoveAction,
     ConnectedAccountAccess Access, AccountProvider? Provider = null)
@@ -25,7 +26,7 @@ public sealed record PaneAccount(string Alias, string DisplayName, string Provid
     public ConnectedAccountAccess? AddAccess { get; init; }
     public AccountSetupContext? Setup { get; init; }
 
-    /// <summary>The account's latest job asked the owner to reconnect it.</summary>
+    /// <summary>The saved credential was rejected, or the account's latest job asked the owner to reconnect it.</summary>
     public bool NeedsReconnect { get; init; }
 }
 

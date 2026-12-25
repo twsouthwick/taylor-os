@@ -36,10 +36,21 @@ public sealed class ConnectedAccountScopeOptions
 
     public void Add(string provider, ConnectedAccountAccess access, IReadOnlyList<string> scopes, IReadOnlyList<Type> features)
     {
-        if (!IsSingleBit(access) || !(Enum.IsDefined(access) || _accessAreas.ContainsKey(access))
-            || scopes.Count == 0 || features.Count == 0)
+        if (scopes.Count == 0)
         {
-            throw new ArgumentException("Register one access area with at least one scope and feature.", nameof(access));
+            throw new ArgumentException("Register at least one OAuth scope.", nameof(scopes));
+        }
+        AddRequest(provider, access, scopes, features);
+    }
+
+    internal void AddCredentialAccess(string provider, ConnectedAccountAccess access, IReadOnlyList<Type> features) =>
+        AddRequest(provider, access, [], features);
+
+    private void AddRequest(string provider, ConnectedAccountAccess access, IReadOnlyList<string> scopes, IReadOnlyList<Type> features)
+    {
+        if (!IsSingleBit(access) || !(Enum.IsDefined(access) || _accessAreas.ContainsKey(access)) || features.Count == 0)
+        {
+            throw new ArgumentException("Register one access area with at least one feature.", nameof(access));
         }
         _requests.Add(new(provider, access, [.. scopes], [.. features]));
     }

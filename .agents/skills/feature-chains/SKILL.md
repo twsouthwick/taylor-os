@@ -62,6 +62,20 @@ provider.
    row of the provider's type, as `GoogleTestServices` and `MicrosoftTestServices` do in their
    provider test projects. Cover the wrong row type and disallowed grant.
 
+### Use server credentials instead of OAuth
+
+- Implement `ICredentialAccountProvider`, derive the provider's internal row from
+  `CredentialAccountRow`, and use `ProviderAccountRow.Configure` in the provider's schema.
+  Register with `AddCredentialAccountProvider<TProvider, TRow>(kind, fields)` and
+  `AddCredentialAccountAccess(...)` for every feature's access area instead of OAuth scopes.
+- Declare Settings form fields by name, label and kind. Validate submitted values, then verify
+  the selected access with a successful read through the host-supplied client. Return only a
+  stable, non-secret account identity, never the address, payload or secret in diagnostics.
+- Match `context.ProviderRow<TRow>()` before binding. Capture `context.Http`, which is already
+  authenticated and origin-bound; do not read `context.Tokens`. The host handles public HTTPS
+  checks, bounded reads, and revision-fenced credential rejection. Never put an address with a
+  secret path or query, or any other credential, on a feature contract or in outputs.
+
 ## Override an account feature
 
 Put the decorator or denial link in `src/TayOs.<Area>/` and register it from that module's

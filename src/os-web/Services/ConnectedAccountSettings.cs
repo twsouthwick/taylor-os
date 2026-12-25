@@ -25,12 +25,14 @@ internal sealed class ConnectedAccountSettings
     private const string OriginKey = "TAYOS_CONNECTED_ACCOUNTS_ORIGIN";
 
     public IReadOnlyList<ConnectedAccountRegistration> Enabled { get; }
+    public IReadOnlyList<AccountProviderDefinition> CredentialProviders { get; }
     public IReadOnlyList<string> Diagnostics { get; }
     private readonly Dictionary<string, AccountProviderKind> _kinds;
 
     public ConnectedAccountSettings(IEnumerable<AccountProviderDefinition> providers, Func<string, string?> read)
     {
         var definitions = providers.ToArray();
+        CredentialProviders = Array.AsReadOnly(definitions.Where(provider => provider.CredentialFields is not null).ToArray());
         _kinds = definitions.ToDictionary(provider => provider.Kind.Id, provider => provider.Kind, StringComparer.Ordinal);
         // A blank value (for example an optional Compose pass-through) means the setting isn't configured.
         var source = read;

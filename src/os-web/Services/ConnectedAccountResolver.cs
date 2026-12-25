@@ -36,28 +36,59 @@ internal sealed class ConnectedAccountResolver(
             return null;
         }
 
-        var client = http.CreateClient(HttpClientName);
-        var tokens = new DelegatedAccessTokens(accounts.GetStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client);
         var account = new ConnectedAccount(grant.ConnectionId, provider.Kind,
             string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName,
             services.GetRequiredService<FeatureHostLifetime>().CreateFeatures(), changed);
         account.Features.Set(new AccountAccess(grant.Access));
-        var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
-        var context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
-        await chain.AddFeaturesAsync(context, ct);
-        return account;
+        try
+        {
+            IAccountFeatureContext context;
+            if (grant.Credential is { } credential)
+            {
+                var store = services.GetRequiredKeyedService<ICredentialAccountStore>(grant.Provider);
+                var client = services.GetRequiredService<CredentialAccountHttp>().Create(credential,
+                    token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected);
+                context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
+                if (grant.CredentialRejected)
+                    account.Features.Set(new AccountCredentialUpdateRequired());
+            }
+            else
+            {
+                var client = http.CreateClient(HttpClientName);
+                var tokens = new DelegatedAccessTokens(accounts.GetStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client);
+                var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
+                context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
+            }
+            context.RegisterForDispose(new OwnedClient(context.Http));
+            await chain.AddFeaturesAsync(context, ct);
+            return account;
+        }
+        catch
+        {
+            await FeatureHostLifetime.ReleaseAsync(account);
+            throw;
+        }
+    }
+
+    private sealed class OwnedClient(HttpClient client) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            client.Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 }
 
 /// <summary>The context one account's feature chain runs with. Only the chain sees it.</summary>
-internal sealed class AccountFeatureContext(IConnectedAccount account, AccountGrant grant, IAccessTokenSource tokens,
+internal sealed class AccountFeatureContext(IConnectedAccount account, AccountGrant grant, IAccessTokenSource? tokens,
     HttpClient http, ConnectedAccountScopes scopes, IServiceProvider services, bool isCurrentClient) : IAccountFeatureContext
 {
     public IConnectedAccount Host => account;
     public IServiceProvider Services => services;
     public ConnectedAccountAccess Access => grant.Access;
     public Guid Revision => grant.Revision;
-    public IAccessTokenSource Tokens => tokens;
+    public IAccessTokenSource Tokens => tokens ?? throw new InvalidOperationException("This account does not use delegated tokens.");
     public HttpClient Http => http;
     public bool IsCurrentClient => isCurrentClient;
 
@@ -125,6 +156,10 @@ internal static class ConnectedAccountResolverExtensions
             services.TryAddScoped<ConnectedAccountResolver>();
             services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
             services.TryAddScoped<IConnectedAccountRevisions, ConnectedAccountRevisions>();
+            services.TryAddSingleton<CredentialAccountHttp>();
+            services.AddHttpClient(CredentialAccountHttp.ClientName)
+                .ConfigurePrimaryHttpMessageHandler(CredentialAccountHttp.CreateTransport)
+                .RemoveAllLoggers();
             services.AddHttpClient(ConnectedAccountResolver.HttpClientName, client =>
                 {
                     client.Timeout = TimeSpan.FromSeconds(30);
