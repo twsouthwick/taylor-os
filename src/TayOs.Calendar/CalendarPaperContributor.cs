@@ -14,7 +14,8 @@ using static TayOs.Today.PaperSourceState;
 namespace TayOs.Calendar;
 
 internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServiceProvider services, IJobStateStore jobs,
-    ITransientFailureDetector transient, ILogger<CalendarPaperContributor> logger) : ITodayPaperContributor
+    IEnumerable<AccountProviderDefinition> providers, ITransientFailureDetector transient,
+    ILogger<CalendarPaperContributor> logger) : ITodayPaperContributor
 {
     public PaperSectionDescriptor Section => new("agenda", "Calendar", 10, PaperSectionPresentation.Schedule, KeepAll: true,
         Display: new("Today at a glance", "On the calendar", "Calendar", "No events today on your selected calendars.",
@@ -41,14 +42,16 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
     {
         var aliases = stories.Cast<PaperAppointment>().Select(item => item.Source.AccountAlias).ToHashSet(StringComparer.Ordinal);
         var denied = (await ReadMissingCalendarAccessAsync(ct)).Select(gap => gap.Alias);
-        return aliases.IsSubsetOf((await calendars.ReadAsync(ct)).Select(account => account.Id)) && !aliases.Overlaps(denied);
+        return aliases.IsSubsetOf(await ReadProviderBackedAliasesAsync(ct)) && !aliases.Overlaps(denied);
     }
 
     public async Task<PaperSection<PaperStory>> ReadAsync(PaperReadContext context, CancellationToken ct)
     {
         var (now, zone) = context;
 
-        var accounts = await calendars.ReadAsync(ct);
+        // Saved editions can outlive local capabilities. Require a registered provider-backed account.
+        var eligible = (await ReadProviderBackedAliasesAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var accounts = (await calendars.ReadAsync(ct)).Where(account => eligible.Contains(account.Id)).ToArray();
         var denied = await ReadMissingCalendarAccessAsync(ct);
         var notes = denied.Select(account => new PaperSourceNotice(Missing, $"Calendar access is missing for {account.DisplayName}.")).ToList();
         if (accounts.Length == 0 && notes.Count == 0)
@@ -88,6 +91,10 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
 
         return new(day.Events.Select(entry => (PaperStory)new PaperAppointment(origins[entry], entry)).ToArray(), notes);
     }
+
+    private Task<string[]> ReadProviderBackedAliasesAsync(CancellationToken ct) =>
+        UserCalendarStores.Of(services.GetRequiredService<ITayOsUser>()).Store
+            .ReadProviderBackedAliasesAsync(providers.Select(provider => provider.Kind.Id).ToArray(), ct);
 
     /// <summary>The owner's accounts that could, but don't, grant calendar read access. Empty when the host can't tell.</summary>
     private async Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingCalendarAccessAsync(CancellationToken ct) => services.GetService<IConnectedAccountAccessGaps>() is { } gaps

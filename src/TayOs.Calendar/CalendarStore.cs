@@ -30,6 +30,13 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
         return (await ReadSettingsAsync(db, WithCalendar(accounts, db).Where(account => account.Alias == alias), ct)).SingleOrDefault();
     }
 
+    internal async Task<string[]> ReadProviderBackedAliasesAsync(string[] providers, CancellationToken ct)
+    {
+        await using var db = await OpenAsync(ct);
+        return await WithCalendar(accounts, db).Where(account => providers.Contains(account.Provider))
+            .Select(account => account.Alias).ToArrayAsync(ct);
+    }
+
     private static async Task<CalendarSettings[]> ReadSettingsAsync(TayOsDbContextBase db,
         IQueryable<ConnectedAccountState> accounts, CancellationToken ct)
     {
