@@ -38,7 +38,7 @@ public interface IFeedSourcePageReader
 }
 
 /// <param name="Url">The address the page was read from, after redirects.</param>
-/// <param name="Text">The page decoded with its declared charset, or UTF-8.</param>
+/// <param name="Text">The page decoded by its byte order mark, its declared charset or UTF-8, in that order.</param>
 public sealed record FeedSourcePage(Uri Url, string? MediaType, string Text);
 
 /// <summary>A feed address a helper found, with the label the owner chooses it by.</summary>

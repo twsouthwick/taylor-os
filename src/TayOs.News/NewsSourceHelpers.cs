@@ -1,4 +1,3 @@
-using System.Text;
 using Microsoft.Extensions.Logging;
 using TayOs.Plugins;
 
@@ -90,23 +89,7 @@ internal sealed class NewsSourceHelpers(IEnumerable<IFeedSourceHelper> registere
         {
             ArgumentNullException.ThrowIfNull(url);
             var response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(url.OriginalString), ct);
-            return new(response.FinalUrl, response.MediaType, Decode(response.Body, response.Charset));
-        }
-
-        private static string Decode(byte[] body, string? charset)
-        {
-            var encoding = Encoding.UTF8;
-            if (!string.IsNullOrWhiteSpace(charset))
-            {
-                try
-                {
-                    encoding = Encoding.GetEncoding(charset.Trim('"', ' '));
-                }
-                catch (ArgumentException)
-                {
-                }
-            }
-            return encoding.GetString(body);
+            return new(response.FinalUrl, response.MediaType, ArticleReader.Decode(response.Body, response.Charset));
         }
     }
 }

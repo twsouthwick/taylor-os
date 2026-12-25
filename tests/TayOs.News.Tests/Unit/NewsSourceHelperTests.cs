@@ -108,6 +108,25 @@ public sealed class NewsSourceHelperTests
         Assert.Single(requests);
     }
 
+    [Fact]
+    public async Task PageReadsHonorAByteOrderMarkWithoutACharset()
+    {
+        var body = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("<p>Café</p>")).ToArray();
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(body) { Headers = { ContentType = new("text/html") } },
+        });
+        string? text = null;
+        var helper = new FakeHelper(async (_, pages, ct) =>
+        {
+            text = (await pages.ReadAsync(new Uri("https://site.example/page"), ct)).Text;
+            return FeedSourceResolution.Failed("Read only.");
+        });
+
+        await Assert.ThrowsAsync<FeedInputException>(() => Create(helper, fetcher).ResolveAsync("fake", "x", default));
+        Assert.Equal("<p>Café</p>", text);
+    }
+
     private static NewsSourceHelpers Create(IFeedSourceHelper helper, PublicHttpFetcher? fetcher = null) =>
         new([helper], fetcher!, null!, null!, NullLogger<NewsSourceHelpers>.Instance);
 
