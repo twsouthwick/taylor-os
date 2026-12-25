@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Plugins;
 using TayOs.Services;
 
@@ -23,11 +24,9 @@ public static class TestAgentTools
             builder.AddAgentTool<ReadFeed, AgentFeedResource, Arguments, Result>(Feed, "Read a synthetic feed.", Valid, Valid,
                     (handler, context, ct) => handler.ReadBriefingAsync(context, ct))
                 .AddAgentTool<ReadAccount, AgentAccountResource, Arguments, Result>(Mail, "Read a synthetic account.", Valid, Valid)
-                .AddAgentTool<ReadNamed, NamedResource, Arguments, Result>(Named, "Read a synthetic named source.", Valid, Valid)
-                .AddAgentToolScope<AgentFeedResource, FeedScope>()
-                .AddAgentToolScope<AgentAccountResource, AccountScope>();
-            return listPluginSources ? builder.AddAgentToolScope<NamedResource, ListedScope>()
-                : builder.AddAgentToolScope<NamedResource, NamedScope>();
+                .AddAgentTool<ReadNamed, NamedResource, Arguments, Result>(Named, "Read a synthetic named source.", Valid, Valid);
+            return listPluginSources ? builder.AddFeatureProvider<IUserFeatureContext, ListedScopes>()
+                : builder.AddFeatureProvider<IUserFeatureContext, NamedScopes>();
         }
     }
 
@@ -38,34 +37,50 @@ public static class TestAgentTools
     public sealed record Result(string Excerpt);
     public sealed record NamedResource(string Key) : AgentToolResource;
 
-    private abstract class TestScope<TResource>(ICurrentUser user, ITestAgentReadSource source) : AgentToolScopeProvider<TResource>
+    private abstract class TestScopes(bool listed) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            var user = context.Host;
+            var source = context.Services.GetRequiredService<ITestAgentReadSource>;
+            user.SetAgentToolScope<AgentFeedResource>(() => new FeedScope(user, source()));
+            user.SetAgentToolScope<AgentAccountResource>(() => new AccountScope(user, source()));
+            user.SetAgentToolScope<NamedResource>(() => listed ? new ListedScope(user, source()) : new NamedScope(user, source()));
+            return next();
+        }
+    }
+
+    private sealed class ListedScopes() : TestScopes(true);
+    private sealed class NamedScopes() : TestScopes(false);
+
+    private abstract class TestScope<TResource>(ITayOsUser user, ITestAgentReadSource source) : AgentToolScopeProvider<TResource>
         where TResource : AgentToolResource
     {
         protected abstract TResource? Parse(string value);
 
         public override Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct) =>
-            Task.FromResult(source.List(user.User.Id, ResourceType));
+            Task.FromResult(source.List(user.Id, ResourceType));
 
         public override async Task<AgentToolResourceGrant<TResource>?> ResolveAsync(Guid ownerId, string value, CancellationToken ct) =>
-            ownerId == user.User.Id && Parse(value) is { } resource
+            ownerId == user.Id && Parse(value) is { } resource
                 && await source.ReadRevisionAsync(ownerId, resource, ct) is { } revision ? new(resource, revision) : null;
     }
 
-    private sealed class FeedScope(ICurrentUser user, ITestAgentReadSource source) : TestScope<AgentFeedResource>(user, source)
+    private sealed class FeedScope(ITayOsUser user, ITestAgentReadSource source) : TestScope<AgentFeedResource>(user, source)
     {
         public override string ScopeLabel => "Public feed";
         protected override AgentFeedResource? Parse(string value) => Guid.TryParse(value, out var id) ? new(id) : null;
         public override string Describe(AgentFeedResource resource) => $"Feed: {resource.FeedId}";
     }
 
-    private sealed class AccountScope(ICurrentUser user, ITestAgentReadSource source) : TestScope<AgentAccountResource>(user, source)
+    private sealed class AccountScope(ITayOsUser user, ITestAgentReadSource source) : TestScope<AgentAccountResource>(user, source)
     {
         public override string ScopeLabel => "Connected mailbox account";
         protected override AgentAccountResource Parse(string value) => new(value);
         public override string Describe(AgentAccountResource resource) => $"Account: {resource.Alias}";
     }
 
-    private class NamedScope(ICurrentUser user, ITestAgentReadSource source) : TestScope<NamedResource>(user, source)
+    private class NamedScope(ITayOsUser user, ITestAgentReadSource source) : TestScope<NamedResource>(user, source)
     {
         public override bool IsNamed => true;
         public override string ScopeLabel => $"Plugin source: {nameof(NamedResource)}";
@@ -73,7 +88,7 @@ public static class TestAgentTools
         public override string Describe(NamedResource resource) => "Selected plugin source";
     }
 
-    private sealed class ListedScope(ICurrentUser user, ITestAgentReadSource source) : NamedScope(user, source)
+    private sealed class ListedScope(ITayOsUser user, ITestAgentReadSource source) : NamedScope(user, source)
     {
         public override bool IsNamed => false;
     }

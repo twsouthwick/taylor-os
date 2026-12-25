@@ -23,16 +23,15 @@ public sealed class ModuleAgentReadToolTests
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddMail();
         var owner = Guid.NewGuid();
-        builder.Services.AddTestUserFeatures(owner);
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
-        var user = await scope.ServiceProvider.GetRequiredService<ITayOsUser>().AddLinkedFeaturesAsync(scope.ServiceProvider);
+        var user = TestUsers.Features(owner);
         var reads = Substitute.For<IUserMail>();
         reads.Content.Returns(mail);
         user.Features.Set(reads);
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.mail");
         Assert.Equal(["limit"], tool.ArgumentSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name));
-        var result = await tool.ReadAsync(scope.ServiceProvider, owner, new AgentAccountResource("selected"),
+        var result = await tool.ReadAsync(scope.ServiceProvider, user, new AgentAccountResource("selected"),
             JsonSerializer.SerializeToElement(new { limit = 2 }), default);
         var items = result.GetProperty("untrustedSourceItems").EnumerateArray().ToArray();
         Assert.Equal(["message-1", "message-2"], items.Select(item => item.GetProperty("reference").GetString()));
@@ -60,12 +59,13 @@ public sealed class ModuleAgentReadToolTests
             ]), Guid.Empty));
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddCalendar();
-        builder.Services.AddSingleton(agenda);
         builder.Services.AddSingleton<TimeProvider>(clock);
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.calendar");
-        var result = await tool.ReadAsync(scope.ServiceProvider, Guid.NewGuid(), new AgentCalendarResource("account", "calendar"),
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.Set(agenda);
+        var result = await tool.ReadAsync(scope.ServiceProvider, user, new AgentCalendarResource("account", "calendar"),
             JsonSerializer.SerializeToElement(new { }), default);
         Assert.Equal("shifted", Assert.Single(result.GetProperty("untrustedSourceItems").EnumerateArray()).GetProperty("reference").GetString());
     }
@@ -83,26 +83,26 @@ public sealed class ModuleAgentReadToolTests
             ]), Guid.Empty));
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddCalendar();
-        builder.Services.AddSingleton(agenda);
         builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(morning.AddHours(3)));
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.calendar");
-        var owner = Guid.NewGuid();
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.Set(agenda);
         var resource = new AgentCalendarResource("account", "calendar");
         const string zone = "America/Los_Angeles";
 
-        var result = await tool.ReadAsync(scope.ServiceProvider, owner, resource,
+        var result = await tool.ReadAsync(scope.ServiceProvider, user, resource,
             JsonSerializer.SerializeToElement(new { timeZoneId = zone }), default);
         var items = result.GetProperty("untrustedSourceItems").EnumerateArray().ToArray();
         Assert.Equal(["instant", "floating"], items.Select(item => item.GetProperty("reference").GetString()));
         Assert.Equal(morning.AddHours(7), items[1].GetProperty("timestamp").GetDateTimeOffset());
 
-        var briefing = await tool.ReadBriefingAsync(scope.ServiceProvider, owner, resource, default,
+        var briefing = await tool.ReadBriefingAsync(scope.ServiceProvider, user, resource, default,
             TimeZoneInfo.FindSystemTimeZoneById(zone));
         Assert.Equal(morning.AddHours(7), briefing[1].Excerpt.Timestamp);
 
-        var withoutZone = await tool.ReadBriefingAsync(scope.ServiceProvider, owner, resource, default);
+        var withoutZone = await tool.ReadBriefingAsync(scope.ServiceProvider, user, resource, default);
         var floating = Assert.Single(withoutZone, item => item.Excerpt.Reference == "floating");
         Assert.Null(floating.Excerpt.Timestamp);
         Assert.Equal("Local time (floating): 2027-03-14 09:00", floating.Excerpt.Excerpt);

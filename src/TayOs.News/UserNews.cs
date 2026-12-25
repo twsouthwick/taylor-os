@@ -4,9 +4,11 @@ internal sealed class NewsUserLink : IFeatureProvider<IUserFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        var news = new UserNews(context.Host, context.Services);
-        context.Host.Features.Set(news);
-        context.Host.Features.Set<IUserNews>(news);
+        var user = context.Host;
+        var news = new UserNews(user, context.Services);
+        user.Features.Set(news);
+        user.Features.Set<IUserNews>(news);
+        user.SetAgentToolScope<AgentFeedResource>(() => new NewsAgentScope(news.SubscriptionStore, user));
         return next();
     }
 }
@@ -25,8 +27,6 @@ internal sealed class UserNews(ITayOsUser user, IServiceProvider services) : IUs
     internal NewsGroupedDigestStore DigestStore => field ??= new(user.Data, user.JobStates);
     internal NewsPublisherStore PublisherStore => field ??= Create<NewsPublisherStore>(user.Data);
     internal NewsPublisherCatalog PublisherCatalog => field ??= Create<NewsPublisherCatalog>(PublisherStore);
-    internal NewsAgentScope AgentScope => field ??= new(SubscriptionStore, user);
-    internal ReadAgentNews AgentReader => field ??= new(SubscriptionStore);
 
     public INewsSubscriptionStore Subscriptions => field ??= new NewsSubscriptions(SubscriptionStore, Binder, OpmlLists, user);
     public INewsCredentialReader Credentials => CredentialStore;

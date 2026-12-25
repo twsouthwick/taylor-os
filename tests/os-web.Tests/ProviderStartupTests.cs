@@ -194,7 +194,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Empty(opened.Feeds);
         // News starts and reads the owner's sources whether or not a feed provider is installed.
         Assert.Empty(await services.GetRequiredService<INewsSubscriptionStore>().ListAsync(ct));
-        Assert.Empty(await services.GetRequiredKeyedService<AgentToolScopeProvider>(typeof(AgentFeedResource)).ListAsync(ct));
+        var feedScope = Assert.IsAssignableFrom<AgentToolScopeProvider>(opened.GetAgentToolScope(typeof(AgentFeedResource)));
+        Assert.Empty(await feedScope.ListAsync(ct));
         Assert.Null(await services.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(ct));
 
         var jobs = services.GetRequiredService<IAgentOrchestratorService>();
