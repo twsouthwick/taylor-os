@@ -327,13 +327,6 @@ internal sealed class CopilotSessionRecorder(CopilotSessionAttempt attempt, stri
 
 internal static class CopilotSessionServiceCollectionExtensions
 {
-    /// <summary>Forwards the session reader to the scope's user, for host endpoints and panes that still take it from DI.</summary>
-    internal static IServiceCollection AddCopilotSessionReader(this IServiceCollection services)
-    {
-        services.TryAddScoped<ICopilotSessionReader>(provider => provider.GetRequiredService<ITayOsUser>().CopilotSessions);
-        return services;
-    }
-
     /// <summary>
     /// Registers the Copilot session journal and retention options, and decorates the registered <see cref="IAgentFactory"/>
     /// so job attempts journal their sessions. Call after the agent factory is registered.

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Calendar;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
@@ -56,25 +57,88 @@ public sealed class PaneViewRegistrationTests
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
                 .ToArray());
-        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxToolsFactory));
-        Assert.Equal(typeof(CopilotSessionsPaneSource), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)).ImplementationType);
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
-        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsDigestRuns));
-        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ITasksPaneInputs));
+        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)
+            || descriptor.ServiceType == typeof(INewsDigestRuns) || descriptor.ServiceType == typeof(ITasksPaneInputs));
     }
 
     [Fact]
     public void PreservesHostOverridesWhenRegisteringPaneInputs()
     {
         var clock = new FakeTimeProvider();
-        var inbox = Substitute.For<IMailPaneInbox>();
         var services = new ServiceCollection()
             .AddSingleton<TimeProvider>(clock)
-            .AddSingleton(inbox)
             .AddPaneViews();
 
         Assert.Same(clock, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(TimeProvider)).ImplementationInstance);
-        Assert.Same(inbox, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailPaneInbox)).ImplementationInstance);
+    }
+
+    [Fact]
+    public async Task DashboardBindsPaneInputsToEachUsersDecoratedFeaturesWithoutResolvingAUserFromServices()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Services.AddSingleton(TestAccountProviders.Settings());
+        builder.AddDashboard();
+        var replacement = Substitute.For<ICalendarAgenda>();
+        CalendarAccount[] accounts = [new("work", "Alice's calendar", null, [], null)];
+        replacement.ReadAsync(default).Returns(accounts);
+        builder.Services.AddSingleton(replacement);
+        builder.TayOs.AddFeatureProvider<IUserFeatureContext, CalendarDecorator>(order: 10);
+        await using var app = builder.Build();
+        await using var scope = app.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var alice = TestUsers.Features(Guid.NewGuid());
+        var bob = TestUsers.Features(Guid.NewGuid());
+        alice.Features.Set(Substitute.For<ICalendarAgenda>());
+
+        await alice.AddLinkedFeaturesAsync(services);
+        await bob.AddLinkedFeaturesAsync(services);
+
+        Assert.Null(services.GetService<IAccountsPaneSource>());
+        Assert.NotNull(alice.Features.Get<IAccountsPaneSource>());
+        Assert.NotNull(bob.Features.Get<IAccountsPaneSource>());
+        Assert.NotSame(alice.Features.Get<IAccountsPaneSource>(), bob.Features.Get<IAccountsPaneSource>());
+        var pane = Assert.IsAssignableFrom<ICalendarPaneSource>(alice.Features.Get<ICalendarPaneSource>());
+        Assert.Equal(accounts, await pane.ReadAsync(default));
+        Assert.Null(bob.Features.Get<ICalendarPaneSource>());
+    }
+
+    private sealed class CalendarDecorator(ICalendarAgenda replacement) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            if (context.Host.Features.Get<ICalendarAgenda>() is not null)
+                context.Host.Features.Set(replacement);
+            return next();
+        }
+    }
+
+    [Fact]
+    public async Task DisabledWeatherDoesNotRequireAPlaceSearchWhenTheUserHasSavedPlaces()
+    {
+        using var services = new ServiceCollection().AddSingleton(new WeatherOptions()).BuildServiceProvider();
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.Set(Substitute.For<IWeatherPlaces>());
+
+        await new WeatherPaneInputs.Link().BindAsync(user, services);
+
+        Assert.Null(user.Features.Get<IWeatherPaneInputs>());
+        Assert.Null(user.Features.Get<IWeatherSettingsInputs>());
+    }
+
+    [Fact]
+    public async Task NewsDigestWithoutAnAgentsFeatureReportsThatTheDigestIsUnavailable()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.Set(Substitute.For<IUserNews>());
+        await new NewsPaneInputs.Link().BindAsync(user, services);
+
+        var pane = Assert.IsAssignableFrom<INewsDigestRuns>(user.Features.Get<INewsDigestRuns>());
+        var result = await pane.StartAsync(default);
+
+        Assert.Null(result.Job);
+        Assert.Contains("isn't available", result.Error);
     }
 
     [Theory]
@@ -117,11 +181,6 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal("true", shell.Find("#pane-list [aria-label=Manage] > :first-child.pane-divider").GetAttribute("aria-hidden"));
         Assert.Equal("◷", tabs[0].Icon);
 
-        Assert.Equal(mail, services.Any(descriptor => descriptor.ServiceType == typeof(ITodayPaneInbox)));
-        Assert.Equal(calendar, services.Any(descriptor => descriptor.ServiceType == typeof(ICalendarPaneSource)));
-        Assert.Equal(weather, services.Any(descriptor => descriptor.ServiceType == typeof(IWeatherPaneInputs)));
-        Assert.Equal(news, services.Any(descriptor => descriptor.ServiceType == typeof(INewsDigestRuns)));
-        Assert.Equal(tasks, services.Any(descriptor => descriptor.ServiceType == typeof(ITasksPaneInputs)));
         Assert.Equal(news, context.Services.GetRequiredService<TodayPaneFeatures>().News);
 
         List<(string, PaneRegion)> expectedToday = [];

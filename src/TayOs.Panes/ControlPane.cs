@@ -87,7 +87,7 @@ public abstract class ControlPane : PaneComponent
 
     private async Task RunCardActionAsync(CardActionInvocation invocation)
     {
-        if (!IsCurrentOwner(invocation.Owner)
+        if (invocation.Owner is not { } owner || owner != Context.OwnerId || User is not { } user || user.Id != owner
             || !CardActionHandlers.TryGetValue(invocation.Action.Verb, out var handler)
             || !invocation.Action.Enabled)
         {
@@ -97,17 +97,12 @@ public abstract class ControlPane : PaneComponent
 
         try
         {
-            invocation.Result = await handler.RunAsync(new(invocation.Action.Verb, invocation.Action.Data), Lifetime);
+            invocation.Result = await handler.RunAsync(user, new(invocation.Action.Verb, invocation.Action.Data), Lifetime);
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
         {
             invocation.Result = null;
         }
-    }
-
-    private bool IsCurrentOwner(Guid? owner)
-    {
-        return owner is { } id && id == Context.OwnerId && User?.Id == id;
     }
 
     protected sealed override void BuildRenderTree(RenderTreeBuilder builder)

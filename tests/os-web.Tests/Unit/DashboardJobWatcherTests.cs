@@ -35,8 +35,8 @@ public sealed class DashboardJobWatcherTests
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())),
             Task.FromResult(recovered),
             Task.FromException<IReadOnlyList<WorkItemProgress>>(unexpected));
-        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance, TransientFailures);
-        watcher.SetOwner(owner);
+        await using var watcher = new DashboardJobWatcher(NullLogger.Instance, TransientFailures);
+        watcher.SetOwner(UserWithJobs(owner, orchestrator, CreateChanges()));
         await watcher.RefreshAsync();
 
         var stale = watcher.RefreshAsync();
@@ -69,8 +69,8 @@ public sealed class DashboardJobWatcherTests
         var snapshot = Snapshot("initial");
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(initial.Task,
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())));
-        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance, TransientFailures);
-        watcher.SetOwner(owner);
+        await using var watcher = new DashboardJobWatcher(NullLogger.Instance, TransientFailures);
+        watcher.SetOwner(UserWithJobs(owner, orchestrator, CreateChanges()));
         var load = watcher.LoadInitialAsync();
         watcher.StartWatching(() =>
         {
@@ -93,23 +93,24 @@ public sealed class DashboardJobWatcherTests
         var current = Guid.NewGuid();
         var late = new TaskCompletionSource<IReadOnlyList<WorkItemProgress>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var changes = CreateChanges();
-        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        var previousJobs = Substitute.For<IAgentOrchestratorService>();
+        var currentJobs = Substitute.For<IAgentOrchestratorService>();
         var previousSnapshot = Snapshot("previous");
         var currentSnapshot = Snapshot("current");
         var updatedSnapshot = Snapshot("updated");
         CancellationToken previousToken = default;
-        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
+        previousJobs.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
             _ => Task.FromResult(previousSnapshot),
             call =>
             {
                 previousToken = call.Arg<CancellationToken>();
                 return late.Task;
-            },
+            });
+        currentJobs.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
             _ => Task.FromResult(currentSnapshot),
             _ => Task.FromResult(updatedSnapshot));
-        var user = new SwitchableUser(previous);
-        await using var watcher = new DashboardJobWatcher(orchestrator, new CurrentUserChanges(changes, user), NullLogger.Instance, TransientFailures);
-        watcher.SetOwner(previous);
+        await using var watcher = new DashboardJobWatcher(NullLogger.Instance, TransientFailures);
+        watcher.SetOwner(UserWithJobs(previous, previousJobs, changes));
         var oldUpdates = 0;
         watcher.StartWatching(() =>
         {
@@ -119,8 +120,7 @@ public sealed class DashboardJobWatcherTests
         Assert.Same(previousSnapshot, watcher.WorkItems);
         var oldRefresh = watcher.RefreshAsync();
 
-        user.Owner = current;
-        watcher.SetOwner(current);
+        watcher.SetOwner(UserWithJobs(current, currentJobs, changes));
         Assert.True(previousToken.IsCancellationRequested);
         Assert.Empty(watcher.WorkItems);
         var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -144,7 +144,8 @@ public sealed class DashboardJobWatcherTests
         Assert.Same(updatedSnapshot, watcher.WorkItems);
         await watcher.DisposeAsync().AsTask().WaitAsync(Watchdog);
         Assert.Equal(1, oldUpdates);
-        await orchestrator.Received(4).GetAllAsync(Arg.Any<CancellationToken>());
+        await previousJobs.Received(2).GetAllAsync(Arg.Any<CancellationToken>());
+        await currentJobs.Received(2).GetAllAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -159,8 +160,8 @@ public sealed class DashboardJobWatcherTests
             token = call.Arg<CancellationToken>();
             return pending.Task.WaitAsync(token);
         });
-        var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance, TransientFailures);
-        watcher.SetOwner(owner);
+        var watcher = new DashboardJobWatcher(NullLogger.Instance, TransientFailures);
+        watcher.SetOwner(UserWithJobs(owner, orchestrator, CreateChanges()));
         watcher.StartWatching(() => throw new InvalidOperationException("A canceled watch must not publish."), UnexpectedError);
 
         await watcher.DisposeAsync().AsTask().WaitAsync(Watchdog);
@@ -188,8 +189,8 @@ public sealed class DashboardJobWatcherTests
             }
             return Task.FromResult(snapshots[Math.Min(read, snapshots.Length) - 1]);
         });
-        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(changes, owner), NullLogger.Instance, TransientFailures);
-        watcher.SetOwner(owner);
+        await using var watcher = new DashboardJobWatcher(NullLogger.Instance, TransientFailures);
+        watcher.SetOwner(UserWithJobs(owner, orchestrator, changes));
         var renders = Channel.CreateUnbounded<IReadOnlyList<WorkItemProgress>>();
         watcher.StartWatching(() => renders.Writer.WriteAsync(watcher.WorkItems).AsTask(), UnexpectedError);
         await renders.Reader.ReadAsync().AsTask().WaitAsync(Watchdog);
@@ -210,7 +211,13 @@ public sealed class DashboardJobWatcherTests
         Assert.False(renders.Reader.TryRead(out _));
     }
 
-    private static IOwnerChanges ChangesFor(OwnerChanges changes, Guid owner) => new CurrentUserChanges(changes, TestUsers.User(owner));
+    private static ITayOsUser UserWithJobs(Guid id, IAgentOrchestratorService jobs, OwnerChanges changes)
+    {
+        var user = TestUsers.Features(id);
+        user.Features.Set(jobs);
+        user.Features.Set<IUserChanges>(new OwnerUserChanges(id, changes));
+        return user;
+    }
 
     private static OwnerChanges CreateChanges() => new(new FakeTimeProvider(), NullLogger<OwnerChanges>.Instance);
 

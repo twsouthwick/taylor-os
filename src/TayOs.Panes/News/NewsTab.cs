@@ -1,6 +1,4 @@
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
@@ -11,12 +9,8 @@ namespace TayOs.Components.Panes.News;
 
 public sealed class NewsTab : ControlPane
 {
-    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
-
-    [Inject] private INewsSubscriptionStore Subscriptions { get; set; } = default!;
-    [Inject] private INewsCredentialSettings Credentials { get; set; } = default!;
-    [Inject] private INewsDigestRuns DigestRuns { get; set; } = default!;
-    [Inject] private IServiceProvider Services { get; set; } = default!;
+    private INewsDigestRuns DigestRuns => RequireUserFeature<INewsDigestRuns>();
+    private IUserNews News => (User ?? throw new InvalidOperationException("News requires a signed-in user.")).News;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<NewsTab> Logger { get; set; } = default!;
 
@@ -49,7 +43,7 @@ public sealed class NewsTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        _owner = OwnerIdentity.GetOwnerId((await AuthenticationStateTask).User);
+        _owner = User?.Id;
         if (_owner is null)
         {
             _loadError = "Sign in to read News.";
@@ -132,9 +126,10 @@ public sealed class NewsTab : ControlPane
         try
         {
             var fingerprint = RefreshFingerprint();
-            _feeds = await Subscriptions.ListAsync(Lifetime);
-            _access = await Credentials.ListAsync(Lifetime);
-            _stories = await Subscriptions.ReadDigestAsync(Lifetime);
+            var news = News;
+            _feeds = await news.Subscriptions.ListAsync(Lifetime);
+            _access = await news.CredentialSettings.ListAsync(Lifetime);
+            _stories = await news.Subscriptions.ReadDigestAsync(Lifetime);
             _refreshFingerprint = fingerprint;
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
@@ -191,8 +186,7 @@ public sealed class NewsTab : ControlPane
         if (view.Kind == NewsViewKind.GroupedDigest)
         {
             // Resolve only when the owner opens the grouped digest.
-            _digest ??= new(Services.GetRequiredService<INewsGroupedDigestReader>(),
-                Services.GetRequiredService<INewsPreferenceSettings>(), Failures, Logger);
+            _digest ??= new(News.GroupedDigest, News.Preferences, Failures, Logger);
         }
         else
         {

@@ -9,11 +9,11 @@ namespace TayOs.Components.Panes.Mail;
 
 public sealed class MailTab : ControlPane
 {
-    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
-    [Inject] private IMailboxSelection SelectionStore { get; set; } = default!;
-    [Inject] private IMailPaneInbox Inbox { get; set; } = default!;
-    [Inject] private IMailFolderBrowsing FolderBrowsing { get; set; } = default!;
-    [Inject] private IMailPaneCleanup Cleanup { get; set; } = default!;
+    private IAgentOrchestratorService Orchestrator => RequireUserFeature<IAgentOrchestratorService>();
+    private IMailboxSelection SelectionStore => RequireUserFeature<IMailboxSelection>();
+    private IMailPaneInbox Inbox => RequireUserFeature<IMailPaneInbox>();
+    private IMailFolderBrowsing FolderBrowsing => RequireUserFeature<IUserMail>().Folders;
+    private IMailPaneCleanup Cleanup => RequireUserFeature<IMailPaneCleanup>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private TimeProvider Time { get; set; } = default!;
     [Inject] private ILogger<MailTab> Logger { get; set; } = default!;

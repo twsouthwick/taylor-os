@@ -8,6 +8,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Models;
@@ -60,14 +62,13 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IMailContentSource>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         ui.Services.AddSingleton(TestAccountProviders.Settings());
-        ui.Services.AddTestUserFeatures(test.OwnerId);
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<IInboxTriage>());
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<IInboxBriefings>());
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<TayOs.Mail.ICleanupPlans>());
+        var opened = test.Alice.GetRequiredService<ITayOsUser>();
+        var user = ui.CascadeUser(test.OwnerId, opened.Changes);
+        user.Features.Set(opened.Mail);
+        user.Features.Set(test.Orchestrator);
         var agenda = Substitute.For<ICalendarAgenda>();
         agenda.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { new CalendarAccount(outlook, "alice-outlook", null, [], null) });
+        user.Features.Set(agenda);
         ui.Services.AddSingleton(agenda);
         ui.Services.AddHybridCache();
         ui.Services.AddLogging();
@@ -77,9 +78,13 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(test.Orchestrator);
         ui.Services.AddSingleton(TimeProvider.System);
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
+        ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddPaneViews();
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
+        await new CalendarPaneInputs.Link().BindAsync(user, ui.Services);
+        await new MailPaneInputs.Link().BindAsync(user, ui.Services);
+        await new TodayPaneInputs.Link().BindAsync(user, ui.Services);
 
         var refreshCount = 0;
         var paneContext = new PaneViewContext([], null, default, default,

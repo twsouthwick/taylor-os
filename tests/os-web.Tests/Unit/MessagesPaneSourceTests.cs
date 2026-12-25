@@ -1,8 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Messages;
+using TayOs.Mail;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -22,23 +25,29 @@ public sealed class MessagesPaneSourceTests
         // Both owners use the same connection alias; the keys are opaque and owner-specific.
         var mine = Thread("synthetic:alice", Chat, "Alice release", "Alice's notes.");
         var theirs = Thread("synthetic:bob", Chat, "Bob release", "Bob's notes.");
-        ServiceProvider Create(Guid owner) => new ServiceCollection()
-            .AddSingleton<IMessageThreadSource>(new FakeThreadSource(owner)
-                .Add(Alice, mine).Add(Bob, theirs))
-            .AddMessagesPaneInputs()
-            .BuildServiceProvider();
-        await using var alice = Create(Alice);
-        await using var bob = Create(Bob);
+        using var services = new ServiceCollection().AddSingleton(TimeProvider.System).BuildServiceProvider();
+        var alice = await CreateAsync(Alice);
+        var bob = await CreateAsync(Bob);
         var keys = new[] { mine.Key, theirs.Key };
 
-        Assert.Equal(mine.Key, Assert.Single(await alice.GetRequiredService<IMessagesPaneSource>().ReadThreadsAsync(keys, default)).Key);
-        Assert.Equal(theirs.Key, Assert.Single(await bob.GetRequiredService<IMessagesPaneSource>().ReadThreadsAsync(keys, default)).Key);
+        Assert.Equal(mine.Key, Assert.Single(await alice.ReadThreadsAsync(keys, default)).Key);
+        Assert.Equal(theirs.Key, Assert.Single(await bob.ReadThreadsAsync(keys, default)).Key);
 
         // A thread link is read by key alone, so another owner's key is not found.
-        var detail = await alice.GetRequiredService<IMessagesPaneSource>().ReadThreadAsync(mine.Key, default);
+        var detail = await alice.ReadThreadAsync(mine.Key, default);
         Assert.Equal(("Alice release", "Release room", "Alice's notes."),
             (detail!.Thread.Subject, detail.Connection.DisplayName, Assert.Single(detail.Messages).Preview));
-        Assert.Null(await alice.GetRequiredService<IMessagesPaneSource>().ReadThreadAsync(theirs.Key, default));
+        Assert.Null(await alice.ReadThreadAsync(theirs.Key, default));
+
+        async Task<IMessagesPaneSource> CreateAsync(Guid owner)
+        {
+            var user = TestUsers.Features(owner);
+            var mail = Substitute.For<IUserMail>();
+            mail.Threads.Returns(new FakeThreadSource(owner).Add(Alice, mine).Add(Bob, theirs));
+            user.Features.Set(mail);
+            await new MessagesPaneInputs.Link().BindAsync(user, services);
+            return Assert.IsAssignableFrom<IMessagesPaneSource>(user.Features.Get<IMessagesPaneSource>());
+        }
     }
 
     private static MessageThread Thread(string key, MessageConnection connection, string subject, string text, bool needsYou = false) =>

@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Weather;
 using Module = TayOs.Weather;
@@ -12,9 +11,20 @@ namespace TayOs.Components.Panes.Weather;
 /// unavailable, like a provider failure.
 /// </summary>
 internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayOsUser owner,
-    ICurrentUser user, IOwnerChangePublisher changes, TimeProvider clock, IPaneFailures failures) : IWeatherPaneInputs, IWeatherSettingsInputs
+    IOwnerChangePublisher changes, TimeProvider clock, IPaneFailures failures) : IWeatherPaneInputs, IWeatherSettingsInputs
 {
     private Module.IWeatherPlaces places => owner.SavedWeatherPlaces;
+
+    internal static void Attach(ITayOsUser user, IServiceProvider services)
+    {
+        if (services.GetService<Module.WeatherOptions>() is { Enabled: true }
+            && user.Features.Get<Module.IWeatherPlaces>() is not null)
+        {
+            var source = ActivatorUtilities.CreateInstance<WeatherPaneSource>(services, user);
+            user.Features.Set<IWeatherPaneInputs>(source);
+            user.Features.Set<IWeatherSettingsInputs>(source);
+        }
+    }
 
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
         (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
@@ -22,7 +32,6 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
 
     public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
     {
-        _ = user.User;
         try
         {
             return [.. (await search.SearchAsync(query, ct)).Select(location => ToPane(location))];
@@ -123,17 +132,15 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
 
     public async Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct)
     {
-        var owner = user.User.Id;
         if (await places.SetUnitAsync((Module.TemperatureUnit)unit, ct))
-            changes.Publish(owner, WeatherPaneView.PreferencesChanged);
+            changes.Publish(owner.Id, WeatherPaneView.PreferencesChanged);
     }
 
     public async Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)
     {
-        var owner = user.User.Id;
         var result = (SaveWeatherPlaceResult)await places.SaveAsync(ToModule(location), ct);
         if (result == SaveWeatherPlaceResult.Saved)
-            changes.Publish(owner, WeatherPaneView.SavedPlacesChanged);
+            changes.Publish(owner.Id, WeatherPaneView.SavedPlacesChanged);
         return result;
     }
 
@@ -146,9 +153,8 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
 
     private async Task<bool> NotifyAsync(Func<Task<bool>> update)
     {
-        var owner = user.User.Id;
         if (!await update()) return false;
-        changes.Publish(owner, WeatherPaneView.SavedPlacesChanged);
+        changes.Publish(owner.Id, WeatherPaneView.SavedPlacesChanged);
         return true;
     }
 
@@ -213,9 +219,15 @@ internal static class WeatherPaneInputs
         var options = services.LastOrDefault(service => !service.IsKeyedService && service.ServiceType == typeof(Module.WeatherOptions));
         if (options?.ImplementationInstance is not Module.WeatherOptions { Enabled: true })
             return services;
-        services.TryAddScoped<WeatherPaneSource>();
-        services.TryAddScoped<IWeatherPaneInputs>(services => services.GetRequiredService<WeatherPaneSource>());
-        services.TryAddScoped<IWeatherSettingsInputs>(services => services.GetRequiredService<WeatherPaneSource>());
         return services.AddSettingsSection<WeatherPlacesSection>().AddPaneView<WeatherPaneView>();
+    }
+
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
+    {
+        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            await next();
+            WeatherPaneSource.Attach(context.Host, context.Services);
+        }
     }
 }

@@ -9,8 +9,8 @@ namespace TayOs.Components.Panes.Calendar;
 
 public sealed class CalendarTab : ControlPane
 {
-    [Inject] private ICalendarPaneSource Calendars { get; set; } = default!;
-    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
+    private ICalendarPaneSource Calendars => RequireUserFeature<ICalendarPaneSource>();
+    private IAgentOrchestratorService Orchestrator => RequireUserFeature<IAgentOrchestratorService>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private IJSRuntime JS { get; set; } = default!;

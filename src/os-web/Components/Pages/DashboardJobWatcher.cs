@@ -4,9 +4,7 @@ using TayOs.Services;
 
 namespace TayOs.Components.Pages;
 
-internal sealed class DashboardJobWatcher(
-    IAgentOrchestratorService orchestrator, IOwnerChanges changes, ILogger logger,
-    ITransientFailureDetector transientFailures) : IAsyncDisposable
+internal sealed class DashboardJobWatcher(ILogger logger, ITransientFailureDetector transientFailures) : IAsyncDisposable
 {
     private readonly List<Task> _watches = [];
     private Task<bool> _initialRead = Task.FromResult(true);
@@ -18,15 +16,15 @@ internal sealed class DashboardJobWatcher(
     public IReadOnlyList<WorkItemProgress> WorkItems { get; private set; } = [];
     public string? Error { get; private set; }
 
-    public bool SetOwner(Guid? ownerId)
+    public bool SetOwner(ITayOsUser? user)
     {
-        if (_disposed || Owner?.Id == ownerId)
+        if (_disposed || ReferenceEquals(Owner?.User, user))
         {
             return false;
         }
 
         var previous = Owner;
-        Owner = ownerId is Guid id ? new(id) : null;
+        Owner = user is null ? null : new(user);
         WorkItems = [];
         Error = null;
         _initialRead = Task.FromResult(true);
@@ -78,7 +76,7 @@ internal sealed class DashboardJobWatcher(
             (IReadOnlyList<WorkItemProgress> Items, string? Error)? rendered = null;
             while (!ct.IsCancellationRequested)
             {
-                var token = changes.Watch(ChangeTopic.Jobs);
+                var token = owner.User.Changes.Watch(ChangeTopic.Jobs);
                 var wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var registration = token.RegisterChangeCallback(static state => ((TaskCompletionSource)state!).TrySetResult(), wake);
 
@@ -120,7 +118,7 @@ internal sealed class DashboardJobWatcher(
         var ct = owner.Token;
         try
         {
-            var items = await orchestrator.GetAllAsync(ct);
+            var items = await owner.User.Jobs.GetAllAsync(ct);
             if (!ct.IsCancellationRequested && version == _refreshVersion)
             {
                 WorkItems = items;
@@ -152,13 +150,14 @@ internal sealed class DashboardJobWatcher(
     {
         private readonly CancellationTokenSource _lifetime = new();
 
-        public OwnerScope(Guid id)
+        public OwnerScope(ITayOsUser user)
         {
-            Id = id;
+            User = user;
             Token = _lifetime.Token;
         }
 
-        public Guid Id { get; }
+        public ITayOsUser User { get; }
+        public Guid Id => User.Id;
         public CancellationToken Token { get; }
 
         public void Dispose()

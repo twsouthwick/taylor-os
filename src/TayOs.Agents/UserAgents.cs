@@ -9,13 +9,14 @@ internal sealed class UserAgentsLink : IFeatureProvider<IUserFeatureContext>
         var agents = new UserAgents(user, services);
         user.Features.Set(agents);
         user.Features.Set<IUserAgents>(agents);
+        user.Features.Set<IAgentWorkflowEntryPoints>(agents);
         user.Features.Set<IAgentRunStore>(new AgentRunStore(user, services.GetRequiredService<IJobStateStore>,
             services.GetRequiredService<AgentWorkflows>()));
         return next();
     }
 }
 
-internal sealed class UserAgents(ITayOsUser user, IServiceProvider services) : IUserAgents
+internal sealed class UserAgents(ITayOsUser user, IServiceProvider services) : IUserAgents, IAgentWorkflowEntryPoints
 {
     internal IAgentRunStore RunStore => user.Features.Get<IAgentRunStore>()
         ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with an agent run store.");
@@ -32,6 +33,9 @@ internal sealed class UserAgents(ITayOsUser user, IServiceProvider services) : I
     public IBuiltInAgents BuiltIn => field ??= Create<BuiltInAgents>(Tools, Sources, Runs);
     public IPrivateAgents PrivateAgents => field ??= Create<PrivateAgents>(PrivateStore, Tools, Sources, Runs);
     public IAgentSchedules Schedules => field ??= Create<AgentSchedules>(ScheduleStore, PrivateStore, Tools, Sources, Runs);
+
+    Task<AgentWorkflowStart?> IAgentWorkflowEntryPoints.StartAsync(JobKind kind, CancellationToken ct) =>
+        Workflows.StartAsync(kind, ct);
 
     // Module scopes still have keyed DI forwarders. Resolve them in this user's scope, after its links have run.
     internal AgentToolScopeProvider? Scope(Type resourceType) =>
