@@ -4,7 +4,7 @@ namespace TayOs.Components.Panes.News;
 
 public sealed class NewsSourcesSection : SettingsSectionView<NewsSourcesSettingsTab>
 {
-    private const string SectionId = "news";
+    internal const string SectionId = "news";
     internal const string Href = "./" + SettingsPaneView.PaneId + "/" + SectionId;
 
     public override string Id => SectionId;

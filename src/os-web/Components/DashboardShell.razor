@@ -105,6 +105,24 @@ else
                     @(page.Content(page.Context))
                 </CascadingValue>
             }
+            else if (ShowActivePane && PaneRoutes.Unavailable(SelectedTabId) is { } unavailable)
+            {
+                var home = Tabs.FirstOrDefault(tab => tab.Id == PaneRoutes.DefaultPaneId);
+                <section class="pane-unavailable" aria-labelledby="pane-unavailable-heading">
+                    <h2 id="pane-unavailable-heading">@unavailable.Title isn't available yet</h2>
+                    <p>@unavailable.Title appears once your workspace has something for it.</p>
+                    <ul>
+                        @if (unavailable.SetupHref is { } setup)
+                        {
+                            <li><a href="@setup">Set up @unavailable.Title in Settings</a></li>
+                        }
+                        @if (home is not null)
+                        {
+                            <li><a href="@GetPaneHref(home)">Back to @home.Title</a></li>
+                        }
+                    </ul>
+                </section>
+            }
             else if (ShowActivePane)
             {
                 <p role="status">This pane is not available with your current sources.</p>

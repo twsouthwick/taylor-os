@@ -46,6 +46,7 @@ public sealed class WeatherPaneView : ControlPaneView<WeatherTab>, IPaneView
     public override string Icon => "☀";
 
     public PaneVisibility Visibility => PaneVisibility.WhenUserHas<IWeatherPlace>(RefreshPlacesAsync);
+    public PaneDestination? SetupDestination => SettingsPaneView.Destination(WeatherPlacesSection.SectionId);
 
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<WeatherTodayCard>("weather-today", PaneRegion.Side)];
 }

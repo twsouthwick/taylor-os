@@ -14,10 +14,7 @@ public sealed class TodayPaneView : ControlPaneView<TodayTab>, IPaneView
     [ActivatorUtilitiesConstructor]
     public TodayPaneView(IEnumerable<ISettingsSection> sections)
     {
-        var configured = sections.Select(section => section.ConfiguredWhen).ToArray();
-        Visibility = configured.Length == 0
-            ? PaneVisibility.Always
-            : new(configured.Aggregate((left, right) => left.Or(right)));
+        Visibility = SettingsSections.AnyConfigured(sections) is { } configured ? new(configured) : PaneVisibility.Always;
     }
 
     public override string Id => PaneId;

@@ -1,3 +1,5 @@
+using TayOs.Services;
+
 namespace TayOs.Components.Panes.Workstreams;
 
 public sealed class TasksPaneView : ControlPaneView<TasksTab>, IPaneView
@@ -18,4 +20,6 @@ public sealed class TasksPaneView : ControlPaneView<TasksTab>, IPaneView
     public string RouteSegment => "queue";
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
     public bool ShowsWorkQueue => true;
+    public PaneVisibility Visibility { get; } =
+        PaneVisibility.WhenUserHas<OwnerJobs>(static (user, ct) => user.ReadPresenceAsync<OwnerJobs>(ct));
 }
