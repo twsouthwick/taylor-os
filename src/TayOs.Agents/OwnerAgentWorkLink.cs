@@ -7,7 +7,7 @@ using TayOs.Services;
 namespace TayOs.Agents;
 
 /// <summary>Marks a user who has agent runs, private agent definitions or agent schedules.</summary>
-internal sealed class OwnerAgentWorkLink(IServiceProvider services) : UserPresenceLink<OwnerAgentWork>(services)
+internal sealed class OwnerAgentWorkLink : UserPresenceLink<OwnerAgentWork>
 {
     private static readonly ChangeTopic[] WorkTopics = [ChangeTopic.Jobs, ChangeTopic.AgentDefinitions, ChangeTopic.AgentSchedules];
 

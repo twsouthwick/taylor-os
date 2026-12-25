@@ -39,13 +39,12 @@ internal sealed class ConnectedAccountResolver(
         var client = http.CreateClient(HttpClientName);
         var tokens = new DelegatedAccessTokens(accounts.GetStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client);
         var account = new ConnectedAccount(grant.ConnectionId, provider.Kind,
-            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new FeatureCollection(), changed);
+            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName,
+            services.GetRequiredService<FeatureHostLifetime>().CreateFeatures(), changed);
         account.Features.Set(new AccountAccess(grant.Access));
         var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
         var context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
         await chain.AddFeaturesAsync(context, ct);
-        // The scope filter is the chain's terminal link: it runs after every registered link, whatever its order.
-        await new AccountGrantScopeFilter(scopes).AddFeaturesAsync(context, ct);
         return account;
     }
 }
@@ -75,13 +74,13 @@ internal sealed class AccountFeatureContext(IConnectedAccount account, AccountGr
 }
 
 /// <summary>
-/// The account chain's terminal link, which binding runs after every registered link. It removes every feature that a registered scope request covers but the account's grant doesn't allow, so a
-/// link can't bind a feature the owner didn't grant. Markers, and features no scope request covers, stay.
+/// Removes covered features the grant doesn't allow after every ordinary link has returned.
 /// </summary>
 internal sealed class AccountGrantScopeFilter(ConnectedAccountScopes scopes) : IFeatureProvider<IAccountFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    public async ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
+        await next();
         var features = context.Host.Features;
         foreach (var feature in features.Select(pair => pair.Key).ToArray())
         {
@@ -90,21 +89,20 @@ internal sealed class AccountGrantScopeFilter(ConnectedAccountScopes scopes) : I
                 features[feature] = null;
             }
         }
-        return ValueTask.CompletedTask;
     }
 }
 
 /// <summary>Records the features the account's provider requests scopes for that its grant doesn't allow.</summary>
 internal sealed class AccountGrantRequirements(ConnectedAccountScopes scopes) : IFeatureProvider<IAccountFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         var requirements = scopes.MissingGrants(context.Host.Provider.Id, context.Access);
         if (requirements.Count > 0)
         {
             context.Host.Features.Set(new AccountFeatureGrantRequirements(requirements));
         }
-        return ValueTask.CompletedTask;
+        return next();
     }
 }
 
@@ -119,6 +117,7 @@ internal static class ConnectedAccountResolverExtensions
         public ITayOsBuilder AddConnectedAccountResolver()
         {
             var services = tayOs.Builder.Services;
+            tayOs.AddFeaturePolicy<IAccountFeatureContext, AccountGrantScopeFilter>();
             tayOs.AddFeatureProvider<IAccountFeatureContext, AccountGrantRequirements>();
             tayOs.AddFeatureProvider<IUserFeatureContext, UserAccountLink>();
             services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
@@ -143,7 +142,17 @@ internal sealed class ConnectedAccountRevisions(AccountConnections accounts, ISe
     public async Task<Guid?> ReadAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class
     {
         var (account, _, revision) = await ResolveAsync(alias, null, ct);
-        return account?.Features.Get<TFeature>() is not null ? revision : null;
+        if (account is null)
+            return null;
+
+        try
+        {
+            return account.Features.Get<TFeature>() is not null ? revision : null;
+        }
+        finally
+        {
+            await FeatureHostLifetime.ReleaseAsync(account);
+        }
     }
 
     public async Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(string alias, Guid revision, CancellationToken ct)

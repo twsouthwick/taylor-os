@@ -1275,7 +1275,7 @@ An `IFeatureHost` exposes its `Features` and a `ChangeToken`. A host creator run
 `IFeatureChain<TContext>.AddFeaturesAsync(context, ct)` from `TayOs.Plugins` before handing out
 the host. Core's covariant `IFeatureContext<THost>` exposes a read-only `Host` and the
 `Services` for that host's scope. A link implements Core's contravariant `IFeatureProvider<TContext>`
-and changes only `context.Host.Features`. The host does not expose its setup context. In
+with `AddFeaturesAsync(context, next, ct)` and changes only `context.Host.Features`. The host does not expose its setup context. In
 particular, account grants and token sources and feed credentials stay in their contexts;
 features capture only what they need.
 
@@ -1291,21 +1291,31 @@ Each host gets one fixed context:
 Register an internal link from its owning module or provider's `Add<Area>()` or
 `Add<Provider>()` extension: `tayOs.AddFeatureProvider<TContext, TProvider>(order: 0)`.
 Provider links decide whether the host applies to them; shared code does not branch on
-provider, module or feature IDs. Links are resolved from `context.Services` and can inject scoped
-dependencies. The chain awaits one link before resolving the next; an exception stops it.
+provider, module or feature IDs. Links are singletons: don't keep per-host state on the link or
+inject scoped dependencies into it. Resolve scoped dependencies from `context.Services`.
 Compatible base-context links also run, including links for `IFeatureContext<IFeatureHost>`.
 Links run in ascending order, preserving registration order for ties. The first registration
-of a context/provider pair wins. Providers bind at `0`. Use a positive order for an override
-or decorator: read the earlier feature with `Features.Get<T>()`, then replace it with
-`Features.Set<T>(replacement)` or remove it with `Features.Set<T>(null)`. Feature hosts keep
+of a context/provider pair wins. At order `0` the owner binds before calling `next()`. A positive-order
+decorator reads the earlier feature with `Features.Get<T>()`, wraps, replaces or removes it, then
+calls `next()`. A negative-order wrapper can act before and after `await next()` to wrap the
+remaining links. Call `next()` once even when the link doesn't apply, and don't store it.
+Host-owned invariant policies use `AddFeaturePolicy<TContext, TProvider>()` to wrap even the
+outermost ordinary links. Feature hosts keep
 writable collections; read-only provider metadata is not a feature host. **Feature presence is
 not authorization:** write paths still check the grant, revision and required approval at commit time.
+
+Create a host's feature collection with the scope's `FeatureHostLifetime.CreateFeatures()`.
+Links transfer ownership of resources created for that host with `context.RegisterForDispose(resource)`;
+don't register DI-owned services or share the host's feature collection with a different host.
+Resources are released in reverse registration order on failed binding, keyed replacement or removal,
+or at scope disposal for hosts still alive. Disposal errors are logged without skipping other resources.
 
 `AddKeyed<T>(key, item)` adds an entry by feature type and ordinal string key and rejects
 duplicates. Use `TryAddKeyed<T>` to leave an existing entry alone, `RemoveKeyed<T>` to remove
 one, `GetKeyed<T>` to look one up (null if missing), and `GetAll<T>()` for an insertion-order
 snapshot. `SetKeyed<T>` replaces an entry without moving it. Different types may use the same key.
-Removing and re-adding puts the entry last. Expose typed accessors and refresh the owning entries,
+Removing and re-adding puts the entry last. Prefer `SetKeyedAsync<T>` and `RemoveKeyedAsync<T>`
+in asynchronous host code so resource disposal can be awaited without blocking. Expose typed accessors and refresh the owning entries,
 not the entire user, when their change tokens invalidate a read.
 
 ### User scopes
@@ -1330,8 +1340,8 @@ An account provider's link uses `context.ProviderRow<TRow>()`, which matches onl
 type, not a base type. The row type is internal to the owning provider. `context.Bind<T>(create)`
 binds only when `Allows` permits it. Register a scope request for each grant-covered feature.
 The host's grant-requirements link records missing grants in `AccountFeatureGrantRequirements`.
-The binder runs the grant scope filter **after** the chain, not as a registered link: it removes
-only covered features that the grant doesn't allow, leaving markers and uncovered features intact.
+The grant scope policy awaits `next()` and then removes only covered features that the grant
+doesn't allow, leaving markers and uncovered features intact.
 
 ### Feed hosts and keyed entries
 
@@ -1344,9 +1354,9 @@ An order-zero link such as `RssFeedProvider` binds only the kinds it reads (`IFe
 for feeds, `IFeedListFeature` for OPML lists) and stands aside if a required credential is missing.
 Use `context.FetchAsync` to preserve SSRF, credential and login-page checks. The chain also
 binds previews for URL validation and uploaded OPML (`IsPreview` is true, `Id` is empty);
-previews aren't keyed entries and must not read or write stored provider state. **After** the
-chain, News adds `PausedFeedSource` or `FeedSignInRequired` as appropriate and removes the
-read features, so a decorator cannot make those sources readable.
+previews aren't keyed entries and must not read or write stored provider state. News's read policy
+awaits `next()`, then adds `PausedFeedSource` or `FeedSignInRequired` as appropriate and removes
+read features, so a decorator or wrapper cannot make those sources readable.
 
 ### Weather place links
 

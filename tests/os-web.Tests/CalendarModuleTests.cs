@@ -303,14 +303,14 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         public bool SawPreviewSource { get; private set; }
         public bool EventChanged { get; set; }
 
-        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             if (context.ProviderRow<SyntheticAccountRow>() is { } row && row.ProviderAccountId != NoCalendar)
             {
                 context.Host.Features.Set<ICalendarReadFeature>(this);
                 context.Host.Features.Set<ICalendarWriteFeature>(this);
             }
-            return ValueTask.CompletedTask;
+            return next();
         }
 
         public Task<ProviderCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>

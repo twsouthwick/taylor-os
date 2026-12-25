@@ -86,11 +86,11 @@ internal static class TestAccountProviders
     private sealed class FakeAccountLink : IFeatureProvider<IAccountFeatureContext>
     {
         // A fake's kind can differ from the provider it's keyed for, so look it up by the grant's provider.
-        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct) =>
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct) =>
             context.Services.GetKeyedService<IAccountProvider>(((AccountFeatureContext)context).Grant.Provider)
                 is IFeatureProvider<IAccountFeatureContext> fake
-                ? fake.AddFeaturesAsync(context, ct)
-                : ValueTask.CompletedTask;
+                ? fake.AddFeaturesAsync(context, next, ct)
+                : next();
     }
 
     public static void AddTestGoogle(this IServiceCollection services) => services.AddPlugin(tayOs => tayOs.AddGoogle());

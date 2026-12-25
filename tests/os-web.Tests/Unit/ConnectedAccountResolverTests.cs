@@ -106,7 +106,7 @@ public sealed class ConnectedAccountResolverTests
     public async Task TheScopeFilterRunsLastAndKeepsMarkersAndUncoveredFeatures()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail);
-        var resolver = CreateResolver(configure: tayOs => tayOs.AddFeatureProvider<IAccountFeatureContext, AddUngrantedFeatures>(order: int.MaxValue));
+        var resolver = CreateResolver(configure: tayOs => tayOs.AddFeatureProvider<IAccountFeatureContext, AddUngrantedFeatures>(order: int.MinValue));
 
         var account = (await resolver.GetAsync("alias-1", default))!;
 
@@ -499,25 +499,25 @@ public sealed class ConnectedAccountResolverTests
 
     private sealed class DenyFirstCalendarWrites : IFeatureProvider<IAccountFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             if (context.Host.Alias == "alias-1")
             {
                 context.Deny<ICalendarWriteFeature>();
             }
-            return ValueTask.CompletedTask;
+            return next();
         }
     }
 
     private sealed class WrapCalendarReads : IFeatureProvider<IAccountFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             if (context.Host.Features.Get<ICalendarReadFeature>() is { } inner)
             {
                 context.Host.Features.Set<ICalendarReadFeature>(new WrappedCalendar(inner));
             }
-            return ValueTask.CompletedTask;
+            return next();
         }
     }
 
@@ -529,17 +529,17 @@ public sealed class ConnectedAccountResolverTests
             inner.ReadCalendarsAsync(from, until, ct);
     }
 
-    // Registered last at the highest order, it sets features the grant doesn't allow and denies one it does.
+    // An outer wrapper sets features the grant doesn't allow after the inner chain returns.
     private sealed class AddUngrantedFeatures : IFeatureProvider<IAccountFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        public async ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
+            await next();
             context.Host.Features.Set(Substitute.For<ICalendarReadFeature>());
             context.Host.Features.Set(Substitute.For<ICalendarWriteFeature>());
             context.Host.Features.Set(new UncoveredFeature());
             context.Host.Features.Set(Substitute.For<IMailMoveFeature>());
             context.Deny<IMailMoveFeature>();
-            return ValueTask.CompletedTask;
         }
     }
 

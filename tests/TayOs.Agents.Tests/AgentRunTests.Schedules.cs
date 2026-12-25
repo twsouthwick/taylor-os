@@ -258,7 +258,7 @@ public sealed partial class AgentRunTests
     private static async Task<ITayOsUser> BindAgentWorkAsync(IServiceProvider scope)
     {
         var user = scope.GetRequiredService<ITayOsUser>();
-        await ActivatorUtilities.CreateInstance<OwnerAgentWorkLink>(scope).AddFeaturesAsync(new UserContext(user, scope), default);
+        await new OwnerAgentWorkLink().AddFeaturesAsync(new UserContext(user, scope), () => ValueTask.CompletedTask, default);
         return user;
     }
 

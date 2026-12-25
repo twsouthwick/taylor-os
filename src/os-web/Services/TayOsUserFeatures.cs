@@ -21,17 +21,19 @@ internal static class TayOsUserFeatures
     }
 }
 
-internal sealed class UserAccountLink(AccountConnections connections) : IFeatureProvider<IUserFeatureContext>
+internal sealed class UserAccountLink : IFeatureProvider<IUserFeatureContext>
 {
-    public async ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+    public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Watch(ChangeTopic.Account());
-        if (!connections.HasProviders)
-            return;
-
-        var entries = new UserAccountEntries(context.Host, connections, context.Services);
-        await entries.RefreshAsync(ct);
-        context.Host.Features.Set<IUserAccountRefresh>(entries);
+        var connections = context.Services.GetRequiredService<AccountConnections>();
+        if (connections.HasProviders)
+        {
+            var entries = new UserAccountEntries(context.Host, connections, context.Services);
+            await entries.RefreshAsync(ct);
+            context.Host.Features.Set<IUserAccountRefresh>(entries);
+        }
+        await next();
     }
 }
 
@@ -54,7 +56,56 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
             var changes = services.GetRequiredService<IOwnerChanges>();
             var changed = changes.Watch(ChangeTopic.Account());
             var grants = await connections.LoadAllAsync(ct);
-            var next = new Dictionary<string, Entry>(StringComparer.Ordinal);
+            var next = await BindEntriesAsync(grants, changed, changes, ct);
+            foreach (var (alias, entry) in _entries)
+            {
+                if (next.ContainsKey(alias))
+                    continue;
+                if (ReferenceEquals(user.Account(alias), entry.Account))
+                    await user.Features.RemoveKeyedAsync<IConnectedAccount>(alias);
+                user.Features.RemoveKeyed<AccountProviderUnavailable>(alias);
+            }
+            foreach (var (alias, entry) in next)
+            {
+                _entries.TryGetValue(alias, out var previous);
+                if (ReferenceEquals(entry, previous))
+                    continue;
+
+                var current = user.Account(alias);
+                if (ReferenceEquals(current, previous?.Account))
+                {
+                    // Other user links may replace or remove our entry. Leave their choice in place.
+                    if (entry.Account is { } account)
+                        await user.Features.SetKeyedAsync(alias, account);
+                    else if (current is not null)
+                        await user.Features.RemoveKeyedAsync<IConnectedAccount>(alias);
+                }
+                else if (entry.Account is { } unused)
+                {
+                    await FeatureHostLifetime.ReleaseAsync(unused);
+                }
+
+                if (entry.Unavailable is { } unavailable)
+                    user.Features.SetKeyed(alias, unavailable);
+                else
+                    user.Features.RemoveKeyed<AccountProviderUnavailable>(alias);
+            }
+
+            _entries = next;
+            _changed = changed;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<Dictionary<string, Entry>> BindEntriesAsync(IReadOnlyList<AccountGrant> grants,
+        IChangeToken changed, IOwnerChanges changes, CancellationToken ct)
+    {
+        var next = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        try
+        {
             foreach (var grant in grants)
             {
                 var alias = grant.ConnectionId;
@@ -77,47 +128,17 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
                 next.Add(alias, new(grant.Revision, accountChanged, account, unavailable));
             }
 
-            foreach (var (alias, entry) in _entries)
-            {
-                if (next.ContainsKey(alias))
-                    continue;
-                if (ReferenceEquals(user.Account(alias), entry.Account))
-                    user.Features.RemoveKeyed<IConnectedAccount>(alias);
-                user.Features.RemoveKeyed<AccountProviderUnavailable>(alias);
-            }
+            return next;
+        }
+        catch
+        {
             foreach (var (alias, entry) in next)
             {
                 _entries.TryGetValue(alias, out var previous);
-                if (ReferenceEquals(entry, previous))
-                    continue;
-
-                var current = user.Account(alias);
-                if (ReferenceEquals(current, previous?.Account))
-                {
-                    // Other user links may replace or remove our entry. Leave their choice in place.
-                    if (entry.Account is { } account)
-                    {
-                        if (current is null)
-                            user.Features.AddKeyed(alias, account);
-                        else
-                            user.Features.SetKeyed(alias, account);
-                    }
-                    else if (current is not null)
-                        user.Features.RemoveKeyed<IConnectedAccount>(alias);
-                }
-
-                if (entry.Unavailable is { } unavailable)
-                    user.Features.SetKeyed(alias, unavailable);
-                else
-                    user.Features.RemoveKeyed<AccountProviderUnavailable>(alias);
+                if (!ReferenceEquals(entry, previous) && entry.Account is { } account)
+                    await FeatureHostLifetime.ReleaseAsync(account);
             }
-
-            _entries = next;
-            _changed = changed;
-        }
-        finally
-        {
-            _gate.Release();
+            throw;
         }
     }
 

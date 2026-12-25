@@ -25,9 +25,7 @@ internal sealed record NewsFeedBinding(Guid CredentialRevision);
 
 /// <summary>
 /// Creates feed sources and runs the <see cref="IFeedFeatureContext"/> chain for them, for the owner's followed sources
-/// and for unsaved previews. The platform binds the fetch to the owner, URL and current credential. After the chain,
-/// a paused source, or one whose required credential couldn't be read, is marked and left unreadable, so no link at
-/// any order can make it readable.
+/// and for unsaved previews. The binder ties the fetch to the owner, URL and current credential.
 /// </summary>
 internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetcher fetcher, IServiceProvider services)
 {
@@ -37,7 +35,7 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
         bool paused = false)
     {
         var owner = currentUser.User.Id;
-        return BindAsync(new Source(id, kind, url, title, new FeatureCollection(), changed), owner, revision,
+        return BindAsync(new Source(id, kind, url, title, CreateFeatures(), changed), owner, revision,
             credentialRequired, credential, paused, async (validators, token) =>
             {
                 var response = await fetcher.FetchSubscriptionAsync(owner, url, token, validators, credential);
@@ -57,21 +55,35 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
     internal async Task<FeedRead<OpmlEntry, string>> ReadUploadedOpmlAsync(byte[] document, CancellationToken ct)
     {
         var url = new Uri("file:///upload.opml");
-        var source = await BindAsync(new Source(Guid.Empty, FeedSourceKind.Opml, url, url.Host, new FeatureCollection(),
+        var source = await BindAsync(new Source(Guid.Empty, FeedSourceKind.Opml, url, url.Host, CreateFeatures(),
             NullChangeToken.Singleton), currentUser.User.Id, Guid.Empty, false, null, false, (_, token) =>
             {
                 token.ThrowIfCancellationRequested();
                 return Task.FromResult(new FeedResponse(url, url, document, null, new(url.AbsoluteUri, null, null)));
             }, ct);
-        return await source.Features.GetRequiredFeature<IFeedListFeature>().ReadAsync(ct);
+        try
+        {
+            return await source.Features.GetRequiredFeature<IFeedListFeature>().ReadAsync(ct);
+        }
+        finally
+        {
+            await FeatureHostLifetime.ReleaseAsync(source);
+        }
     }
 
     internal async Task<ValidatedFeed> ValidateFeedAsync(Uri url, CancellationToken ct)
     {
         var source = await PreviewAsync(FeedSourceKind.Feed, url, ct);
-        var result = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(ct);
-        return new(result.CanonicalUrl.AbsoluteUri, result.Metadata
-            ?? throw new FeedInputException("The feed returned no metadata."));
+        try
+        {
+            var result = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(ct);
+            return new(result.CanonicalUrl.AbsoluteUri, result.Metadata
+                ?? throw new FeedInputException("The feed returned no metadata."));
+        }
+        finally
+        {
+            await FeatureHostLifetime.ReleaseAsync(source);
+        }
     }
 
     private async ValueTask<IFeedSource> BindAsync(Source source, Guid owner, Guid revision, bool credentialRequired,
@@ -79,21 +91,12 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
         CancellationToken ct)
     {
         source.Features.Set(new NewsFeedBinding(revision));
-        if (services.GetService<IFeatureChain<IFeedFeatureContext>>() is { } chain)
-        {
-            await chain.AddFeaturesAsync(new NewsFeedContext(source, services, owner, revision, credentialRequired, credential,
-                fetch), ct);
-        }
-        if (paused)
-        {
-            source.Features.MarkUnreadable(PausedFeedSource.Instance);
-        }
-        else if (credentialRequired && credential is null)
-        {
-            source.Features.MarkUnreadable(FeedSignInRequired.Instance);
-        }
+        await services.GetRequiredService<IFeatureChain<IFeedFeatureContext>>().AddFeaturesAsync(
+            new NewsFeedContext(source, services, owner, revision, credentialRequired, credential, fetch, paused), ct);
         return source;
     }
+
+    private IFeatureCollection CreateFeatures() => services.GetRequiredService<FeatureHostLifetime>().CreateFeatures();
 
     private sealed record Source(Guid Id, FeedSourceKind Kind, Uri Url, string Title, IFeatureCollection Features,
         IChangeToken ChangeToken) : IFeedSource;
@@ -102,12 +105,31 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
 /// <summary>The context News creates for each source.</summary>
 internal sealed record NewsFeedContext(IFeedSource Host, IServiceProvider Services, Guid OwnerId, Guid CredentialRevision,
     bool CredentialRequired, IFeedCredential? Credential,
-    Func<FeedValidators?, CancellationToken, Task<FeedResponse>> Fetch) : IFeedFeatureContext
+    Func<FeedValidators?, CancellationToken, Task<FeedResponse>> Fetch, bool Paused) : IFeedFeatureContext
 {
     public Task<FeedResponse> FetchAsync(FeedValidators? validators, CancellationToken ct) => Fetch(validators, ct);
 
     // Keep the credential and transport out of logs and exception messages.
     public override string ToString() => $"{nameof(NewsFeedContext)} {{ {Host.Kind.Label} }}";
+}
+
+internal sealed class NewsFeedReadPolicy : IFeatureProvider<IFeedFeatureContext>
+{
+    public async ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+    {
+        await next();
+        if (context is NewsFeedContext { Paused: true })
+            MarkUnreadable(context.Host.Features, PausedFeedSource.Instance);
+        else if (context.CredentialRequired && context.Credential is null)
+            MarkUnreadable(context.Host.Features, FeedSignInRequired.Instance);
+    }
+
+    private static void MarkUnreadable<TMarker>(IFeatureCollection features, TMarker marker) where TMarker : class
+    {
+        features.Set(marker);
+        features.Set<IFeedEntriesFeature>(null);
+        features.Set<IFeedListFeature>(null);
+    }
 }
 
 internal static class FeedSourceLinks
@@ -118,17 +140,8 @@ internal static class FeedSourceLinks
         internal ITayOsBuilder AddNewsFeedSources()
         {
             tayOs.Builder.Services.TryAddScoped<FeedSourceBinder>();
-            return tayOs.AddFeatureProvider<IUserFeatureContext, UserFeedsLink>();
-        }
-    }
-
-    extension(IFeatureCollection features)
-    {
-        internal void MarkUnreadable<TMarker>(TMarker marker) where TMarker : class
-        {
-            features.Set(marker);
-            features.Set<IFeedEntriesFeature>(null);
-            features.Set<IFeedListFeature>(null);
+            return tayOs.AddFeatureProvider<IUserFeatureContext, UserFeedsLink>()
+                .AddFeaturePolicy<IFeedFeatureContext, NewsFeedReadPolicy>();
         }
     }
 }

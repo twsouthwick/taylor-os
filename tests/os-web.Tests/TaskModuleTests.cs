@@ -336,7 +336,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         public int Creates { get; private set; }
         private readonly Dictionary<TaskListKey, Dictionary<string, TaskItem>> _lists = [];
 
-        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             if (context.ProviderRow<SyntheticAccountRow>() is not null)
             {
@@ -344,7 +344,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
                 context.Bind<ITaskReadFeature>(() => feature);
                 context.Bind<ITaskWriteFeature>(() => feature);
             }
-            return ValueTask.CompletedTask;
+            return next();
         }
 
         private sealed class Features(FakeProvider provider, string alias, string name) : ITaskReadFeature, ITaskWriteFeature, IPreparedTaskWrite

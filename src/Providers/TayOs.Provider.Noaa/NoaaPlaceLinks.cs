@@ -27,11 +27,11 @@ internal static class NoaaCoverage
 /// <summary>Binds NOAA/NWS radar to places inside NOAA/NWS coverage.</summary>
 internal sealed class NoaaRadarLink(NoaaRadarProvider provider) : IFeatureProvider<IWeatherPlaceFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         if (NoaaCoverage.Covers(context.Host))
             context.Host.Features.Set<IRadarFeature>(new Radar(provider, context.Host.Latitude, context.Host.Longitude));
-        return ValueTask.CompletedTask;
+        return next();
     }
 
     private sealed class Radar(NoaaRadarProvider provider, double latitude, double longitude) : IRadarFeature
@@ -43,11 +43,11 @@ internal sealed class NoaaRadarLink(NoaaRadarProvider provider) : IFeatureProvid
 /// <summary>Binds National Weather Service alerts to places inside NOAA/NWS coverage.</summary>
 internal sealed class NwsAlertLink(NwsAlertProvider provider) : IFeatureProvider<IWeatherPlaceFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         if (NoaaCoverage.Covers(context.Host))
             context.Host.Features.Set<IAlertFeature>(new Alerts(provider, context.Host.Latitude, context.Host.Longitude));
-        return ValueTask.CompletedTask;
+        return next();
     }
 
     private sealed class Alerts(NwsAlertProvider provider, double latitude, double longitude) : IAlertFeature

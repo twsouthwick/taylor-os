@@ -7,7 +7,7 @@ using TayOs.Services;
 namespace TayOs.Ai;
 
 /// <summary>Marks a user who has a running or retained Copilot session. Sessions start and end with their jobs.</summary>
-internal sealed class OwnerCopilotSessionsLink(IServiceProvider services) : UserPresenceLink<OwnerCopilotSessions>(services)
+internal sealed class OwnerCopilotSessionsLink : UserPresenceLink<OwnerCopilotSessions>
 {
     private static readonly ChangeTopic[] SessionTopics = [ChangeTopic.Jobs];
 

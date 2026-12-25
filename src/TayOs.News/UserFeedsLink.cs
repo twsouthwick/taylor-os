@@ -3,14 +3,15 @@ using Microsoft.Extensions.Primitives;
 namespace TayOs.News;
 
 /// <summary>Adds the owner's followed feeds and OPML lists to the user as keyed entries when the scope opens.</summary>
-internal sealed class UserFeedsLink(IServiceProvider services) : IFeatureProvider<IUserFeatureContext>
+internal sealed class UserFeedsLink : IFeatureProvider<IUserFeatureContext>
 {
-    public async ValueTask AddFeaturesAsync(IUserFeatureContext context, CancellationToken ct)
+    public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Watch(ChangeTopic.FeedSources);
-        var entries = new UserFeedEntries(context.Host, services);
+        var entries = new UserFeedEntries(context.Host, context.Services);
         await entries.LoadAsync(ct);
         context.Host.Features.Set<IUserFeedRefresh>(entries);
+        await next();
     }
 }
 
@@ -52,7 +53,7 @@ internal sealed class UserFeedEntries(ITayOsUser user, IServiceProvider services
             var sources = await BindAllAsync(changed, ct);
             foreach (var id in _ids)
             {
-                user.Features.RemoveFeed(id);
+                await user.Features.RemoveFeedAsync(id);
             }
             foreach (var source in sources)
             {
@@ -88,19 +89,26 @@ internal sealed class UserFeedEntries(ITayOsUser user, IServiceProvider services
         var inputs = store is null ? new Dictionary<Guid, NewsCredentialInput>() : await store.ReadFeedCredentialsAsync(needed, ct);
 
         var sources = new List<IFeedSource>(feeds.Count + lists.Count);
-        foreach (var feed in feeds)
+        try
         {
-            var credential = store is not null && feed.Origin is { } origin && inputs.TryGetValue(feed.Id, out var input)
-                ? new NewsRequestCredential(origin, input, token =>
-                    store.IsCurrentAsync(feed.Id, feed.CredentialRevision, NewsCredentialUse.Feed, origin, token))
-                : null;
-            sources.Add(await binder.BindAsync(FeedSourceKind.Feed, FeedAddress.Parse(feed.FeedUrl), feed.Id, feed.Title,
-                changed, ct, feed.CredentialRevision, feed.FeedSignInRequired || feed.Origin is not null, credential, feed.IsPaused));
+            foreach (var feed in feeds)
+            {
+                var credential = store is not null && feed.Origin is { } origin && inputs.TryGetValue(feed.Id, out var input)
+                    ? new NewsRequestCredential(origin, input, token =>
+                        store.IsCurrentAsync(feed.Id, feed.CredentialRevision, NewsCredentialUse.Feed, origin, token))
+                    : null;
+                sources.Add(await binder.BindAsync(FeedSourceKind.Feed, FeedAddress.Parse(feed.FeedUrl), feed.Id, feed.Title,
+                    changed, ct, feed.CredentialRevision, feed.FeedSignInRequired || feed.Origin is not null, credential, feed.IsPaused));
+            }
+            foreach (var list in lists)
+                sources.Add(await binder.BindAsync(FeedSourceKind.Opml, FeedAddress.Parse(list.Url), list.Id, list.Title, changed, ct));
+            return sources;
         }
-        foreach (var list in lists)
+        catch
         {
-            sources.Add(await binder.BindAsync(FeedSourceKind.Opml, FeedAddress.Parse(list.Url), list.Id, list.Title, changed, ct));
+            foreach (var source in sources)
+                await FeatureHostLifetime.ReleaseAsync(source);
+            throw;
         }
-        return sources;
     }
 }

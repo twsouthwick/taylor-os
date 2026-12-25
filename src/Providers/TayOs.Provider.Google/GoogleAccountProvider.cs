@@ -71,11 +71,11 @@ internal sealed class GoogleAccountProvider : IAccountProvider
 /// <summary>Binds Gmail, Google Calendar and Google Tasks features to Google accounts, and stands aside for every other account.</summary>
 internal sealed class GoogleAccountFeatures : IFeatureProvider<IAccountFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         if (context.ProviderRow<GoogleAccountRow>() is null)
         {
-            return ValueTask.CompletedTask;
+            return next();
         }
 
         context.Bind<IInboxChangesFeature>(() => new GmailInboxChangesFeature(context));
@@ -96,7 +96,7 @@ internal sealed class GoogleAccountFeatures : IFeatureProvider<IAccountFeatureCo
         context.Bind<ITaskWriteFeature>(() =>
             context.Services.GetService<IHttpClientFactory>() is { } http
                 ? new GoogleTaskWriteFeature(context, http.CreateClient(GoogleExtensions.TasksWriteClientName)) : null);
-        return ValueTask.CompletedTask;
+        return next();
     }
 }
 

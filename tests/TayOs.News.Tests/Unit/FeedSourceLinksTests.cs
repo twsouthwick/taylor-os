@@ -39,10 +39,10 @@ public sealed class FeedSourceLinksTests
     }
 
     [Fact]
-    public async Task APausedSourceIsMarkedAndBindsNoReadFeatureEvenIfASameOrderLinkRegisteredAfterNewsAddsOne()
+    public async Task APausedSourceIsMarkedAndBindsNoReadFeatureEvenIfAnOuterWrapperAddsOne()
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("A paused source isn't fetched."));
-        await using var services = Services(tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, PrefixTitles>(order: int.MaxValue));
+        await using var services = Services(tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, AddReadAfterNext>(order: int.MinValue));
         await using var scope = services.CreateAsyncScope();
         var binder = TestFeedSources.Binder(Guid.NewGuid(), fetcher, scope.ServiceProvider);
 
@@ -60,7 +60,7 @@ public sealed class FeedSourceLinksTests
     public async Task ASourceWhoseRequiredCredentialCouldntBeReadIsMarkedForSignIn()
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Nothing is fetched."));
-        await using var services = Services(tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, PrefixTitles>(order: int.MaxValue));
+        await using var services = Services(tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, AddReadAfterNext>(order: int.MinValue));
         await using var scope = services.CreateAsyncScope();
         var binder = TestFeedSources.Binder(Guid.NewGuid(), fetcher, scope.ServiceProvider);
 
@@ -86,21 +86,30 @@ public sealed class FeedSourceLinksTests
     /// <summary>A module decorator that wraps the provider's entries feature.</summary>
     private sealed class PrefixTitles : IFeatureProvider<IFeedFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IFeedFeatureContext context, CancellationToken ct)
+        public ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             var features = context.Host.Features;
-            // A decorator that adds a feature on its own must still not make a paused source readable.
-            features.Set<IFeedEntriesFeature>(features.Get<IFeedEntriesFeature>() is { } inner ? new Feature(inner) : new Feature(null));
-            return ValueTask.CompletedTask;
+            if (features.Get<IFeedEntriesFeature>() is { } inner)
+                features.Set<IFeedEntriesFeature>(new Feature(inner));
+            return next();
         }
 
-        internal sealed class Feature(IFeedEntriesFeature? inner) : IFeedEntriesFeature
+        internal sealed class Feature(IFeedEntriesFeature inner) : IFeedEntriesFeature
         {
             public async Task<FeedRead<FeedItem, FeedMetadata>> ReadAsync(CancellationToken ct)
             {
-                var read = await (inner ?? throw new InvalidOperationException("No provider feature.")).ReadAsync(ct);
+                var read = await inner.ReadAsync(ct);
                 return read with { Entries = read.Entries?.Select(item => item with { Title = $"Decorated: {item.Title}" }).ToArray() };
             }
+        }
+    }
+
+    private sealed class AddReadAfterNext : IFeatureProvider<IFeedFeatureContext>
+    {
+        public async ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            await next();
+            context.Host.Features.Set(Substitute.For<IFeedEntriesFeature>());
         }
     }
 }

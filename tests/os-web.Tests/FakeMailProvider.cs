@@ -402,10 +402,10 @@ internal sealed class FakeAccountProvider(FakeMailProvider provider, AccountProv
         },
     });
 
-    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         provider.BindMailFeatures(context);
-        return ValueTask.CompletedTask;
+        return next();
     }
 }
 
@@ -419,14 +419,14 @@ internal sealed class FakeCalendarAccountProvider(AccountProviderKind kind, Fake
 {
     public AccountProviderKind Kind => kind;
 
-    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Bind<ICalendarReadFeature>(() => new Reader(context, fake, ProviderAccountKey.For(context)));
         if (writes)
         {
             context.Bind(() => Substitute.For<ICalendarWriteFeature>());
         }
-        return ValueTask.CompletedTask;
+        return next();
     }
 
     private sealed class Reader(IAccountFeatureContext context, FakeMailProvider fake, ProviderAccountKey account) : ICalendarReadFeature

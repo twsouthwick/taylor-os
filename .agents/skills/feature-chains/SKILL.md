@@ -6,8 +6,8 @@ description: Add or change feature-host contexts, provider and decorator links, 
 # Feature chains
 
 Read [Feature hosts and feature chains](../../../DEVELOPER.md#feature-hosts-and-feature-chains).
-Core defines `IFeatureContext<out THost>` (`Host`, `Services`) and
-`IFeatureProvider<in TContext>` (`AddFeaturesAsync(context, ct)`). Plugins exposes
+Core defines `IFeatureContext<out THost>` (`Host`, `Services`, `RegisterForDispose`) and
+`IFeatureProvider<in TContext>` (`AddFeaturesAsync(context, next, ct)`). Plugins exposes
 `IFeatureChain<TContext>.AddFeaturesAsync(context, ct)` and `tayOs.AddFeatureProvider<TContext, TProvider>(order: 0)`.
 
 ## Pick the context
@@ -35,7 +35,7 @@ provider's links their row; the context exposes no grant.
 Use `user.Accounts` to enumerate and `user.Account(alias)` to look up a bound account. The platform
 loads the owner's readable grants once per provider when the scope opens; the binder and its OAuth
 settings aren't resolved if there are no readable grants. A later user link can use
-`AddKeyed<IConnectedAccount>` to contribute an account or `SetKeyed<IConnectedAccount>` to replace one
+`AddKeyed<IConnectedAccount>` to contribute an account or `SetKeyedAsync<IConnectedAccount>` to replace one
 without moving it. In a long-lived scope use `ReadAccountsAsync(ct)` or `ReadAccountAsync(alias, ct)`
 to replace only invalidated bound accounts and reconcile newly added or removed aliases before reading.
 `user.IsAccountProviderUnavailable(alias)` distinguishes a readable grant with no binding provider
@@ -51,13 +51,13 @@ provider.
    Register both from `Add<Provider>()`:
    `AddAccountProvider<TProvider, TRow>(...)`, `AddAccountScopes(...)` for each access area and the
    features it covers, and `AddFeatureProvider<IAccountFeatureContext, TLink>()` at order `0`.
-2. In the link, return at once unless `context.ProviderRow<TRow>()` is the provider's own row. This
+2. In the link, call `next()` without changes unless `context.ProviderRow<TRow>()` is the provider's own row. This
    lets fake and real providers sit side by side. Never branch on `context.Host.Provider.Id`.
 3. Set each feature with `context.Bind<TFeature>(create)`, which sets it only when `Allows` permits it.
    Features capture `context.Tokens`, `context.Http`, `context.IsCurrentClient` and services from
    `context.Services`; read provider fields such as the provider account ID from the row.
-4. Every feature the provider binds needs a scope request: the host's grant scope filter runs after
-   every registered link and removes any covered feature the grant doesn't allow.
+4. Every feature the provider binds needs a scope request: the grant scope policy wraps the
+   ordinary links and removes any covered feature the grant doesn't allow when `next()` returns.
 5. Test by running the chain over a fake `IAccountFeatureContext` whose `ProviderRow<TRow>()` returns a
    row of the provider's type, as `GoogleTestServices` and `MicrosoftTestServices` do in their
    provider test projects. Cover the wrong row type and disallowed grant.
@@ -72,7 +72,7 @@ Read the provider's feature with `context.Host.Features.Get<T>()` and wrap or re
 check provider IDs; check the feature or the module's own state. The grant scope filter still removes a
 covered feature the grant doesn't allow, and markers and uncovered features stay. Test with
 `AddFeatureProvider` on the resolver's test builder in `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`.
-Cover the absent prior feature and confirm neither replacement nor denial bypasses the post-chain scope filter.
+Cover the absent prior feature and confirm neither replacement nor denial bypasses the scope policy.
 
 ## Feed links
 
@@ -81,8 +81,8 @@ Cover the absent prior feature and confirm neither replacement nor denial bypass
   the `Host.Kind` values it reads, and stands aside when `CredentialRequired` and `Credential` is null.
   Features capture the setup they need (owner, ID, kind, revision, credential, `FetchAsync`), never the
   context. When `IsPreview` is true, read and write no stored provider state.
-- Decorators use a positive order. News marks paused and sign-in-required sources after the chain
-  and removes their read features, so no link at any order makes those sources readable.
+- Decorators use a positive order. News's read policy wraps the ordinary links and marks paused
+  and sign-in-required sources after `next()`, removing their read features.
 - Read followed sources with `user.Feeds` and `user.Feed(id)`; News's user link adds them with
   `AddKeyed` (through `features.AddFeed(source)`). Don't add a resolver service. After work that
   follows or unfollows sources in a long-lived scope, read with `user.ReadFeedsAsync(ct)` or
@@ -90,7 +90,7 @@ Cover the absent prior feature and confirm neither replacement nor denial bypass
   feed-source token fires. Never rebuild the whole user.
 - Test a feed link with a fake `IFeedFeatureContext` run through `IFeatureChain<IFeedFeatureContext>`,
   or with `FeedSourceBinder` from a test scope (see `tests/TayOs.News.Tests/Unit/FeedSourceLinksTests.cs`).
-  Cover a missing credential, preview isolation and the post-chain markers; keep `FetchAsync`'s
+  Cover a missing credential, preview isolation and the read policy's markers; keep `FetchAsync`'s
   SSRF and credential checks.
 
 ## Weather place links
@@ -124,11 +124,15 @@ Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>
 1. Implement `IFeatureProvider<TContext>` in the owning assembly. The link decides whether
    the host applies (for example by matching its exact provider row type); shared code does not
    branch on provider, module or feature IDs.
-2. Register the link from the owner's `Add` extension. Provider links use order `0`. Decorators
-   use a positive order, retrieve the earlier feature, then wrap, replace or remove it. Ties use
-   registration order and duplicate context/provider registrations keep the first order. The
-   account grant scope filter and News source markers run after their respective chains, not as registered links.
-3. Change only `context.Host.Features`. Use scoped dependencies and pass cancellation through.
+2. Register the link from the owner's `Add` extension. At order `0` owners bind before calling
+   `next()`. Positive-order decorators wrap, replace or remove earlier features before calling
+   `next()`. Negative-order links can run before and after `await next()`. Call `next()` once
+   even when the link doesn't apply. Ties use registration order and duplicate context/provider
+   registrations keep the first order. Host-owned policies such as the grant filter and News read
+   markers use `AddFeaturePolicy` to wrap every ordinary link.
+3. Change only `context.Host.Features`. Links are singletons; resolve scoped dependencies via
+   `context.Services` and pass cancellation through. Transfer resources created for this host
+   with `context.RegisterForDispose(resource)`, not DI-owned resources.
    Do not swap context inputs or put account grants, token sources or feed credentials on hosts.
    Keep commit-time grants, revision fences and approvals even when the feature is present.
 4. Add tests in `tests/TayOs.<Area>.Tests/` or the provider test project, with a fake context,
@@ -143,11 +147,13 @@ Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>
    `Weather/WeatherProviders.cs`). The host exposes writable `Features` and a
    `ChangeToken`; the context exposes fixed setup inputs and the owning scope's `Services`.
 2. Put the creator in the owning module, as in `src/TayOs.Weather/UserWeatherPlaces.cs`.
+   Create the host's collection with the scope's `FeatureHostLifetime.CreateFeatures()`.
    Construct the context and await `IFeatureChain<TContext>` in the owning
    scope before publishing the host. Do not do async binding in a DI factory. The user chain runs
    in `CreateUserScopeAsync`, the HTTP request middleware and the circuit handler; resolving
-   `ITayOsUser` before then throws. Preserve owner isolation and rebuild invalidated entries in
-   long-lived scopes.
+   `ITayOsUser` before then throws. Preserve owner isolation       and rebuild invalidated entries in long-lived scopes. Keyed replacement and removal release
+   the old host's resources; use the async keyed APIs. Remaining resources are released in
+   reverse registration order per host at scope disposal.
 3. Add owner-scope, cancellation and change-token tests in `tests/TayOs.<Area>.Tests/` with
    fake links (see `WeatherPlaceTests.cs`). For shared ordering and scope mechanics, use
    `tests/os-web.Tests/Unit/FeatureChainTests.cs`. Preserve negative tests for grant checks,
@@ -159,8 +165,8 @@ Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>
    Use `GetKeyed<T>` and `GetAll<T>`. Keys are ordinal per type.
 2. Add an `IUserFeatureContext` link in the owner assembly and register it from `Add<Area>()`
    (see `src/TayOs.News/UserFeedsLink.cs` and its registration in News). Use `AddKeyed<T>` for new
-   entries, `TryAddKeyed<T>` to keep an existing entry, `SetKeyed<T>` to replace it in place,
-   and `RemoveKeyed<T>` for a removed entry.
+   entries, `TryAddKeyed<T>` to keep an existing entry, `SetKeyedAsync<T>` to replace it in place,
+   and `RemoveKeyedAsync<T>` for a removed entry.
 3. Put change-token reconciliation in the owner's entries adapter. See `UserAccountEntries` in
    `src/os-web/Services/TayOsUserFeatures.cs` for account refresh without eagerly resolving the
    OAuth binder, `UserFeedsLink.cs` for feed refresh, and `UserWeatherPlaces.cs` for lazy place reads.

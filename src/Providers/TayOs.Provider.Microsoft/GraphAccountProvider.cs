@@ -86,11 +86,11 @@ internal sealed class GraphAccountProvider : IAccountProvider
 /// <summary>Binds Outlook and To Do features to Microsoft accounts, and stands aside for every other account.</summary>
 internal sealed class GraphAccountFeatures : IFeatureProvider<IAccountFeatureContext>
 {
-    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, CancellationToken ct)
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         if (context.ProviderRow<MicrosoftAccountRow>() is not { } row)
         {
-            return ValueTask.CompletedTask;
+            return next();
         }
 
         var time = context.Services.GetService<TimeProvider>() ?? TimeProvider.System;
@@ -118,7 +118,7 @@ internal sealed class GraphAccountFeatures : IFeatureProvider<IAccountFeatureCon
             new GraphTaskReader(TasksClient(), context.Host.Alias, context.Tokens, context.IsCurrentClient));
         context.Bind<ITaskWriteFeature>(() =>
             new GraphTaskWriter(TasksClient(), context.Host.Alias, context.Tokens, context.IsCurrentClient));
-        return ValueTask.CompletedTask;
+        return next();
 
         HttpClient TasksClient() => context.Services.GetRequiredService<IHttpClientFactory>()
             .CreateClient(MicrosoftExtensions.TasksClientName);

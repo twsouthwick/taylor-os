@@ -7,7 +7,7 @@ using TayOs.Services;
 namespace TayOs.Jobs;
 
 /// <summary>Marks a user who has any job in the queue, including retained finished jobs.</summary>
-internal sealed class OwnerJobsLink(IServiceProvider services) : UserPresenceLink<OwnerJobs>(services)
+internal sealed class OwnerJobsLink : UserPresenceLink<OwnerJobs>
 {
     private static readonly ChangeTopic[] JobTopics = [ChangeTopic.Jobs];
 
