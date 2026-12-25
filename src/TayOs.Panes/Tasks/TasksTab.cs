@@ -45,7 +45,7 @@ public sealed class TasksTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        Watch(TaskChangeTopics.Sources(), LoadAsync);
+        Watch([TaskChangeTopics.Sources(), IUserProviders.Changed], LoadAsync);
         await LoadAsync();
     }
 
@@ -146,7 +146,8 @@ public sealed class TasksTab : ControlPane
                 $"{source.DisplayName}: {group.Status} {group.Freshness}".TrimEnd());
         if (!source.HasWriteGrant)
             yield return new PaneStateControl("task-write-access", PaneRegion.Top, PaneStateKind.Notice,
-                $"{source.DisplayName} has read-only Tasks access.", ChangeAccessLink(source.Source.AccountAlias));
+                $"{source.DisplayName} has read-only Tasks access.",
+                source.CanChangeAccess ? ChangeAccessLink(source.Source.AccountAlias) : null);
 
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), _zone).DateTime);
         var items = list.Items.Where(item => _showCompleted || !item.IsCompleted)

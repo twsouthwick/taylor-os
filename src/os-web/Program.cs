@@ -15,6 +15,7 @@ using TayOs.Today;
 using TayOs.Weather;
 using TayOs.Provider.Noaa;
 using TayOs.Provider.OpenMeteo;
+using TayOs.Provider.Test;
 
 namespace TayOs;
 
@@ -36,7 +37,8 @@ internal static class DashboardHost
             .AddCalDav()
             .AddRss()
             .AddOpenMeteo()
-            .AddNoaa();
+            .AddNoaa()
+            .AddTestProvider();
 
         builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTasks().AddToday().AddAgents();
 

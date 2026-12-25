@@ -54,6 +54,7 @@
     <ProjectReference Include="..\TayOs.Tasks\TayOs.Tasks.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Noaa\TayOs.Provider.Noaa.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.OpenMeteo\TayOs.Provider.OpenMeteo.csproj" />
+    <ProjectReference Include="..\Providers\TayOs.Provider.Test\TayOs.Provider.Test.csproj" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Ai" />
     <Using Include="TayOs.Calendar" />

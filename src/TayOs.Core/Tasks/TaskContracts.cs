@@ -33,6 +33,9 @@ public union TaskWriteResult(TaskItem, TaskConflict, TaskAccessLost);
 /// <summary>Returns complete lists and tasks, including all pages, or throws without returning partial data.</summary>
 public interface ITaskReadFeature
 {
+    /// <summary>Whether these items may be copied into durable outputs that outlive access to the live source.</summary>
+    bool CanArchive => true;
+
     Task<IReadOnlyList<TaskListInfo>> ListListsAsync(CancellationToken ct);
     Task<IReadOnlyList<TaskItem>> ListTasksAsync(TaskListKey list, CancellationToken ct);
 }
@@ -71,7 +74,11 @@ public sealed record TaskListSnapshot(TaskListInfo List, IReadOnlyList<TaskItem>
 public sealed record TaskSourceKey(Guid OwnerId, string AccountAlias, Guid Revision);
 
 public sealed record TaskSourceSnapshot(TaskSourceKey Source, string DisplayName, bool HasWriteGrant,
-    TaskSourceStatus Status, DateTimeOffset? LastGoodAt, IReadOnlyList<TaskListSnapshot> Lists);
+    TaskSourceStatus Status, DateTimeOffset? LastGoodAt, IReadOnlyList<TaskListSnapshot> Lists)
+{
+    public bool CanArchive { get; init; } = true;
+    public bool CanChangeAccess { get; init; } = true;
+}
 
 public interface ITaskSnapshots
 {

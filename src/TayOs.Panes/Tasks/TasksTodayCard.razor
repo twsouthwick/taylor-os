@@ -1,6 +1,7 @@
 @using Microsoft.Extensions.Logging
 @using Microsoft.JSInterop
 @using TayOs.Models
+@using TayOs.Services
 @using TayOs.Tasks
 @inherits PaneControlComponent
 @inject ITasksPaneInputs Inputs
@@ -123,7 +124,7 @@
 
     protected override Task OnInitializedAsync()
     {
-        Watch(TaskChangeTopics.Sources(), LoadAsync);
+        Watch([TaskChangeTopics.Sources(), IUserProviders.Changed], LoadAsync);
         return LoadAsync();
     }
 

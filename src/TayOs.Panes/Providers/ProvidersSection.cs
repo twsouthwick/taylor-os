@@ -19,6 +19,8 @@ public sealed class ProvidersTab : ControlPane
     [Inject] private ILogger<ProvidersTab> Logger { get; set; } = default!;
 
     private IReadOnlyList<IntegrationProviderChoice> _choices = [];
+    private IReadOnlyDictionary<string, IReadOnlyList<IntegrationFeatureChoice>> _features =
+        new Dictionary<string, IReadOnlyList<IntegrationFeatureChoice>>();
     private bool _loading = true;
     private bool _saving;
     private string? _error;
@@ -26,7 +28,7 @@ public sealed class ProvidersTab : ControlPane
 
     protected override Task OnInitializedAsync()
     {
-        Watch(IUserProviders.Changed, LoadAsync);
+        Watch([IUserProviders.Changed, IIntegrationProviderFeatures.Changed], LoadAsync);
         return LoadAsync();
     }
 
@@ -49,7 +51,17 @@ public sealed class ProvidersTab : ControlPane
         {
             yield return new PaneButtonControl($"provider-{choice.Provider.Id}", PaneRegion.Main,
                 new($"{(choice.Enabled ? "Disable" : "Enable")} {choice.Provider.DisplayName}",
-                    Handle(() => SaveAsync(choice))) { Disabled = _saving });
+                    Handle(() => SaveAsync((user, ct) => user.Providers.SetEnabledAsync(choice.Provider.Id, !choice.Enabled, ct))))
+                { Disabled = _saving });
+            if (!choice.Enabled || !_features.TryGetValue(choice.Provider.Id, out var features))
+                continue;
+            foreach (var feature in features)
+            {
+                yield return new PaneButtonControl($"provider-{choice.Provider.Id}-feature-{feature.Id}", PaneRegion.Main,
+                    new($"{(feature.Enabled ? "Disable" : "Enable")} {feature.DisplayName}",
+                        Handle(() => SaveAsync((user, ct) => Settings(user, choice.Provider.Id)
+                            .SetEnabledAsync(feature.Id, !feature.Enabled, ct)))) { Disabled = _saving });
+            }
         }
     }
 
@@ -61,9 +73,24 @@ public sealed class ProvidersTab : ControlPane
             if (User is not { } user)
                 return;
             var choices = await user.Providers.ListAsync(Lifetime);
+            var features = new Dictionary<string, IReadOnlyList<IntegrationFeatureChoice>>(StringComparer.Ordinal);
+            foreach (var choice in choices)
+            {
+                if (!choice.Enabled || user.Features.GetKeyed<IIntegrationProviderFeatures>(choice.Provider.Id) is not { } settings)
+                    continue;
+                try
+                {
+                    features.Add(choice.Provider.Id, await settings.ListAsync(Lifetime));
+                }
+                catch (ProviderDisabledException)
+                {
+                    // Another session opted out after the provider choices were read.
+                }
+            }
             if (version == _loadVersion)
             {
                 _choices = choices;
+                _features = features;
                 _error = null;
             }
         }
@@ -83,18 +110,27 @@ public sealed class ProvidersTab : ControlPane
         }
     }
 
-    private async Task SaveAsync(IntegrationProviderChoice choice)
+    private static IIntegrationProviderFeatures Settings(ITayOsUser user, string providerId) =>
+        user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId)
+        ?? throw new InvalidOperationException("This provider no longer supplies feature settings.");
+
+    private async Task SaveAsync(Func<ITayOsUser, CancellationToken, Task> save)
     {
         if (_saving || User is not { } user)
             return;
         _saving = true;
         try
         {
-            await user.Providers.SetEnabledAsync(choice.Provider.Id, !choice.Enabled, Lifetime);
+            await save(user, Lifetime);
             await LoadAsync();
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
         {
+        }
+        catch (ProviderDisabledException ex)
+        {
+            await LoadAsync();
+            _error = ex.Message;
         }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
