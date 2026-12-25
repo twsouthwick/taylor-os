@@ -3,6 +3,24 @@ using TayOs.Models;
 
 namespace TayOs.Services.Agents;
 
+/// <summary>The stores and catalog that the Agents module binds to an opened user.</summary>
+public interface IUserAgents
+{
+    IAgentRunHistory History { get; }
+    IBuiltInAgents BuiltIn { get; }
+    IPrivateAgents PrivateAgents { get; }
+    IAgentSchedules Schedules { get; }
+}
+
+public static class AgentUserExtensions
+{
+    extension(ITayOsUser user)
+    {
+        public IUserAgents Agents => user.Features.Get<IUserAgents>()
+            ?? throw new InvalidOperationException("Agents isn't available for this user.");
+    }
+}
+
 /// <summary>The current owner's agent runs, including module workflows, newest first.</summary>
 public interface IAgentRunHistory
 {
