@@ -6,13 +6,13 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskWriteJob(TaskStore store, IJobStateStore jobs, TaskMutations mutations)
-    : IJobHandler<DashboardJobPayload>
+internal sealed class TaskWriteJob(IJobStateStore jobs) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
+        var tasks = UserTasks.Of(context.User);
         SavedTaskWrite? write;
-        await using (var db = await store.OpenAsync(ct))
+        await using (var db = await tasks.Store.OpenAsync(ct))
         {
             var job = await jobs.Query(db).SingleOrDefaultAsync(job => job.Id == context.Job.Id && job.Kind == TaskJobKinds.Write, ct);
             write = job is null ? null : SavedTaskWrite.Read(job, jobs);
@@ -20,7 +20,7 @@ internal sealed class TaskWriteJob(TaskStore store, IJobStateStore jobs, TaskMut
         if (write is null || write.Source.OwnerId != context.User.Id || write.List.AccountAlias != context.Connection?.Alias)
             throw new JobFailedException("task_input_unavailable", "The saved task change could not be read. No change was sent.");
 
-        var result = await mutations.RunAsync(write.ToRequest(), context.Job.Lease, ct);
+        var result = await tasks.Writes.RunAsync(write.ToRequest(), context.Job.Lease, ct);
         return result switch
         {
             TaskItem => new(new([], [], 1, 0), write.Action switch
@@ -48,7 +48,7 @@ internal sealed class TaskWriteJob(TaskStore store, IJobStateStore jobs, TaskMut
     }
 }
 
-internal sealed class TaskWriteAdmission(TaskStore store, IJobStateStore jobs) : IJobAdmissionPolicy
+internal sealed class TaskWriteAdmission(IConnectedAccountState accounts, IJobStateStore jobs) : IJobAdmissionPolicy
 {
     public JobKind Kind => TaskJobKinds.Write;
 
@@ -56,7 +56,7 @@ internal sealed class TaskWriteAdmission(TaskStore store, IJobStateStore jobs) :
     {
         var write = RequireInput(request);
         if (db.CurrentOwnerId != write.Source.OwnerId ||
-            !TaskStore.CanWrite(await store.AccountAsync(db, write.List.AccountAlias, ct), write.Source))
+            !TaskStore.CanWrite(await TaskStore.AccountAsync(accounts, db, write.List.AccountAlias, ct), write.Source))
             throw new InvalidOperationException("Select an owned list on an account with current Tasks write access.");
 
         return new(write.List.AccountAlias)

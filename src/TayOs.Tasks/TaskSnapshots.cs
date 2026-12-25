@@ -4,10 +4,11 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskSnapshots(TaskStore store, ITayOsUser user, IConnectedAccountRevisions revisions) : ITaskSnapshots
+internal sealed class TaskSnapshots(TaskStore store, IConnectedAccountRevisions revisions) : ITaskSnapshots
 {
     public async Task<IReadOnlyList<TaskSourceSnapshot>> ReadAsync(CancellationToken ct)
     {
+        var user = store.User;
         var bound = (await user.ReadAccountsAsync(ct)).ToDictionary(account => account.Alias, StringComparer.Ordinal);
         await using var db = await store.OpenAsync(ct);
         var accounts = await store.ReadableAccounts(db).AsNoTracking().ToListAsync(ct);

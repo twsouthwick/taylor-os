@@ -171,8 +171,9 @@ public sealed class WeatherPaneSourceTests
         var owner = Substitute.For<ITayOsUser>();
         owner.Features.Returns(new FeatureCollection());
         owner.Features.Set(saved);
+        owner.Features.Set(places);
         var changes = Substitute.For<IOwnerChangePublisher>();
-        return (new(places, search, owner, new TestCurrentUser(Owner), changes, new FakeTimeProvider(Now), failures), places, search, place,
+        return (new(search, owner, new TestCurrentUser(Owner), changes, new FakeTimeProvider(Now), failures), places, search, place,
             changes);
     }
 }
