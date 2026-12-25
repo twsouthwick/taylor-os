@@ -16,7 +16,8 @@ internal sealed class NewsSourcesSettingsState(
     INewsPublisherSettings publishers,
     IAgentOrchestratorService orchestrator,
     IPaneFailures failures,
-    ILogger logger) : IDisposable
+    ILogger logger,
+    INewsSourceHelpers? sourceHelpers = null) : IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<WorkItemProgress> _workItems = [];
@@ -58,6 +59,13 @@ internal sealed class NewsSourcesSettingsState(
     public int AddFormKey { get; private set; }
     public int OpmlFormKey { get; private set; }
     public int FileInputKey { get; private set; }
+
+    /// <summary>The registered source helpers, in display order. Empty hides the helper control.</summary>
+    public IReadOnlyList<NewsSourceHelperView> SourceHelpers { get; } = sourceHelpers?.Helpers ?? [];
+    public string? SelectedHelper { get; private set; }
+    public IReadOnlyList<NewsSourceCandidateView>? HelperCandidates { get; private set; }
+    public NewsFeedPreview? HelperPreview { get; private set; }
+    public int HelperFormKey { get; private set; }
 
     private IEnumerable<WorkItemProgress> RefreshJobs => _workItems.Where(job => job.Kind == NewsJobKinds.RefreshNews);
     public WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
@@ -113,7 +121,9 @@ internal sealed class NewsSourcesSettingsState(
         Status = job.IsTerminal ? job.Message : "Feed refresh requested. See Queue for details.";
     });
 
-    public Task AddAsync(string url) => RunAsync(async (owner, ct) =>
+    public Task AddAsync(string url) => RunAsync((owner, ct) => FollowAsync(url, owner, ct));
+
+    private async Task FollowAsync(string url, Guid owner, CancellationToken ct)
     {
         var added = await subscriptions.AddAsync(url, ct);
         if (added && !ct.IsCancellationRequested)
@@ -121,7 +131,55 @@ internal sealed class NewsSourcesSettingsState(
         Status = added ? "Feed added." : "You already follow this feed.";
         AddFormKey++;
         await ReloadAsync(owner, ct);
-    });
+    }
+
+    /// <summary>Chooses a source helper, which clears the previous helper's candidates and preview.</summary>
+    public void SelectHelper(string id)
+    {
+        if (SelectedHelper == id || SourceHelpers.All(helper => helper.Id != id))
+            return;
+        SelectedHelper = id;
+        ClearHelper();
+    }
+
+    public Task ResolveHelperAsync(string input) => sourceHelpers is { } helpers ? RunAsync(async (_, ct) =>
+    {
+        HelperCandidates = null;
+        HelperPreview = null;
+        var helper = SelectedHelper ?? SourceHelpers[0].Id;
+        HelperCandidates = await helpers.ResolveAsync(helper, input, ct);
+    }) : Task.CompletedTask;
+
+    /// <summary>Previews a candidate without following it; following waits for <see cref="FollowHelperPreviewAsync"/>.</summary>
+    public Task PreviewHelperCandidateAsync(NewsSourceCandidateView candidate) =>
+        sourceHelpers is { } helpers && candidate.Url is { } url ? RunAsync(async (_, ct) =>
+        {
+            HelperPreview = null;
+            HelperPreview = await helpers.PreviewAsync(url, ct);
+        }) : Task.CompletedTask;
+
+    /// <summary>Follows the previewed feed through the same path as a typed feed URL.</summary>
+    public Task FollowHelperPreviewAsync() => HelperPreview is { AlreadyFollowed: false } preview
+        ? RunAsync(async (owner, ct) =>
+        {
+            await FollowAsync(preview.Url, owner, ct);
+            ClearHelper();
+            HelperFormKey++;
+        })
+        : Task.CompletedTask;
+
+    public void CancelHelperPreview()
+    {
+        HelperPreview = null;
+        Error = null;
+        Status = "Preview closed. No feed was followed.";
+    }
+
+    private void ClearHelper()
+    {
+        HelperCandidates = null;
+        HelperPreview = null;
+    }
 
     public Task FollowOpmlAsync(string url) => RunAsync(async (owner, ct) =>
     {

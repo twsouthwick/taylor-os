@@ -16,7 +16,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <ProjectReference Include="..\..\src\TayOs.Weather\TayOs.Weather.csproj" />
-    <ProjectReference Include="..\..\src\TayOs.Weather.Noaa\TayOs.Weather.Noaa.csproj" />
-    <ProjectReference Include="..\..\src\TayOs.Weather.OpenMeteo\TayOs.Weather.OpenMeteo.csproj" />
+    <ProjectReference Include="..\..\src\Providers\TayOs.Provider.Noaa\TayOs.Provider.Noaa.csproj" />
+    <ProjectReference Include="..\..\src\Providers\TayOs.Provider.OpenMeteo\TayOs.Provider.OpenMeteo.csproj" />
   </ItemGroup>
 </Project>

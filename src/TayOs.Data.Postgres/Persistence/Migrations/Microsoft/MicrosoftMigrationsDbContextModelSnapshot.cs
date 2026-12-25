@@ -57,7 +57,7 @@ partial class MicrosoftMigrationsDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
-        modelBuilder.Entity("TayOs.Providers.Microsoft.MicrosoftAccountRow", b =>
+        modelBuilder.Entity("TayOs.Provider.Microsoft.MicrosoftAccountRow", b =>
             {
                 b.Property<Guid>("OwnerId")
                     .HasColumnType("uuid");
@@ -106,11 +106,11 @@ partial class MicrosoftMigrationsDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
-        modelBuilder.Entity("TayOs.Providers.Microsoft.MicrosoftAccountRow", b =>
+        modelBuilder.Entity("TayOs.Provider.Microsoft.MicrosoftAccountRow", b =>
             {
                 b.HasOne("TayOs.Data.AccountConnection", "Connection")
                     .WithOne()
-                    .HasForeignKey("TayOs.Providers.Microsoft.MicrosoftAccountRow", "OwnerId", "Alias")
+                    .HasForeignKey("TayOs.Provider.Microsoft.MicrosoftAccountRow", "OwnerId", "Alias")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 

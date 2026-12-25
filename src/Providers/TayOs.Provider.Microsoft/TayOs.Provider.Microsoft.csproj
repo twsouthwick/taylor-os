@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <PackageReference Include="AngleSharp" Version="1.11.3" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Graph" Version="6.13.0" />
+    <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Mail" />
+    <Using Include="TayOs.Services" />
+  </ItemGroup>
+
+</Project>

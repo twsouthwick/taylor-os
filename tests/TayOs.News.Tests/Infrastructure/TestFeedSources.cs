@@ -5,7 +5,7 @@ using Microsoft.Extensions.Primitives;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.News;
-using TayOs.News.Rss;
+using TayOs.Provider.Rss;
 using TayOs.Plugins;
 using TayOs.Services.News;
 

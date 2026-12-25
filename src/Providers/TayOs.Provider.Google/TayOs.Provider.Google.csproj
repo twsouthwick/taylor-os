@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
+    <PackageReference Include="Google.Apis.Calendar.v3" Version="1.79.0.4358" />
+    <PackageReference Include="Google.Apis.Gmail.v1" Version="1.79.0.4352" />
+    <PackageReference Include="Google.Apis.Tasks.v1" Version="1.79.0.4352" />
+    <Using Include="TayOs.Tasks" />
+    <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Mail" />
+    <Using Include="TayOs.Services" />
+  </ItemGroup>
+
+</Project>

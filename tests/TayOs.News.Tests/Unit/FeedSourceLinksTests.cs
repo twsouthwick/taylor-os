@@ -5,7 +5,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using TayOs.Data;
-using TayOs.News.Rss;
+using TayOs.Provider.Rss;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.News;
