@@ -139,21 +139,23 @@ internal static class ConnectedAccountOAuth
 
             var routes = app.MapGroup(RoutePrefix).RequireAuthorization(OwnerIdentity.Policy);
             routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
-                AccountConnections store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, store, settings, scopes, time));
+                ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, settings, scopes, time));
             routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-                AccountConnections store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, store, settings, scopes, time));
+                ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, settings, scopes, time));
             CredentialAccountEndpoints.Map(routes);
             routes.MapPost("/{provider}/enable-cleanup/{id:guid}", RetiredAsync);
             routes.MapPost("/{provider}/connect-mail", RetiredAsync);
             routes.MapPost("/{provider}/reconnect-mail/{id:guid}", RetiredAsync);
-            routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, AccountConnections store) =>
+            routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery,
+                IEnumerable<AccountProviderDefinition> providers) =>
             {
                 if (!await antiforgery.IsRequestValidAsync(context))
                 {
                     return Results.BadRequest();
                 }
 
-                var removed = await store.RemoveAsync(id.ToString("N"), context.RequestAborted);
+                var connections = new AccountConnections(context.GetTayOsUser(), providers);
+                var removed = await connections.RemoveAsync(id.ToString("N"), context.RequestAborted);
                 if (removed is not null && settings.CredentialProviders.Any(provider => provider.Kind.Id == removed))
                     return Results.LocalRedirect(AccountsUrl(context, "removed-credential"));
                 return removed is null ? Results.NotFound() : Results.LocalRedirect(AccountsUrl(context, $"removed-{removed}"));
@@ -165,7 +167,7 @@ internal static class ConnectedAccountOAuth
         await antiforgery.IsRequestValidAsync(context) ? Results.LocalRedirect(AccountsUrl(context, "option-moved")) : Results.BadRequest();
 
     private static async Task<IResult> BeginAsync(string provider, Guid? id, HttpContext context, IAntiforgery antiforgery,
-        AccountConnections store, ConnectedAccountSettings settings, ConnectedAccountScopes scopes, TimeProvider time)
+        ConnectedAccountSettings settings, ConnectedAccountScopes scopes, TimeProvider time)
     {
         var registration = settings.Find(provider);
         if (registration is null)
@@ -177,8 +179,7 @@ internal static class ConnectedAccountOAuth
             return Results.BadRequest();
         }
 
-        if (OwnerIdentity.GetOwnerId(context.User) is not Guid ownerId ||
-            OwnerSessions.GetSessionId(context.User) is not { } sessionId)
+        if (OwnerSessions.GetSessionId(context.User) is not { } sessionId)
         {
             return Results.Forbid();
         }
@@ -193,17 +194,18 @@ internal static class ConnectedAccountOAuth
             return Results.BadRequest();
         }
 
+        var user = context.GetTayOsUser();
         var properties = new OAuthChallengeProperties
         {
             RedirectUri = AccountsUrl(context, "failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration, selected)
         };
         SetSetup(properties, setup);
         properties.Items.Add(AccessKey, ((int)selected).ToString(CultureInfo.InvariantCulture));
-        properties.Items.Add(OwnerKey, ownerId.ToString("N"));
+        properties.Items.Add(OwnerKey, user.Id.ToString("N"));
         properties.Items.Add(SessionKey, sessionId);
         if (id is Guid connectionId)
         {
-            var target = await store.GetReconnectTargetAsync(provider, connectionId.ToString("N"), context.RequestAborted);
+            var target = await user.AccountStore(provider).GetReconnectTargetAsync(connectionId.ToString("N"), context.RequestAborted);
             if (target is null)
             {
                 return Results.NotFound();
@@ -216,7 +218,7 @@ internal static class ConnectedAccountOAuth
             return Results.LocalRedirect(AccountsUrl(context, "select-access", properties));
         }
 
-        if (!await context.GetTayOsUser().Providers.IsEnabledAsync(provider, context.RequestAborted))
+        if (!await user.Providers.IsEnabledAsync(provider, context.RequestAborted))
             return Results.LocalRedirect(AccountsUrl(context, "provider-disabled", properties));
 
         SetResponseHeaders(context);
@@ -318,23 +320,20 @@ internal static class CredentialAccountEndpoints
     {
         var routes = accounts.MapGroup(RouteSegment);
         routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
-            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, AccountConnections connections,
-            CredentialAccountHttp http, OwnerSessions sessions) =>
-            SaveAsync(provider, null, context, antiforgery, settings, scopes, connections, http, sessions));
+            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions) =>
+            SaveAsync(provider, null, context, antiforgery, settings, scopes, http, sessions));
         routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, AccountConnections connections,
-            CredentialAccountHttp http, OwnerSessions sessions) =>
-            SaveAsync(provider, id, context, antiforgery, settings, scopes, connections, http, sessions));
+            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions) =>
+            SaveAsync(provider, id, context, antiforgery, settings, scopes, http, sessions));
     }
 
     private static async Task<IResult> SaveAsync(string providerId, Guid? id, HttpContext context, IAntiforgery antiforgery,
-        ConnectedAccountSettings settings, ConnectedAccountScopes scopes, AccountConnections connections,
-        CredentialAccountHttp http, OwnerSessions sessions)
+        ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions)
     {
         var fields = settings.CredentialProviders.SingleOrDefault(provider => provider.Kind.Id == providerId)?.CredentialFields;
         if (fields is null)
             return Results.NotFound();
-        if (OwnerIdentity.GetOwnerId(context.User) is null || OwnerSessions.GetSessionId(context.User) is not { } sessionId)
+        if (OwnerSessions.GetSessionId(context.User) is not { } sessionId)
             return Results.Forbid();
 
         ConnectedAccountOAuth.SetResponseHeaders(context);
@@ -359,15 +358,16 @@ internal static class CredentialAccountEndpoints
         if (access == ConnectedAccountAccess.None || setup?.Intent is { } intent && !access.HasFlag(intent.ReadAccess))
             return Outcome("select-access");
 
+        var user = context.GetTayOsUser();
         ReconnectTarget? target = null;
         if (id is { } alias)
         {
-            target = await connections.GetReconnectTargetAsync(providerId, alias.ToString("N"), ct);
+            target = await user.AccountStore(providerId).GetReconnectTargetAsync(alias.ToString("N"), ct);
             if (target is null)
                 return Results.NotFound();
         }
 
-        var choices = context.GetTayOsUser().Providers;
+        var choices = user.Providers;
         if (!await choices.IsEnabledAsync(providerId, ct))
             return Outcome("provider-disabled");
         if (context.RequestServices.GetKeyedService<IAccountProvider>(providerId) is not ICredentialAccountProvider provider)
@@ -421,7 +421,7 @@ internal static class CredentialAccountEndpoints
 
         if (!sessions.IsActive(sessionId))
             return Results.Forbid();
-        var store = connections.GetCredentialStore(providerId);
+        var store = user.CredentialAccountStore(providerId);
         var display = string.IsNullOrEmpty(name) ? profile.DisplayName : name;
         var saved = await store.SaveCredentialAsync(target, profile with { DisplayName = display }, credential, access, ct);
         return Outcome(saved.Outcome switch
@@ -440,9 +440,6 @@ internal sealed class ConnectedAccountOAuthHandler(
     ITransientFailureDetector transientFailures)
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
-    // The verified owner of this callback. Remote handlers run before the request's user scope is bound.
-    private ITayOsUser? _user;
-
     private ConnectedAccountRegistration Registration => settings.Enabled.Single(p => p.Scheme == Scheme.Name);
 
     protected override async Task<HandleRequestResult> HandleRemoteAuthenticateAsync()
@@ -486,11 +483,20 @@ internal sealed class ConnectedAccountOAuthHandler(
 
         try
         {
+            // Remote authentication runs before the normal request-user middleware.
             await using var owner = await users.OpenAsync(user, Context.RequestAborted);
-            _user = owner;
-            // The framework validates its correlation cookie before it calls ExchangeCodeAsync.
-            var result = await base.HandleRemoteAuthenticateAsync();
-            return result.Succeeded ? result : Reject("correlation, token exchange or account verification failed", properties);
+            var previous = Context.Features.Get<ITayOsUser>();
+            Context.Features.Set<ITayOsUser>(owner);
+            try
+            {
+                // The framework validates its correlation cookie before it calls ExchangeCodeAsync.
+                var result = await base.HandleRemoteAuthenticateAsync();
+                return result.Succeeded ? result : Reject("correlation, token exchange or account verification failed", properties);
+            }
+            finally
+            {
+                Context.Features.Set(previous);
+            }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or FormatException or AuthenticationFailureException
             || ex is OperationCanceledException && !Context.RequestAborted.IsCancellationRequested)
@@ -524,7 +530,7 @@ internal sealed class ConnectedAccountOAuthHandler(
             return CodeExchangeRejected();
         }
 
-        var user = _user ?? throw new AuthenticationFailureException("The owner session was not verified.");
+        var user = Context.GetTayOsUser();
         await user.Providers.RequireEnabledAsync(new(Registration.ProviderId, Registration.Provider.Kind.Label), Context.RequestAborted);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, Options.TokenEndpoint)
@@ -615,7 +621,7 @@ internal sealed class ConnectedAccountOAuthHandler(
         }
 
         var ct = Context.RequestAborted;
-        var user = _user ?? throw new AuthenticationFailureException("The owner session was not verified.");
+        var user = Context.GetTayOsUser();
         await user.Providers.RequireEnabledAsync(new(registration.ProviderId, registration.Provider.Kind.Label), ct);
         var profile = await GetUserInfoAsync(access, ct);
         if (profile is null || !sessions.IsActive(properties.GetString(ConnectedAccountOAuth.SessionKey)!))

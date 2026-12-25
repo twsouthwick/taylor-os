@@ -118,9 +118,6 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
-        builder.Services.AddScoped<FixtureUser>();
-        builder.Services.AddScoped<ITayOsUser>(services => services.GetRequiredService<FixtureUser>());
-        builder.Services.AddFixtureUsers(() => new FixtureUser());
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>();
@@ -128,10 +125,21 @@ public sealed class AccountSetupBrowserTests
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CalendarAccount>());
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
-        builder.Services.AddSingleton(changes).AddSingleton(calendars).AddSingleton<IAccountsPaneSource>(accounts)
+        var jobs = Substitute.For<IAgentOrchestratorService>();
+        var logs = Substitute.For<IJobLogReader>();
+        builder.Services.AddFixtureUsers(() =>
+        {
+            var user = new FixtureUser();
+            user.Features.Set(calendars);
+            user.Features.Set<IAccountsPaneSource>(accounts);
+            user.Features.Set(jobs);
+            user.Features.Set(logs);
+            return user;
+        });
+        builder.Services.AddSingleton(changes)
+            .AddSingleton(new AccountPaneProviders(accounts.Providers.ToDictionary(provider => provider.ConnectAction, StringComparer.Ordinal)))
             .AddSingleton(new TodayPaneFeatures(false, false, false))
-            .AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IAgentOrchestratorService>())
-            .AddSingleton(Substitute.For<IJobLogReader>()).AddSingleton(Substitute.For<IPaneFailures>())
+            .AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
 
         var app = builder.Build();

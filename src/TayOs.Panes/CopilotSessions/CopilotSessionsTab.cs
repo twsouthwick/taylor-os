@@ -7,7 +7,7 @@ namespace TayOs.Components.Panes.CopilotSessions;
 
 public sealed class CopilotSessionsTab : ControlPane
 {
-    [Inject] private ICopilotSessionsPaneSource Sessions { get; set; } = default!;
+    private ICopilotSessionsPaneSource Sessions => RequireUserFeature<ICopilotSessionsPaneSource>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private ILogger<CopilotSessionsTab> Logger { get; set; } = default!;

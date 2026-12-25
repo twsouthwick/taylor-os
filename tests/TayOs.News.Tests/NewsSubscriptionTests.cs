@@ -80,7 +80,6 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var context = new BunitContext();
         context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         context.UseNewsUser(user);
-        context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
             .Add(p => p.Context, new PaneViewContext([], null, default, default)));

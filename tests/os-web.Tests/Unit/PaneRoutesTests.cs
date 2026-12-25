@@ -74,7 +74,8 @@ public sealed class PaneRoutesTests
     public void AccountSetupIsDistinctFromAccountsAndOnlyReturnsToKnownPanePaths(string returnTo, string back)
     {
         using var services = new ServiceCollection().BuildServiceProvider();
-        var routes = new PaneRoutes([new TodayPaneView(), new SettingsPaneView([new AccountsSection(services)]), new MailPaneView()]);
+        var routes = new PaneRoutes([new TodayPaneView(),
+            new SettingsPaneView([new AccountsSection(new(new Dictionary<string, AccountProvider>()))]), new MailPaneView()]);
         var add = AccountSetupLinks.Destination;
         Assert.Equal(new PaneDestination("settings", "accounts", ItemId: "add"), add);
         Assert.Equal(add, routes.Match("settings/accounts/add?intent=mail"));

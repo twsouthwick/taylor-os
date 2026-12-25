@@ -14,10 +14,9 @@ public sealed class AccountsTab : ControlPane
 {
     private const string AddAccountId = "add-account";
 
-    [Inject] private IAccountsPaneSource Connections { get; set; } = default!;
+    private IAccountsPaneSource Connections => RequireUserFeature<IAccountsPaneSource>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<AccountsTab> Logger { get; set; } = default!;
-    [Inject] private IServiceProvider Services { get; set; } = default!;
 
     private ICalendarPaneSource? _calendarSource;
     private bool _hasFolderSelection;
@@ -39,8 +38,8 @@ public sealed class AccountsTab : ControlPane
     protected override Task OnInitializedAsync()
     {
         // Calendar selection is offered only when the Calendar feature is enabled.
-        _calendarSource = Services.GetService<ICalendarPaneSource>();
-        _hasFolderSelection = Services.GetService<IMailFolderSelection>() is not null;
+        _calendarSource = User?.Features.Get<ICalendarPaneSource>();
+        _hasFolderSelection = User?.Features.Get<IUserMail>() is not null;
         Watch(ChangeTopic.Account(), LoadAsync);
         if (_calendarSource is not null)
         {

@@ -130,9 +130,10 @@ The host declares no feature code: no job handlers, schedulers, stores, entities
 providers. `os-web/Services` holds only host concerns: sign-in, OAuth (including connected-account
 resolution and delegated tokens), the current user, owner sessions, the shared cache, outbound HTTP
 policy, origins and composition. Each `Components/Panes/<Pane>` folder
-holds only `<Pane>PaneInputs.cs`: an internal static `<Pane>PaneInputs` class whose only methods are
-`Add<Pane>PaneInputs()` extensions on `IServiceCollection`, and internal sealed adapters that implement
-only the pane's input contracts from `TayOs.Panes`. Anything else, such as redaction or workflow logic,
+holds only `<Pane>PaneInputs.cs`: host registration, a user feature link, and internal sealed adapters
+that implement only the pane's input contracts from `TayOs.Panes`. Pane links bind adapters after
+`await next()` so they see the opened user's decorated features. Panes read the adapters from
+the user cascaded by `TayOsUserBoundary`. Anything else, such as redaction or workflow logic,
 belongs in the module or platform service whose read API the adapter calls.
 
 The build enforces the references: an unlisted project, a reference to a platform service, module or
@@ -792,16 +793,15 @@ Register one scoped handler per verb, next to the feature that owns it. A module
 `builder.TayOs.AddCardActionHandler<T>()` from `TayOs.Plugins`:
 
 ```csharp
-internal sealed class ArchiveCardAction(ICurrentUser user, IMailArchive archive) : ICardActionHandler
+internal sealed class ArchiveCardAction(IMailArchive archive) : ICardActionHandler
 {
     public string Verb => "mail.archive";
 
-    public async Task<CardActionResult> RunAsync(CardActionRequest request, CancellationToken cancellationToken)
+    public async Task<CardActionResult> RunAsync(ITayOsUser user, CardActionRequest request, CancellationToken cancellationToken)
     {
         if (!request.Data.TryGetValue("messageId", out var id))
             return CardActionResult.Failed("This card is missing its message.");
-        // Use the owner from ICurrentUser and keep the feature's own checks.
-        return await archive.ArchiveAsync(user.User, id, cancellationToken)
+        return await archive.ArchiveAsync(user, id, cancellationToken)
             ? CardActionResult.Done("Archived.")
             : CardActionResult.Failed("The message couldn't be archived.");
     }
@@ -810,7 +810,7 @@ internal sealed class ArchiveCardAction(ICurrentUser user, IMailArchive archive)
 builder.TayOs.AddCardActionHandler<ArchiveCardAction>();
 ```
 
-A handler must treat the request as untrusted input. Validate the data, resolve the owner from `ICurrentUser` (never from the card), and keep every server-side capability, connected-account grant and explicit-approval check the typed path already has. A card can request an action but can never approve one: a mailbox or calendar change that needs approval must still go through its approval flow. The returned message is shown as plain text below the actions.
+A handler must treat the request as untrusted input. Validate the data, use the `ITayOsUser` handed to `RunAsync` (never an owner from the card or DI), and keep every server-side capability, connected-account grant and explicit-approval check the typed path already has. A card can request an action but can never approve one: a mailbox or calendar change that needs approval must still go through its approval flow. The returned message is shown as plain text below the actions.
 
 Test action validation in `CardParserTests` and dispatch through a fake pane with a fake handler in `AdaptiveCardTests`.
 

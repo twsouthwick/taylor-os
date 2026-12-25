@@ -1,7 +1,5 @@
 @using Microsoft.Extensions.Logging
 @inherits PaneControlComponent
-@inject IInboxBriefingInputs Inputs
-@inject IAgentOrchestratorService Jobs
 @inject IPaneFailures Failures
 @inject ILogger<InboxDigestCard> Logger
 
@@ -156,6 +154,8 @@
 </section>
 
 @code {
+    private IInboxBriefingInputs Inputs => RequireUserFeature<IInboxBriefingInputs>();
+    private IAgentOrchestratorService Jobs => RequireUserFeature<IAgentOrchestratorService>();
     private const int PageSize = 20;
     private readonly CancellationTokenSource _lifetime = new();
     private (string Id, WorkItemStatus Status)[]? _digestJobs;
