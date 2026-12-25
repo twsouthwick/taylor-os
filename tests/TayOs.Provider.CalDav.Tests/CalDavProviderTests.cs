@@ -96,6 +96,43 @@ public sealed class CalDavProviderTests
     }
 
     [Fact]
+    public async Task IncompleteMultigetFallsBackToAFullReadInsteadOfCachingTheNewToken()
+    {
+        using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        using var client = server.Client();
+        var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
+        await feature.ReadCalendarsAsync(Day(1), Day(20), default);
+
+        const string lunch = "/calendars/taylor/family/lunch.ics";
+        server.SyncToken = "token-2";
+        server.Objects[lunch] = ("\"lunch-1\"", Single("lunch", "Lunch", "20270311T170000Z"));
+        server.Changes["token-1"] = ([lunch], []);
+        server.OmitFromMultiget = lunch;
+        server.Requests.Clear();
+        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(1), Day(20), default));
+        Assert.Contains(calendar.Events, item => item.Title == "Lunch");
+        Assert.Equal(["sync-collection", "calendar-multiget", "calendar-query"], server.Requests
+            .Where(request => request.Method == "REPORT").Select(request => request.Root));
+    }
+
+    [Fact]
+    public async Task ExpandsEachRepeatedTimeZoneDefinitionOnce()
+    {
+        using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        server.Objects.Clear();
+        for (var i = 0; i < 600; i++)
+            server.Objects[$"/calendars/taylor/family/{i}.ics"] = ($"\"{i}\"", Standup.Replace("UID:standup", $"UID:standup-{i}",
+                StringComparison.Ordinal).Replace("RRULE:FREQ=WEEKLY;COUNT=5\n", "", StringComparison.Ordinal));
+        using var client = server.Client();
+        var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
+        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(1), Day(2), default));
+        Assert.Equal(600, calendar.Events.Length);
+        Assert.All(calendar.Events, item => Assert.Equal(Day(1).AddHours(14), item.Start));
+    }
+
+    [Fact]
     public async Task UsesCTagWhenTheServerHasNoSyncToken()
     {
         using var host = CreateHost();
@@ -263,6 +300,7 @@ public sealed class CalDavProviderTests
         public string? SyncToken { get; set; } = "token-1";
         public string CTag { get; set; } = "ctag-1";
         public bool Reject { get; init; }
+        public string? OmitFromMultiget { get; set; }
         public string? QueryBody { get; init; }
 
         public HttpClient Client() => new(this) { BaseAddress = new(Server) };
@@ -299,8 +337,9 @@ public sealed class CalDavProviderTests
                 },
                 ("REPORT", Family, "calendar-query") => Multistatus([.. Objects.Select(pair => Item(pair.Key))]),
                 ("REPORT", Family, "calendar-multiget") => Multistatus([.. XDocument.Parse(body).Root!.Elements(D + "href")
-                    .Select(href => Objects.ContainsKey(href.Value) ? Item(href.Value) : Missing(href.Value))]),
+                    .Where(href => href.Value != OmitFromMultiget).Select(href => Objects.ContainsKey(href.Value) ? Item(href.Value) : Missing(href.Value))]),
                 ("REPORT", Family, "sync-collection") => Sync(XDocument.Parse(body).Root!.Element(D + "sync-token")!.Value),
+                ("PROPFIND", "/", _) => new(HttpStatusCode.NotImplemented),
                 _ => new(HttpStatusCode.MethodNotAllowed)
             };
         }

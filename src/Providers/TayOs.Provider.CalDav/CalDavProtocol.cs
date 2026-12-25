@@ -48,7 +48,8 @@ internal static class CalDavProtocol
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 throw new AccountProviderException(AccountProviderFailure.Throttled);
-            if ((int)response.StatusCode >= 500)
+            // 501 means this resource doesn't support the method, so callers can try another location or a full read.
+            if ((int)response.StatusCode >= 500 && response.StatusCode != HttpStatusCode.NotImplemented)
                 throw new AccountProviderException(AccountProviderFailure.Transient);
             if (response.StatusCode != HttpStatusCode.MultiStatus)
                 return (response.StatusCode, null);

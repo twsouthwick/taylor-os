@@ -10,13 +10,18 @@ using VTimeZone = Ical.Net.CalendarComponents.VTimeZone;
 
 namespace TayOs.Provider.ICalendar;
 
-/// <summary>Work limits shared by every calendar object expanded for one read.</summary>
+/// <summary>Work limits and time-zone expansions shared by every calendar object expanded for one read.</summary>
 internal sealed class ICalendarBudget
 {
     internal const int MaxOccurrences = 25_000;
     internal int Occurrences;
     internal double SkippedIntervals;
+
+    /// <summary>Transitions by VTIMEZONE definition, so objects that repeat a zone expand it once.</summary>
+    internal Dictionary<string, ICalendarTransition[]> Transitions { get; } = new(StringComparer.Ordinal);
 }
+
+internal readonly record struct ICalendarTransition(DateTime At, TimeSpan Before, TimeSpan After);
 
 /// <summary>
 /// Expands one parsed VCALENDAR's events into a window. Source files live in src/Providers/Shared and are compiled into each
@@ -26,7 +31,6 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
     ICalendarBudget budget, CancellationToken ct)
 {
     private static readonly EvaluationOptions Rules = new() { MaxUnmatchedIncrementsLimit = 1000 };
-    private readonly Dictionary<string, Transition[]> _transitions = new(StringComparer.Ordinal);
     private readonly string? _floatingZone = calendar.Properties["X-WR-TIMEZONE"]?.Value as string;
     internal const int MaxWindowEvents = 1000;
 
@@ -173,22 +177,27 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
         if (calendar.TimeZones.FirstOrDefault(item => item.TzId == zone) is not { } definition)
             return new(new CalDateTime(date.Value, zone).AsUtc, TimeSpan.Zero);
 
-        if (!_transitions.TryGetValue(zone, out var transitions))
+        var key = ZoneKey(definition);
+        if (!budget.Transitions.TryGetValue(key, out var transitions))
         {
             transitions = ReadTransitions(definition);
-            _transitions.Add(zone, transitions);
+            budget.Transitions.Add(key, transitions);
         }
-        var index = Array.BinarySearch(transitions, new Transition(date.Value, default, default),
-            Comparer<Transition>.Create((left, right) => left.At.CompareTo(right.At)));
+        var index = Array.BinarySearch(transitions, new ICalendarTransition(date.Value, default, default),
+            Comparer<ICalendarTransition>.Create((left, right) => left.At.CompareTo(right.At)));
         if (index < 0)
             index = ~index - 1;
         var offset = index < 0 ? transitions[0].Before : transitions[index].After;
         return new(date.Value.Subtract(offset), TimeSpan.Zero);
     }
 
-    private Transition[] ReadTransitions(VTimeZone zone)
+    private static string ZoneKey(VTimeZone zone) => string.Join('\n', zone.TimeZoneInfos.Select(observance => string.Join('|',
+        observance.Name, observance.Start?.ToString(), observance.OffsetFrom?.ToString(), observance.OffsetTo?.ToString(),
+        observance.RecurrenceRule?.ToString(), string.Join(',', observance.RecurrenceDates.GetAllDates())))).Insert(0, zone.TzId + "\n");
+
+    private ICalendarTransition[] ReadTransitions(VTimeZone zone)
     {
-        var transitions = new List<Transition>();
+        var transitions = new List<ICalendarTransition>();
         foreach (var observance in zone.TimeZoneInfos)
         {
             if (observance.Start is not { } start || observance.OffsetFrom is not { } before
@@ -274,5 +283,4 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
             throw ICalendarText.Unreadable("occurrence limit");
     }
 
-    private readonly record struct Transition(DateTime At, TimeSpan Before, TimeSpan After);
 }

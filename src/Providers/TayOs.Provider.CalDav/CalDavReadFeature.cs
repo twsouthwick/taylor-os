@@ -19,7 +19,8 @@ internal sealed record CalDavCollectionState(DateTimeOffset From, DateTimeOffset
     IReadOnlyDictionary<string, CalDavObject> Objects)
 {
     public bool Covers(DateTimeOffset from, DateTimeOffset until) => From <= from && Until >= until;
-    public long Size => Objects.Sum(item => (long)item.Value.Data.Length) + 1;
+    public long DataLength => Objects.Sum(item => (long)item.Value.Data.Length);
+    public long Size => DataLength + 1;
 }
 
 internal sealed record CalDavState(CalDavHome Home, IReadOnlyDictionary<string, CalDavCollectionState> Calendars);
@@ -67,12 +68,13 @@ internal sealed class CalDavReadFeature(HttpClient client, CalDavCache cache, Ca
             throw new AccountProviderException(AccountProviderFailure.NotFound);
 
         var states = new Dictionary<string, CalDavCollectionState>(StringComparer.Ordinal);
+        var budget = new PayloadBudget();
         var calendars = new List<ProviderCalendar>();
         foreach (var collection in collections)
         {
             var id = Key(collection.Href);
             var previous = cached?.Calendars.GetValueOrDefault(id);
-            var state = await ReadCollectionAsync(collection, previous, from, until, ct);
+            var state = await ReadCollectionAsync(collection, previous, from, until, budget, ct);
             states[id] = state;
             calendars.Add(new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id))), collection.Name,
                 Expand(state, from, until, ct)));
@@ -82,22 +84,30 @@ internal sealed class CalDavReadFeature(HttpClient client, CalDavCache cache, Ca
     }
 
     private async Task<CalDavCollectionState> ReadCollectionAsync(CalDavCollection collection, CalDavCollectionState? previous,
-        DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
+        DateTimeOffset from, DateTimeOffset until, PayloadBudget budget, CancellationToken ct)
     {
+        var mark = budget.Used;
         if (previous is not null && previous.Covers(from, until))
         {
             if (collection.SyncToken is { } token && token == previous.SyncToken
                 || collection.SyncToken is null && collection.CTag is { } tag && tag == previous.CTag)
+            {
+                budget.Add(previous.DataLength);
                 return previous;
-            if (previous.SyncToken is { } since && collection.SyncToken is not null
-                && await SyncAsync(collection, previous, since, ct) is { } synced)
-                return synced;
+            }
+            if (previous.SyncToken is { } since && collection.SyncToken is not null)
+            {
+                budget.Add(previous.DataLength);
+                if (await SyncAsync(collection, previous, since, budget, ct) is { } synced)
+                    return synced;
+                budget.Reset(mark);
+            }
         }
-        return await QueryAsync(collection, from, until, ct);
+        return await QueryAsync(collection, from, until, budget, ct);
     }
 
     private async Task<CalDavCollectionState> QueryAsync(CalDavCollection collection, DateTimeOffset from, DateTimeOffset until,
-        CancellationToken ct)
+        PayloadBudget budget, CancellationToken ct)
     {
         var (status, body) = await SendAsync(client, "REPORT", collection.Href, 1,
             CalDavDiscovery.CalendarQuery(from - Padding, until + Padding), ct);
@@ -105,12 +115,12 @@ internal sealed class CalDavReadFeature(HttpClient client, CalDavCache cache, Ca
             throw new AccountProviderException(status is HttpStatusCode.NotFound or HttpStatusCode.Gone
                 ? AccountProviderFailure.NotFound : AccountProviderFailure.Incomplete);
         var objects = new Dictionary<string, CalDavObject>(StringComparer.Ordinal);
-        AddObjects(objects, collection, body);
+        AddObjects(objects, collection, body, budget);
         return new(from, until, collection.CTag, collection.SyncToken, objects);
     }
 
     private async Task<CalDavCollectionState?> SyncAsync(CalDavCollection collection, CalDavCollectionState previous, string since,
-        CancellationToken ct)
+        PayloadBudget budget, CancellationToken ct)
     {
         var (_, changes) = await SendAsync(client, "REPORT", collection.Href, 0, CalDavDiscovery.SyncCollection(since), ct);
         // An expired or unsupported token (RFC 6578 valid-sync-token) or a truncated result needs a full read.
@@ -125,7 +135,7 @@ internal sealed class CalDavReadFeature(HttpClient client, CalDavCache cache, Ca
                 continue;
             var id = Key(change.Href);
             if (change.Status is 404 or 410)
-                objects.Remove(id);
+                Remove(objects, id, budget);
             else if (Text(change[Dav + "getetag"], 1024) is not { } etag
                      || objects.GetValueOrDefault(id)?.ETag != etag)
                 fetch.Add(change.Href);
@@ -133,16 +143,19 @@ internal sealed class CalDavReadFeature(HttpClient client, CalDavCache cache, Ca
         foreach (var batch in fetch.Chunk(MultigetBatch))
         {
             var (_, body) = await SendAsync(client, "REPORT", collection.Href, 1, CalDavDiscovery.Multiget(batch), ct);
-            if (body is null)
+            // Every requested object must be answered, or the new token would hide one we never read.
+            var answered = body?.Responses.Select(response => Key(response.Href)).ToHashSet(StringComparer.Ordinal);
+            if (answered is null || batch.Any(href => !answered.Contains(Key(href))))
                 return null;
-            foreach (var missing in body.Responses.Where(response => response.Status is 404 or 410))
-                objects.Remove(Key(missing.Href));
-            AddObjects(objects, collection, body);
+            foreach (var missing in body!.Responses.Where(response => response.Status is 404 or 410))
+                Remove(objects, Key(missing.Href), budget);
+            AddObjects(objects, collection, body, budget);
         }
         return previous with { CTag = collection.CTag, SyncToken = token, Objects = objects };
     }
 
-    private static void AddObjects(Dictionary<string, CalDavObject> objects, CalDavCollection collection, DavMultistatus body)
+    private static void AddObjects(Dictionary<string, CalDavObject> objects, CalDavCollection collection, DavMultistatus body,
+        PayloadBudget budget)
     {
         foreach (var response in body.Responses)
         {
@@ -150,10 +163,35 @@ internal sealed class CalDavReadFeature(HttpClient client, CalDavCache cache, Ca
                 continue;
             if (response[CalDavProtocol.Cal + "calendar-data"]?.Value is not { Length: > 0 } data)
                 throw Unreadable("calendar-data");
-            objects[Key(response.Href)] = new(Text(response[Dav + "getetag"], 1024), data);
+            var id = Key(response.Href);
+            Remove(objects, id, budget);
+            budget.Add(data.Length);
+            objects[id] = new(Text(response[Dav + "getetag"], 1024), data);
             if (objects.Count > MaxObjects)
                 throw Unreadable("object limit");
         }
+    }
+
+    private static void Remove(Dictionary<string, CalDavObject> objects, string id, PayloadBudget budget)
+    {
+        if (objects.Remove(id, out var removed))
+            budget.Add(-removed.Data.Length);
+    }
+
+    /// <summary>Bounds the calendar data one read holds across all of an account's calendars.</summary>
+    private sealed class PayloadBudget
+    {
+        private const long MaxCharacters = 32L * 1024 * 1024;
+        public long Used { get; private set; }
+
+        public void Add(long characters)
+        {
+            Used += characters;
+            if (Used > MaxCharacters)
+                throw Unreadable("payload limit");
+        }
+
+        public void Reset(long used) => Used = used;
     }
 
     private static CalendarEvent[] Expand(CalDavCollectionState state, DateTimeOffset from, DateTimeOffset until,
