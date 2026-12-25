@@ -29,7 +29,8 @@ public enum TemperatureUnit
 }
 
 /// <summary>
-/// The current user's saved places and weather preferences. The default place feeds the Today weather summary.
+/// A user's saved places and weather preferences, read with <c>user.SavedWeatherPlaces</c>. The default place feeds the
+/// Today weather summary.
 /// </summary>
 public interface IWeatherPlaces
 {

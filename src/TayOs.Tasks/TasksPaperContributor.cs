@@ -7,7 +7,7 @@ using TayOs.Today;
 
 namespace TayOs.Tasks;
 
-internal sealed class TasksPaperContributor(ITaskSnapshots snapshots, IConnectedAccountRevisions revisions,
+internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions,
     IConnectedAccountAccessGaps? accessGaps = null) : ITodayPaperContributor
 {
     private const int MaxTasks = 4;
@@ -22,7 +22,8 @@ internal sealed class TasksPaperContributor(ITaskSnapshots snapshots, IConnected
     public async Task<PaperSection<PaperStory>> ReadAsync(PaperReadContext context, CancellationToken ct)
     {
         _includedSources = [];
-        var sources = await snapshots.ReadAsync(ct);
+        var user = context.User ?? throw new InvalidOperationException("Reading Tasks for the paper requires its user.");
+        var sources = await user.Tasks.Snapshots.ReadAsync(ct);
         if (sources.Count == 0)
             return new([], [new(PaperSourceState.Disabled, "Tasks are disabled. Connect an account with Tasks access.")]);
 

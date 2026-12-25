@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
@@ -23,7 +24,10 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var published = new Published();
-        IWeatherPlaces Store(Guid owner) => Places(factory, owner, published);
+        await using var services = UserServices(database, published);
+        await using var aliceUser = await OpenAsync(services, alice);
+        await using var bobUser = await OpenAsync(services, bob);
+        IWeatherPlaces Store(Guid owner) => (owner == alice ? aliceUser : bobUser).SavedWeatherPlaces;
 
         var oregon = new WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
         var maine = new WeatherLocation(2, "Portland", "Maine", "United States", 43.66, -70.26);
@@ -59,7 +63,10 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        IWeatherPlaces Store(Guid owner) => Places(factory, owner);
+        await using var services = UserServices(database, new Published());
+        await using var aliceUser = await OpenAsync(services, alice);
+        await using var bobUser = await OpenAsync(services, bob);
+        IWeatherPlaces Store(Guid owner) => (owner == alice ? aliceUser : bobUser).SavedWeatherPlaces;
 
         Assert.Equal(TemperatureUnit.Celsius, await Store(alice).ReadUnitAsync(default));
         Assert.True(await Store(alice).SetUnitAsync(TemperatureUnit.Fahrenheit, default));
@@ -101,14 +108,24 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         return factory;
     }
 
-    private static IWeatherPlaces Places(IDbContextFactory<TayOsDbContext> factory, Guid owner, Published? published = null)
+    /// <summary>Platform services that open users against <paramref name="database"/>, recording published changes.</summary>
+    private static ServiceProvider UserServices(PostgresTestDatabase database, Published published)
     {
-        var services = WeatherServices();
-        services.AddSingleton(new OwnerContexts(factory).For(owner));
-        services.AddSingleton<ICurrentUser>(new TestCurrentUser(owner));
-        services.AddSingleton<IOwnerChangePublisher>(published ?? new Published());
-        return services.BuildServiceProvider().GetRequiredService<IWeatherPlaces>();
+        var builder = Host.CreateApplicationBuilder();
+        var services = builder.Services;
+        services.AddSingleton<IOwnerChangePublisher>(published);
+        services.AddSingleton(TimeProvider.System);
+        services.AddTaylorOsExecutionScopes();
+        services.AddTaylorOsPostgres(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["ConnectionStrings:taylordb"] = database.ConnectionString }).Build(), isDevelopment: true);
+        builder.TayOs.AddWeather();
+        services.AddOwnerChanges();
+        services.AddTayOsUserHost();
+        return services.BuildServiceProvider(validateScopes: true);
     }
+
+    private static async Task<IOpenTayOsUser> OpenAsync(IServiceProvider services, Guid owner) =>
+        await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default);
 
     /// <summary>Records the owners told their saved places changed.</summary>
     private sealed class Published : IOwnerChangePublisher
