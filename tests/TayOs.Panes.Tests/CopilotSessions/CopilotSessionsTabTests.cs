@@ -572,6 +572,7 @@ public sealed class CopilotSessionsTabTests
         var changes = new FakeOwnerChanges(Alice);
         await using var ui = CreateContext(source, out _);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
+        ui.AddCurrentUser();
         var running = new WorkItemProgress("job", "mail", "Classify", WorkItemStatus.Running, 10, "Running", Now, [], []);
         var tab = ui.Render<CopilotSessionsTab>(parameters => parameters.Add(t => t.Context,
             new PaneViewContext([running], null, default, default, OwnerId: Alice)));

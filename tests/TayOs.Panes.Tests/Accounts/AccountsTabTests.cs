@@ -291,6 +291,7 @@ public sealed class AccountsTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var component = CreateContext(source);
         component.Services.AddSingleton<IOwnerChanges>(changes);
+        component.AddCurrentUser();
         var tab = Render(component, owner: OwnerId);
         var about = tab.FindComponent<AccountsAbout>().Instance;
 
@@ -316,6 +317,7 @@ public sealed class AccountsTabTests
         component.Services.AddSingleton<IPaneFailures, FakeFailures>();
         component.Services.AddSingleton<AntiforgeryStateProvider, FakeAntiforgeryState>();
         component.Services.AddSingleton<IOwnerChanges>(changes);
+        component.AddCurrentUser();
         component.Services.AddLogging();
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
         var tab = Render(component, owner: OwnerId);
@@ -365,6 +367,7 @@ public sealed class AccountsTabTests
         await using var component = CreateContext(source);
         component.Services.AddSingleton<ICalendarPaneSource>(calendars);
         component.Services.AddSingleton<IOwnerChanges>(changes);
+        component.AddCurrentUser();
         var tab = Render(component, owner: OwnerId);
 
         Assert.Contains("The latest calendar refresh did not complete.", tab.Find(".account-card__warning").TextContent);

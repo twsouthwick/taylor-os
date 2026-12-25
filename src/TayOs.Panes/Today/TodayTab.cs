@@ -66,8 +66,7 @@ public sealed class TodayTab : ControlPane
             Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
 
         _setup = new TodaySetupState(SettingsSections.ToArray(), Failures, Logger);
-        if (Context.OwnerId is { } owner && IsCurrentOwner(owner) && Services.GetService<ITayOsUser>() is { } user
-            && user.Id == owner && _setup.HasSections)
+        if (Context.OwnerId is { } owner && IsCurrentOwner(owner) && User is { } user && _setup.HasSections)
         {
             WatchUserFeatures(user, () => IsCurrentOwner(owner) ? _setup.LoadAsync(user, Lifetime) : Task.CompletedTask);
         }
@@ -88,8 +87,7 @@ public sealed class TodayTab : ControlPane
 
     private Task UpdateSetupAsync()
     {
-        if (!_setup.HasSections || Context.OwnerId is not { } owner || !IsCurrentOwner(owner)
-            || Services.GetService<ITayOsUser>() is not { } user || user.Id != owner)
+        if (!_setup.HasSections || Context.OwnerId is not { } owner || !IsCurrentOwner(owner) || User is not { } user)
         {
             _setup.Reset();
             return Task.CompletedTask;
@@ -267,7 +265,7 @@ public sealed class TodayTab : ControlPane
     private Task UpdateModuleCardsAsync()
     {
         var owner = Context.OwnerId;
-        var currentUser = CurrentOwnerId();
+        var currentUser = User?.Id;
         if (_moduleCardsOwnerSet && _moduleCardsOwner == owner && _moduleCardsUser == currentUser)
             return Task.CompletedTask;
 
@@ -343,22 +341,7 @@ public sealed class TodayTab : ControlPane
         }
     }
 
-    private bool IsCurrentOwner(Guid owner)
-    {
-        return Context.OwnerId == owner && CurrentOwnerId() == owner;
-    }
-
-    private Guid? CurrentOwnerId()
-    {
-        try
-        {
-            return CurrentUser?.User.Id;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
+    private bool IsCurrentOwner(Guid owner) => Context.OwnerId == owner && User?.Id == owner;
 
     private static PaneRegion ToPaneRegion(TodayCardPlacement placement) => placement switch
     {

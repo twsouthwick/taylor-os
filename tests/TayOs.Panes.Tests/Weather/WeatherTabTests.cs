@@ -1183,6 +1183,7 @@ public sealed class WeatherTabTests
             .AddSingleton(orchestrator ?? Substitute.For<IAgentOrchestratorService>())
             .AddSingleton(new PaneRoutes([new WeatherPaneView(), new SettingsPaneView([new WeatherPlacesSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
+        context.AddCurrentUser();
         return context;
     }
 }

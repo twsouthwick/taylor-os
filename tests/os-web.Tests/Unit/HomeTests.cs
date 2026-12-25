@@ -37,7 +37,7 @@ public sealed class HomeTests
         using var third = new CancellationTokenSource();
         var token = first.Token;
         user.ChangeToken.Returns(_ => new CancellationChangeToken(token));
-        ui.Services.AddSingleton(user);
+        ui.Services.AddCascadingValue(_ => user);
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
@@ -88,7 +88,7 @@ public sealed class HomeTests
         using var first = new CancellationTokenSource();
         var token = first.Token;
         user.ChangeToken.Returns(_ => new CancellationChangeToken(token));
-        ui.Services.AddSingleton(user);
+        ui.Services.AddCascadingValue(_ => user);
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
@@ -127,7 +127,7 @@ public sealed class HomeTests
     {
         await using var ui = new BunitContext();
         var owner = Guid.NewGuid();
-        ui.Services.AddSingleton(TestUsers.Features(owner));
+        ui.Services.AddCascadingValue(_ => TestUsers.Features(owner));
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());

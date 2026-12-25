@@ -4,6 +4,7 @@ using System.Xml.Linq;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using TayOs.Accounts;
 using TayOs.Calendar;
@@ -20,6 +21,7 @@ public sealed class CalDavProviderTests
 {
     private const string Server = "https://dav.example.test/";
     private const string Family = "/calendars/taylor/family/";
+    private const string Chores = "/calendars/taylor/tasks/";
     private static DateTimeOffset Day(int day) => new(2027, 3, day, 0, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -33,7 +35,7 @@ public sealed class CalDavProviderTests
         Assert.NotNull(profile);
         Assert.Equal("Taylor", profile.DisplayName);
         Assert.Matches("^[A-F0-9]{64}$", profile.Id);
-        Assert.Null(await provider.VerifyAsync(client, ConnectedAccountAccess.TasksRead, default));
+        Assert.Null(await provider.VerifyAsync(client, ConnectedAccountAccess.TasksWrite, default));
 
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
         var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(1), Day(20), default));
@@ -52,6 +54,95 @@ public sealed class CalDavProviderTests
             server.Requests.Where(request => request.Method == "PROPFIND").Select(request => request.Path).Distinct());
         Assert.DoesNotContain(server.Requests, request => request.Path.Contains("tasks", StringComparison.Ordinal)
             || request.Path.Contains("inbox", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DiscoversAndReadsServerProvidedTodosAndRecurringExceptions()
+    {
+        using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        using var client = server.Client();
+        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(host.Services.GetRequiredKeyedService<IAccountProvider>("caldav"));
+        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.TasksRead, default);
+        Assert.NotNull(profile);
+        Assert.Equal(profile, await provider.VerifyAsync(client,
+            ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead, default));
+        server.Requests.Clear();
+
+        var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
+        var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
+        var list = Assert.Single(await feature.ListListsAsync(default));
+        Assert.Equal("Chores", list.Name);
+        Assert.Equal("synthetic", list.Key.AccountAlias);
+        Assert.Matches("^[A-F0-9]{64}$", list.Key.ListId);
+
+        var items = await feature.ListTasksAsync(list.Key, default);
+        Assert.Equal(4, items.Count);
+        var recurring = Assert.Single(items, item => item.Fields.Title == "Take the bins out");
+        Assert.True(recurring.Fields.Due is DateDue { Date: var date } && date == new DateOnly(2027, 3, 8));
+        Assert.Equal("Use the blue bin", recurring.Fields.Notes);
+        Assert.Equal(2, recurring.Priority);
+        Assert.False(recurring.IsCompleted);
+
+        var moved = Assert.Single(items, item => item.Fields.Title == "Take the bins out early");
+        Assert.True(moved.Fields.Due is TimedDue { At: var at } && at == Day(14).AddHours(20));
+        Assert.True(moved.IsCompleted);
+        Assert.NotEqual(recurring.Key, moved.Key);
+        Assert.Equal("\"chores-1\"", moved.Version);
+
+        var done = Assert.Single(items, item => item.Fields.Title == "Water plants");
+        Assert.True(done.IsCompleted);
+        Assert.Null(done.Fields.Due);
+        Assert.Null(done.Priority);
+        Assert.Matches("^[A-F0-9]{64}$", done.Version);
+        Assert.False(Assert.Single(items, item => item.Fields.Title == "Buy seeds").IsCompleted);
+        Assert.All(items, item => Assert.Equal(list.Key, item.Key.List));
+
+        var query = Assert.Single(server.Requests, request => request.Method == "REPORT");
+        Assert.Equal((Chores, "1", "calendar-query"), (query.Path, query.Depth, query.Root));
+        Assert.Contains("name=\"VTODO\"", query.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("time-range", query.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("expand", query.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(server.Requests, request => request.Path == Family);
+    }
+
+    [Fact]
+    public async Task VerifiesTaskAccessEvenWhenTheServerHasNoTodoCollections()
+    {
+        using var host = CreateHost();
+        var server = new FakeCalDavServer { ExposesTaskLists = false };
+        using var client = server.Client();
+        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(host.Services.GetRequiredKeyedService<IAccountProvider>("caldav"));
+        Assert.NotNull(await provider.VerifyAsync(client, ConnectedAccountAccess.TasksRead, default));
+        var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
+        var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
+        Assert.Empty(await feature.ListListsAsync(default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => feature.ListTasksAsync(new("other", Chores), default));
+        await Assert.ThrowsAsync<AccountProviderException>(() => feature.ListTasksAsync(new(account.Alias, Chores), default));
+        Assert.DoesNotContain(server.Requests, request => request.Method == "REPORT");
+    }
+
+    [Fact]
+    public async Task MapsExplicitAndDurationDueDatesUsingTheEmbeddedTimeZone()
+    {
+        using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        server.TaskObjects.Clear();
+        server.TaskObjects["timed.ics"] = (null, Todo("timed", "File report", """
+            DTSTART;TZID=Custom/Office:20270313T120000
+            DURATION:P1DT2H
+            """, OfficeZone));
+        server.TaskObjects["explicit.ics"] = (null, Todo("explicit", "Pay invoice", "DUE;TZID=Custom/Office:20270313T120000", OfficeZone));
+        server.TaskObjects["date.ics"] = (null, Todo("date", "Renew pass", "DTSTART;VALUE=DATE:20270313\nDURATION:P2D"));
+        using var client = server.Client();
+        var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
+        var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
+        var list = Assert.Single(await feature.ListListsAsync(default));
+        var items = (await feature.ListTasksAsync(list.Key, default)).ToDictionary(item => item.Fields.Title);
+
+        Assert.True(items["File report"].Fields.Due is TimedDue { At: var derived } && derived == Day(14).AddHours(18));
+        Assert.True(items["Pay invoice"].Fields.Due is TimedDue { At: var explicitDue } && explicitDue == Day(13).AddHours(17));
+        Assert.True(items["Renew pass"].Fields.Due is DateDue { Date: var date } && date == new DateOnly(2027, 3, 15));
     }
 
     [Fact]
@@ -166,17 +257,20 @@ public sealed class CalDavProviderTests
     }
 
     [Theory]
-    [InlineData(false, true, false)]
-    [InlineData(true, false, false)]
-    [InlineData(true, true, true)]
-    public async Task BindsOnlyCalendarReadOnMatchingAllowedRow(bool ownRow, bool allowed, bool read)
+    [InlineData(false, ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead, false, false)]
+    [InlineData(true, ConnectedAccountAccess.None, false, false)]
+    [InlineData(true, ConnectedAccountAccess.CalendarRead, true, false)]
+    [InlineData(true, ConnectedAccountAccess.TasksRead, false, true)]
+    [InlineData(true, ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead, true, true)]
+    public async Task BindsOnlySelectedReadFeaturesOnMatchingRow(bool ownRow, ConnectedAccountAccess access, bool calendars, bool tasks)
     {
         using var host = CreateHost();
         using var client = new HttpClient(new FakeCalDavServer { Reject = true }) { BaseAddress = new(Server) };
-        var account = await BindAsync(host, client, ownRow, allowed);
-        Assert.Equal(read, account.Features.Get<ICalendarReadFeature>() is not null);
+        var account = await BindAsync(host, client, ownRow, access);
+        Assert.Equal(calendars, account.Features.Get<ICalendarReadFeature>() is not null);
         Assert.Null(account.Features.Get<ICalendarWriteFeature>());
-        Assert.Null(account.Features.Get<ITaskReadFeature>());
+        Assert.Equal(tasks, account.Features.Get<ITaskReadFeature>() is not null);
+        Assert.Null(account.Features.Get<ITaskWriteFeature>());
     }
 
     [Fact]
@@ -217,12 +311,13 @@ public sealed class CalDavProviderTests
         return builder.Build();
     }
 
-    private static async Task<IConnectedAccount> BindAsync(IHost host, HttpClient client, bool ownRow = true, bool allowed = true)
+    private static async Task<IConnectedAccount> BindAsync(IHost host, HttpClient client, bool ownRow = true,
+        ConnectedAccountAccess access = ConnectedAccountAccess.CalendarRead)
     {
         // Match the same provider-private row boundary as the production chain.
         var type = typeof(CalDavExtensions).Assembly.GetType("TayOs.Provider.CalDav.CalDavAccountRow", throwOnError: true)!;
         var row = ownRow ? Assert.IsAssignableFrom<CredentialAccountRow>(Activator.CreateInstance(type)) : new OtherRow();
-        var context = new Context(host.Services, client, row, allowed);
+        var context = new Context(host.Services, client, row, access);
         await host.Services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, default);
         return context.Host;
     }
@@ -283,6 +378,64 @@ public sealed class CalDavProviderTests
 
     private sealed record Request(string Method, string Path, string? Depth, string Body, string? Root);
 
+    private const string RecurringTodo = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        PRODID:-//Taylor OS tests//CalDAV fixture//EN
+        BEGIN:VTODO
+        UID:take-out-bins
+        DTSTAMP:20270101T000000Z
+        DTSTART;VALUE=DATE:20270308
+        DUE;VALUE=DATE:20270308
+        RRULE:FREQ=WEEKLY
+        SUMMARY:Take the bins out
+        DESCRIPTION:Use the blue bin
+        PRIORITY:2
+        STATUS:NEEDS-ACTION
+        END:VTODO
+        BEGIN:VTODO
+        UID:take-out-bins
+        DTSTAMP:20270101T000000Z
+        RECURRENCE-ID;VALUE=DATE:20270315
+        DUE;TZID=America/New_York:20270314T160000
+        SUMMARY:Take the bins out early
+        STATUS:COMPLETED
+        END:VTODO
+        END:VCALENDAR
+        """;
+
+    private const string OfficeZone = """
+        BEGIN:VTIMEZONE
+        TZID:Custom/Office
+        BEGIN:DAYLIGHT
+        DTSTART:20260308T020000
+        RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+        TZOFFSETFROM:-0500
+        TZOFFSETTO:-0400
+        END:DAYLIGHT
+        BEGIN:STANDARD
+        DTSTART:20261101T020000
+        RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
+        TZOFFSETFROM:-0400
+        TZOFFSETTO:-0500
+        END:STANDARD
+        END:VTIMEZONE
+        """;
+
+    private static string Todo(string uid, string title, string properties, string zone = "") => $"""
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        PRODID:-//Taylor OS tests//CalDAV fixture//EN
+        {zone}
+        BEGIN:VTODO
+        UID:{uid}
+        DTSTAMP:20270101T000000Z
+        SUMMARY:{title}
+        {properties}
+        END:VTODO
+        END:VCALENDAR
+        """;
+
     /// <summary>A synthetic CalDAV server: one principal with an event calendar, a to-do list and a scheduling inbox.</summary>
     private sealed class FakeCalDavServer : HttpMessageHandler
     {
@@ -296,10 +449,17 @@ public sealed class CalDavProviderTests
             ["/calendars/taylor/family/standup.ics"] = ("\"standup-1\"", Standup),
             ["/calendars/taylor/family/dentist.ics"] = ("\"dentist-1\"", Single("dentist", "Dentist", "20270310T180000Z"))
         };
+        public Dictionary<string, (string? ETag, string Data)> TaskObjects { get; } = new()
+        {
+            ["bins.ics"] = ("\"chores-1\"", RecurringTodo),
+            ["water.ics"] = (null, Todo("water", "Water plants", "COMPLETED:20270308T120000Z")),
+            ["seeds.ics"] = (null, Todo("seeds", "Buy seeds", "STATUS:IN-PROCESS"))
+        };
         public Dictionary<string, (string[] Changed, string[] Deleted)> Changes { get; } = [];
         public string? SyncToken { get; set; } = "token-1";
         public string CTag { get; set; } = "ctag-1";
         public bool Reject { get; init; }
+        public bool ExposesTaskLists { get; init; } = true;
         public string? OmitFromMultiget { get; set; }
         public string? QueryBody { get; init; }
 
@@ -327,10 +487,13 @@ public sealed class CalDavProviderTests
                     Response(Family, new XElement(D + "resourcetype", new XElement(D + "collection"), new XElement(C + "calendar")),
                         new XElement(D + "displayname", "Family"), Components("VEVENT"), new XElement(CS + "getctag", CTag),
                         SyncToken is null ? null : new XElement(D + "sync-token", SyncToken)),
-                    Response("/calendars/taylor/tasks/", new XElement(D + "resourcetype", new XElement(D + "collection"),
-                        new XElement(C + "calendar")), new XElement(D + "displayname", "Chores"), Components("VTODO")),
                     Response("/calendars/taylor/inbox/", new XElement(D + "resourcetype", new XElement(D + "collection"),
-                        new XElement(C + "schedule-inbox")))),
+                        new XElement(C + "schedule-inbox"))),
+                    ExposesTaskLists ? Response(Chores, new XElement(D + "resourcetype", new XElement(D + "collection"),
+                        new XElement(C + "calendar")), new XElement(D + "displayname", "Chores"), Components("VTODO")) : null),
+                ("REPORT", Chores, "calendar-query") => Multistatus([.. TaskObjects.Select(pair => Response(Chores + pair.Key,
+                    pair.Value.ETag is { } etag ? new XElement(D + "getetag", etag) : null,
+                    new XElement(C + "calendar-data", pair.Value.Data)))]),
                 ("REPORT", Family, "calendar-query") when QueryBody is not null => new(HttpStatusCode.MultiStatus)
                 {
                     Content = new StringContent(QueryBody, Encoding.UTF8, "application/xml")
@@ -374,23 +537,25 @@ public sealed class CalDavProviderTests
                 new XElement(D + "propstat", new XElement(D + "prop", new XElement(D + "owner")),
                     new XElement(D + "status", "HTTP/1.1 404 Not Found")));
 
-        private static HttpResponseMessage Multistatus(params XElement[] responses) => new(HttpStatusCode.MultiStatus)
+        private static HttpResponseMessage Multistatus(params XElement?[] responses) => new(HttpStatusCode.MultiStatus)
         {
             Content = new StringContent(new XDocument(new XElement(D + "multistatus", new XAttribute(XNamespace.Xmlns + "D", D),
                 new XAttribute(XNamespace.Xmlns + "C", C), responses)).ToString(), Encoding.UTF8, "application/xml")
         };
     }
 
-    private sealed class Context(IServiceProvider services, HttpClient client, ProviderAccountRow row, bool allowed) : IAccountFeatureContext
+    private sealed class Context(IServiceProvider services, HttpClient client, ProviderAccountRow row, ConnectedAccountAccess access)
+        : IAccountFeatureContext
     {
         public IConnectedAccount Host { get; } = new Account();
         public IServiceProvider Services => services;
-        public ConnectedAccountAccess Access => allowed ? ConnectedAccountAccess.CalendarRead : ConnectedAccountAccess.None;
+        public ConnectedAccountAccess Access => access;
         public Guid Revision => Guid.Empty;
         public IAccessTokenSource Tokens => throw new InvalidOperationException("Credential accounts do not use OAuth.");
         public HttpClient Http => client;
         public bool IsCurrentClient => true;
-        public bool Allows(Type feature) => allowed && feature == typeof(ICalendarReadFeature);
+        public bool Allows(Type feature) => services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value.Requests
+            .Any(request => request.Provider == Host.Provider.Id && access.HasFlag(request.Access) && request.Features.Contains(feature));
         public TRow? ProviderRow<TRow>() where TRow : class => row as TRow;
     }
 

@@ -252,6 +252,7 @@ public sealed class TasksTabTests
         await using var ui = new BunitContext();
         var handler = JobCards.AddHandler(ui, owner);
         ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(owner));
+        ui.AddCurrentUser();
         var item = Job("r1", WorkItemStatus.Completed) with
         {
             Recommendations =
@@ -308,6 +309,7 @@ public sealed class TasksTabTests
         var changes = new FakeOwnerChanges(owner);
         await using var ui = new BunitContext();
         ui.Services.AddSingleton<IOwnerChanges>(changes);
+        ui.AddCurrentUser();
         var running = Job("running", WorkItemStatus.Running);
         var entries = new List<JobLogEntry> { new(running.UpdatedAt, 1, "Information", "Started.") };
         var context = new PaneViewContext([running], null, default, default,

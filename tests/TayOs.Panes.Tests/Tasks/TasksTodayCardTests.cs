@@ -182,6 +182,7 @@ public sealed class TasksTodayCardTests
         ui.Services.AddLogging();
         ui.Services.AddSingleton(changes);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
+        ui.AddCurrentUser();
         ui.Services.AddSingleton<ITasksPaneInputs>(inputs);
         ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         ui.Services.AddSingleton<TimeProvider>(clock ?? new FakeTimeProvider(Now));

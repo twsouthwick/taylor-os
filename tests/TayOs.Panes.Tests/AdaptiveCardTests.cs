@@ -320,7 +320,7 @@ public sealed class AdaptiveCardTests
     {
         var handler = new RecordingHandler(wait);
         ui.AddCurrentUser(owner);
-        ui.Services.AddScoped<ICurrentUser>(_ => new TestCurrentUser(owner));
+        ui.Services.AddScoped<ICurrentUser>(_ => new TestScopeOwner(owner));
         ui.Services.AddScoped<ICardActionHandler>(services => new ScopedHandler(handler, services.GetRequiredService<ICurrentUser>()));
         return handler;
     }

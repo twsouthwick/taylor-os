@@ -20,22 +20,31 @@ namespace TayOs.Tests.Unit;
 public sealed class CurrentUserTests
 {
     [Fact]
-    public async Task HttpBindsTheAuthenticatedOwnerToOnlyThatRequest()
+    public async Task HttpOpensTheOwnersUserForOnlyThatRequestAndDisposesItAfterwards()
     {
         using var services = UserFeatureServices();
         using var first = services.CreateScope();
         using var second = services.CreateScope();
+        var builds = services.GetRequiredService<Builds>();
         var owner = Guid.NewGuid();
         var context = new DefaultHttpContext { RequestServices = first.ServiceProvider, User = Principal(owner) };
 
+        ITayOsUser? opened = null;
         await HttpCurrentUser.BindAsync(context, request =>
         {
-            Assert.Equal(owner, request.GetTayOsUser().Id);
+            opened = request.GetTayOsUser();
+            Assert.Equal(owner, opened.Id);
+            Assert.Same(opened, request.Features.Get<ITayOsUser>());
             Assert.Equal(owner, request.RequestServices.GetRequiredService<ICurrentUser>().User.Id);
-            Assert.Equal(owner, request.RequestServices.GetRequiredService<ITayOsUser>().Id);
+            // Services that haven't moved onto the handed user see the same user.
+            Assert.Same(opened, request.RequestServices.GetRequiredService<ITayOsUser>());
+            Assert.Equal(0, builds.Disposed);
             return Task.CompletedTask;
         });
-        Assert.Equal(1, first.ServiceProvider.GetRequiredService<BuildCount>().Value);
+        Assert.NotNull(opened);
+        Assert.Equal(1, builds.Value);
+        Assert.Equal(1, builds.Disposed);
+        Assert.Null(context.Features.Get<ITayOsUser>());
 
         context = new DefaultHttpContext { RequestServices = second.ServiceProvider };
         await HttpCurrentUser.BindAsync(context, request =>
@@ -45,35 +54,51 @@ public sealed class CurrentUserTests
             Assert.Throws<InvalidOperationException>(() => request.RequestServices.GetRequiredService<ITayOsUser>());
             return Task.CompletedTask;
         });
-        Assert.Equal(0, second.ServiceProvider.GetRequiredService<BuildCount>().Value);
+        Assert.Equal(1, builds.Value);
     }
 
     [Fact]
-    public async Task CircuitFailsClosedDuringRevalidationAndNeverSwitchesOwner()
+    public async Task HttpDisposesTheUserWhenTheRequestFails()
+    {
+        using var services = UserFeatureServices();
+        using var scope = services.CreateScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider, User = Principal(Guid.NewGuid()) };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            HttpCurrentUser.BindAsync(context, _ => throw new InvalidOperationException("Failed.")));
+
+        Assert.Equal(1, services.GetRequiredService<Builds>().Disposed);
+        Assert.Null(context.Features.Get<ITayOsUser>());
+    }
+
+    [Fact]
+    public async Task CircuitOnlyVerifiesItsOwnerAndRejectsAnOwnerChange()
     {
         var owner = Guid.NewGuid();
         using var services = UserFeatureServices();
         using var circuitScope = services.CreateScope();
         var scope = circuitScope.ServiceProvider.GetRequiredService<CurrentUserScope>();
         var authentication = new TestAuthentication(Principal(owner));
-        using var circuit = new CircuitCurrentUser(authentication, scope, circuitScope.ServiceProvider);
+        using var circuit = new CircuitCurrentUser(authentication, scope);
         await circuit.OnCircuitOpenedAsync(null!, default);
         var user = scope.User;
         Assert.Equal(owner, user.Id);
-        var built = circuitScope.ServiceProvider.GetRequiredService<ITayOsUser>();
-        Assert.Equal(owner, built.Id);
+        // Opening the circuit verifies the owner without building a user; the user boundary opens it.
+        Assert.Equal(0, services.GetRequiredService<Builds>().Value);
 
         var verified = new TaskCompletionSource<AuthenticationState>();
         authentication.Set(verified.Task);
         Assert.Throws<UnauthorizedAccessException>(() => scope.User);
-        verified.SetResult(new(Principal(owner)));
         var calls = 0;
         var dispatch = circuit.CreateInboundActivityHandler(_ => { calls++; return Task.CompletedTask; });
-        await dispatch(null!);
+        var pending = dispatch(null!);
+        Assert.False(pending.IsCompleted);
+        Assert.Equal(0, calls);
+        verified.SetResult(new(Principal(owner)));
+        await pending;
         await circuit.OnConnectionUpAsync(null!, default);
         Assert.Same(user, scope.User);
-        Assert.Same(built, circuitScope.ServiceProvider.GetRequiredService<ITayOsUser>());
-        Assert.Equal(1, circuitScope.ServiceProvider.GetRequiredService<BuildCount>().Value);
+        Assert.Equal(1, calls);
 
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(Guid.NewGuid()))));
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(owner))));
@@ -81,16 +106,15 @@ public sealed class CurrentUserTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => dispatch(null!));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => circuit.OnConnectionUpAsync(null!, default));
         Assert.Equal(1, calls);
+        Assert.Equal(0, services.GetRequiredService<Builds>().Value);
     }
 
     [Fact]
     public async Task PaneReadsTheCascadedUser()
     {
         await using var ui = new BunitContext();
-        ui.Services.AddTaylorOsExecutionScopes();
-        ui.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
-        var user = TestUsers.Identity(Guid.NewGuid());
-        ui.Services.GetRequiredService<CurrentUserScope>().Bind(user);
+        var user = TestUsers.Features(Guid.NewGuid());
+        ui.Services.AddCascadingValue(_ => user);
 
         var pane = ui.Render<UserPane>(p => p.Add(c => c.Context, new PaneViewContext([], null, default, default)));
 
@@ -116,22 +140,34 @@ public sealed class CurrentUserTests
         builder.Services.AddTaylorOsExecutionScopes();
         builder.Services.AddOwnerChanges();
         builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddScoped<BuildCount>();
+        builder.Services.AddSingleton<Builds>();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, CountBuilds>();
         return builder.Services.BuildServiceProvider(validateScopes: true);
     }
 
-    private sealed class BuildCount
+    private sealed class Builds
     {
-        public int Value { get; set; }
+        public int Value;
+        public int Disposed;
     }
 
     private sealed class CountBuilds : IFeatureProvider<IUserFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
-            context.Services.GetRequiredService<BuildCount>().Value++;
+            var builds = context.Services.GetRequiredService<Builds>();
+            Interlocked.Increment(ref builds.Value);
+            context.RegisterForDispose(new Release(builds));
             return next();
+        }
+
+        private sealed class Release(Builds builds) : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync()
+            {
+                Interlocked.Increment(ref builds.Disposed);
+                return ValueTask.CompletedTask;
+            }
         }
     }
 
@@ -147,6 +183,6 @@ public sealed class CurrentUserTests
 
     private sealed class UserPane : PaneComponent
     {
-        protected override void BuildRenderTree(RenderTreeBuilder builder) => builder.AddContent(0, User.Id);
+        protected override void BuildRenderTree(RenderTreeBuilder builder) => builder.AddContent(0, User!.Id);
     }
 }

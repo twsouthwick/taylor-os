@@ -6,14 +6,15 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 /// <summary>
-/// Binds the circuit to its signed-in owner and builds the circuit's user once, before its components run.
+/// Verifies the circuit's signed-in owner: every authentication change must keep the first owner, and no circuit event
+/// runs until the latest change is verified. It binds that owner to the circuit scope but doesn't build the user;
+/// <c>TayOsUserBoundary</c> opens the user and cascades it to components.
 /// </summary>
-internal sealed class CircuitCurrentUser(AuthenticationStateProvider authentication, CurrentUserScope scope,
-    IServiceProvider services) : CircuitHandler, IDisposable
+internal sealed class CircuitCurrentUser(AuthenticationStateProvider authentication, CurrentUserScope scope)
+    : CircuitHandler, IDisposable
 {
     private readonly Lock _gate = new();
     private Task<TayOsUser>? _current;
-    private Task? _built;
 
     public override Task OnCircuitOpenedAsync(Circuit circuit, CancellationToken cancellationToken)
     {
@@ -22,9 +23,7 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
             authentication.AuthenticationStateChanged += AuthenticationChanged;
             Volatile.Write(ref _current, RequireOwnerAsync(authentication.GetAuthenticationStateAsync()));
             scope.Bind(GetUser);
-            var built = BuildUserAsync(GetLatest(), cancellationToken);
-            Volatile.Write(ref _built, built);
-            return built;
+            return GetLatest().WaitAsync(cancellationToken);
         }
     }
 
@@ -40,10 +39,6 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
             await current;
             GetUser();
         }
-        if (Volatile.Read(ref _built) is { } built)
-        {
-            await built;
-        }
 
         await next(activity);
     };
@@ -54,15 +49,6 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
         {
             // Validate every transition against the first owner, even if no component read it.
             Volatile.Write(ref _current, RequireSameOwnerAsync(GetLatest(), changed));
-        }
-    }
-
-    private async Task BuildUserAsync(Task<TayOsUser> owner, CancellationToken ct)
-    {
-        await owner;
-        if (services.GetService<TayOsUserHost>() is { } host)
-        {
-            await host.BuildAsync(ct);
         }
     }
 
@@ -97,7 +83,7 @@ internal static class CircuitCurrentUserExtensions
 {
     extension(IServiceCollection services)
     {
-        /// <summary>Binds the signed-in owner to each Blazor circuit and cascades the current user to components.</summary>
+        /// <summary>Verifies each Blazor circuit's signed-in owner and binds it to the circuit scope.</summary>
         public IServiceCollection AddCircuitCurrentUser()
         {
             if (services.Any(d => d.ServiceType == typeof(CircuitHandler) && d.ImplementationType == typeof(CircuitCurrentUser)))
@@ -106,7 +92,6 @@ internal static class CircuitCurrentUserExtensions
             }
 
             services.AddCascadingAuthenticationState();
-            services.AddCascadingValue(provider => provider.GetRequiredService<ICurrentUser>());
             services.AddScoped<CircuitHandler, CircuitCurrentUser>();
             return services;
         }

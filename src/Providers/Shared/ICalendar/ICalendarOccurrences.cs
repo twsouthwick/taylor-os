@@ -18,7 +18,7 @@ internal sealed class ICalendarBudget
     internal double SkippedIntervals;
 
     /// <summary>Transitions by VTIMEZONE definition, so objects that repeat a zone expand it once.</summary>
-    internal Dictionary<string, ICalendarTransition[]> Transitions { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<(string Definition, DateTime Upper), ICalendarTransition[]> Transitions { get; } = [];
 }
 
 internal readonly record struct ICalendarTransition(DateTime At, TimeSpan Before, TimeSpan After);
@@ -30,8 +30,7 @@ internal readonly record struct ICalendarTransition(DateTime At, TimeSpan Before
 internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeOffset from, DateTimeOffset until,
     ICalendarBudget budget, CancellationToken ct)
 {
-    private static readonly EvaluationOptions Rules = new() { MaxUnmatchedIncrementsLimit = 1000 };
-    private readonly string? _floatingZone = calendar.Properties["X-WR-TIMEZONE"]?.Value as string;
+    private readonly ICalendarTime _time = new(calendar, budget, ct, from.Offset, until);
     internal const int MaxWindowEvents = 1000;
 
     public CalendarEvent[] Read()
@@ -77,7 +76,7 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
 
             void AddInstance(CalDateTime start, Period? period)
             {
-                CountOccurrence();
+                _time.CountOccurrence();
                 var slot = Slot(start);
                 if (!overrides.ContainsKey(slot) && !excludedSlots.Contains(slot) && !excludedDays.Contains(start.Date)
                     && addedSlots.Add(slot))
@@ -111,7 +110,7 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
             }
             var lower = from.UtcDateTime.AddDays(-2).Subtract(lookback > TimeSpan.Zero ? lookback : TimeSpan.Zero);
             var upper = until.UtcDateTime.AddDays(2).Add(forward);
-            foreach (var date in Expand(rule, first, lower, upper))
+            foreach (var date in _time.Expand(rule, first, lower, upper))
                 AddInstance(date, null);
         }
     }
@@ -133,7 +132,7 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
             throw ICalendarText.Unreadable("window limit");
         var identity = slot is { } value ? $"{value.ToString(CultureInfo.InvariantCulture)}:{item.Uid}" : $":{item.Uid}";
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        var floating = start.HasTime && start.IsFloating && _floatingZone is null;
+        var floating = start.HasTime && start.IsFloating && _time.FloatingZone is null;
         var duration = FindDuration(item, period);
         events.Add(new(id, item.Uid, string.IsNullOrWhiteSpace(item.Summary) ? "(Untitled event)" : item.Summary,
             begins, ends, start.HasTime ? null : start.Date, start.HasTime ? null : DateOnly.FromDateTime(ends.UtcDateTime),
@@ -141,14 +140,12 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
         {
             Location = item.Location,
             IsFloating = floating,
-            FloatingDurationDays = floating && duration is { } explicitDuration ? Days(explicitDuration) : null
+            FloatingDurationDays = floating && duration is { } explicitDuration ? ICalendarTime.Days(explicitDuration) : null
         });
     }
 
     private static Duration? FindDuration(IcalEvent item, Period? period) =>
         period?.EndTime is not null ? null : period?.Duration ?? item.Duration;
-
-    private static int Days(Duration duration) => checked((duration.Weeks ?? 0) * 7 + (duration.Days ?? 0));
 
     private DateTimeOffset End(IcalEvent item, CalDateTime start, Period? period)
     {
@@ -156,31 +153,48 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
             return Instant(periodEnd);
         if (FindDuration(item, period) is { } duration)
         {
-            return Instant(start.AddDays(Days(duration))).AddHours(duration.Hours ?? 0)
-                .AddMinutes(duration.Minutes ?? 0).AddSeconds(duration.Seconds ?? 0);
+            return _time.AddDuration(start, duration);
         }
         if (item.DtEnd is { } end && item.DtStart is { } first)
             return Instant(start) + (Instant(end) - Instant(first));
         return Instant(start.HasTime ? start : start.AddDays(1));
     }
 
-    private long Slot(CalDateTime date) => !date.HasTime || date.IsFloating && _floatingZone is null
+    private long Slot(CalDateTime date) => !date.HasTime || date.IsFloating && _time.FloatingZone is null
         ? date.Value.Ticks : Instant(date).UtcTicks;
 
-    private DateTimeOffset Instant(CalDateTime date)
+    private DateTimeOffset Instant(CalDateTime date) => _time.Instant(date);
+}
+
+internal sealed class ICalendarTime(Ical.Net.Calendar calendar, ICalendarBudget budget, CancellationToken ct,
+    TimeSpan floatingOffset = default, DateTimeOffset? windowEnd = null)
+{
+    private static readonly EvaluationOptions Rules = new() { MaxUnmatchedIncrementsLimit = 1000 };
+    internal string? FloatingZone { get; } = calendar.Properties["X-WR-TIMEZONE"]?.Value as string;
+
+    internal static int Days(Duration duration) => checked((duration.Weeks ?? 0) * 7 + (duration.Days ?? 0));
+
+    internal DateTimeOffset AddDuration(CalDateTime start, Duration duration) =>
+        Instant(start.AddDays(Days(duration))).AddHours(duration.Hours ?? 0)
+            .AddMinutes(duration.Minutes ?? 0).AddSeconds(duration.Seconds ?? 0);
+
+    internal DateTimeOffset Instant(CalDateTime date)
     {
         if (!date.HasTime || date.IsUtc)
             return new(date.Value, TimeSpan.Zero);
-        var zone = date.TzId ?? _floatingZone;
+        var zone = date.TzId ?? FloatingZone;
         if (zone is null)
-            return new(DateTime.SpecifyKind(date.Value, DateTimeKind.Unspecified), from.Offset);
+            return new(DateTime.SpecifyKind(date.Value, DateTimeKind.Unspecified), floatingOffset);
         if (calendar.TimeZones.FirstOrDefault(item => item.TzId == zone) is not { } definition)
             return new(new CalDateTime(date.Value, zone).AsUtc, TimeSpan.Zero);
 
-        var key = ZoneKey(definition);
+        // Tasks have no read window, so cache the transitions through the year of the requested instant.
+        var upper = windowEnd?.UtcDateTime.AddYears(1)
+            ?? (date.Value.Year < 9999 ? new DateTime(date.Value.Year + 1, 1, 1) : DateTime.MaxValue);
+        var key = (ZoneKey(definition), upper);
         if (!budget.Transitions.TryGetValue(key, out var transitions))
         {
-            transitions = ReadTransitions(definition);
+            transitions = ReadTransitions(definition, upper);
             budget.Transitions.Add(key, transitions);
         }
         var index = Array.BinarySearch(transitions, new ICalendarTransition(date.Value, default, default),
@@ -195,7 +209,7 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
         observance.Name, observance.Start?.ToString(), observance.OffsetFrom?.ToString(), observance.OffsetTo?.ToString(),
         observance.RecurrenceRule?.ToString(), string.Join(',', observance.RecurrenceDates.GetAllDates())))).Insert(0, zone.TzId + "\n");
 
-    private ICalendarTransition[] ReadTransitions(VTimeZone zone)
+    private ICalendarTransition[] ReadTransitions(VTimeZone zone, DateTime upper)
     {
         var transitions = new List<ICalendarTransition>();
         foreach (var observance in zone.TimeZoneInfos)
@@ -217,7 +231,6 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
                 AddTransition(date);
             if (observance.RecurrenceRule is { } rule)
             {
-                var upper = until.UtcDateTime.AddYears(1);
                 foreach (var date in Expand(rule, start, null, upper, before.Offset))
                     AddTransition(date);
             }
@@ -226,7 +239,7 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
             : [.. transitions.Distinct().OrderBy(transition => transition.At)];
     }
 
-    private IEnumerable<CalDateTime> Expand(RecurrenceRule rule, CalDateTime start, DateTime? lower, DateTime upper,
+    internal IEnumerable<CalDateTime> Expand(RecurrenceRule rule, CalDateTime start, DateTime? lower, DateTime upper,
         TimeSpan? observanceOffset = null)
     {
         // Expand in wall time, then apply the calendar's zone, including non-system VTIMEZONEs.
@@ -276,7 +289,7 @@ internal sealed class ICalendarOccurrences(Ical.Net.Calendar calendar, DateTimeO
         }
     }
 
-    private void CountOccurrence()
+    internal void CountOccurrence()
     {
         ct.ThrowIfCancellationRequested();
         if (++budget.Occurrences > ICalendarBudget.MaxOccurrences)

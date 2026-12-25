@@ -15,7 +15,8 @@
 </head>
 
 <body>
-    <Routes @rendermode="PageRenderMode" />
+    @* The user boundary is the interactive root, so it can hold its first render until the user opens. *@
+    <TayOsUserBoundary @rendermode="PageRenderMode" />
     @if (PageRenderMode is not null)
     {
         <ReconnectModal />
