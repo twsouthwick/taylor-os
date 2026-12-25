@@ -26,8 +26,9 @@ public sealed class NewsAgentFeedsTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
         }
 
-        var ownerStore = new NewsSubscriptionStore(new UserDbContextFactory(TestUsers.User(owner), factory));
-        var otherStore = new NewsSubscriptionStore(new UserDbContextFactory(TestUsers.User(other), factory));
+        var contexts = new OwnerContexts(factory);
+        var ownerStore = new NewsSubscriptionStore(contexts.User(owner).Data);
+        var otherStore = new NewsSubscriptionStore(contexts.User(other).Data);
         var tool = new ReadAgentNews(ownerStore);
         var context = new AgentToolContext<AgentFeedResource>(owner, new(selected.Id));
         var item = Assert.Single((await tool.ReadAsync(context, new(1), default)).UntrustedSourceItems);

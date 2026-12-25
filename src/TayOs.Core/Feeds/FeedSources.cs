@@ -31,6 +31,9 @@ public interface IFeedFeatureContext : IFeatureContext<IFeedSource>
 {
     Guid OwnerId { get; }
 
+    /// <summary>The opened user whose data a followed source can read. An unsaved preview doesn't need it.</summary>
+    ITayOsUser? User => null;
+
     /// <summary>
     /// An unsaved preview, such as a URL being validated or an uploaded OPML file. Links must not read or write stored
     /// provider state for a preview.

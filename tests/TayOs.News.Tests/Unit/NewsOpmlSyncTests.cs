@@ -135,7 +135,7 @@ public sealed class NewsOpmlSyncTests
         var execution = await test.ExecutionAsync(binder);
         var feedRefresh = Substitute.For<IUserFeedRefresh>();
         execution.User.Features.Set(feedRefresh);
-        var handler = new NewsRefreshJobHandler(refresh, Substitute.For<IArticleReader>(),
+        var handler = new NewsRefresh(refresh, Substitute.For<IArticleReader>(),
             Substitute.For<Microsoft.Extensions.Logging.ILogger<NewsRefreshJobHandler>>(), Substitute.For<INewsFetchCredentials>(),
             new NewsFetchCancellation(), Substitute.For<ITransientFailureDetector>(),
             new NewsOpmlSync(test.Store, binder));

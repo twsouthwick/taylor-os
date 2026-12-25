@@ -22,7 +22,7 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var contexts = new OwnerContexts(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
-        NewsPublisherStore store(Guid owner) => new(contexts.For(owner), time);
+        NewsPublisherStore store(Guid owner) => new(contexts.User(owner).Data, time);
         var entry = new NewsPublisherEntry("custom-one", "Custom News", Origin, Origin + "/login", ["https://id.example.test"]);
 
         Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(entry, default));
@@ -50,7 +50,7 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
         var alice = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "alice", null, default);
         var contexts = new OwnerContexts(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
-        NewsPublisherStore store(Guid owner) => new(contexts.For(owner), time);
+        NewsPublisherStore store(Guid owner) => new(contexts.User(owner).Data, time);
         var entry = new NewsPublisherEntry("custom-one", "Custom News", Origin, Origin + "/login", []);
         Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(entry, default));
         Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(
