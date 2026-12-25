@@ -22,7 +22,7 @@ internal interface INewsRefreshStore
         IReadOnlyCollection<FeedItem>? items, Func<string?, bool> usesPublisherExcerpt, CancellationToken ct);
 }
 
-internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvider time, IOwnerChangePublisher changes,
+internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IOwnerChangePublisher changes,
     IJobStateStore? jobs = null) : INewsRefreshStore
 {
     internal const int RetainedArticlesPerOwner = 100;

@@ -115,7 +115,7 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
         }
 
         public NewsGroupedDigestStore NewsDigests(Guid owner) =>
-            new(new OwnerContexts(Factory).For(owner), new UserJobStateStore(new OwnerContexts(Factory).User(owner), JobData));
+            new(new OwnerContexts(Factory).User(owner).Data, new UserJobStateStore(new OwnerContexts(Factory).User(owner), JobData));
 
         public static async Task<JobTest> CreateAsync(PostgresFixture postgres)
         {

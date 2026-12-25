@@ -27,15 +27,15 @@ internal sealed record NewsFeedBinding(Guid CredentialRevision);
 /// Creates feed sources and runs the <see cref="IFeedFeatureContext"/> chain for them, for the owner's followed sources
 /// and for unsaved previews. The binder ties the fetch to the owner, URL and current credential.
 /// </summary>
-internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetcher fetcher, IServiceProvider services)
+internal sealed class FeedSourceBinder(ITayOsUser user, PublicHttpFetcher fetcher, IServiceProvider services) : INewsFeedValidator
 {
     /// <summary>Binds a followed source. A paused source, or one whose required credential is null, binds no read features.</summary>
     internal ValueTask<IFeedSource> BindAsync(FeedSourceKind kind, Uri url, Guid id, string title, IChangeToken changed,
         CancellationToken ct, Guid revision = default, bool credentialRequired = false, NewsRequestCredential? credential = null,
         bool paused = false)
     {
-        var owner = currentUser.User.Id;
-        return BindAsync(new Source(id, kind, url, title, CreateFeatures(), changed), owner, revision,
+        var owner = user.Id;
+        return BindAsync(new Source(id, kind, url, title, CreateFeatures(), changed), revision,
             credentialRequired, credential, paused, async (validators, token) =>
             {
                 var response = await fetcher.FetchSubscriptionAsync(owner, url, token, validators, credential);
@@ -56,7 +56,7 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
     {
         var url = new Uri("file:///upload.opml");
         var source = await BindAsync(new Source(Guid.Empty, FeedSourceKind.Opml, url, url.Host, CreateFeatures(),
-            NullChangeToken.Singleton), currentUser.User.Id, Guid.Empty, false, null, false, (_, token) =>
+            NullChangeToken.Singleton), Guid.Empty, false, null, false, (_, token) =>
             {
                 token.ThrowIfCancellationRequested();
                 return Task.FromResult(new FeedResponse(url, url, document, null, new(url.AbsoluteUri, null, null)));
@@ -86,13 +86,16 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
         }
     }
 
-    private async ValueTask<IFeedSource> BindAsync(Source source, Guid owner, Guid revision, bool credentialRequired,
+    Task<ValidatedFeed> INewsFeedValidator.ValidateFeedAsync(string url, CancellationToken ct) =>
+        ValidateFeedAsync(PublicHttpFetcher.ParseUrl(url), ct);
+
+    private async ValueTask<IFeedSource> BindAsync(Source source, Guid revision, bool credentialRequired,
         NewsRequestCredential? credential, bool paused, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> fetch,
         CancellationToken ct)
     {
         source.Features.Set(new NewsFeedBinding(revision));
         await services.GetRequiredService<IFeatureChain<IFeedFeatureContext>>().AddFeaturesAsync(
-            new NewsFeedContext(source, services, owner, revision, credentialRequired, credential, fetch, paused), ct);
+            new NewsFeedContext(source, services, user, revision, credentialRequired, credential, fetch, paused), ct);
         return source;
     }
 
@@ -103,10 +106,12 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
 }
 
 /// <summary>The context News creates for each source.</summary>
-internal sealed record NewsFeedContext(IFeedSource Host, IServiceProvider Services, Guid OwnerId, Guid CredentialRevision,
+internal sealed record NewsFeedContext(IFeedSource Host, IServiceProvider Services, ITayOsUser User, Guid CredentialRevision,
     bool CredentialRequired, IFeedCredential? Credential,
     Func<FeedValidators?, CancellationToken, Task<FeedResponse>> Fetch, bool Paused) : IFeedFeatureContext
 {
+    public Guid OwnerId => User.Id;
+
     public Task<FeedResponse> FetchAsync(FeedValidators? validators, CancellationToken ct) => Fetch(validators, ct);
 
     // Keep the credential and transport out of logs and exception messages.
@@ -136,12 +141,10 @@ internal static class FeedSourceLinks
 {
     extension(ITayOsBuilder tayOs)
     {
-        /// <summary>Registers News's feed source binder and the link that adds the owner's followed sources to the user.</summary>
-        internal ITayOsBuilder AddNewsFeedSources()
-        {
-            tayOs.Builder.Services.TryAddScoped<FeedSourceBinder>();
-            return tayOs.AddFeatureProvider<IUserFeatureContext, UserFeedsLink>()
+        /// <summary>Registers the user-owned News stores and followed sources, and the feed read policy.</summary>
+        internal ITayOsBuilder AddNewsFeedSources() =>
+            tayOs.AddFeatureProvider<IUserFeatureContext, NewsUserLink>()
+                .AddFeatureProvider<IUserFeatureContext, UserFeedsLink>()
                 .AddFeaturePolicy<IFeedFeatureContext, NewsFeedReadPolicy>();
-        }
     }
 }

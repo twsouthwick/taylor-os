@@ -32,13 +32,14 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var database = await postgres.CreateNewsMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateNewsContextFactory();
-        using var services = TestFeedSources.Services();
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner)),
-            TestFeedSources.Binder(owner, fetcher, services),
-            new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
+        await using var services = NewsRefreshTests.JobServices(factory, fetcher).BuildServiceProvider();
         var owners = new AppUserStore(factory, TimeProvider.System);
         var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
+        await using var aliceUser = await services.OpenNewsUserAsync(alice);
+        await using var bobUser = await services.OpenNewsUserAsync(bob);
+        INewsSubscriptionStore subscriptions(Guid owner) => (owner == alice ? aliceUser : bobUser).News.Subscriptions;
+        await Assert.ThrowsAsync<FeedInputException>(() => aliceUser.News.FeedValidator.ValidateFeedAsync("http://127.0.0.1/feed", default));
 
         var concurrent = await Task.WhenAll(subscriptions(alice).AddAsync(Feed),
             subscriptions(alice).AddAsync("HTTPS://feeds.example:443/feed.xml#fragment"));
@@ -71,20 +72,16 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var database = await postgres.CreateNewsMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateNewsContextFactory();
-        using var services = TestFeedSources.Services();
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner)),
-            TestFeedSources.Binder(owner, fetcher, services),
-            new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
+        await using var services = NewsRefreshTests.JobServices(factory, fetcher).BuildServiceProvider();
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
+        await using var user = await services.OpenNewsUserAsync(owner);
+        var subscriptions = user.News.Subscriptions;
 
         await using var context = new BunitContext();
         context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
-        NewsRefreshTests.AddQueueServices(context.Services, factory);
-        context.Services.AddSingleton(fetcher);
-        context.Services.AddNewsPane();
+        context.UseNewsUser(user);
         context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-        context.BindCurrentUser(owner);
         var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
             .Add(p => p.Context, new PaneViewContext([], null, default, default)));
         tab.WaitForAssertion(() => Assert.Contains("You don't follow any feeds yet", tab.Markup));
@@ -93,11 +90,11 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         tab.FindComponent<InputFile>().UploadFiles(file);
         tab.WaitForAssertion(() => Assert.Contains("Destination blocked", tab.Markup));
         Assert.Contains("1 new, 1 duplicate", tab.Markup);
-        Assert.Empty(await subscriptions(owner).ListAsync());
+        Assert.Empty(await subscriptions.ListAsync());
 
         tab.FindAll("button").Single(button => button.TextContent == "Cancel import").Click();
         Assert.DoesNotContain("OPML preview", tab.Markup);
-        Assert.Empty(await subscriptions(owner).ListAsync());
+        Assert.Empty(await subscriptions.ListAsync());
 
         tab.FindComponent<InputFile>().UploadFiles(file);
         tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
@@ -105,7 +102,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".feed-row")));
         tab.Find(".feed-row").Click();
         tab.WaitForAssertion(() => Assert.Contains("Last successful refresh: Never", tab.Markup));
-        Assert.Equal("Reading", Assert.Single(await subscriptions(owner).ListAsync()).Group);
+        Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync()).Group);
     }
 
     [PostgresFact]
@@ -116,13 +113,13 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
             ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri(Feed) } }
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RssFixture) });
         var factory = database.CreateNewsContextFactory();
-        using var services = TestFeedSources.Services();
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner)),
-            TestFeedSources.Binder(owner, fetcher, services),
-            new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
+        await using var services = NewsRefreshTests.JobServices(factory, fetcher).BuildServiceProvider();
         var owners = new AppUserStore(factory, TimeProvider.System);
         var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
+        await using var aliceUser = await services.OpenNewsUserAsync(alice);
+        await using var bobUser = await services.OpenNewsUserAsync(bob);
+        INewsSubscriptionStore subscriptions(Guid owner) => (owner == alice ? aliceUser : bobUser).News.Subscriptions;
 
         Assert.True(await subscriptions(alice).AddAsync(Feed));
         Assert.False(await subscriptions(alice).AddAsync("https://old.example/feed"));
