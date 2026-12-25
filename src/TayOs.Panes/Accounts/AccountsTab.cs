@@ -113,7 +113,9 @@ public sealed class AccountsTab : ControlPane
             account = account with { AddAccess = access };
         }
         var latest = Context.WorkItems.Where(item => item.ConnectionAlias == account.Alias).MaxBy(item => item.UpdatedAt);
-        return latest is { Status: WorkItemStatus.Reconnect } ? account with { NeedsReconnect = true } : account;
+        return account.Provider?.CredentialFields is null && latest is { Status: WorkItemStatus.Reconnect }
+            ? account with { NeedsReconnect = true }
+            : account;
     }
 
     private async Task LoadCalendarsAsync()

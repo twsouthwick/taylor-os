@@ -30,27 +30,45 @@
             @AreaLabel(area)
         </label>
     }
-    <details class="account-access__details">
-        <summary>Technical details: what @Provider.Label will be asked for</summary>
-        <table>
-            <tbody>
-                @foreach (var area in Provider.Areas)
-                {
-                    <tr><th scope="row">@AreaLabel(area)</th><td>@Scopes(area.Scopes)</td></tr>
-                }
-                <tr class="account-access__sign-in"><th scope="row">Always, for sign-in</th><td>@Scopes(Provider.SignInScopes)</td></tr>
-            </tbody>
-        </table>
-    </details>
+    @if (Provider.CredentialFields is { } fields)
+    {
+        <fieldset class="account-access__credentials">
+            <legend>Connection details</legend>
+            @foreach (var field in fields)
+            {
+                <label @key="field.Name">
+                    @field.Label
+                    <input name="@field.FormName" type="@FieldType(field.Kind)" required="@field.Required"
+                           maxlength="4096" autocomplete="@(field.Kind == AccountCredentialFieldKind.Secret ? "new-password" : "off")"
+                           spellcheck="false" autocapitalize="none" />
+                </label>
+            }
+        </fieldset>
+    }
+    else
+    {
+        <details class="account-access__details">
+            <summary>Technical details: what @Provider.Label will be asked for</summary>
+            <table>
+                <tbody>
+                    @foreach (var area in Provider.Areas)
+                    {
+                        <tr><th scope="row">@AreaLabel(area)</th><td>@Scopes(area.Scopes)</td></tr>
+                    }
+                    <tr class="account-access__sign-in"><th scope="row">Always, for sign-in</th><td>@Scopes(Provider.SignInScopes)</td></tr>
+                </tbody>
+            </table>
+        </details>
+    }
     @if (_selected == ConnectedAccountAccess.None)
     {
         <p class="account-access__note" role="status">Choose at least one kind of access to continue.</p>
     }
     <div class="account-access__footer">
-        <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">Continue to @Provider.SignInService sign-in</button>
+        <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">@SubmitLabel</button>
         @if (AddingAccount)
         {
-            <span class="account-access__note">You can change this later under <strong>Change access</strong>.</span>
+            <span class="account-access__note">You can change this later under <strong>@(Provider.CredentialFields is null ? "Change access" : "Update credentials")</strong>.</span>
         }
     </div>
 </form>
@@ -65,11 +83,21 @@
     private ConnectedAccountAccess _supported;
     private ConnectedAccountAccess _selected;
 
+    private string SubmitLabel => Provider.CredentialFields is null ? $"Continue to {Provider.SignInService} sign-in"
+        : AddingAccount ? "Verify and connect" : "Verify and update";
+
+    private static string FieldType(AccountCredentialFieldKind kind) => kind switch
+    {
+        AccountCredentialFieldKind.Address => "url",
+        AccountCredentialFieldKind.Secret => "password",
+        _ => "text"
+    };
+
     protected override void OnInitialized()
     {
         _supported = Provider.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
         _selected = Initial.IncludingReads() & _supported;
-        if (AddingAccount && Setup?.Intent is null)
+        if (AddingAccount && Setup?.Intent is null && Provider.CredentialFields is null)
             _selected &= ~(ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite);
     }
 

@@ -15,7 +15,10 @@ public interface ITayOsBuilder
 }
 
 public sealed record AccountProviderDefinition(
-    AccountProviderKind Kind, Func<Func<string, string?>, AccountProviderConfiguration> ReadConfiguration);
+    AccountProviderKind Kind, Func<Func<string, string?>, AccountProviderConfiguration> ReadConfiguration)
+{
+    public IReadOnlyList<AccountCredentialField>? CredentialFields { get; init; }
+}
 
 /// <summary>Token-free account features for saved data, keyed by provider ID independently of OAuth configuration.</summary>
 public sealed class AccountProviderMetadata(IFeatureCollection features)
@@ -53,26 +56,28 @@ public static class TayOsBuilderExtensions
             Func<Func<string, string?>, AccountProviderConfiguration> readConfiguration,
             AccountProviderMetadata? metadata = null)
             where TProvider : class, IAccountProvider
-            where TRow : ProviderAccountRow, new()
+            where TRow : ProviderAccountRow, new() =>
+            RegisterAccountProvider<TProvider, TRow>(tayOs, new(kind, readConfiguration), metadata);
+
+        public ITayOsBuilder AddCredentialAccountProvider<TProvider, TRow>(AccountProviderKind kind,
+            IReadOnlyList<AccountCredentialField> fields, AccountProviderMetadata? metadata = null)
+            where TProvider : class, ICredentialAccountProvider
+            where TRow : CredentialAccountRow, new()
         {
-            var services = tayOs.Builder.Services;
-            if (!tayOs.AccountProviders.Any(provider => provider.Kind.Id == kind.Id))
+            if (fields.Count == 0 || fields.Any(field => string.IsNullOrWhiteSpace(field.Label) || field.Name.Length == 0
+                    || !field.Name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') || !Enum.IsDefined(field.Kind))
+                || fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Count)
             {
-                services.AddSingleton(new AccountProviderDefinition(kind, readConfiguration));
-                services.TryAddKeyedSingleton<IAccountProvider, TProvider>(kind.Id);
-                services.TryAddKeyedScoped<IProviderAccountStore>(kind.Id, (sp, _) =>
-                    ActivatorUtilities.CreateInstance<ProviderAccountStore<TRow>>(sp, kind.Id));
-                services.AddSingleton(ProviderAccountStateQuery.For<TRow>(kind.Id));
-                if (metadata is not null)
-                {
-                    services.TryAddKeyedSingleton(kind.Id, metadata);
-                }
-                var definition = tayOs.AccountProviders.Last(provider => provider.Kind.Id == kind.Id);
-                foreach (var handler in Handlers<AccountProviderDefinition>(tayOs, AccountProviderHandlersKey).ToArray())
-                {
-                    handler(definition);
-                }
+                throw new ArgumentException("Register distinct credential fields with a name, label and field kind.", nameof(fields));
             }
+            return RegisterAccountProvider<TProvider, TRow>(tayOs,
+                new(kind, _ => AccountProviderConfiguration.NotConfigured(kind)) { CredentialFields = Array.AsReadOnly(fields.ToArray()) },
+                metadata);
+        }
+
+        public ITayOsBuilder AddCredentialAccountAccess(string provider, ConnectedAccountAccess access, params Type[] features)
+        {
+            tayOs.Builder.Services.PostConfigure<ConnectedAccountScopeOptions>(options => options.AddCredentialAccess(provider, access, features));
             return tayOs;
         }
 
@@ -153,6 +158,38 @@ public static class TayOsBuilderExtensions
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IDatabaseMigration, PluginDatabaseMigration<TPlugin>>());
             return tayOs;
         }
+    }
+
+    private static ITayOsBuilder RegisterAccountProvider<TProvider, TRow>(ITayOsBuilder tayOs,
+        AccountProviderDefinition definition, AccountProviderMetadata? metadata)
+        where TProvider : class, IAccountProvider
+        where TRow : ProviderAccountRow, new()
+    {
+        var id = definition.Kind.Id;
+        if (tayOs.AccountProviders.Any(provider => provider.Kind.Id == id))
+        {
+            return tayOs;
+        }
+        var services = tayOs.Builder.Services;
+        services.AddSingleton(definition);
+        services.TryAddKeyedSingleton<IAccountProvider, TProvider>(id);
+        services.TryAddKeyedScoped<IProviderAccountStore>(id, (sp, _) =>
+            ActivatorUtilities.CreateInstance<ProviderAccountStore<TRow>>(sp, id));
+        if (definition.CredentialFields is not null)
+        {
+            services.TryAddKeyedScoped<ICredentialAccountStore>(id, (sp, _) =>
+                (ICredentialAccountStore)sp.GetRequiredKeyedService<IProviderAccountStore>(id));
+        }
+        services.AddSingleton(ProviderAccountStateQuery.For<TRow>(id));
+        if (metadata is not null)
+        {
+            services.TryAddKeyedSingleton(id, metadata);
+        }
+        foreach (var handler in Handlers<AccountProviderDefinition>(tayOs, AccountProviderHandlersKey).ToArray())
+        {
+            handler(definition);
+        }
+        return tayOs;
     }
 
     private static List<Action<T>> Handlers<T>(ITayOsBuilder tayOs, object key)

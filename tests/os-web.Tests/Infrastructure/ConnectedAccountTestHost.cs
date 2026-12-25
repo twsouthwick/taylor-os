@@ -34,6 +34,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
 
     public ConnectedAccountRegistration Registration { get; } = Assert.Single(settings.Enabled);
     public ConnectedAccountSettings Settings => settings;
+    public IServiceProvider Services => app.Services;
     public ConnectedAccountScopes Scopes => app.Services.GetRequiredService<ConnectedAccountScopes>();
     public ConnectedAccountAccess SupportedAccess => Scopes.Supported(Registration.ProviderId);
     public OwnerSessions Sessions => app.Services.GetRequiredService<OwnerSessions>();
@@ -80,6 +81,8 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.RemoveAll<IDatabaseMigration>();
         foreach (var definition in builder.TayOs.AccountProviders.ToArray())
         {
+            if (definition.CredentialFields is not null)
+                continue;
             var key = definition.Kind.Id;
             builder.Services.RemoveAllKeyed<IProviderAccountStore>(key);
             if (key == registration.ProviderId)

@@ -18,7 +18,11 @@ internal static class AccountsPaneInputs
 
     private sealed class AccountsPaneSource(ConnectedAccountSettings settings, ConnectedAccountScopes scopes, ITayOsUser user) : IAccountsPaneSource
     {
-        private readonly Dictionary<string, AccountProvider> _providers = settings.Enabled
+        private readonly Dictionary<string, AccountProvider> _providers = BuildProviders(settings, scopes);
+
+        private static Dictionary<string, AccountProvider> BuildProviders(ConnectedAccountSettings settings, ConnectedAccountScopes scopes)
+        {
+            var providers = settings.Enabled
             .Where(provider => scopes.Supported(provider.ProviderId) != ConnectedAccountAccess.None)
             .ToDictionary(provider => provider.ProviderId, provider => new AccountProvider(provider.Provider.Kind.Label,
                 $"{ConnectedAccountOAuth.RoutePrefix}/{provider.ProviderId}/connect",
@@ -30,6 +34,21 @@ internal static class AccountsPaneInputs
                     SignInService = provider.Provider.Kind.Service,
                     AccountTypeHint = provider.Provider.Kind.AccountTypeHint
                 });
+            foreach (var provider in settings.CredentialProviders.Where(provider => scopes.Supported(provider.Kind.Id) != ConnectedAccountAccess.None))
+            {
+                var id = provider.Kind.Id;
+                providers.Add(id, new AccountProvider(provider.Kind.Label, $"{CredentialPrefix}/{id}/connect",
+                    scopes.Areas(id).Select(area => new AccountAccessArea(area.Access, area.Scopes)
+                        { Label = scopes.AreaLabel(area.Access) }).ToArray(), [])
+                    {
+                        AccountTypeHint = provider.Kind.AccountTypeHint,
+                        CredentialFields = provider.CredentialFields
+                    });
+            }
+            return providers;
+        }
+
+        private const string CredentialPrefix = ConnectedAccountOAuth.RoutePrefix + CredentialAccountEndpoints.RouteSegment;
 
         public IReadOnlyList<AccountProvider> EnabledProviders => [.. _providers.Values];
 
@@ -39,9 +58,11 @@ internal static class AccountsPaneInputs
             var bound = accounts.Select(account =>
             {
                 var provider = _providers.GetValueOrDefault(account.Provider.Id);
-                var changeAccess = provider is null ? null : $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider.Id}/reconnect/{account.Alias}";
+                var prefix = provider?.CredentialFields is null ? ConnectedAccountOAuth.RoutePrefix : CredentialPrefix;
+                var changeAccess = provider is null ? null : $"{prefix}/{account.Provider.Id}/reconnect/{account.Alias}";
                 return new PaneAccount(account.Alias, account.DisplayName, account.Provider.Label, changeAccess,
-                    $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, provider);
+                    $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, provider)
+                    { NeedsReconnect = account.Features.Get<AccountCredentialUpdateRequired>() is not null };
             });
             var unavailable = user.Features.GetAll<AccountProviderUnavailable>()
                 .Where(account => user.Account(account.Alias) is null)

@@ -28,11 +28,18 @@ public interface IProviderAccountStore
     Task<AccountGrant?> SaveRefreshedTokensAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct);
 }
 
+public interface ICredentialAccountStore
+{
+    Task<ConnectedAccountSave> SaveCredentialAsync(ReconnectTarget? target, ProviderAccount profile,
+        ServerAccountCredential credential, ConnectedAccountAccess access, CancellationToken ct);
+    Task MarkCredentialRejectedAsync(string alias, Guid revision, CancellationToken ct);
+}
+
 public sealed class ProviderAccountStore<TRow>(string provider,
     IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection, TimeProvider time,
     IOwnerChangePublisher changes, IJobLifecycleStore jobLifecycle, ILogger<ProviderAccountStore<TRow>> logger,
     IEnumerable<JobRegistration> jobs, IEnumerable<IAccountReconnectObserver> reconnectObservers,
-    IEnumerable<IAccountRemovalObserver> removalObservers) : IProviderAccountStore
+    IEnumerable<IAccountRemovalObserver> removalObservers) : IProviderAccountStore, ICredentialAccountStore
     where TRow : ProviderAccountRow, new()
 {
     public async Task<AccountGrant[]> LoadAllAsync(CancellationToken ct)
@@ -55,9 +62,22 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     /// earlier grant allowed. A reconnect drops the connection's jobs as their registrations ask and lets each
     /// <see cref="IAccountReconnectObserver"/> reset its own state in the same transaction.
     /// </summary>
-    public async Task<ConnectedAccountSave> SaveGrantAsync(ReconnectTarget? target,
+    public Task<ConnectedAccountSave> SaveGrantAsync(ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
-        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead)
+        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead) =>
+        SaveAsync(target, profile, tokens, access, TokenPurpose, static (row, ciphertext) => row.ProtectedTokens = ciphertext, ct);
+
+    public Task<ConnectedAccountSave> SaveCredentialAsync(ReconnectTarget? target, ProviderAccount profile,
+        ServerAccountCredential credential, ConnectedAccountAccess access, CancellationToken ct) =>
+        SaveAsync(target, profile, credential, access, CredentialPurpose, static (row, ciphertext) =>
+        {
+            var credentialRow = (CredentialAccountRow)(ProviderAccountRow)row;
+            credentialRow.ProtectedCredential = ciphertext;
+            credentialRow.CredentialRejected = false;
+        }, ct);
+
+    private async Task<ConnectedAccountSave> SaveAsync<T>(ReconnectTarget? target, ProviderAccount profile, T secret,
+        ConnectedAccountAccess access, string purpose, Action<TRow, byte[]> saveSecret, CancellationToken ct)
     {
         var ownerId = currentUser.User.Id;
         await using var db = await contexts.CreateDbContextAsync(ct);
@@ -82,7 +102,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
             return new("account-mismatch");
         }
 
-        var ciphertext = TokenProtector(ownerId, profile.Id).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
+        var ciphertext = Protector(purpose, ownerId, profile.Id).Protect(JsonSerializer.SerializeToUtf8Bytes(secret));
         var connectionId = account?.Alias ?? Guid.NewGuid().ToString("N");
         var revision = Guid.NewGuid();
         if (account is null)
@@ -90,19 +110,20 @@ public sealed class ProviderAccountStore<TRow>(string provider,
             account = new TRow
             {
                 OwnerId = ownerId, ProviderAccountId = profile.Id, Alias = connectionId,
-                Revision = revision, ProtectedTokens = ciphertext, Access = access.IncludingReads(),
+                Revision = revision, Access = access.IncludingReads(),
                 Connection = new AccountConnection
                 {
                     OwnerId = ownerId, Provider = provider, Alias = connectionId, DisplayName = profile.DisplayName,
                     CreatedAtUtc = time.GetUtcNow()
                 }
             };
+            saveSecret(account, ciphertext);
             db.Set<TRow>().Add(account);
         }
         else
         {
             account.Revision = revision;
-            account.ProtectedTokens = ciphertext;
+            saveSecret(account, ciphertext);
             account.Access = access.IncludingReads();
             await ConnectedAccountCacheGeneration.BumpAsync(db, account.Alias, ct);
             account.Connection.DisplayName = profile.DisplayName;
@@ -149,8 +170,28 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         return true;
     }
 
-    private IDataProtector TokenProtector(Guid ownerId, string providerAccountId) =>
-        protection.CreateProtector("TaylorOS.ConnectedAccountTokens.v1", ownerId.ToString("N"), provider, providerAccountId);
+    private const string TokenPurpose = "TaylorOS.ConnectedAccountTokens.v1";
+    private const string CredentialPurpose = "TaylorOS.ConnectedAccountCredential.v1";
+
+    private IDataProtector Protector(string purpose, Guid ownerId, string providerAccountId) =>
+        protection.CreateProtector(purpose, ownerId.ToString("N"), provider, providerAccountId);
+
+    public async Task MarkCredentialRejectedAsync(string alias, Guid revision, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.LockOwnerAsync(ct);
+        var row = await db.Set<TRow>().SingleOrDefaultAsync(a => a.Alias == alias && a.Revision == revision, ct);
+        if (row is not CredentialAccountRow { CredentialRejected: false } credentialRow)
+        {
+            return;
+        }
+        credentialRow.CredentialRejected = true;
+        await ConnectedAccountCacheGeneration.BumpAsync(db, alias, ct);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        changes.Publish(currentUser.User.Id, ChangeTopic.Account(alias));
+    }
 
     /// <summary>
     /// The shared-cache scope for one owner's connection at its current generation, or null when the
@@ -192,8 +233,16 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     {
         try
         {
+            if (account is CredentialAccountRow credentialRow)
+            {
+                var credential = JsonSerializer.Deserialize<ServerAccountCredential>(
+                    Protector(CredentialPurpose, currentUser.User.Id, account.ProviderAccountId).Unprotect(credentialRow.ProtectedCredential))
+                    ?? throw new JsonException("The stored grant has no credential.");
+                return new AccountGrant(account.Alias, provider, account.ProviderAccountId, account.Revision, account.Access,
+                    account.Connection.DisplayName, credential, credentialRow.CredentialRejected) { ProviderRow = account };
+            }
             var tokens = JsonSerializer.Deserialize<DelegatedTokens>(
-                TokenProtector(currentUser.User.Id, account.ProviderAccountId).Unprotect(account.ProtectedTokens))
+                Protector(TokenPurpose, currentUser.User.Id, account.ProviderAccountId).Unprotect(account.ProtectedTokens))
                 ?? throw new JsonException("The stored grant has no tokens.");
             return new AccountGrant(account.Alias, provider, account.ProviderAccountId, account.Revision, tokens,
                 account.ProtectedTokens, account.Access, account.Connection.DisplayName) { ProviderRow = account };
@@ -220,7 +269,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
-        var ciphertext = TokenProtector(ownerId, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
+        var ciphertext = Protector(TokenPurpose, ownerId, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
         var previous = grant.ProtectedTokens;
         var saved = await db.Set<TRow>()
             .Where(a => a.Alias == grant.ConnectionId && a.ProviderAccountId == grant.ProviderAccountId &&

@@ -16,6 +16,10 @@ public abstract class ProviderAccountRow : IOwnedEntity
 
     public static void Configure<TRow>(EntityTypeBuilder<TRow> entity) where TRow : ProviderAccountRow
     {
+        if (typeof(CredentialAccountRow).IsAssignableFrom(typeof(TRow)))
+        {
+            entity.Ignore(a => a.ProtectedTokens);
+        }
         entity.ToTable("accounts");
         entity.HasKey(a => new { a.OwnerId, a.Alias });
         entity.HasIndex(a => new { a.OwnerId, a.ProviderAccountId }).IsUnique();
@@ -25,4 +29,11 @@ public abstract class ProviderAccountRow : IOwnedEntity
             .HasForeignKey<TRow>(a => new { a.OwnerId, a.Alias })
             .OnDelete(DeleteBehavior.Cascade);
     }
+}
+
+/// <summary>Base row for a credential provider's own table. There are no delegated tokens in this table.</summary>
+public abstract class CredentialAccountRow : ProviderAccountRow
+{
+    public byte[] ProtectedCredential { get; set; } = null!;
+    public bool CredentialRejected { get; set; }
 }

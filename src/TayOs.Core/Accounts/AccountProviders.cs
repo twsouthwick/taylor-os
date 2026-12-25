@@ -40,11 +40,57 @@ public sealed record DelegatedTokens(string AccessToken, string RefreshToken, Da
 public sealed record ProviderAccount(string Id, string DisplayName);
 
 /// <summary>A connected account's stored grant: its provider identity, tokens and granted access.</summary>
-public sealed record AccountGrant(
-    string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
-    ConnectedAccountAccess Access,
-    string? DisplayName = null)
+public sealed record AccountGrant
 {
+    private DelegatedTokens? _tokens;
+    private byte[]? _protectedTokens;
+
+    public AccountGrant(string ConnectionId, string Provider, string ProviderAccountId, Guid Revision,
+        DelegatedTokens Tokens, byte[] ProtectedTokens, ConnectedAccountAccess Access, string? DisplayName = null)
+        : this(ConnectionId, Provider, ProviderAccountId, Revision, Access, DisplayName)
+    {
+        _tokens = Tokens;
+        _protectedTokens = ProtectedTokens;
+    }
+
+    public AccountGrant(string connectionId, string provider, string providerAccountId, Guid revision,
+        ConnectedAccountAccess access, string? displayName, ServerAccountCredential credential, bool credentialRejected)
+        : this(connectionId, provider, providerAccountId, revision, access, displayName)
+    {
+        Credential = credential;
+        CredentialRejected = credentialRejected;
+    }
+
+    private AccountGrant(string connectionId, string provider, string providerAccountId, Guid revision,
+        ConnectedAccountAccess access, string? displayName) =>
+        (ConnectionId, Provider, ProviderAccountId, Revision, Access, DisplayName) =
+        (connectionId, provider, providerAccountId, revision, access, displayName);
+
+    public string ConnectionId { get; init; }
+    public string Provider { get; init; }
+    public string ProviderAccountId { get; init; }
+    public Guid Revision { get; init; }
+    public ConnectedAccountAccess Access { get; init; }
+    public string? DisplayName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ServerAccountCredential? Credential { get; }
+    public bool CredentialRejected { get; }
+    public DelegatedTokens Tokens
+    {
+        get => _tokens ?? throw new InvalidOperationException("This grant has no delegated tokens.");
+        init => _tokens = value;
+    }
+    public byte[] ProtectedTokens
+    {
+        get => _protectedTokens ?? throw new InvalidOperationException("This grant has no protected tokens.");
+        init => _protectedTokens = value;
+    }
+
+    public void Deconstruct(out string ConnectionId, out string Provider, out string ProviderAccountId, out Guid Revision,
+        out DelegatedTokens Tokens, out byte[] ProtectedTokens, out ConnectedAccountAccess Access, out string? DisplayName) =>
+        (ConnectionId, Provider, ProviderAccountId, Revision, Tokens, ProtectedTokens, Access, DisplayName) =
+        (this.ConnectionId, this.Provider, this.ProviderAccountId, this.Revision, this.Tokens, this.ProtectedTokens, this.Access, this.DisplayName);
+
     /// <summary>The provider's own row the grant was read from, which only the account chain's context exposes.</summary>
     public object? ProviderRow { get; init; }
 
@@ -117,7 +163,7 @@ public interface IAccountFeatureContext : IFeatureContext<IConnectedAccount>
 
     IAccessTokenSource Tokens { get; }
 
-    /// <summary>The client the account's provider requests share, including token refresh.</summary>
+    /// <summary>The provider client. For credential accounts it is already authenticated and bound to the server's origin.</summary>
     HttpClient Http { get; }
 
     /// <summary>True when the grant was issued to the app registration that is configured now.</summary>

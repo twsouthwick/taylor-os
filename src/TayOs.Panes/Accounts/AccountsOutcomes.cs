@@ -9,7 +9,7 @@ public static class AccountsOutcomes
     private const string ReconnectedPartial = "reconnected-partial-";
     private const string SyncPending = "Data appears after the first sync.";
 
-    internal static bool Succeeded(string? outcome) => outcome is "connected" or "reconnected" || PartialMessage(outcome) is not null;
+    internal static bool Succeeded(string? outcome) => outcome is "connected" or "reconnected" or "credential-updated" || PartialMessage(outcome) is not null;
 
     public static string? Message(string? outcome) => outcome switch
     {
@@ -22,6 +22,12 @@ public static class AccountsOutcomes
         "already-connected" => "This account is already connected. Use Change access to renew its access.",
         "account-mismatch" => "Access was not changed. Sign in with the account you originally connected.",
         "connection-changed" => "The saved connection changed. Start again from Accounts.",
+        "credential-invalid" => "Check the connection details. The server must have a public HTTPS address.",
+        "credential-verification-failed" => "Taylor OS couldn't verify the connection. Check the server address and credentials, then try again. No changes were saved.",
+        "credential-already-connected" => "This account is already connected. Use Update credentials to renew it.",
+        "credential-account-mismatch" => "The credentials were not changed. Enter details for the account you originally connected.",
+        "credential-updated" => "Account credentials updated.",
+        "removed-credential" => "Account removed from Taylor OS. No provider data was changed.",
         "removed-graph" or "removed-google" => "Account removed from Taylor OS. No provider data was changed.",
         "denied" => "You cancelled sign-in or didn't grant access. No account access was changed. You can try again.",
         "failed" => "Taylor OS couldn't complete the connection. Check your accounts or try again with the access you want to grant.",

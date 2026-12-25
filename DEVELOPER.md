@@ -1338,10 +1338,30 @@ separately (`user.IsAccountProviderUnavailable(alias)`), so it can still be disc
 
 An account provider's link uses `context.ProviderRow<TRow>()`, which matches only the exact row
 type, not a base type. The row type is internal to the owning provider. `context.Bind<T>(create)`
-binds only when `Allows` permits it. Register a scope request for each grant-covered feature.
+binds only when `Allows` permits it. Register an OAuth scope request or a credential access area
+for each grant-covered feature.
 The host's grant-requirements link records missing grants in `AccountFeatureGrantRequirements`.
 The grant scope policy awaits `next()` and then removes only covered features that the grant
 doesn't allow, leaving markers and uncovered features intact.
+
+#### Server credential accounts
+
+Implement `ICredentialAccountProvider` and register it with
+`AddCredentialAccountProvider<TProvider, TRow>(kind, fields)`. The Settings Accounts forms render
+the declared fields and send their values in an antiforgery-protected POST. Declare an address as
+a secret field if even its URL is sensitive. `Validate` returns an address and optional HTTP
+Authorization header; `VerifyAsync` must check the selected access with a successful read using
+the supplied client before returning a stable, non-secret identity. Don't include input or
+upstream response text in errors. The host displays only the normalized server origin.
+
+Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`
+in that provider's schema. `ProviderAccountStore<TRow>` protects the entire address and credential
+under the owner, provider and account identity. Renewal resets the reconnect marker and advances
+the same grant revision that jobs check. Register each feature with `AddCredentialAccountAccess`
+and bind it from `context.Http`, not `context.Tokens`. That client uses public HTTPS, pins the dial
+to an approved address, keeps authentication on the account's origin (including on checked
+redirects), and bounds response size and request time. A 401 or 403 marks that revision for a
+credential update and raises `ReconnectRequired`; it does not remove the connection.
 
 ### Feed hosts and keyed entries
 
@@ -1542,7 +1562,8 @@ Implement `IAccountProvider` and an internal `IFeatureProvider<IAccountFeatureCo
 connected account, or an internal `IFeatureProvider<IFeedFeatureContext>` link for a feed source (see
 [feed sources and RSS state](#feed-sources-and-rss-state)). Bind Core feature contracts for the
 capabilities the source and its grant allow. An account provider
-returns `AccountProviderRegistration` data; `os-web` alone runs OAuth. For plugin-owned persistence,
+returns `AccountProviderRegistration` data if it uses OAuth (which `os-web` alone runs);
+otherwise see [server credential accounts](#server-credential-accounts). For plugin-owned persistence,
 implement and register an `IDbModelBuilderPlugin` as described in [database model plugins](#database-model-plugins).
 For connected accounts, derive an internal `ProviderAccountRow` and configure it with
 `ProviderAccountRow.Configure` in the provider's schema. Register it with

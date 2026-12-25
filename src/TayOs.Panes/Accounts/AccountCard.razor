@@ -9,7 +9,7 @@
             @if (Account.NeedsReconnect)
             {
                 <p class="account-card__warning" role="status">
-                    Reconnect required.@(Account.ChangeAccessAction is null ? null : " Use Change access to sign in again.")
+                    @ReconnectMessage
                 </p>
             }
         </div>
@@ -19,7 +19,7 @@
         <div class="account-card__sections">
             @if (Account.ChangeAccessAction is { } changeAction && Account.Provider is { } accountProvider)
             {
-                <AccountCardSection Alias="@Account.Alias" Section="access" Title="Change access"
+                <AccountCardSection Alias="@Account.Alias" Section="access" Title="@(UsesCredentials ? "Update credentials" : "Change access")"
                                     Summary="@AccessSummary"
                                     Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)" FocusOnOpen="@(Account.Setup is not null)">
                     <AccountAccessChooser @key="(Account.Access, Account.AddAccess, Account.Setup)" Provider="accountProvider" Action="@changeAction"
@@ -64,6 +64,9 @@
     [Parameter] public PaneViewContext? FolderContext { get; set; }
 
     private bool ShowFolders => FolderContext is not null && Account.Access.HasFlag(ConnectedAccountAccess.MailRead);
+    private bool UsesCredentials => Account.Provider?.CredentialFields is not null;
+    private string ReconnectMessage => Account.ChangeAccessAction is null ? "Reconnect required."
+        : UsesCredentials ? "Reconnect required. Update your credentials." : "Reconnect required. Use Change access to sign in again.";
 
     private ConnectedAccountAccess SuggestedRead => Account.AddAccess is
         ConnectedAccountAccess.MailRead or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.TasksRead
