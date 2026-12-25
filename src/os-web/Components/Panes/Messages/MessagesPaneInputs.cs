@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Services;
 
@@ -10,13 +9,29 @@ internal static class MessagesPaneInputs
     {
         if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IMessageThreadSource)))
             return services;
-        services.TryAddScoped<IMessagesPaneSource, MessagesPaneSource>();
-        services.TryAddScoped<IMessagesPaneDigest, MessagesPaneDigest>();
         return services.AddPaneView<MessagesPaneView>();
+    }
+
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            MessagesPaneSource.Attach(context.Host, context.Services);
+            return next();
+        }
     }
 
     private sealed class MessagesPaneSource(IMessageThreadSource threads) : IMessagesPaneSource
     {
+        internal static void Attach(ITayOsUser user, IServiceProvider services)
+        {
+            if (user.Features.Get<IUserMail>() is { } mail)
+            {
+                user.Features.Set<IMessagesPaneSource>(new MessagesPaneSource(mail.Threads));
+                user.Features.Set<IMessagesPaneDigest>(new MessagesPaneDigest(mail.Digests, services.GetRequiredService<TimeProvider>()));
+            }
+        }
+
         public TimeSpan ActiveWithin => MessageThreadLimits.DefaultActiveWithin;
 
         public async Task<PaneMessages> ListRecentAsync(CancellationToken ct)

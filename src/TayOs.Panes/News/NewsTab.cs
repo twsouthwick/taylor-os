@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
@@ -11,11 +10,9 @@ namespace TayOs.Components.Panes.News;
 
 public sealed class NewsTab : ControlPane
 {
-    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
-
     [Inject] private INewsSubscriptionStore Subscriptions { get; set; } = default!;
     [Inject] private INewsCredentialSettings Credentials { get; set; } = default!;
-    [Inject] private INewsDigestRuns DigestRuns { get; set; } = default!;
+    private INewsDigestRuns DigestRuns => RequireUserFeature<INewsDigestRuns>();
     [Inject] private IServiceProvider Services { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<NewsTab> Logger { get; set; } = default!;
@@ -49,7 +46,7 @@ public sealed class NewsTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        _owner = OwnerIdentity.GetOwnerId((await AuthenticationStateTask).User);
+        _owner = User?.Id;
         if (_owner is null)
         {
             _loadError = "Sign in to read News.";

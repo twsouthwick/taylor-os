@@ -36,12 +36,11 @@ internal static class UserCopilotRegistration
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
-        /// Adds the AI owner link to the user chain, with the shared registrations that forward to the scope's user for
-        /// consumers that still take the chat client or session reader from DI.
+        /// Adds the AI owner link and the forwarder for consumers that still take the chat client from DI.
         /// </summary>
         internal ITayOsBuilder AddUserCopilot()
         {
-            tayOs.Builder.Services.AddCopilotChatClient().AddCopilotSessionReader();
+            tayOs.Builder.Services.AddCopilotChatClient();
             return tayOs.AddFeatureProvider<IUserFeatureContext, UserCopilotLink>();
         }
     }

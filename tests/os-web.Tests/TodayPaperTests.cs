@@ -19,6 +19,7 @@ using TayOs.Services.News;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
 using TayOs.Testing.Plugin;
+using TayOs.Tests.Infrastructure;
 using TayOs.Today;
 using Xunit;
 
@@ -36,6 +37,13 @@ public sealed class TodayPaperTests
         var ui = new BunitContext();
         ui.Services.AddSingleton(new PaneRoutes([new TodayPaneView(), new MailPaneView(), new NewsPaneView()]));
         return ui;
+    }
+
+    private static void SignIn(BunitContext ui, IOwnerChanges changes)
+    {
+        var owner = Guid.NewGuid();
+        ui.CascadeUser(owner, changes);
+        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
     }
 
     [Fact]
@@ -61,7 +69,7 @@ public sealed class TodayPaperTests
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
-        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        SignIn(ui, changes);
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
 
         var page = ui.Render<TodayPaperPage>();
@@ -189,7 +197,7 @@ public sealed class TodayPaperTests
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
-        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        SignIn(ui, changes);
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
 
         var page = ui.Render<TodayPaperPage>();
@@ -233,7 +241,7 @@ public sealed class TodayPaperTests
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes).AddSingleton<TimeProvider>(clock);
-        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        SignIn(ui, changes);
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
 
         var page = ui.Render<TodayPaperPage>();
@@ -267,7 +275,7 @@ public sealed class TodayPaperTests
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(schedule).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
-        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        SignIn(ui, changes);
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
 
         var page = ui.Render<TodayPaperPage>();
@@ -322,7 +330,7 @@ public sealed class TodayPaperTests
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(schedule).AddSingleton(changes)
             .AddSingleton<TimeProvider>(clock);
-        ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        SignIn(ui, changes);
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
 
         var page = ui.Render<TodayPaperPage>();

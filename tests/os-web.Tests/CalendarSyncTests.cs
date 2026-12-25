@@ -84,6 +84,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google,
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountProviders.Google)!, fake));
         builder.TayOs.AddUserFeatures().AddConnectedAccountResolver().UseFakeAccountLinks();
+        builder.TayOs.AddFeatureProvider<IUserFeatureContext, CalendarPaneInputs.Link>();
         await using var provider = services.BuildServiceProvider();
         await using var users = new OpenedUsers(provider);
         Task<AccountConnections> connections(Guid owner) => users.AccountsAsync(owner);
@@ -99,8 +100,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await using var otherUser = await OpenUserAsync(other);
         await using var googleUser = await OpenUserAsync(googleOwner);
         var orchestrator = JobsFor(owner);
-        ICalendarPaneSource calendars(Guid id) => Services(id == owner ? ownerUser : id == other ? otherUser : googleUser)
-            .GetRequiredService<ICalendarPaneSource>();
+        ICalendarPaneSource calendars(Guid id) => (id == owner ? ownerUser : id == other ? otherUser : googleUser)
+            .Features.Get<ICalendarPaneSource>()!;
         var googleMailbox = fake.Seed(googleOwner, "google-calendar", "Synthetic Google");
         var mailbox = fake.Seed(owner, "outlook", "Synthetic Outlook");
         var secondMailbox = fake.Seed(owner, "second-outlook", "Second Outlook");
@@ -144,28 +145,30 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.False(await calendars(owner).SetIncludedAsync(graphAlias, "missing-calendar-id", false, default));
         await using (var ui = new BunitContext())
         {
-            ui.Services.AddSingleton(calendars(owner));
             ui.Services.AddSingleton(new TodayPaneFeatures(Mail: true, Calendar: true, News: false));
-            ui.Services.AddSingleton<IOwnerChanges>(ownerUser.Changes);
-            ui.Services.AddCascadingValue<ITayOsUser>(_ => ownerUser);
+            var user = ui.CascadeUser(owner, ownerUser.Changes);
+            user.Features.Set(calendars(owner));
+            user.Features.Set(orchestrator);
             ui.Services.AddSingleton(settings);
             // No mailbox is connected; Today shows only the agenda.
             var inbox = Substitute.For<IMailInbox>();
             inbox.GetTodayAsync(default).ReturnsForAnyArgs(new InboxToday([], new(InboxGroup.NeedsYou, 0, [])));
             var briefings = Substitute.For<IInboxBriefings>();
             briefings.MailboxesAsync(default).ReturnsForAnyArgs([]);
-            ui.Services.AddSingleton(inbox);
-            ui.Services.AddSingleton(briefings);
+            var mail = Substitute.For<IUserMail>();
+            mail.Inbox.Returns(inbox);
+            mail.Briefings.Returns(briefings);
+            user.Features.Set(mail);
             ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             ui.Services.AddSharedPaneInputs().AddTodayPaneInputs()
                 .AddPaneView<TodayPaneView>();
             ui.Services.AddLogging();
-            ui.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
             ui.Services.AddSingleton<TimeProvider>(clock);
             ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
             ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
             ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
             ui.SetupCardPreferences();
+            await new TodayPaneInputs.Link().BindAsync(user, ui.Services);
             var tab = ui.Render<TodayTab>(parameters =>
                 parameters.Add(component => component.Context, new PaneViewContext([], null, default, default, OwnerId: owner)));
             // The zone shows in the command bar before the calendars finish loading, so wait for the agenda itself.
@@ -175,7 +178,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             Assert.Contains("Second account", tab.Markup);
             Assert.DoesNotContain("Other owner", tab.Markup);
             // Deselecting a calendar (in Settings > Accounts) hides it from an open Today without a reload.
-            Assert.True(await tab.InvokeAsync(() => ui.Services.GetRequiredService<ICalendarPaneSource>()
+            Assert.True(await tab.InvokeAsync(() => calendars(owner)
                 .SetIncludedAsync(graphAlias, "same-calendar-id", false, default)));
             tab.WaitForAssertion(() =>
             {

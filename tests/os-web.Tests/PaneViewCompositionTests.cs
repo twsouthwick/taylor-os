@@ -340,8 +340,8 @@ public sealed class PaneViewCompositionTests
         context.AddDashboardShell();
         context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         context.Services.AddLogging().AddPaneViews();
-        context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
-        context.Services.AddSingleton(Substitute.For<IAccountsPaneSource>());
+        var user = context.CascadeUser(Guid.NewGuid(), Substitute.For<IOwnerChanges>());
+        user.Features.Set(Substitute.For<IAgentOrchestratorService>());
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var failed = new WorkItemProgress(Guid.NewGuid().ToString("D"), "test", "Failed job", WorkItemStatus.Failed, 25,
             "Job did not finish", DateTimeOffset.UnixEpoch, [], []);

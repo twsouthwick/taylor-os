@@ -11,24 +11,20 @@ internal static class AccountsPaneInputs
     {
         services.AddOptions<ConnectedAccountScopeOptions>();
         services.TryAddSingleton<ConnectedAccountScopes>();
-        services.TryAddScoped<IAccountsPaneSource, AccountsPaneSource>();
-        services.TryAddScoped<IAccountFolderTree, AccountFolderTree>();
+        services.TryAddSingleton(provider => new AccountPaneProviders(
+            provider.GetService<ConnectedAccountSettings>() is { } settings
+                ? BuildProviders(settings, provider.GetRequiredService<ConnectedAccountScopes>()) : new Dictionary<string, AccountProvider>()));
         return services.AddSettingsSection<AccountsSection>();
-    }
 
-    private sealed class AccountsPaneSource(ConnectedAccountSettings settings, ConnectedAccountScopes scopes, ITayOsUser user) : IAccountsPaneSource
-    {
-        private readonly Dictionary<string, AccountProvider> _providers = BuildProviders(settings, scopes);
-
-        private static Dictionary<string, AccountProvider> BuildProviders(ConnectedAccountSettings settings, ConnectedAccountScopes scopes)
+        static Dictionary<string, AccountProvider> BuildProviders(ConnectedAccountSettings settings, ConnectedAccountScopes scopes)
         {
             var providers = settings.Enabled
-            .Where(provider => scopes.Supported(provider.ProviderId) != ConnectedAccountAccess.None)
-            .ToDictionary(provider => provider.ProviderId, provider => new AccountProvider(provider.Provider.Kind.Label,
-                $"{ConnectedAccountOAuth.RoutePrefix}/{provider.ProviderId}/connect",
-                scopes.Areas(provider.ProviderId).Select(area => new AccountAccessArea(area.Access, area.Scopes)
-                    { Label = scopes.AreaLabel(area.Access) }).ToArray(),
-                provider.Provider.SignInScopes, provider.Provider.PermissionsUrl)
+                .Where(provider => scopes.Supported(provider.ProviderId) != ConnectedAccountAccess.None)
+                .ToDictionary(provider => provider.ProviderId, provider => new AccountProvider(provider.Provider.Kind.Label,
+                    $"{ConnectedAccountOAuth.RoutePrefix}/{provider.ProviderId}/connect",
+                    scopes.Areas(provider.ProviderId).Select(area => new AccountAccessArea(area.Access, area.Scopes)
+                        { Label = scopes.AreaLabel(area.Access) }).ToArray(),
+                    provider.Provider.SignInScopes, provider.Provider.PermissionsUrl)
                 {
                     PersonalPermissionsUrl = provider.Provider.PersonalPermissionsUrl,
                     SignInService = provider.Provider.Kind.Service,
@@ -36,28 +32,45 @@ internal static class AccountsPaneInputs
                 });
             foreach (var provider in settings.CredentialProviders.Where(provider => scopes.Supported(provider.Kind.Id) != ConnectedAccountAccess.None))
             {
-                var id = provider.Kind.Id;
-                providers.Add(id, new AccountProvider(provider.Kind.Label, $"{CredentialPrefix}/{id}/connect",
-                    scopes.Areas(id).Select(area => new AccountAccessArea(area.Access, area.Scopes)
+                providers.Add(provider.Kind.Id, new AccountProvider(provider.Kind.Label, $"{CredentialPrefix}/{provider.Kind.Id}/connect",
+                    scopes.Areas(provider.Kind.Id).Select(area => new AccountAccessArea(area.Access, area.Scopes)
                         { Label = scopes.AreaLabel(area.Access) }).ToArray(), [])
-                    {
-                        AccountTypeHint = provider.Kind.AccountTypeHint,
-                        CredentialFields = provider.CredentialFields
-                    });
+                {
+                    AccountTypeHint = provider.Kind.AccountTypeHint,
+                    CredentialFields = provider.CredentialFields
+                });
             }
             return providers;
         }
+    }
 
-        private const string CredentialPrefix = ConnectedAccountOAuth.RoutePrefix + CredentialAccountEndpoints.RouteSegment;
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            var user = context.Host;
+            if (context.Services.GetService<ConnectedAccountSettings>() is { } settings)
+            {
+                user.Features.Set<IAccountsPaneSource>(new AccountsPaneSource(settings,
+                    context.Services.GetRequiredService<AccountPaneProviders>(), user));
+                user.Features.Set<IAccountFolderTree>(new AccountFolderTree(user));
+            }
+            return next();
+        }
+    }
 
-        public IReadOnlyList<AccountProvider> EnabledProviders => [.. _providers.Values];
+    private const string CredentialPrefix = ConnectedAccountOAuth.RoutePrefix + CredentialAccountEndpoints.RouteSegment;
+
+    private sealed class AccountsPaneSource(ConnectedAccountSettings settings, AccountPaneProviders providers, ITayOsUser user) : IAccountsPaneSource
+    {
+        public IReadOnlyList<AccountProvider> EnabledProviders => [.. providers.ById.Values];
 
         public async Task<PaneAccount[]> ListAsync(CancellationToken ct)
         {
             var accounts = await user.ReadAccountsAsync(ct);
             var bound = accounts.Select(account =>
             {
-                var provider = _providers.GetValueOrDefault(account.Provider.Id);
+                var provider = providers.ById.GetValueOrDefault(account.Provider.Id);
                 var prefix = provider?.CredentialFields is null ? ConnectedAccountOAuth.RoutePrefix : CredentialPrefix;
                 var changeAccess = provider is null ? null : $"{prefix}/{account.Provider.Id}/reconnect/{account.Alias}";
                 return new PaneAccount(account.Alias, account.DisplayName, account.Provider.Label, changeAccess,

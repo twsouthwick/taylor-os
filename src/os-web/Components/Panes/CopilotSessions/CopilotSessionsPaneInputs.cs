@@ -1,7 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -10,10 +9,15 @@ namespace TayOs.Components.Panes.CopilotSessions;
 
 internal static class CopilotSessionsPaneInputs
 {
-    internal static IServiceCollection AddCopilotSessionsPaneInputs(this IServiceCollection services)
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
-        services.TryAddScoped<ICopilotSessionsPaneSource, CopilotSessionsPaneSource>();
-        return services;
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            var user = context.Host;
+            if (user.Features.Get<ICopilotSessionReader>() is not null)
+                user.Features.Set<ICopilotSessionsPaneSource>(new CopilotSessionsPaneSource(user));
+            return next();
+        }
     }
 }
 
@@ -21,9 +25,12 @@ internal static class CopilotSessionsPaneInputs
 /// Reads the current user's journaled Copilot sessions (#263) for the pane. Every read is scoped to the user, so another
 /// owner's session reads as not found.
 /// </summary>
-internal sealed class CopilotSessionsPaneSource(ICopilotSessionReader store, IAgentOrchestratorService jobs)
+internal sealed class CopilotSessionsPaneSource(ITayOsUser user)
     : ICopilotSessionsPaneSource
 {
+    private ICopilotSessionReader store => user.CopilotSessions;
+    private IAgentOrchestratorService jobs => user.Jobs;
+
     internal const int ListLimit = 100;
 
     // Event text is only ever rendered as encoded text, so the JSON doesn't need HTML-safe escaping.

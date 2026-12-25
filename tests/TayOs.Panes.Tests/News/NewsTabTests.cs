@@ -981,7 +981,7 @@ public sealed class NewsTabTests
         var auth = context.AddAuthorization().SetAuthorized("alice");
         if (owner)
         {
-            auth.SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
+            context.AddCurrentUser(OwnerId);
         }
         return context;
     }

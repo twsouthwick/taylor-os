@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Tasks;
 
@@ -11,15 +10,30 @@ internal static class TasksPaneInputs
         if (!services.Any(service => !service.IsKeyedService && service.ImplementationInstance is JobRegistration job &&
                 job.Kind == TaskJobKinds.Refresh))
             return services;
-        services.TryAddScoped<ITasksPaneInputs, TasksPaneSource>();
-        return services.AddConnectedAccountAccessGaps().AddPaneView<TasksPaneView>();
+        return services.AddPaneView<TasksPaneView>();
     }
 
-    private sealed class TasksPaneSource(ITayOsUser user, IConnectedAccountAccessGaps gaps) : ITasksPaneInputs
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            TasksPaneSource.Attach(context.Host, context.Services);
+            return next();
+        }
+    }
+
+    private sealed class TasksPaneSource(ITaskSnapshots snapshots, IConnectedAccountAccessGaps gaps) : ITasksPaneInputs
+    {
+        internal static void Attach(ITayOsUser user, IServiceProvider services)
+        {
+            if (user.Features.Get<IUserTasks>() is { } tasks)
+                user.Features.Set<ITasksPaneInputs>(new TasksPaneSource(tasks.Snapshots,
+                    ActivatorUtilities.CreateInstance<ConnectedAccountAccessGaps>(services, user)));
+        }
+
         public async Task<TasksPaneData> ReadAsync(CancellationToken ct)
         {
-            var sources = await user.Tasks.Snapshots.ReadAsync(ct);
+            var sources = await snapshots.ReadAsync(ct);
             var missing = await gaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, ct);
             return new(sources, missing.Select(gap => new PaneAccessGap(gap.Alias, gap.DisplayName, gap.Access)).ToArray());
         }

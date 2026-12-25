@@ -1,4 +1,4 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Services.News;
 using TayOs.Models;
@@ -11,13 +11,27 @@ internal static class NewsPaneInputs
     {
         if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(INewsSubscriptionStore)))
             return services;
-        services.TryAddScoped<INewsDigestRuns, NewsDigestRuns>();
         return services.AddSettingsSection<NewsSourcesSection>().AddPaneView<NewsPaneView>();
+    }
+
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            NewsDigestRuns.Attach(context.Host, context.Services);
+            return next();
+        }
     }
 }
 
 internal sealed class NewsDigestRuns(IServiceProvider services) : INewsDigestRuns
 {
+    internal static void Attach(ITayOsUser user, IServiceProvider services)
+    {
+        if (services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(INewsSubscriptionStore)))
+            user.Features.Set<INewsDigestRuns>(new NewsDigestRuns(services));
+    }
+
     public async Task<NewsDigestStart> StartAsync(CancellationToken ct)
     {
         var start = services.GetService<IAgentWorkflowEntryPoints>() is { } workflows

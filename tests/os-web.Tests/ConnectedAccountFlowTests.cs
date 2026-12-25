@@ -131,14 +131,16 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         // As in Program.cs, the providers declare the scopes their features use.
         component.Services.AddTestMicrosoft();
         component.Services.AddTestGoogle();
-        component.Services.AddTestUserFeatures(ownerId, await TestAccountResolver.BindAllAsync(store));
+        var user = TestUsers.Features(ownerId, await TestAccountResolver.BindAllAsync(store));
+        component.Services.AddCascadingValue(_ => user);
         component.Services.AddSingleton(settings);
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
+        await new AccountsPaneInputs.Link().BindAsync(user, component.Services);
         var context = new PaneViewContext([], "removed-google", default, default)
         {
-            AccountSetup = AccountSetupContext.Read(new PaneRoutes([new SettingsPaneView([new AccountsSection(component.Services)])]), null, null)
+            AccountSetup = AccountSetupContext.Read(new PaneRoutes([new SettingsPaneView(component.Services.GetServices<ISettingsSection>())]), null, null)
         };
         var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts").Add(t => t.Context, context)
             .AddCascadingValue(new PaneNavigation(AccountSetupLinks.Destination, default)));

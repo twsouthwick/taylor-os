@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -12,12 +11,32 @@ internal static class MailPaneInputs
     {
         if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IMailInbox)))
             return services;
-        services.TryAddScoped<IMailPaneInbox, MailPaneInbox>();
-        services.TryAddScoped<IMailPaneCleanup, MailPaneCleanup>();
-        services.TryAddScoped<IMailboxSelection, MailboxSelectionInput>();
-        services.TryAddScoped<MailboxToolsFactory>();
-        services.TryAddScoped<IInboxBriefingInputs, InboxBriefingPaneInputs>();
         return services.AddPaneView<MailPaneView>();
+    }
+
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            Inputs.Attach(context.Host, context.Services);
+            return next();
+        }
+    }
+
+    private static class Inputs
+    {
+        internal static void Attach(ITayOsUser user, IServiceProvider services)
+        {
+            if (user.Features.Get<IUserMail>() is { } mail)
+            {
+                var settings = services.GetRequiredService<ConnectedAccountSettings>();
+                user.Features.Set<IMailPaneInbox>(new MailPaneInbox(mail.Inbox, settings, mail.Similarity));
+                user.Features.Set<IMailPaneCleanup>(new MailPaneCleanup(mail.CleanupPlans, mail.CleanupInstructions));
+                user.Features.Set<IMailboxSelection>(new MailboxSelectionInput(mail.Selection, new MailboxToolsFactory(mail.Operations)));
+                user.Features.Set<IInboxBriefingInputs>(new InboxBriefingPaneInputs(mail.Briefings, mail.Content,
+                    mail.CleanupPlans, mail.Triage, user, settings, user.Jobs));
+            }
+        }
     }
 
     private sealed class MailboxSelectionInput(IMailboxSelectionStore selections, MailboxToolsFactory factory) : IMailboxSelection

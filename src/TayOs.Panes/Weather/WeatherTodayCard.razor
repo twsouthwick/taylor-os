@@ -1,7 +1,6 @@
 @using System.Globalization
 @using Microsoft.Extensions.Logging
 @inherits PaneControlComponent
-@inject IWeatherPaneInputs Inputs
 @inject TimeProvider Clock
 @inject IPaneFailures Failures
 @inject ILogger<WeatherTodayCard> Logger
@@ -102,6 +101,7 @@
 </section>
 
 @code {
+    private IWeatherPaneInputs Inputs => RequireUserFeature<IWeatherPaneInputs>();
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _load;
     private bool _loading = true, _hasPlaces, _weatherUnavailable;

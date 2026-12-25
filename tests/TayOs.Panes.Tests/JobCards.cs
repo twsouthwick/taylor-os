@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Cards;
+using TayOs.Services;
 
 namespace TayOs.Panes.Tests;
 
@@ -31,7 +32,7 @@ internal static class JobCards
         public List<CardActionRequest> Requests { get; } = [];
         public string Verb => JobCards.Verb;
 
-        public Task<CardActionResult> RunAsync(CardActionRequest request, CancellationToken cancellationToken)
+        public Task<CardActionResult> RunAsync(ITayOsUser user, CardActionRequest request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
             return Task.FromResult(CardActionResult.Done($"Followed up on {request.Data["id"]}"));

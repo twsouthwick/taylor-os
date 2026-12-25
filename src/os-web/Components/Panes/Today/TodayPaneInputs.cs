@@ -12,16 +12,29 @@ internal static class TodayPaneInputs
     {
         var mail = HasInput<IMailInbox>();
         services.TryAddSingleton(new TodayPaneFeatures(mail, HasInput<ICalendarAgenda>(), HasInput<INewsSubscriptionStore>()));
-        if (mail)
-            services.TryAddScoped<ITodayPaneInbox, TodayPaneInbox>();
         return services;
 
         bool HasInput<T>() => services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(T));
     }
 
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            TodayPaneInbox.Attach(context.Host, context.Services);
+            return next();
+        }
+    }
+
     private sealed class TodayPaneInbox(IMailInbox store, IInboxBriefings briefings, ILogger<TodayPaneInbox> logger,
         ConnectedAccountSettings accounts, ITransientFailureDetector transientFailures) : ITodayPaneInbox
     {
+        internal static void Attach(ITayOsUser user, IServiceProvider services)
+        {
+            if (user.Features.Get<IUserMail>() is { } mail)
+                user.Features.Set<ITodayPaneInbox>(ActivatorUtilities.CreateInstance<TodayPaneInbox>(services, mail.Inbox, mail.Briefings));
+        }
+
         public async Task<PaneInboxToday> GetTodayAsync(CancellationToken ct)
         {
             var result = await store.GetTodayAsync(ct);

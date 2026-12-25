@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -12,12 +11,9 @@ namespace TayOs.Components.Panes.News;
 
 public sealed class NewsSourcesSettingsTab : ControlPane
 {
-    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
-
     [Inject] private INewsSubscriptionStore Subscriptions { get; set; } = default!;
     [Inject] private INewsCredentialSettings Credentials { get; set; } = default!;
     [Inject] private INewsPublisherSettings PublisherSettings { get; set; } = default!;
-    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<NewsSourcesSettingsTab> Logger { get; set; } = default!;
     [Inject] private IServiceProvider Services { get; set; } = default!;
@@ -29,10 +25,10 @@ public sealed class NewsSourcesSettingsTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        _state = new(Subscriptions, Credentials, PublisherSettings, Orchestrator, Failures, Logger,
+        _state = new(Subscriptions, Credentials, PublisherSettings, User?.Features.Get<IAgentOrchestratorService>(), Failures, Logger,
             Services.GetService<INewsSourceHelpers>());
         Watch([ChangeTopic.News, ChangeTopic.FeedSources], _state.ReloadChangedAsync);
-        await _state.InitializeAsync((await AuthenticationStateTask).User, Context.WorkItems);
+        await _state.InitializeAsync(User?.Id, Context.WorkItems);
     }
 
     protected override Task OnParametersSetAsync() => _state.SyncJobsAsync(Context.WorkItems);
