@@ -38,6 +38,7 @@
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Data.Postgres\TayOs.Data.Postgres.csproj" />
+    <ProjectReference Include="..\Providers\TayOs.Provider.CalDav\TayOs.Provider.CalDav.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Google\TayOs.Provider.Google.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Ics\TayOs.Provider.Ics.csproj" />
     <ProjectReference Include="..\TayOs.Jobs\TayOs.Jobs.csproj" />

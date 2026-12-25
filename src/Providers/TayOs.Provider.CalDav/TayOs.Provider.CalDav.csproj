@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\TayOs.Plugins\TayOs.Plugins.csproj" />
+    <PackageReference Include="Ical.Net" Version="5.2.4" />
+    <Compile Include="..\Shared\ICalendar\*.cs" LinkBase="ICalendar" />
+  </ItemGroup>
+</Project>
