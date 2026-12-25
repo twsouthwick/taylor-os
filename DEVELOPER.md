@@ -1304,11 +1304,30 @@ candidate runs the unsaved preview chain. The feed is followed through the usual
 `INewsSubscriptionStore.AddAsync` only when the owner confirms the preview. A followed result is
 an ordinary feed subscription, so nothing site-specific is stored.
 
+`TayOs.Provider.Rss` keeps its site helpers in `SourceHelpers/`, one file per site, and registers
+them in `AddRss()`. The YouTube helper maps `/channel/UC…` links and playlist (`?list=`) links
+straight to `https://www.youtube.com/feeds/videos.xml?channel_id=…` or `?playlist_id=…`. For a
+`@handle` or custom channel link it reads the channel page once and takes the channel ID only from
+the page's canonical link or channel metadata; if that fails, it asks the owner for the channel's
+`/channel/UC…` link. No API key or sign-in is used.
+
 To follow Washington State Department of Transportation press releases, choose **WSDOT news**
 in News settings under **Find a site's feed** and enter `WSDOT` or `https://wsdot.wa.gov/`.
 The helper resolves the official `https://wsdot.wa.gov/rss.xml` feed without looking up a page.
 Select the candidate to preview it, then confirm **Follow feed**. It uses the same feed policies
 as a directly entered RSS URL.
+
+#### Robots exemptions
+
+News checks the publisher's robots.txt before every fetch. Some publishers serve feeds to feed
+readers while their robots.txt disallows those addresses. The provider that knows the publisher can
+declare its feed addresses with `builder.TayOs.AddFeedRobotsExemption(prefix)` from
+`TayOs.Plugins`. The prefix is an HTTPS address with a path and no query: a path that ends in `/`
+covers every path under it, and any other path covers only that path. Matching uses the exact
+origin. Only the robots check is skipped. The SSRF, private-network, credential, size, timeout and
+spacing rules still apply, and News checks robots.txt again after a redirect off an exempt address.
+`AddRss()` declares only `https://www.youtube.com/feeds/videos.xml`, because YouTube's robots.txt
+disallows `/feeds/videos.xml`. Channel pages the helper reads still go through the robots check.
 
 ## Sign-in and ownership
 

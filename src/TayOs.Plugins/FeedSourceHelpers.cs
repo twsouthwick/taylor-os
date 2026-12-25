@@ -18,6 +18,17 @@ public static class FeedSourceHelperExtensions
             builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IFeedSourceHelper, THelper>());
             return builder;
         }
+
+        /// <summary>
+        /// Lets News fetch feeds under <paramref name="prefix"/> without checking the publisher's robots.txt. Declare
+        /// only the publisher's own feed addresses; every other News fetch rule still applies. See
+        /// <see cref="FeedRobotsExemption"/> for how the prefix matches.
+        /// </summary>
+        public ITayOsBuilder AddFeedRobotsExemption(string prefix)
+        {
+            builder.Builder.Services.AddSingleton(new FeedRobotsExemption(new Uri(prefix, UriKind.Absolute)));
+            return builder;
+        }
     }
 
     extension(IEnumerable<IFeedSourceHelper> helpers)
