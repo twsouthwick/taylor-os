@@ -120,6 +120,39 @@ public sealed class HomeTests
         Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HiddenReaderRouteLinksToItsSetupAndToTodayOnlyWhenTodayIsVisible(bool todayVisible)
+    {
+        await using var ui = new BunitContext();
+        var owner = Guid.NewGuid();
+        ui.Services.AddSingleton(TestUsers.Features(owner));
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        var hidden = new PaneVisibility(UserFeatureRequirement.Never);
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
+        [
+            new OwnerPaneView("today", "Today", visibility: todayVisible ? null : hidden),
+            new OwnerPaneView("reader", "Reader", visibility: hidden, setup: new("settings")),
+            new OwnerPaneView("settings", "Settings", PaneGroup.Manage)
+        ]);
+        ui.Services.GetRequiredService<NavigationManager>().NavigateTo("reader");
+
+        var home = ui.Render<Home>();
+
+        home.WaitForAssertion(() => Assert.Equal("Reader isn't available yet",
+            home.Find("section.pane-unavailable h2").TextContent));
+        Assert.Empty(home.FindComponents<OwnerPane>());
+        Assert.Empty(home.FindAll("#pane-list a[href='./reader']"));
+        var links = home.FindAll("section.pane-unavailable a").Select(link => (link.TextContent, link.GetAttribute("href"))).ToArray();
+        Assert.Equal(todayVisible
+            ? [("Set up Reader in Settings", "./settings"), ("Back to Today", "./today")]
+            : [("Set up Reader in Settings", "./settings")], links);
+        Assert.EndsWith("/reader", ui.Services.GetRequiredService<NavigationManager>().Uri);
+    }
+
     [Fact]
     public async Task DashboardRefreshesAtTheFakeDeadlineWithoutAnOwnerSignal()
     {
@@ -359,7 +392,7 @@ public sealed class HomeTests
     private sealed class TestReadFeature;
 
     private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null,
-        PaneVisibility? visibility = null)
+        PaneVisibility? visibility = null, PaneDestination? setup = null)
         : ControlPaneView<OwnerPane>, IPaneView
     {
         public override string Id => id;
@@ -371,6 +404,7 @@ public sealed class HomeTests
         public bool IsDefaultRoute => Id == "today";
         public bool IsSetupLanding => Id == "settings";
         public PaneVisibility Visibility => visibility ?? PaneVisibility.Always;
+        public PaneDestination? SetupDestination => setup;
         public IReadOnlyList<PaneDetailRoute> DetailRoutes => Id == "workstreams" ? new TasksPaneView().DetailRoutes : [];
     }
 

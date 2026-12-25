@@ -1,3 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Services;
+
 namespace TayOs.Components.Panes.AgentRuns;
 
 public sealed class AgentRunsPaneView : ControlPaneView<AgentRunsTab>, IPaneView
@@ -11,12 +14,27 @@ public sealed class AgentRunsPaneView : ControlPaneView<AgentRunsTab>, IPaneView
             destination => destination.ItemId))
     ];
 
+    public AgentRunsPaneView() : this([])
+    {
+    }
+
+    // Existing agent work keeps the pane, and a configured source lets the owner start a first agent from it.
+    [ActivatorUtilitiesConstructor]
+    public AgentRunsPaneView(IEnumerable<ISettingsSection> sections)
+    {
+        Visibility = SettingsSections.AnyConfigured(sections) is { } configured
+            ? new(UserFeatureRequirement.Any<OwnerAgentWork>(static (user, ct) => user.ReadPresenceAsync<OwnerAgentWork>(ct))
+                .Or(configured))
+            : PaneVisibility.Always;
+    }
+
     public override string Id => PaneId;
     public override string Title => "Agent runs";
     public override string Icon => "↻";
     public PaneGroup Group => PaneGroup.Manage;
     public string TabGroup => PaneTabGroups.AgentActivity;
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
+    public PaneVisibility Visibility { get; }
 
     public static PaneDestination Run(Guid id) => new(PaneId, ItemId: id.ToString("D"));
 }

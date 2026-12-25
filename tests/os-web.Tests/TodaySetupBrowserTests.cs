@@ -61,6 +61,19 @@ public sealed class TodaySetupBrowserTests
         await Expect(page.Locator("#pane-list a[href='./today'], .today-overview")).ToHaveCountAsync(0);
         await AssertNoGapsAsync(page, width);
 
+        // A hidden reader's route explains itself and leads to its Settings section, without a link to the hidden Today.
+        await page.GotoAsync(new Uri(origin, "/weather").AbsoluteUri);
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        var unavailable = page.Locator("section.pane-unavailable");
+        await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
+        await Expect(unavailable.GetByRole(AriaRole.Link)).ToHaveCountAsync(1);
+        await AssertNoGapsAsync(page, width);
+        await unavailable.GetByRole(AriaRole.Link, new() { Name = "Set up Weather in Settings" }).PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
+        await page.GoBackAsync();
+        await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
+        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
+
         await page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })
             .GetByRole(AriaRole.Link, new() { Name = "Weather places" }).PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);

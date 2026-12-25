@@ -13,6 +13,14 @@ public interface ISettingsSection
     IEnumerable<PaneControl> SetupActions => [];
 }
 
+public static class SettingsSections
+{
+    /// <summary>Holds once any section has a configured source, or null when no section is registered.</summary>
+    public static UserFeatureRequirement? AnyConfigured(IEnumerable<ISettingsSection> sections) =>
+        sections.Select(section => section.ConfiguredWhen).Aggregate((UserFeatureRequirement?)null,
+            (any, next) => any?.Or(next) ?? next);
+}
+
 public abstract class SettingsSectionView<TControl> : ControlPaneView<TControl>, ISettingsSection where TControl : ControlPane
 {
     public abstract UserFeatureRequirement ConfiguredWhen { get; }

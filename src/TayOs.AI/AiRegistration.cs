@@ -26,6 +26,7 @@ public static class AiRegistration
                 provider => provider.GetRequiredService<CopilotSessionLifecycle>()));
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IAccountRemovalObserver, CopilotSessionLifecycle>(
                 provider => provider.GetRequiredService<CopilotSessionLifecycle>()));
+            tayOs.AddUserPresence<OwnerCopilotSessions, OwnerCopilotSessionsLink>();
             return tayOs.AddDbModelPlugin<CopilotSessionModel>().AddRetentionPolicy<CopilotSessionRetention>();
         }
     }
