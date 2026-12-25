@@ -17,6 +17,7 @@ public static class AgentsModule
             tayOs.AddDbModelPlugin<AgentsModel>();
             tayOs.AddAgentRuns().AddDailyBriefing().AddAgentRunHistory().AddBuiltInAgents()
                 .AddPrivateAgents().AddAgentScheduleList();
+            tayOs.AddUserPresence<OwnerAgentWork, OwnerAgentWorkLink>();
             tayOs.Builder.Services.TryAddScoped<IAgentWorkflowEntryPoints, AgentWorkflowEntryPoints>();
             return tayOs;
         }

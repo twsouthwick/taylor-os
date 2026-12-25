@@ -180,11 +180,12 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         Assert.Contains("First fixture job", await direct.Content.ReadAsStringAsync(cancellation));
         using var inaccessible = await bob.GetAsync(firstUrl, cancellation);
         using var missing = await bob.GetAsync(new Uri(web, $"queue/jobs/{Guid.NewGuid()}"), cancellation);
+        // Bob has no jobs, so Queue is hidden for him and both routes show the same unavailable state.
         foreach (var response in new[] { inaccessible, missing })
         {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var html = await response.Content.ReadAsStringAsync(cancellation);
-            Assert.Contains("This job is unavailable.", html);
+            var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(cancellation));
+            Assert.Contains("Queue isn't available yet", html);
             Assert.DoesNotContain("First fixture job", html);
         }
 

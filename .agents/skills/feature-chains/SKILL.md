@@ -110,6 +110,15 @@ record the latest reads. Register a replacement before order 100 if its results 
 A decorator after order 100 receives the recording wrappers; the store records the inner result,
 not any changes the outer decorator makes to it.
 
+## Presence markers on the user
+
+When a pane or reader only needs to know whether the owner has a module's data (jobs, agent work,
+Copilot sessions), derive `UserPresenceLink<TMarker>` in the module and register it with
+`tayOs.AddUserPresence<TMarker, TLink>()`. Put the sealed marker type in Core. Name the owner
+topics that change the answer and query only the owner's rows through `IUserDbContextFactory`.
+Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>()`. Test with
+`tests/os-web.Tests/Unit/UserPresenceLinkTests.cs` and an owner-isolation check against PostgreSQL.
+
 ## Add a link
 
 1. Implement `IFeatureProvider<TContext>` in the owning assembly. The link decides whether

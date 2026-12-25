@@ -44,6 +44,7 @@ public static class JobsModule
             services.TryAddScoped<IJobLogReader>(provider => provider.GetRequiredService<JobLogStore>());
             services.AddJobSystemStore();
             builder.AddJobStateStore();
+            builder.AddUserPresence<OwnerJobs, OwnerJobsLink>();
             services.AddHostedService<JobWorker>();
             services.AddAccountSyncScheduler();
             return builder;

@@ -1,3 +1,5 @@
+using TayOs.Services;
+
 namespace TayOs.Components.Panes.CopilotSessions;
 
 public sealed class CopilotSessionsPaneView : ControlPaneView<CopilotSessionsTab>, IPaneView
@@ -9,4 +11,6 @@ public sealed class CopilotSessionsPaneView : ControlPaneView<CopilotSessionsTab
     public override string Icon => "◎";
     public PaneGroup Group => PaneGroup.Manage;
     public string TabGroup => PaneTabGroups.AgentActivity;
+    public PaneVisibility Visibility { get; } = PaneVisibility.WhenUserHas<OwnerCopilotSessions>(
+        static (user, ct) => user.ReadPresenceAsync<OwnerCopilotSessions>(ct));
 }

@@ -19,6 +19,9 @@ public interface IPaneView
     IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     bool ShowsWorkQueue => false;
     PaneVisibility Visibility => PaneVisibility.Always;
+
+    /// <summary>Where the owner adds what this pane reads; linked from the pane's route while it's hidden.</summary>
+    PaneDestination? SetupDestination => null;
     RenderFragment<PaneViewContext> Content { get; }
 
     /// <summary>Optional read-access guidance for this pane's account setup link.</summary>

@@ -47,8 +47,16 @@ public sealed partial class AgentRunTests
         Assert.NotNull((await schedules.PreviewAsync("0 25 * * *", Pacific, default)).Error);
         var draft = new AgentScheduleDraft(null, null, choice.Key, "0 9 * * *", Pacific,
             new Dictionary<string, string> { [TestAgentTools.Feed] = source });
+        var aliceUser = await BindAgentWorkAsync(owner);
+        var bobUser = await BindAgentWorkAsync(bobScope.ServiceProvider);
+        await aliceUser.ReadPresenceAsync<OwnerAgentWork>(default);
+        Assert.Null(aliceUser.Features.Get<OwnerAgentWork>());
         await Assert.ThrowsAsync<AgentScheduleException>(() => schedules.SaveAsync(draft with { Cron = "0 9 * *" }, default));
         await schedules.SaveAsync(draft, default);
+        await aliceUser.ReadPresenceAsync<OwnerAgentWork>(default);
+        Assert.Same(OwnerAgentWork.Instance, aliceUser.Features.Get<OwnerAgentWork>());
+        await bobUser.ReadPresenceAsync<OwnerAgentWork>(default);
+        Assert.Null(bobUser.Features.Get<OwnerAgentWork>());
         var saved = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.False(saved.Enabled);
         Assert.Equal(preview.Upcoming, saved.Upcoming);
@@ -245,5 +253,17 @@ public sealed partial class AgentRunTests
         await Assert.ThrowsAsync<AgentScheduleException>(() =>
             schedules.EnableAsync(archived.Draft.Id!.Value, archived.Draft.Revision!.Value, true, default));
         Assert.Empty((await owner.GetRequiredService<IAgentRunHistory>().ListAsync(null, default)).Runs);
+    }
+
+    private static async Task<ITayOsUser> BindAgentWorkAsync(IServiceProvider scope)
+    {
+        var user = scope.GetRequiredService<ITayOsUser>();
+        await ActivatorUtilities.CreateInstance<OwnerAgentWorkLink>(scope).AddFeaturesAsync(new UserContext(user, scope), default);
+        return user;
+    }
+
+    private sealed record UserContext(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
+    {
+        public void Watch(Models.ChangeTopic topic) { }
     }
 }

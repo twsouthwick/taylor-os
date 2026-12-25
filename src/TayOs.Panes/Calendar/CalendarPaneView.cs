@@ -12,6 +12,7 @@ public sealed class CalendarPaneView : ControlPaneView<CalendarTab>, IPaneView
     public override string Icon => "▦";
     public PaneVisibility Visibility => PaneVisibility.WhenUserHas<IConnectedAccount, ICalendarReadFeature>(
         static (user, ct) => user.ReadAccountsAsync(ct));
+    public PaneDestination? SetupDestination => AccountSetupLinks.AccountsDestination;
     public AccountSetupIntent AccountSetup => new(ConnectedAccountAccess.CalendarRead,
         "Read-only calendar access lets Taylor OS show your schedule without changing events.", "Open Calendar");
 }

@@ -28,6 +28,7 @@ public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
     public override string Icon => "✉";
     public PaneVisibility Visibility { get; } = PaneVisibility.WhenUserHas<IConnectedAccount, IInboxChangesFeature>(
         static (user, ct) => user.ReadAccountsAsync(ct));
+    public PaneDestination? SetupDestination => AccountSetupLinks.AccountsDestination;
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
     public AccountSetupIntent AccountSetup => new(ConnectedAccountAccess.MailRead,
         "Read-only mail access lets Taylor OS sync your Inbox without moving messages.", "Open Mail");

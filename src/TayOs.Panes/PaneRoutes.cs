@@ -73,6 +73,9 @@ public sealed class PaneDetailRoute
     }
 }
 
+/// <summary>A hidden pane's label and where the owner can set it up.</summary>
+public sealed record PaneUnavailable(string Title, string? SetupHref);
+
 /// <summary>Matches and generates app-relative URLs from the registered panes.</summary>
 public sealed class PaneRoutes
 {
@@ -135,6 +138,15 @@ public sealed class PaneRoutes
         var panes = available.ToHashSet(StringComparer.Ordinal);
         return _default is not null && !panes.Contains(_default.Id) && panes.Contains(_setup.Id) ? _setup.LandingDestination : null;
     }
+
+    /// <summary>The default pane's ID, such as for a link back to it.</summary>
+    public string? DefaultPaneId => _default?.Id;
+
+    /// <summary>A registered pane's title and setup link, shown at its route while it's hidden for the owner.</summary>
+    public PaneUnavailable? Unavailable(string paneId) =>
+        _byId.TryGetValue(paneId, out var pane)
+            ? new(pane.Title, pane.SetupDestination is { } setup ? Href(setup) : _setup is null ? null : Href(_setup.LandingDestination))
+            : null;
 
     public AccountSetupIntent? FindAccountSetupIntent(string? key) =>
         key is not null && _byId.TryGetValue(key, out var pane) ? pane.AccountSetup : null;

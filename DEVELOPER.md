@@ -654,6 +654,18 @@ the first source appears. Global links back to the dashboard use the root path r
 specific pane URL. The dashboard doesn't render the active pane until the owner's first visibility
 read finishes, so a hidden default never flashes.
 
+A destination without a natural source feature gets a marker from its owning module. Derive a
+`UserPresenceLink<TMarker>` (`TayOs.Plugins`) that names the owner topics and an owner-scoped
+`HasAsync` query, and register it with `AddUserPresence<TMarker, TLink>()` from the module's `Add<Area>()`.
+Binding only watches the topics; the marker is read on the first `user.ReadPresenceAsync<TMarker>(ct)`
+and again after a topic changes, and a failed read keeps the previous marker. Queue uses `OwnerJobs`
+(Jobs), Copilot sessions `OwnerCopilotSessions` (AI), and Agent runs `OwnerAgentWork` (Agents) or
+any configured Settings section, so an owner with sources can start a first agent.
+
+At a hidden pane's route, the shell shows a labeled unavailable state. It links to the pane's
+`IPaneView.SetupDestination`, or to Settings when the pane has none, and back to the default pane
+only while that pane is visible.
+
 A section's `ConfiguredWhen` uses the same `UserFeatureRequirement` type and `SetupActions`
 contributes the commands shown on Today. An unreadable requirement is not evidence that an
 owner has no sources. Use `UserFeatureRequirement.Never` for sections that don't configure a source.
