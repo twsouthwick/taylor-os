@@ -19,10 +19,10 @@ internal static class TodayPaneInputs
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
+            await next();
             TodayPaneInbox.Attach(context.Host, context.Services);
-            return next();
         }
     }
 

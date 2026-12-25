@@ -112,7 +112,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         Assert.Equal(browser.Session.SessionId, (await browser.ReadSessionAsync()).SessionId);
 
         var remove = $"/auth/accounts/remove/{connected.ConnectionId}";
-        await AssertAccountFormsAsync(host.Settings, store, ownerId, connect, reconnect, remove);
+        await AssertAccountFormsAsync(host.Settings, store, ownerId, changes, connect, reconnect, remove);
         using var removed = await browser.PostAsync(remove);
         Assert.Equal("/settings/accounts?accounts=removed-google", removed.Headers.Location?.OriginalString);
         Assert.Empty(await store.LoadAllAsync(default));
@@ -121,7 +121,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
     }
 
     private static async Task AssertAccountFormsAsync(ConnectedAccountSettings settings, IProviderAccountStore store,
-        Guid ownerId, string connect, string reconnect, string remove)
+        Guid ownerId, OwnerChanges changes, string connect, string reconnect, string remove)
     {
         await using var component = new BunitContext();
         component.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -132,6 +132,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         component.Services.AddTestMicrosoft();
         component.Services.AddTestGoogle();
         var user = TestUsers.Features(ownerId, await TestAccountResolver.BindAllAsync(store));
+        user.Features.Set<IUserChanges>(new OwnerUserChanges(ownerId, changes));
         component.Services.AddCascadingValue(_ => user);
         component.Services.AddSingleton(settings);
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();

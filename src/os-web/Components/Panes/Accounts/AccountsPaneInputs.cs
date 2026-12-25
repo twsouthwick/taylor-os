@@ -46,8 +46,9 @@ internal static class AccountsPaneInputs
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
+            await next();
             var user = context.Host;
             if (context.Services.GetService<ConnectedAccountSettings>() is { } settings)
             {
@@ -55,7 +56,6 @@ internal static class AccountsPaneInputs
                     context.Services.GetRequiredService<AccountPaneProviders>(), user));
                 user.Features.Set<IAccountFolderTree>(new AccountFolderTree(user));
             }
-            return next();
         }
     }
 

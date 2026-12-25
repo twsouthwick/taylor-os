@@ -77,15 +77,10 @@ internal sealed class NewsSourcesSettingsState(
     public string? ListTitle(NewsSubscriptionView feed) => feed.OpmlListId is { } id
         ? OpmlLists.FirstOrDefault(list => list.Id == id)?.Title ?? "a followed OPML list" : null;
 
-    public async Task InitializeAsync(Guid? owner, IReadOnlyList<WorkItemProgress> workItems)
+    public async Task InitializeAsync(Guid owner, IReadOnlyList<WorkItemProgress> workItems)
     {
         _workItems = workItems;
         Owner = owner;
-        if (Owner is null)
-        {
-            Error = "Sign in to manage subscriptions.";
-            return;
-        }
         await RunAsync(ReloadAsync);
     }
 

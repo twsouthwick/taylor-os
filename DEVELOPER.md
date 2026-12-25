@@ -131,8 +131,9 @@ providers. `os-web/Services` holds only host concerns: sign-in, OAuth (including
 resolution and delegated tokens), the current user, owner sessions, the shared cache, outbound HTTP
 policy, origins and composition. Each `Components/Panes/<Pane>` folder
 holds only `<Pane>PaneInputs.cs`: host registration, a user feature link, and internal sealed adapters
-that implement only the pane's input contracts from `TayOs.Panes`. Links bind adapters to the opened
-user's features; panes read them from the user cascaded by `TayOsUserBoundary`. Anything else, such as redaction or workflow logic,
+that implement only the pane's input contracts from `TayOs.Panes`. Pane links bind adapters after
+`await next()` so they see the opened user's decorated features. Panes read the adapters from
+the user cascaded by `TayOsUserBoundary`. Anything else, such as redaction or workflow logic,
 belongs in the module or platform service whose read API the adapter calls.
 
 The build enforces the references: an unlisted project, a reference to a platform service, module or

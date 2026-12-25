@@ -17,6 +17,7 @@ using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.Agents;
+using TayOs.Services.News;
 
 namespace TayOs.Panes.Tests;
 
@@ -74,6 +75,17 @@ internal static class TestCurrentUserExtensions
         Add<IWeatherSettingsInputs>();
         Add<ICopilotSessionsPaneSource>();
         Add<ICardImageStore>();
+        if (services.GetService<INewsSubscriptionStore>() is { } subscriptions)
+        {
+            var news = Substitute.For<IUserNews>();
+            news.Subscriptions.Returns(subscriptions);
+            news.CredentialSettings.Returns(services.GetRequiredService<INewsCredentialSettings>());
+            news.Publishers.Returns(services.GetRequiredService<INewsPublisherSettings>());
+            news.SourceHelpers.Returns(services.GetService<INewsSourceHelpers>()!);
+            news.GroupedDigest.Returns(services.GetRequiredService<INewsGroupedDigestReader>());
+            news.Preferences.Returns(services.GetRequiredService<INewsPreferenceSettings>());
+            user.Features.Set(news);
+        }
         if (services.GetService<IAgentRunHistory>() is { } history)
             user.Features.Set<IUserAgents>(new TestAgents(history, services));
         if (services.GetService<IMailFolderBrowsing>() is not null || services.GetService<IMailFolderSelection>() is not null)

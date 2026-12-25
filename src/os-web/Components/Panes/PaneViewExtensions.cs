@@ -16,16 +16,19 @@ namespace TayOs.Components.Panes;
 
 internal static class PaneViewExtensions
 {
+    // Pane adapters wrap the user links so they bind to the final decorated capabilities.
+    private const int PaneBindingOrder = -100;
+
     internal static ITayOsBuilder AddPaneInputLinks(this ITayOsBuilder builder) => builder
-        .AddFeatureProvider<IUserFeatureContext, AccountsPaneInputs.Link>()
-        .AddFeatureProvider<IUserFeatureContext, CalendarPaneInputs.Link>()
-        .AddFeatureProvider<IUserFeatureContext, TasksPaneInputs.Link>()
-        .AddFeatureProvider<IUserFeatureContext, MailPaneInputs.Link>()
-        .AddFeatureProvider<IUserFeatureContext, MessagesPaneInputs.Link>()
-        .AddFeatureProvider<IUserFeatureContext, NewsPaneInputs.Link>()
-        .AddFeatureProvider<IUserFeatureContext, TodayPaneInputs.Link>()
-        .AddFeatureProvider<IUserFeatureContext, WeatherPaneInputs.Link>()
-        .AddFeatureProvider<IUserFeatureContext, CopilotSessionsPaneInputs.Link>()
+        .AddFeatureProvider<IUserFeatureContext, AccountsPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, CalendarPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, TasksPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, MailPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, MessagesPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, NewsPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, TodayPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, WeatherPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, CopilotSessionsPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CardImageCache.Link>();
 
     public static IServiceCollection AddPaneViews(this IServiceCollection services)

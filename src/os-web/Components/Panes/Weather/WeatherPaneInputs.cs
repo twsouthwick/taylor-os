@@ -17,7 +17,8 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
 
     internal static void Attach(ITayOsUser user, IServiceProvider services)
     {
-        if (user.Features.Get<Module.IWeatherPlaces>() is not null)
+        if (services.GetService<Module.WeatherOptions>() is { Enabled: true }
+            && user.Features.Get<Module.IWeatherPlaces>() is not null)
         {
             var source = ActivatorUtilities.CreateInstance<WeatherPaneSource>(services, user);
             user.Features.Set<IWeatherPaneInputs>(source);
@@ -223,10 +224,10 @@ internal static class WeatherPaneInputs
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
+            await next();
             WeatherPaneSource.Attach(context.Host, context.Services);
-            return next();
         }
     }
 }

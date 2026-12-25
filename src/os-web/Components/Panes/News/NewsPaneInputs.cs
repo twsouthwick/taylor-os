@@ -16,25 +16,25 @@ internal static class NewsPaneInputs
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
-            NewsDigestRuns.Attach(context.Host, context.Services);
-            return next();
+            await next();
+            NewsDigestRuns.Attach(context.Host);
         }
     }
 }
 
-internal sealed class NewsDigestRuns(IServiceProvider services) : INewsDigestRuns
+internal sealed class NewsDigestRuns(ITayOsUser user) : INewsDigestRuns
 {
-    internal static void Attach(ITayOsUser user, IServiceProvider services)
+    internal static void Attach(ITayOsUser user)
     {
-        if (services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(INewsSubscriptionStore)))
-            user.Features.Set<INewsDigestRuns>(new NewsDigestRuns(services));
+        if (user.Features.Get<IUserNews>() is not null)
+            user.Features.Set<INewsDigestRuns>(new NewsDigestRuns(user));
     }
 
     public async Task<NewsDigestStart> StartAsync(CancellationToken ct)
     {
-        var start = services.GetService<IAgentWorkflowEntryPoints>() is { } workflows
+        var start = user.Features.Get<IAgentWorkflowEntryPoints>() is { } workflows
             ? await workflows.StartAsync(NewsJobKinds.DigestNews, ct) : null;
         return start is null ? new(null, "The News digest isn't available on this Taylor OS server.") : new(start.Job, start.Error);
     }

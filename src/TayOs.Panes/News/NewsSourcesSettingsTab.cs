@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
@@ -11,30 +10,35 @@ namespace TayOs.Components.Panes.News;
 
 public sealed class NewsSourcesSettingsTab : ControlPane
 {
-    [Inject] private INewsSubscriptionStore Subscriptions { get; set; } = default!;
-    [Inject] private INewsCredentialSettings Credentials { get; set; } = default!;
-    [Inject] private INewsPublisherSettings PublisherSettings { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<NewsSourcesSettingsTab> Logger { get; set; } = default!;
-    [Inject] private IServiceProvider Services { get; set; } = default!;
 
-    private NewsSourcesSettingsState _state = default!;
+    private NewsSourcesSettingsState? _state;
     private Guid? _feed;
 
     protected override string DetailBackLabel => "Back to subscriptions";
 
     protected override async Task OnInitializedAsync()
     {
-        _state = new(Subscriptions, Credentials, PublisherSettings, User?.Features.Get<IAgentOrchestratorService>(), Failures, Logger,
-            Services.GetService<INewsSourceHelpers>());
+        if (User is not { } user)
+            return;
+        var news = user.News;
+        _state = new(news.Subscriptions, news.CredentialSettings, news.Publishers, user.Features.Get<IAgentOrchestratorService>(),
+            Failures, Logger, news.SourceHelpers);
         Watch([ChangeTopic.News, ChangeTopic.FeedSources], _state.ReloadChangedAsync);
-        await _state.InitializeAsync(User?.Id, Context.WorkItems);
+        await _state.InitializeAsync(user.Id, Context.WorkItems);
     }
 
-    protected override Task OnParametersSetAsync() => _state.SyncJobsAsync(Context.WorkItems);
+    protected override Task OnParametersSetAsync() => _state?.SyncJobsAsync(Context.WorkItems) ?? Task.CompletedTask;
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
+        if (_state is null)
+        {
+            yield return PaneControl.For<NewsNotices, NewsNoticesData>("news-notices", PaneRegion.CommandInfo,
+                new(null, "Sign in to manage subscriptions.", null, null));
+            yield break;
+        }
         var notices = new NewsNoticesData(_state.SetupResult is null ? _state.Status : null, _state.Error,
             _state.ActiveRefresh, _state.LatestRefresh);
         yield return PaneControl.For<NewsNotices, NewsNoticesData>("news-notices", PaneRegion.CommandInfo, notices) with
@@ -141,9 +145,9 @@ public sealed class NewsSourcesSettingsTab : ControlPane
         }
     }
 
-    private NewsCredentialFormData? CredentialForm() => _state.CredentialUse is { } use
-        ? new(use, _state.CredentialTarget, _state.CredentialTargetLocked, _state.CredentialScheme, _state.Busy,
-            _state.CredentialFormKey, Handle<CredentialSubmission>(_state.SaveCredentialAsync), Handle(() => Run(_state.CloseCredential)))
+    private NewsCredentialFormData? CredentialForm() => _state is { CredentialUse: { } use } state
+        ? new(use, state.CredentialTarget, state.CredentialTargetLocked, state.CredentialScheme, state.Busy,
+            state.CredentialFormKey, Handle<CredentialSubmission>(state.SaveCredentialAsync), Handle(() => Run(state.CloseCredential)))
         : null;
 
     private static Task Run(Action action)

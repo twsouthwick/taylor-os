@@ -11,12 +11,12 @@ internal static class CopilotSessionsPaneInputs
 {
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
-        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
+            await next();
             var user = context.Host;
             if (user.Features.Get<ICopilotSessionReader>() is not null)
                 user.Features.Set<ICopilotSessionsPaneSource>(new CopilotSessionsPaneSource(user));
-            return next();
         }
     }
 }
