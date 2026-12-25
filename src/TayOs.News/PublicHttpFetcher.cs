@@ -87,8 +87,9 @@ internal sealed class NewsRequestCredential : IFeedCredential
 }
 
 internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProvider, TimeSpan? minimumSpacing = null,
-    InternalFeeds? internalFeeds = null) : IDisposable
+    InternalFeeds? internalFeeds = null, IEnumerable<FeedRobotsExemption>? robotsExemptions = null) : IDisposable
 {
+    private readonly FeedRobotsExemption[] _robotsExemptions = [.. robotsExemptions ?? []];
     internal const string HttpClientName = "news-public";
     internal const string Crawler = "TaylorOS";
     internal const int MaxBytes = FeedAddress.MaxDocumentBytes;
@@ -189,7 +190,9 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             var origin = uri.GetLeftPart(UriPartial.Authority);
             var backoffKey = (origin, internalClient);
             var slot = _origins[(int)((uint)StringComparer.Ordinal.GetHashCode(origin) % (uint)_origins.Length)];
-            var policy = robots || internalClient is not null ? RobotsPolicy.AllowAll : await GetRobotsAsync(uri, origin, slot, ct);
+            // Checked per hop, so a redirect off an exempt address checks robots.txt again.
+            var policy = robots || internalClient is not null || _robotsExemptions.Any(exemption => exemption.Matches(uri))
+                ? RobotsPolicy.AllowAll : await GetRobotsAsync(uri, origin, slot, ct);
             if (!policy.Allows(uri.PathAndQuery))
             {
                 throw new FeedInputException("The publisher's robots.txt disallows this URL.");
@@ -546,7 +549,8 @@ internal static class NewsFetchingExtensions
                 .RemoveAllLoggers();
             services.TryAddSingleton(sp => new PublicHttpFetcher(
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(PublicHttpFetcher.HttpClientName),
-                sp.GetRequiredService<TimeProvider>(), internalFeeds: sp.GetRequiredService<InternalFeeds>()));
+                sp.GetRequiredService<TimeProvider>(), internalFeeds: sp.GetRequiredService<InternalFeeds>(),
+                robotsExemptions: sp.GetServices<FeedRobotsExemption>()));
             return services;
         }
     }
