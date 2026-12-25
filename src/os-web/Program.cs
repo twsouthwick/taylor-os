@@ -2,6 +2,7 @@ using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Data;
 using TayOs.Provider.Google;
+using TayOs.Provider.Ics;
 using TayOs.Models;
 using TayOs.Provider.Rss;
 using TayOs.Provider.Microsoft;
@@ -30,6 +31,7 @@ internal static class DashboardHost
             .AddPostgres()
             .AddMicrosoft()
             .AddGoogle()
+            .AddIcs()
             .AddRss()
             .AddOpenMeteo()
             .AddNoaa();

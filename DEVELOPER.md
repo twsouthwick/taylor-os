@@ -1367,7 +1367,7 @@ Implement `ICredentialAccountProvider` and register it with
 the declared fields and send their values in an antiforgery-protected POST. Declare an address as
 a secret field if even its URL is sensitive. `Validate` returns an address and optional HTTP
 Authorization header; `VerifyAsync` must check the selected access with a successful read using
-the supplied client before returning a stable, non-secret identity. Don't include input or
+the supplied client before returning a stable, non-secret identity and safe default display name. Don't include input or
 upstream response text in errors. The host displays only the normalized server origin.
 
 Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`

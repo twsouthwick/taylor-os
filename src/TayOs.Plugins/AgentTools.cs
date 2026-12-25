@@ -14,7 +14,10 @@ public sealed record AgentCalendarResource(string AccountAlias, string CalendarI
 public sealed record AgentFeedResource(Guid FeedId) : AgentToolResource;
 
 /// <summary>One resource authorized by the host, never deserialized from model arguments.</summary>
-public sealed record AgentToolContext<TResource>(Guid OwnerId, TResource Resource) where TResource : AgentToolResource;
+public sealed record AgentToolContext<TResource>(Guid OwnerId, TResource Resource) where TResource : AgentToolResource
+{
+    public TimeZoneInfo? TimeZone { get; init; }
+}
 public sealed record AgentToolResourceGrant<TResource>(TResource Resource, Guid Revision) where TResource : AgentToolResource
 {
     /// <summary>An additional revision when inclusion of the selected resource can change independently of the grant.</summary>
@@ -64,10 +67,10 @@ public abstract class AgentToolRegistration
     public JsonElement ResultSchema { get; }
     public abstract bool HasBriefingReader { get; }
     public abstract Task<JsonElement> ReadAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
-        JsonElement arguments, CancellationToken ct);
+        JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null);
 
     public abstract Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, Guid ownerId,
-        AgentToolResource resource, CancellationToken ct);
+        AgentToolResource resource, CancellationToken ct, TimeZoneInfo? timeZone = null);
 
     private static JsonElement Schema(Type type) => JsonSerializer.SerializeToElement(
         Json.GetJsonSchemaAsNode(type, new JsonSchemaExporterOptions { TreatNullObliviousAsNonNullable = true }));
@@ -134,14 +137,14 @@ public static class AgentToolExtensions
         public override bool HasBriefingReader => readBriefing is not null;
 
         public override Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
-            CancellationToken ct) => readBriefing is not null
-            ? readBriefing(services.GetRequiredService<THandler>(), Context(ownerId, resource), ct)
+            CancellationToken ct, TimeZoneInfo? timeZone = null) => readBriefing is not null
+            ? readBriefing(services.GetRequiredService<THandler>(), Context(ownerId, resource, timeZone), ct)
             : throw new AgentToolContractException("The tool does not provide briefing excerpts.");
 
         public override async Task<JsonElement> ReadAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
-            JsonElement arguments, CancellationToken ct)
+            JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null)
         {
-            var context = Context(ownerId, resource);
+            var context = Context(ownerId, resource, timeZone);
             TArguments? input;
             try
             {
@@ -164,8 +167,8 @@ public static class AgentToolExtensions
             return JsonSerializer.SerializeToElement(result, Json);
         }
 
-        private static AgentToolContext<TResource> Context(Guid ownerId, AgentToolResource resource) =>
-            resource is TResource exact && ownerId != Guid.Empty ? new(ownerId, exact)
+        private static AgentToolContext<TResource> Context(Guid ownerId, AgentToolResource resource, TimeZoneInfo? timeZone) =>
+            resource is TResource exact && ownerId != Guid.Empty ? new(ownerId, exact) { TimeZone = timeZone }
                 : throw new AgentToolContractException("The tool requires a different source scope.");
     }
 }
