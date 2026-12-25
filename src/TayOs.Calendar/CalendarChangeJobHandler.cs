@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -11,7 +12,7 @@ using static TayOs.Calendar.CalendarChangeSafety;
 
 namespace TayOs.Calendar;
 
-internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, CalendarChangeSafety safety, TimeProvider clock,
+internal sealed class CalendarChangeJobHandler(TimeProvider clock,
     ILogger<CalendarChangeJobHandler> logger, IConnectedAccountRevisions revisions)
     : IJobHandler<JobPayload<CalendarChangeRequest>>, IJobHandler<JobPayload<Guid>>
 {
@@ -61,10 +62,11 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
             throw Stale();
         }
 
+        var (_, _, plans, safety) = UserCalendarStores.Of(context.User);
         var destination = await safety.RequireConnectionAsync(request.Destination.Connection, ct);
         var source = request.Source is null ? null : request.Source.Connection == destination.Alias ? destination
             : await safety.RequireConnectionAsync(request.Source.Connection, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(destination, source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(safety, destination, source, ct);
         var changes = await destinationCalendar.PreviewAsync(request, sourceCalendar, ct);
         var plan = new CalendarChangePlan(context.User.Id, context.Job.Id, clock.GetUtcNow() + PreviewLifetime,
             request, destination, source, changes);
@@ -87,14 +89,15 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
 
     private async Task<JobOutcome> ApplyAsync(Guid previewId, JobContext context, CancellationToken ct)
     {
+        var (_, _, plans, safety) = UserCalendarStores.Of(context.User);
         if (context.Checkpoint != 0
             || await plans.ReadCompletedAsync(previewId, ct) is not { } plan || plan.Owner != context.User.Id
             || plan.Destination.Alias != context.Job.ConnectionAlias || plan.Expires <= clock.GetUtcNow())
         {
             throw Stale();
         }
-        await RequireCurrentAsync(plan.Destination, plan.Source, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(plan.Destination, plan.Source, ct);
+        await RequireCurrentAsync(safety, plan.Destination, plan.Source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(safety, plan.Destination, plan.Source, ct);
         var current = await destinationCalendar.PreviewAsync(plan.Request, sourceCalendar, ct);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(plan.Changes), JsonSerializer.SerializeToElement(current)))
         {
@@ -194,14 +197,14 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
     };
 
     private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(
-        CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
+        CalendarChangeSafety safety, CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
     {
-        var destinationCalendar = await BindAsync(destination, ct, destination: true);
+        var destinationCalendar = await BindAsync(safety, destination, ct, destination: true);
         return (destinationCalendar,
-            source is null ? null : source == destination ? destinationCalendar : await BindAsync(source, ct));
+            source is null ? null : source == destination ? destinationCalendar : await BindAsync(safety, source, ct));
     }
 
-    private async Task<ICalendarWriteFeature> BindAsync(CalendarConnection scope, CancellationToken ct,
+    private async Task<ICalendarWriteFeature> BindAsync(CalendarChangeSafety safety, CalendarConnection scope, CancellationToken ct,
         bool destination = false)
     {
         // The account has calendar changes only where its provider supports them and the grant includes calendar access.
@@ -236,7 +239,8 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
             $"{account.Provider.CalendarLabel} calendars can't be changed here. No calendar changes were made.");
     }
 
-    private async Task RequireCurrentAsync(CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
+    private static async Task RequireCurrentAsync(CalendarChangeSafety safety, CalendarConnection destination,
+        CalendarConnection? source, CancellationToken ct)
     {
         if (destination != await safety.RequireConnectionAsync(destination.Alias, ct)
             || source is not null && source != await safety.RequireConnectionAsync(source.Alias, ct))
@@ -249,7 +253,7 @@ internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, Calend
         new("Reconnect the account in Accounts, allow calendar write access, then create a fresh preview.", "calendar_reconnect");
 }
 
-internal sealed class CalendarPreviewAdmission(CalendarStore store) : IJobAdmissionPolicy
+internal sealed class CalendarPreviewAdmission(IConnectedAccountState accounts) : IJobAdmissionPolicy
 {
     public JobKind Kind => CalendarJobKinds.PreviewCalendarChanges;
 
@@ -258,8 +262,8 @@ internal sealed class CalendarPreviewAdmission(CalendarStore store) : IJobAdmiss
         var change = RequireChange(request);
         change.Validate();
         if (request.ConnectionAlias != change.Destination.Connection
-            || await store.ReadConnectionAsync(db, change.Destination.Connection, ct) is null
-            || change.Source is { } source && await store.ReadConnectionAsync(db, source.Connection, ct) is null)
+            || await CalendarStore.ReadConnectionAsync(accounts, db, change.Destination.Connection, ct) is null
+            || change.Source is { } source && await CalendarStore.ReadConnectionAsync(accounts, db, source.Connection, ct) is null)
         {
             throw new CalendarChangeRejectedException("Select calendars from your own connections.");
         }
@@ -278,16 +282,17 @@ internal sealed class CalendarPreviewAdmission(CalendarStore store) : IJobAdmiss
         request.Input as CalendarChangeRequest ?? throw new CalendarChangeRejectedException("Select calendars and a UTC date range.");
 }
 
-internal sealed class CalendarApplyAdmission(CalendarStore store, CalendarChangePlans plans, IJobStateStore jobs) : IJobAdmissionPolicy
+internal sealed class CalendarApplyAdmission(IConnectedAccountState accounts, IJobStateStore jobs,
+    IDataProtectionProvider protection, ILogger<CalendarChangePlans> logger) : IJobAdmissionPolicy
 {
     public JobKind Kind => CalendarJobKinds.ApplyCalendarChanges;
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         if (request.Input is not null || request.PreviewJobId is not { } id
-            || await plans.ReadCompletedAsync(db, id, ct) is not { } plan
+            || await CalendarChangePlans.ReadCompletedAsync(db, id, jobs, protection, logger, ct) is not { } plan
             || request.ConnectionAlias is { } alias && alias != plan.Destination.Alias
-            || plan.Expires <= await jobs.DatabaseTimeAsync(db, ct) || !await IsCurrentAsync(store, db, plan, ct))
+            || plan.Expires <= await jobs.DatabaseTimeAsync(db, ct) || !await CalendarStore.IsCurrentAsync(accounts, db, plan, ct))
         {
             throw new CalendarChangeRejectedException(
                 "Confirm a current calendar preview. Create a fresh preview if it expired or the connection changed.");

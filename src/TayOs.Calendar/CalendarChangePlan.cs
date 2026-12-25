@@ -2,11 +2,9 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Calendar;
@@ -21,7 +19,7 @@ internal sealed record CalendarChangePlan(Guid Owner, Guid PreviewId, DateTimeOf
         new TabSummary(action.Key, action.Title, "Untouched", $"{action.Label}: {action.Details}", "Calendar")).ToArray(), [], 0, 0);
 }
 
-internal sealed class CalendarChangePlans(IUserDbContextFactory contexts, CalendarStore store,
+internal sealed class CalendarChangePlans(CalendarStore store,
     IJobStateStore jobs, IDataProtectionProvider protection, ILogger<CalendarChangePlans> logger)
 {
     internal async Task SaveAsync(CalendarChangePlan plan, JobLease lease, CancellationToken ct)
@@ -31,13 +29,13 @@ internal sealed class CalendarChangePlans(IUserDbContextFactory contexts, Calend
         {
             throw new OperationCanceledException("The calendar preview was cancelled or its lease was lost.", ct);
         }
-        if (!await CalendarChangeSafety.IsCurrentAsync(store, db, plan, ct))
+        if (!await store.IsCurrentAsync(db, plan, ct))
         {
             throw CalendarChangeSafety.Stale();
         }
 
         var row = await db.CalendarPlans.SingleOrDefaultAsync(p => p.PreviewId == plan.PreviewId, ct);
-        var sealedPlan = Protector(plan.Owner, plan.PreviewId).Protect(JsonSerializer.SerializeToUtf8Bytes(plan));
+        var sealedPlan = Protector(protection, plan.Owner, plan.PreviewId).Protect(JsonSerializer.SerializeToUtf8Bytes(plan));
         if (row is null)
         {
             db.CalendarPlans.Add(new CalendarPlanRow { OwnerId = plan.Owner, PreviewId = plan.PreviewId,
@@ -54,11 +52,12 @@ internal sealed class CalendarChangePlans(IUserDbContextFactory contexts, Calend
 
     internal async Task<CalendarChangePlan?> ReadCompletedAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        return await ReadCompletedAsync(db, id, ct);
+        await using var db = await store.OpenAsync(ct);
+        return await ReadCompletedAsync(db, id, jobs, protection, logger, ct);
     }
 
-    internal async Task<CalendarChangePlan?> ReadCompletedAsync(TayOsDbContextBase db, Guid id, CancellationToken ct)
+    internal static async Task<CalendarChangePlan?> ReadCompletedAsync(TayOsDbContextBase db, Guid id, IJobStateStore jobs,
+        IDataProtectionProvider protection, ILogger<CalendarChangePlans> logger, CancellationToken ct)
     {
         var row = await db.CalendarPlans.AsNoTracking().SingleOrDefaultAsync(p => p.PreviewId == id, ct);
         if (row is null || !await jobs.IsCompletedAsync(db, id, CalendarJobKinds.PreviewCalendarChanges, row.ConnectionAlias, ct))
@@ -67,7 +66,7 @@ internal sealed class CalendarChangePlans(IUserDbContextFactory contexts, Calend
         }
         try
         {
-            var plan = JsonSerializer.Deserialize<CalendarChangePlan>(Protector(row.OwnerId, id).Unprotect(row.ProtectedPlan));
+            var plan = JsonSerializer.Deserialize<CalendarChangePlan>(Protector(protection, row.OwnerId, id).Unprotect(row.ProtectedPlan));
             return plan is not null && plan.Owner == row.OwnerId && plan.PreviewId == id
                 && plan.Destination.Alias == row.ConnectionAlias && plan.Request.Destination.Connection == row.ConnectionAlias
                 && plan.Request.Source?.Connection == plan.Source?.Alias && plan.Changes.Actions.Length > 0 ? plan : null;
@@ -79,7 +78,7 @@ internal sealed class CalendarChangePlans(IUserDbContextFactory contexts, Calend
         }
     }
 
-    private IDataProtector Protector(Guid owner, Guid id) =>
+    private static IDataProtector Protector(IDataProtectionProvider protection, Guid owner, Guid id) =>
         protection.CreateProtector("TaylorOS.Calendar.ChangePlan.v1", owner.ToString("N"), id.ToString("N"));
 }
 
@@ -89,17 +88,5 @@ internal sealed class CalendarRetention(ISystemDbContextFactory contexts) : IRet
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         await db.CalendarPlans.IgnoreQueryFilters().Where(row => row.Expires <= now).ExecuteDeleteAsync(ct);
-    }
-}
-
-internal static class CalendarChangePlansRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddCalendarChangePlans()
-        {
-            builder.Builder.Services.TryAddScoped<CalendarChangePlans>();
-            return builder.AddRetentionPolicy<CalendarRetention>();
-        }
     }
 }
