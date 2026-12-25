@@ -1,10 +1,23 @@
-using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
+using NSubstitute;
+using TayOs.Cards;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.CopilotSessions;
+using TayOs.Components.Panes.Mail;
+using TayOs.Components.Panes.Messages;
+using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Tasks;
+using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Weather;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.Agents;
+using TayOs.Services.News;
 
 namespace TayOs.Panes.Tests;
 
@@ -17,6 +30,7 @@ internal sealed class TestCurrentUser : ITayOsUser
     public TestCurrentUser(Guid ownerId, IServiceProvider services)
         : this(ownerId, new Changes(topic => services.GetService<IOwnerChanges>()?.Watch(topic)))
     {
+        this.AddPaneFeatures(services);
     }
 
     public TestCurrentUser(Guid ownerId, IOwnerChanges changes) : this(ownerId, new Changes(changes.Watch))
@@ -39,15 +53,67 @@ internal sealed class TestCurrentUser : ITayOsUser
     }
 }
 
-/// <summary>The owner a scoped service that hasn't moved onto the handed user still reads from DI.</summary>
-internal sealed class TestScopeOwner(Guid ownerId) : ICurrentUser
-{
-    public TayOsUser User { get; } = TayOsUser.FromAuthenticatedPrincipal(new ClaimsPrincipal(new ClaimsIdentity(
-        [new Claim(TayOsUser.OwnerClaimType, ownerId.ToString())], "test")))!;
-}
-
 internal static class TestCurrentUserExtensions
 {
+    // The pane fixtures register their doubles before rendering. Only the cascaded user hands them to the pane.
+    public static ITayOsUser AddPaneFeatures(this ITayOsUser user, IServiceProvider services)
+    {
+        Add<IAgentOrchestratorService>();
+        Add<IAccountsPaneSource>();
+        Add<IAccountFolderTree>();
+        Add<ICalendarPaneSource>();
+        Add<ITodayPaneInbox>();
+        Add<ITasksPaneInputs>();
+        Add<IMailboxSelection>();
+        Add<IMailPaneInbox>();
+        Add<IMailPaneCleanup>();
+        Add<IInboxBriefingInputs>();
+        Add<IMessagesPaneSource>();
+        Add<IMessagesPaneDigest>();
+        Add<INewsDigestRuns>();
+        Add<IWeatherPaneInputs>();
+        Add<IWeatherSettingsInputs>();
+        Add<ICopilotSessionsPaneSource>();
+        Add<ICardImageStore>();
+        if (services.GetService<INewsSubscriptionStore>() is { } subscriptions)
+        {
+            var news = Substitute.For<IUserNews>();
+            news.Subscriptions.Returns(subscriptions);
+            news.CredentialSettings.Returns(services.GetRequiredService<INewsCredentialSettings>());
+            news.Publishers.Returns(services.GetRequiredService<INewsPublisherSettings>());
+            news.SourceHelpers.Returns(services.GetService<INewsSourceHelpers>()!);
+            news.GroupedDigest.Returns(services.GetRequiredService<INewsGroupedDigestReader>());
+            news.Preferences.Returns(services.GetRequiredService<INewsPreferenceSettings>());
+            user.Features.Set(news);
+        }
+        if (services.GetService<IAgentRunHistory>() is { } history)
+            user.Features.Set<IUserAgents>(new TestAgents(history, services));
+        if (services.GetService<IMailFolderBrowsing>() is not null || services.GetService<IMailFolderSelection>() is not null)
+        {
+            var mail = Substitute.For<IUserMail>();
+            if (services.GetService<IMailFolderBrowsing>() is { } folders)
+                mail.Folders.Returns(folders);
+            if (services.GetService<IMailFolderSelection>() is { } selection)
+                mail.FolderSelection.Returns(selection);
+            user.Features.Set<IUserMail>(mail);
+        }
+        return user;
+
+        void Add<T>() where T : class
+        {
+            if (services.GetService<T>() is { } feature)
+                user.Features.Set(feature);
+        }
+    }
+
+    private sealed class TestAgents(IAgentRunHistory history, IServiceProvider services) : IUserAgents
+    {
+        public IAgentRunHistory History => history;
+        public IBuiltInAgents BuiltIn => services.GetRequiredService<IBuiltInAgents>();
+        public IPrivateAgents PrivateAgents => services.GetRequiredService<IPrivateAgents>();
+        public IAgentSchedules Schedules => services.GetRequiredService<IAgentSchedules>();
+    }
+
     public static BunitContext AddCurrentUser(this BunitContext context, Guid ownerId)
     {
         context.Services.AddCascadingValue<ITayOsUser>(services => new TestCurrentUser(ownerId, services));

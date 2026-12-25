@@ -5,6 +5,7 @@
         ["system", "System"],
         ["paper", "Paper"],
         ["midnight", "Midnight"],
+        ["violet", "Violet"],
     ]);
 
     function applyTheme(theme) {

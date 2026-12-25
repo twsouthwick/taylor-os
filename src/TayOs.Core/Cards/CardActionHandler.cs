@@ -1,10 +1,11 @@
 using System.Collections.Immutable;
+using TayOs.Services;
 
 namespace TayOs.Cards;
 
 /// <summary>
-/// Runs a card action verb in the current user's scope. Register one handler per verb; verbs without a handler render disabled.
-/// A handler treats the request as untrusted input: validate the data, resolve the owner from <c>ICurrentUser</c>, and keep every
+/// Runs a card action verb for the user handed to the pane. Register one handler per verb; verbs without a handler render disabled.
+/// A handler treats the request as untrusted input: validate the data, use the supplied user (never an owner from the card), and keep every
 /// server-side capability, grant and explicit-approval check. A card can request an action but never approve one.
 /// </summary>
 public interface ICardActionHandler
@@ -12,7 +13,7 @@ public interface ICardActionHandler
     /// <summary>The verb this handler runs; it must satisfy <see cref="CardActionRules.IsValidVerb"/>.</summary>
     string Verb { get; }
 
-    Task<CardActionResult> RunAsync(CardActionRequest request, CancellationToken cancellationToken);
+    Task<CardActionResult> RunAsync(ITayOsUser user, CardActionRequest request, CancellationToken cancellationToken);
 }
 
 public sealed record CardActionRequest(string Verb, ImmutableDictionary<string, string> Data);

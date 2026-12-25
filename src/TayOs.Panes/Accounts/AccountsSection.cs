@@ -1,10 +1,11 @@
-using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes.Accounts;
 
-public sealed class AccountsSection(IServiceProvider services) : SettingsSectionView<AccountsTab>
+public sealed record AccountPaneProviders(IReadOnlyDictionary<string, AccountProvider> ById);
+
+public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSectionView<AccountsTab>
 {
     public override string Id => AccountSetupLinks.Section;
     public override string Title => "Accounts";
@@ -18,7 +19,7 @@ public sealed class AccountsSection(IServiceProvider services) : SettingsSection
     {
         get
         {
-            if (services.GetRequiredService<IAccountsPaneSource>().EnabledProviders.Count > 0)
+            if (providers.ById.Count > 0)
             {
                 yield return new PaneButtonControl("connect-account", PaneRegion.Main, new("Connect an account", default)
                 {

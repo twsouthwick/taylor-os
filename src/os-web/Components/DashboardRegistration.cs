@@ -39,7 +39,11 @@ internal static class DashboardRegistration
                 .AddPaneNotifications()
                 .AddCardImages();
             // Compose panes after all module registrations, but before the container validates their inputs.
-            builder.Host.ConfigureContainer<IServiceCollection>((_, services) => services.AddPaneViews());
+            builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
+            {
+                services.AddPaneViews();
+                builder.TayOs.AddPaneInputLinks();
+            });
             return builder;
         }
     }
@@ -154,7 +158,7 @@ internal static class DashboardRegistration
 
         endpoints.MapGet($"{ICardImageStore.RoutePrefix}/{{key:guid}}", (Guid key, HttpContext context, CardImageCache images) =>
         {
-            if (OwnerIdentity.GetOwnerId(context.User) is not Guid owner || images.Read(key, owner) is not { } image)
+            if (images.Read(key, context.GetTayOsUser().Id) is not { } image)
             {
                 context.Response.Headers.CacheControl = "no-store";
                 return Results.NotFound();

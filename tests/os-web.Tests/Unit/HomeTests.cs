@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
@@ -37,7 +36,6 @@ public sealed class HomeTests
         using var third = new CancellationTokenSource();
         var token = first.Token;
         user.ChangeToken.Returns(_ => new CancellationChangeToken(token));
-        ui.Services.AddCascadingValue(_ => user);
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
@@ -56,7 +54,7 @@ public sealed class HomeTests
         });
         nested.Features.Set(new TestReadFeature());
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
-            [new OwnerPaneView("today"), new OwnerPaneView("reader", visibility: visibility)]);
+            [new OwnerPaneView("today"), new OwnerPaneView("reader", visibility: visibility)], user);
 
         var home = ui.Render<Home>();
         const string reader = "#pane-list a[href='./reader']";
@@ -88,7 +86,6 @@ public sealed class HomeTests
         using var first = new CancellationTokenSource();
         var token = first.Token;
         user.ChangeToken.Returns(_ => new CancellationChangeToken(token));
-        ui.Services.AddCascadingValue(_ => user);
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
@@ -103,7 +100,7 @@ public sealed class HomeTests
                 current.Features.AddKeyed("test", nested);
         });
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
-            [new OwnerPaneView("today", visibility: visibility), new OwnerPaneView("settings", "Settings", PaneGroup.Manage)]);
+            [new OwnerPaneView("today", visibility: visibility), new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
 
         var home = ui.Render<Home>();
         Assert.Empty(home.FindComponents<OwnerPane>());
@@ -127,7 +124,6 @@ public sealed class HomeTests
     {
         await using var ui = new BunitContext();
         var owner = Guid.NewGuid();
-        ui.Services.AddCascadingValue(_ => TestUsers.Features(owner));
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
@@ -137,7 +133,7 @@ public sealed class HomeTests
             new OwnerPaneView("today", "Today", visibility: todayVisible ? null : hidden),
             new OwnerPaneView("reader", "Reader", visibility: hidden, setup: new("settings")),
             new OwnerPaneView("settings", "Settings", PaneGroup.Manage)
-        ]);
+        ], TestUsers.Features(owner));
         ui.Services.GetRequiredService<NavigationManager>().NavigateTo("reader");
 
         var home = ui.Render<Home>();
@@ -177,53 +173,45 @@ public sealed class HomeTests
         await orchestrator.Received(3).GetAllAsync(Arg.Any<CancellationToken>());
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DashboardClearsOwnerStateAndIgnoresObsoleteAuthentication(bool fail)
+    [Fact]
+    public async Task DashboardClearsOwnerStateAndRefusesActionsCapturedForThePreviousUser()
     {
         await using var ui = new BunitContext();
-        var first = Guid.NewGuid();
-        var obsolete = Guid.NewGuid();
-        var current = Guid.NewGuid();
-        var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { Job("first") });
-        RegisterServices(ui, orchestrator, new FakeTimeProvider(), [new OwnerPaneView("today"), new OwnerPaneView("workstreams")]);
+        var firstJobs = Substitute.For<IAgentOrchestratorService>();
+        var currentJobs = Substitute.For<IAgentOrchestratorService>();
+        var firstJob = Job("first");
+        firstJobs.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { firstJob });
+        currentJobs.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { Job("current") });
+        var first = TestUsers.Features(Guid.NewGuid());
+        var current = TestUsers.Features(Guid.NewGuid());
+        var time = new FakeTimeProvider();
+        SeedJobs(first, firstJobs, time);
+        SeedJobs(current, currentJobs, time);
+        RegisterServices(ui, null, time, [new OwnerPaneView("today"), new OwnerPaneView("workstreams")]);
 
-        var dashboard = ui.Render<CascadingValue<Task<AuthenticationState>>>(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(first))));
+        var dashboard = ui.Render<CascadingValue<ITayOsUser?>>(parameters => SetUser(parameters, first));
         var shell = dashboard.FindComponent<DashboardShell>();
         Assert.Equal("first", Assert.Single(shell.Instance.WorkItems).Id);
         await FollowAsync(ui, shell, "nav a[href='./queue']");
-        Assert.Equal(first, shell.FindComponent<OwnerPane>().Instance.Owner);
+        Assert.Equal(first.Id, shell.FindComponent<OwnerPane>().Instance.Owner);
+        var staleRetry = shell.FindComponent<OwnerPane>().Instance.Context.Retry;
 
-        var pending = new TaskCompletionSource<AuthenticationState>();
-        dashboard.Render(parameters => SetAuthentication(parameters, pending.Task));
+        dashboard.Render(parameters => SetUser(parameters, null));
         Assert.Empty(shell.Instance.WorkItems);
         Assert.Empty(shell.FindComponents<OwnerPane>());
 
-        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { Job("current") });
-        dashboard.Render(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(current))));
+        dashboard.Render(parameters => SetUser(parameters, current));
         Assert.Equal("current", Assert.Single(shell.Instance.WorkItems).Id);
-        Assert.Equal(current, shell.FindComponent<OwnerPane>().Instance.Owner);
+        Assert.Equal(current.Id, shell.FindComponent<OwnerPane>().Instance.Owner);
         Assert.Equal("workstreams", shell.Find("nav [aria-current=true]").TextContent.Trim());
 
-        orchestrator.ClearReceivedCalls();
-        await dashboard.InvokeAsync(() =>
-        {
-            if (fail)
-            {
-                pending.SetException(new InvalidOperationException("Obsolete authentication failed."));
-            }
-            else
-            {
-                pending.SetResult(Authenticate(obsolete));
-            }
-        });
-        await orchestrator.DidNotReceive().GetAllAsync(Arg.Any<CancellationToken>());
+        await dashboard.InvokeAsync(() => staleRetry.InvokeAsync(firstJob));
+        await firstJobs.DidNotReceiveWithAnyArgs().RetryAsync(default!, default);
+        await currentJobs.DidNotReceiveWithAnyArgs().RetryAsync(default!, default);
         Assert.Equal("current", Assert.Single(shell.Instance.WorkItems).Id);
 
-        dashboard.Render(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(first))));
-        Assert.Equal(first, shell.FindComponent<OwnerPane>().Instance.Owner);
+        dashboard.Render(parameters => SetUser(parameters, first));
+        Assert.Equal(first.Id, shell.FindComponent<OwnerPane>().Instance.Owner);
         Assert.Equal("workstreams", shell.Find("nav [aria-current=true]").TextContent.Trim());
     }
 
@@ -362,29 +350,32 @@ public sealed class HomeTests
         return ui.Services.GetRequiredService<NavigationManager>();
     }
 
-    private static void RegisterServices(BunitContext ui, IAgentOrchestratorService orchestrator, FakeTimeProvider time,
-        IPaneView[]? panes = null)
+    private static void RegisterServices(BunitContext ui, IAgentOrchestratorService? orchestrator, FakeTimeProvider time,
+        IPaneView[]? panes = null, ITayOsUser? user = null)
     {
-        ui.Services.AddSingleton(orchestrator);
+        if (orchestrator is not null)
+        {
+            user ??= TestUsers.Features(Guid.NewGuid());
+            SeedJobs(user, orchestrator, time);
+            ui.Services.AddCascadingValue(_ => user);
+        }
         ui.Services.AddSingleton<TimeProvider>(time);
         ui.AddDashboardShell();
-        ui.Services.AddOwnerChanges();
-        // Home watches the signed-in user's job changes; the circuit binds that user.
-        ui.Services.AddSingleton(TestUsers.User(Guid.NewGuid()));
         ui.Services.AddSingleton(Substitute.For<ISharedCache>());
-        ui.Services.AddSingleton(Substitute.For<IJobQueue>());
-        ui.Services.AddSingleton(Substitute.For<IJobLogReader>());
         panes ??= [new OwnerPaneView("today")];
         ui.Services.AddSingleton(new PaneViewManager(panes));
         ui.Services.AddSingleton(new PaneRoutes(panes));
     }
 
-    private static AuthenticationState Authenticate(Guid owner) =>
-        new(new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner.ToString())], "test")));
+    private static void SeedJobs(ITayOsUser user, IAgentOrchestratorService jobs, TimeProvider clock)
+    {
+        user.Features.Set(jobs);
+        user.Features.Set<IUserChanges>(new OwnerUserChanges(user.Id, new OwnerChanges(clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance)));
+    }
 
-    private static void SetAuthentication(ComponentParameterCollectionBuilder<CascadingValue<Task<AuthenticationState>>> parameters,
-        Task<AuthenticationState> authentication) =>
-        parameters.Add(cascade => cascade.Value, authentication).AddChildContent<Home>();
+    private static void SetUser(ComponentParameterCollectionBuilder<CascadingValue<ITayOsUser?>> parameters, ITayOsUser? user) =>
+        parameters.Add(cascade => cascade.Value, user).AddChildContent<Home>();
 
     private static WorkItemProgress Job(string id) =>
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);
@@ -410,13 +401,9 @@ public sealed class HomeTests
 
     private sealed class OwnerPane : ControlPane
     {
-        [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
-
         public string? Id => Navigation?.Current.PaneId;
         public string? ItemId => Navigation?.Current.ItemId;
-        public Guid? Owner { get; private set; }
-
-        protected override async Task OnInitializedAsync() => Owner = OwnerIdentity.GetOwnerId((await Authentication).User);
+        public Guid? Owner => User?.Id;
 
         protected override IEnumerable<PaneControl> DescribeControls()
         {

@@ -599,6 +599,7 @@ public sealed class CopilotSessionsTabTests
         ui.Services.AddSingleton<TimeProvider>(clock);
         ui.Services.AddLogging();
         ui.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Alice.ToString()));
+        ui.AddCurrentUser(Alice);
         return ui;
     }
 
