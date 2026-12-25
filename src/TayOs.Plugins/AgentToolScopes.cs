@@ -1,11 +1,10 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Services;
 
 namespace TayOs.Plugins;
 
 public sealed record AgentToolScopeOption(string Value, string Label, bool Disabled = false);
 
-/// <summary>Describes and authorizes sources in the current owner's scope.</summary>
+/// <summary>A keyed user feature that describes and authorizes sources for the user it was bound to.</summary>
 public abstract class AgentToolScopeProvider
 {
     private protected AgentToolScopeProvider() { }
@@ -43,13 +42,21 @@ public abstract class AgentToolScopeProvider<TResource> : AgentToolScopeProvider
 
 public static class AgentToolScopeExtensions
 {
-    extension(ITayOsBuilder builder)
+    extension(ITayOsUser user)
     {
-        public ITayOsBuilder AddAgentToolScope<TResource, TProvider>()
-            where TResource : AgentToolResource where TProvider : AgentToolScopeProvider<TResource>
+        /// <summary>Sets a scope from its owner link, creating it on the first lookup for this resource type.</summary>
+        public void SetAgentToolScope<TResource>(Func<AgentToolScopeProvider<TResource>> create)
+            where TResource : AgentToolResource
         {
-            builder.Builder.Services.TryAddKeyedScoped<AgentToolScopeProvider, TProvider>(typeof(TResource));
-            return builder;
+            ArgumentNullException.ThrowIfNull(create);
+            user.Features.SetKeyed(Key(typeof(TResource)), new Lazy<AgentToolScopeProvider>(create));
         }
+
+        /// <summary>Gets this user's scope for the tool's resource type, if its owner link supplied one.</summary>
+        public AgentToolScopeProvider? GetAgentToolScope(Type resourceType) =>
+            user.Features.GetKeyed<Lazy<AgentToolScopeProvider>>(Key(resourceType))?.Value;
     }
+
+    private static string Key(Type resourceType) => resourceType.AssemblyQualifiedName
+        ?? throw new ArgumentException("The scope requires a named resource type.", nameof(resourceType));
 }

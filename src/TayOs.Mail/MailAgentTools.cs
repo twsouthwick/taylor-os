@@ -35,15 +35,16 @@ internal sealed class MailAgentScope(ITayOsUser user, IConnectedAccountRevisions
     public override string Describe(AgentAccountResource resource) => $"Account: {resource.Alias}";
 }
 
-internal sealed class ReadAgentMail(ITayOsUser user)
+internal sealed class ReadAgentMail
     : IAgentToolHandler<AgentAccountResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentAccountResource> context, RecentItemsArguments arguments,
-        CancellationToken ct) => new([.. (await ReadItemsAsync(context.Resource, arguments, false, ct)).Select(item => item.Excerpt)]);
+        CancellationToken ct) => new([.. (await ReadItemsAsync(context, arguments, false, ct)).Select(item => item.Excerpt)]);
 
-    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentAccountResource resource, RecentItemsArguments arguments,
+    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentToolContext<AgentAccountResource> context, RecentItemsArguments arguments,
         bool includeLinks, CancellationToken ct)
     {
+        var (user, resource) = context;
         var count = arguments.GetCount();
         var messages = await user.Mail.Content.ReadMessagesAsync(resource.Alias, count, ct);
         var account = includeLinks ? await user.ReadAccountAsync(resource.Alias, ct) : null;
@@ -58,22 +59,16 @@ internal static class MailAgentTools
 {
     extension(ITayOsBuilder builder)
     {
-        /// <summary>
-        /// Registers the Mail agent scope and read tool. Both are the user's, created by the Mail owner link; these
-        /// registrations forward to the scope's user for the agent host, which still resolves them from DI.
-        /// </summary>
+        /// <summary>Registers the Mail read tool. The Mail owner link supplies its scope.</summary>
         internal ITayOsBuilder AddMailAgentTools()
         {
             var services = builder.Builder.Services;
             if (services.Any(service => service.ServiceType == typeof(ReadAgentMail)))
                 return builder;
-            services.TryAddKeyedScoped<AgentToolScopeProvider>(typeof(AgentAccountResource),
-                (provider, _) => UserMail.Of(provider.GetRequiredService<ITayOsUser>()).AgentScope);
-            services.TryAddScoped(provider => UserMail.Of(provider.GetRequiredService<ITayOsUser>()).AgentMail);
             return builder.AddAgentTool<ReadAgentMail, AgentAccountResource, RecentItemsArguments, AgentExcerpts>(
                 "tayos.mail", "Read recent synced Inbox excerpts from the selected mailbox. Limit 1-10, default 5.",
                 RecentItemsArguments.Valid, AgentExcerpts.Valid,
-                (reader, context, ct) => reader.ReadItemsAsync(context.Resource, new(), true, ct));
+                (reader, context, ct) => reader.ReadItemsAsync(context, new(), true, ct));
         }
     }
 }

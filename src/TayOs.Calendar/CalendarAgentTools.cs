@@ -1,6 +1,4 @@
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -82,7 +80,7 @@ internal sealed record CalendarItemsArguments(int? Limit = null, string? TimeZon
         ? zone : null;
 }
 
-internal sealed class ReadAgentCalendar(TimeProvider clock, ICalendarAgenda agenda)
+internal sealed class ReadAgentCalendar(TimeProvider clock)
     : IAgentToolHandler<AgentCalendarResource, CalendarItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentCalendarResource> context, CalendarItemsArguments arguments,
@@ -92,7 +90,7 @@ internal sealed class ReadAgentCalendar(TimeProvider clock, ICalendarAgenda agen
         CalendarItemsArguments arguments, CancellationToken ct)
     {
         var selected = context.Resource;
-        var selection = await agenda.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct)
+        var selection = await context.User.CalendarAgenda.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct)
             ?? throw new AgentToolAccessException();
         var now = clock.GetUtcNow();
         var zone = context.TimeZone ?? arguments.Zone();
@@ -120,12 +118,6 @@ internal static class CalendarAgentTools
             if (services.Any(service => service.ServiceType == typeof(ReadAgentCalendar)))
                 return builder;
 
-            // Agents still discovers scope metadata and dispatches through this keyed SDK registration.
-            services.TryAddKeyedScoped<AgentToolScopeProvider>(typeof(AgentCalendarResource), (provider, _) =>
-            {
-                var user = provider.GetRequiredService<ITayOsUser>();
-                return new CalendarAgentToolScope(user.Id, user.CalendarAgentScope);
-            });
             return builder.AddAgentTool<ReadAgentCalendar, AgentCalendarResource, CalendarItemsArguments, AgentExcerpts>(
                 "tayos.calendar", "Read upcoming events from the selected calendar's saved agenda. Limit 1-10, default 5. If the user's time zone is known, pass its IANA timeZoneId for floating events.",
                 CalendarItemsArguments.Valid, AgentExcerpts.Valid,

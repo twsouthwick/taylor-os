@@ -16,14 +16,19 @@ internal sealed class NewsAgentScope(NewsSubscriptionStore news, ITayOsUser user
     public override string Describe(AgentFeedResource resource) => $"Feed: {resource.FeedId}";
 }
 
-internal sealed class ReadAgentNews(NewsSubscriptionStore news) : IAgentToolHandler<AgentFeedResource, RecentItemsArguments, AgentExcerpts>
+internal sealed class ReadAgentNews : IAgentToolHandler<AgentFeedResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentFeedResource> context, RecentItemsArguments arguments,
-        CancellationToken ct) => new([.. (await ReadItemsAsync(context.Resource, arguments, ct)).Select(item => item.Excerpt)]);
+        CancellationToken ct) => new([.. (await ReadItemsAsync(context, arguments, ct)).Select(item => item.Excerpt)]);
 
-    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentFeedResource resource, RecentItemsArguments arguments,
-        CancellationToken ct) => [.. (await news.ReadModelFeedExcerptsAsync(resource.FeedId, arguments.GetCount(), ct))
-            .Select(entry => new AgentReadItem(AgentExcerpts.Item(entry.Key, entry.Title, entry.Timestamp, entry.Excerpt), entry.Url))];
+    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentToolContext<AgentFeedResource> context,
+        RecentItemsArguments arguments, CancellationToken ct)
+    {
+        var entries = await UserNews.Of(context.User).SubscriptionStore
+            .ReadModelFeedExcerptsAsync(context.Resource.FeedId, arguments.GetCount(), ct);
+        return [.. entries.Select(entry => new AgentReadItem(
+            AgentExcerpts.Item(entry.Key, entry.Title, entry.Timestamp, entry.Excerpt), entry.Url))];
+    }
 }
 
 internal static class NewsAgentTools
@@ -36,13 +41,10 @@ internal static class NewsAgentTools
             if (services.Any(service => service.ServiceType == typeof(ReadAgentNews)))
                 return builder;
 
-            services.TryAddKeyedScoped<AgentToolScopeProvider>(typeof(AgentFeedResource),
-                (provider, _) => UserNews.Of(provider.GetRequiredService<ITayOsUser>()).AgentScope);
-            services.TryAddScoped(provider => UserNews.Of(provider.GetRequiredService<ITayOsUser>()).AgentReader);
             return builder.AddAgentTool<ReadAgentNews, AgentFeedResource, RecentItemsArguments, AgentExcerpts>(
                 "tayos.news", "Read recent saved public News excerpts from the selected feed. Limit 1-10, default 5.",
                 RecentItemsArguments.Valid, AgentExcerpts.Valid,
-                (reader, context, ct) => reader.ReadItemsAsync(context.Resource, new(), ct));
+                (reader, context, ct) => reader.ReadItemsAsync(context, new(), ct));
         }
     }
 }
