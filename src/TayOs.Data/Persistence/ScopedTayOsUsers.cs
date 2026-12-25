@@ -23,10 +23,11 @@ internal sealed class ScopedTayOsUsers(IServiceScopeFactory scopes) : TayOsUsers
     {
         ArgumentNullException.ThrowIfNull(owner);
         var scope = scopes.CreateAsyncScope();
+        TayOsUserHost? host = null;
         try
         {
             scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(owner);
-            var host = scope.ServiceProvider.GetService<TayOsUserHost>();
+            host = scope.ServiceProvider.GetService<TayOsUserHost>();
             if (host is null && requireUser)
                 throw new InvalidOperationException("Opening a Taylor OS user requires the user features to be registered.");
             if (host is not null)
@@ -35,6 +36,9 @@ internal sealed class ScopedTayOsUsers(IServiceScopeFactory scopes) : TayOsUsers
         }
         catch
         {
+            // A failed chain releases only the user's own host. Release any keyed hosts before the scoped services they use.
+            if (host is not null)
+                await scope.ServiceProvider.GetRequiredService<FeatureHostLifetime>().DisposeAsync();
             await scope.DisposeAsync();
             throw;
         }

@@ -163,6 +163,23 @@ public sealed class TayOsUserFeaturesTests
     }
 
     [Fact]
+    public async Task AFailedOpenReleasesKeyedHostsBeforeItsScope()
+    {
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures()
+            .AddFeatureProvider<IUserFeatureContext, ChildHostLink>()
+            .AddFeatureProvider<IUserFeatureContext, FailingLink>(order: 10);
+        builder.Services.AddScoped<ScopedService>();
+        builder.Services.AddSingleton<DisposalLog>();
+        using var host = builder.Build();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await host.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(Guid.NewGuid())));
+
+        Assert.Equal(["child", "scope"], host.Services.GetRequiredService<DisposalLog>().Disposed);
+    }
+
+    [Fact]
     public async Task DisposingAUserScopeDisposesItsOpenedUsersResources()
     {
         var builder = NewBuilder();
@@ -434,14 +451,40 @@ public sealed class TayOsUserFeaturesTests
             context.RegisterForDispose(new Resource(log, "second"));
             return next();
         }
+    }
 
-        private sealed class Resource(DisposalLog log, string name) : IAsyncDisposable
+    private sealed class ChildHostLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
-            public ValueTask DisposeAsync()
-            {
-                log.Disposed.Add(name);
-                return ValueTask.CompletedTask;
-            }
+            var log = context.Services.GetRequiredService<DisposalLog>();
+            context.Services.GetRequiredService<ScopedService>().Log = log;
+            IFeatureContext<ChildHost> child = new ChildContext(
+                new ChildHost(context.Services.GetRequiredService<FeatureHostLifetime>().CreateFeatures()), context.Services);
+            child.RegisterForDispose(new Resource(log, "child"));
+            return next();
+        }
+    }
+
+    private sealed class FailingLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct) =>
+            throw new InvalidOperationException("Synthetic link failure.");
+    }
+
+    private sealed record ChildHost(IFeatureCollection Features) : IFeatureHost
+    {
+        public IChangeToken ChangeToken => NullChangeToken.Singleton;
+    }
+
+    private sealed record ChildContext(ChildHost Host, IServiceProvider Services) : IFeatureContext<ChildHost>;
+
+    private sealed class Resource(DisposalLog log, string name) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            log.Disposed.Add(name);
+            return ValueTask.CompletedTask;
         }
     }
 
