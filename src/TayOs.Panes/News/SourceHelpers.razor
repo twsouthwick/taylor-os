@@ -1,0 +1,85 @@
+@inherits PaneControlComponent<SourceHelpersData>
+
+<section class="news-helpers" aria-labelledby="news-helpers-title">
+    <h3 id="news-helpers-title" class="news-helpers-title">Find a site's feed</h3>
+    <form class="news-helpers-form" @onsubmit="ResolveAsync" @onsubmit:preventDefault>
+        <div class="news-helpers-field">
+            <label for="news-helper">Site</label>
+            <select id="news-helper" value="@Model.Selected" disabled="@Model.Busy" @onchange="SelectAsync">
+                @foreach (var option in Model.Helpers)
+                {
+                    <option @key="option.Id" value="@option.Id">@option.Title</option>
+                }
+            </select>
+        </div>
+        <div class="news-helpers-field news-helpers-input">
+            <label for="news-helper-input">@Chosen.Prompt</label>
+            <div class="news-helpers-row">
+                <input id="news-helper-input" type="text" @bind="_input" maxlength="2048" placeholder="@Chosen.Placeholder"
+                       required disabled="@Model.Busy" />
+                <button type="submit" disabled="@Model.Busy">Find feeds</button>
+            </div>
+        </div>
+    </form>
+    @if (Model.Candidates is { } candidates)
+    {
+        <ul class="news-helpers-candidates" aria-label="Feeds found">
+            @foreach (var candidate in candidates)
+            {
+                <li class="news-helpers-candidate">
+                    <span class="news-helpers-heading">
+                        <strong>@candidate.Label</strong>
+                        @if (candidate.Url is { } url)
+                        {
+                            <span class="news-helpers-url">@url</span>
+                        }
+                    </span>
+                    @if (candidate.Problem is { } problem)
+                    {
+                        <span class="news-helpers-problem">Can't be followed: @problem</span>
+                    }
+                    else
+                    {
+                        <button type="button" disabled="@Model.Busy" aria-label="@($"Preview {candidate.Label}")"
+                                @onclick="() => Model.OnPreview.InvokeAsync(candidate)">Preview</button>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.Preview is { } preview)
+    {
+        <div class="news-helpers-preview" role="group" aria-label="Feed preview">
+            <strong>@preview.Title</strong>
+            <span class="news-helpers-url">@preview.Url</span>
+            @if (preview.SiteUrl is { } site)
+            {
+                <span class="news-helpers-url">Site: @site</span>
+            }
+            @if (preview.AlreadyFollowed)
+            {
+                <span>You already follow this feed.</span>
+            }
+            else
+            {
+                <span>Nothing is followed until you choose Follow feed.</span>
+            }
+            <span class="news-helpers-actions">
+                <button type="button" class="button-primary" disabled="@(Model.Busy || preview.AlreadyFollowed)"
+                        @onclick="Model.OnFollow">Follow feed</button>
+                <button type="button" disabled="@Model.Busy" @onclick="Model.OnCancelPreview">Cancel preview</button>
+            </span>
+        </div>
+    }
+</section>
+
+@code {
+    private string _input = "";
+
+    private NewsSourceHelperView Chosen =>
+        Model.Helpers.FirstOrDefault(helper => helper.Id == Model.Selected) ?? Model.Helpers[0];
+
+    private Task SelectAsync(ChangeEventArgs args) => Model.OnSelect.InvokeAsync(args.Value?.ToString() ?? "");
+
+    private Task ResolveAsync() => Model.OnResolve.InvokeAsync(_input);
+}

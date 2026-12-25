@@ -1,0 +1,88 @@
+.news-helpers {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.news-helpers-title {
+    font-size: 1rem;
+    margin: 0;
+}
+
+.news-helpers-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+}
+
+.news-helpers-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.news-helpers-input {
+    flex: 1 1 16rem;
+}
+
+.news-helpers-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.news-helpers-row input {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.news-helpers-candidates {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.news-helpers-candidate,
+.news-helpers-preview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+}
+
+.news-helpers-preview {
+    flex-direction: column;
+    align-items: flex-start;
+}
+
+.news-helpers-heading {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.news-helpers-url {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+}
+
+.news-helpers-problem {
+    color: var(--danger);
+    font-size: 0.875rem;
+}
+
+.news-helpers-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
