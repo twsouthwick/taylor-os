@@ -218,7 +218,7 @@ public sealed class PaneViewRegistrationTests
     {
         await using var context = new BunitContext();
         context.AddDashboardShell();
-        context.Services.AddSingleton(Substitute.For<ITaskSnapshots>());
+        AddTasksModule(context.Services);
         context.Services.AddPaneViews();
         var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
         context.Services.GetRequiredService<NavigationManager>().NavigateTo(path);
@@ -240,6 +240,9 @@ public sealed class PaneViewRegistrationTests
         if (calendar) services.AddSingleton(Substitute.For<ICalendarAgenda>());
         if (news) services.AddSingleton(Substitute.For<INewsSubscriptionStore>());
         if (agents) services.AddSingleton(Substitute.For<IAgentRunHistory>());
-        if (tasks) services.AddSingleton(Substitute.For<ITaskSnapshots>());
+        if (tasks) AddTasksModule(services);
     }
+
+    private static void AddTasksModule(IServiceCollection services) =>
+        services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(TaskJobKinds.Refresh);
 }

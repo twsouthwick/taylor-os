@@ -7,7 +7,7 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, IConnectedAccountRevisions revisions,
+internal sealed class TaskMutations(TaskStore store, IConnectedAccountRevisions revisions,
     IJobStateStore jobs, IOwnerChangePublisher changes, ILogger<TaskMutations> logger) : ITaskMutations
 {
     public Task<TaskMutationResult> CreateAsync(TaskSourceKey source, TaskListKey list, TaskDraft draft, CancellationToken ct) =>
@@ -23,7 +23,7 @@ internal sealed class TaskMutations(TaskStore store, ICurrentUser currentUser, I
     internal async Task<TaskMutationResult> RunAsync(TaskWriteRequest request, JobLease? lease, CancellationToken ct)
     {
         var (source, list, action, draft, taskId, version) = request;
-        if (source.OwnerId != currentUser.User.Id || source.AccountAlias != list.AccountAlias)
+        if (source.OwnerId != store.User.Id || source.AccountAlias != list.AccountAlias)
             throw new UnauthorizedAccessException("The task must belong to the current owner and selected account.");
         if (action == TaskWriteAction.Create)
             ValidateDraft(draft!, null);

@@ -1,4 +1,5 @@
 using TayOs.Models;
+using TayOs.Services;
 
 namespace TayOs.Tasks;
 
@@ -84,6 +85,22 @@ public interface ITaskMutations
     Task<TaskMutationResult> CreateAsync(TaskSourceKey source, TaskListKey list, TaskDraft draft, CancellationToken ct);
     Task<TaskMutationResult> EditAsync(TaskSourceKey source, TaskKey task, string version, TaskDraft updated, CancellationToken ct);
     Task<TaskMutationResult> SetCompletedAsync(TaskSourceKey source, TaskKey task, string version, bool completed, CancellationToken ct);
+}
+
+/// <summary>The user's saved Tasks snapshots and writes, which the Tasks module adds to the user. Read it with <c>user.Tasks</c>.</summary>
+public interface IUserTasks
+{
+    ITaskSnapshots Snapshots { get; }
+    ITaskMutations Mutations { get; }
+}
+
+public static class TaskUserExtensions
+{
+    extension(ITayOsUser user)
+    {
+        public IUserTasks Tasks => user.Features.Get<IUserTasks>()
+            ?? throw new InvalidOperationException("Tasks aren't available for this user.");
+    }
 }
 
 public enum TaskWriteAction { Create, Edit, Complete, Reopen }
