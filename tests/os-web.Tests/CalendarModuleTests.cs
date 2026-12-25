@@ -173,7 +173,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
 
         if (stop != "expired")
         {
-            var accounts = alice.GetRequiredKeyedService<IProviderAccountStore>(host.Provider.Kind.Id);
+            var accounts = alice.GetRequiredService<ITayOsUser>().AccountStore(host.Provider.Kind.Id);
             await accounts.BumpCacheGenerationAsync(source, default);
         }
         await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm));

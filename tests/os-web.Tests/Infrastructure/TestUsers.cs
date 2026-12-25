@@ -56,8 +56,20 @@ internal static class TestUsers
     /// <summary>Gives each user scope a user with its owner's ID and no accounts, for hosts that run jobs without user features.</summary>
     public static IServiceCollection AddJobTestUser(this IServiceCollection services)
     {
-        services.TryAddScoped(sp => Features(sp.GetRequiredService<ICurrentUser>().User.Id));
+        services.TryAddScoped(sp =>
+        {
+            var user = Features(sp.GetRequiredService<ICurrentUser>().User.Id);
+            if (sp.GetService<IOwnerChanges>() is { } changes)
+                user.Features.Set<IUserChanges>(new ScopeChanges(changes));
+            return user;
+        });
         return services;
+    }
+
+    /// <summary>The scope's owner changes, as the user's change feature, for hosts that don't open users.</summary>
+    private sealed class ScopeChanges(IOwnerChanges changes) : IUserChanges
+    {
+        public IChangeToken Watch(ChangeTopic topic) => changes.Watch(topic);
     }
 
     public static void AddTestUserFeatures(this IServiceCollection services, Guid owner, IEnumerable<IConnectedAccount>? accounts = null) =>
