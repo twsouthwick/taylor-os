@@ -13,7 +13,8 @@ namespace TayOs.Data;
 /// owner is bound. User scopes await <see cref="BuildAsync"/>; requests and circuits <see cref="Adopt"/> the user they open.
 /// Resolving the user before then throws.
 /// </summary>
-internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser current)
+internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser current,
+    IEnumerable<IntegrationProvider> providers)
 {
     private readonly Lock _gate = new();
     private Task? _build;
@@ -63,6 +64,8 @@ internal sealed class TayOsUserHost(IServiceProvider services, ICurrentUser curr
             features.Set<IUserData>(new OwnerUserData(id, contexts));
 
         var user = new BuiltUser(id, changes, features);
+        features.Set<IUserProviders>(new UserProviders(user, providers.ToDictionary(provider => provider.Id, StringComparer.Ordinal),
+            services.GetRequiredService<IOwnerChangePublisher>()));
         if (services.GetService<IFeatureChain<IUserFeatureContext>>() is { } chain)
         {
             await chain.AddFeaturesAsync(new Context(user, services), ct);

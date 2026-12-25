@@ -325,6 +325,61 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
         Assert.Equal("embeddings_not_configured", failure.ErrorCode);
     }
 
+    [PostgresFact]
+    public async Task WorkerChecksCurrentOwnerChoicesIndependentlyForCopilotAndEmbeddings()
+    {
+        var generator = new ScriptedEmbeddings();
+        var agent = new FakeAIAgent("""{"summary":"Synthetic summary.","recommendations":[]}""");
+        var agents = new FakeAgentFactory(agent);
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres,
+            services => services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(generator)
+                .AddSingleton<IAgentFactory>(agents), optInToAI: false);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        var alice = test.Alice.GetRequiredService<ITayOsUser>();
+        var bob = test.Bob.GetRequiredService<ITayOsUser>();
+        var copilot = CopilotChatClient.Provider.Id;
+        var embeddings = UserEmbeddingGenerator.Provider.Id;
+        Assert.False(await alice.Providers.IsEnabledAsync(copilot, default));
+        Assert.False(await alice.Providers.IsEnabledAsync(embeddings, default));
+        await alice.Providers.SetEnabledAsync(embeddings, true, default);
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "Invoice"));
+        var queuedBeforeDisable = await QueuedEmbedAsync(test, test.OwnerId);
+
+        await alice.Providers.SetEnabledAsync(embeddings, false, default);
+        await alice.Providers.SetEnabledAsync(copilot, true, default);
+        Assert.All(await bob.Providers.ListAsync(default), choice => Assert.False(choice.Enabled));
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(test.Services);
+        await RunAsync(queuedBeforeDisable.ToString(), WorkItemStatus.Failed, "provider_disabled");
+        Assert.Empty(generator.Calls);
+        Assert.Empty(agents.Requests);
+
+        var summary = await QueueAsync(MailJobKinds.SummarizeMessages);
+        await RunAsync(summary.Id, WorkItemStatus.Completed);
+        Assert.Equal(alice.Id, Assert.Single(agents.Requests).OwnerId);
+        Assert.Empty(generator.Calls);
+
+        await alice.Providers.SetEnabledAsync(copilot, false, default);
+        await alice.Providers.SetEnabledAsync(embeddings, true, default);
+        var deniedSummary = await QueueAsync(MailJobKinds.SummarizeMessages);
+        await RunAsync(deniedSummary.Id, WorkItemStatus.Failed, "provider_disabled");
+        Assert.Single(agents.Requests);
+        var index = await QueueAsync(MailJobKinds.EmbedMessages);
+        await RunAsync(index.Id, WorkItemStatus.Completed);
+        Assert.Single(generator.Calls);
+
+        Task<WorkItemProgress> QueueAsync(JobKind kind) => test.Orchestrator.QueueAsync(new(
+            Guid.NewGuid().ToString("N"), "mail", "Synthetic work", Kind: kind, ConnectionAlias: alias));
+
+        async Task RunAsync(string id, WorkItemStatus status, string? error = null)
+        {
+            Assert.True(await worker.ClaimAndRunAsync(default));
+            var result = Assert.Single(await test.Orchestrator.GetAllAsync(), job => job.Id == id);
+            Assert.Equal((status, error), (result.Status, result.ErrorCode));
+            if (error is not null)
+                Assert.Contains("Settings under Providers", result.Message, StringComparison.Ordinal);
+        }
+    }
+
     private static Task<InboxDatabaseTest> CreateAsync(PostgresFixture postgres, IEmbeddingGenerator<string, Embedding<float>> generator) =>
         InboxDatabaseTest.CreateAsync(postgres, services => services.AddSingleton(generator));
 

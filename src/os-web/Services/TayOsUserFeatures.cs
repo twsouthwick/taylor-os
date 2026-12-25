@@ -26,6 +26,7 @@ internal sealed class UserAccountLink : IFeatureProvider<IUserFeatureContext>
     public async ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Watch(ChangeTopic.Account());
+        context.Watch(IUserProviders.Changed);
         var connections = new AccountConnections(context.Host, context.Services.GetServices<AccountProviderDefinition>());
         if (connections.HasProviders)
         {
@@ -44,19 +45,22 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private IChangeToken? _changed;
+    private IChangeToken? _providerChoices;
 
     public async Task RefreshAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
         try
         {
-            if (_changed is { HasChanged: false } && !_entries.Values.Any(entry => entry.Changed.HasChanged))
+            var choicesChanged = _providerChoices is not { HasChanged: false };
+            if (!choicesChanged && _changed is { HasChanged: false } && !_entries.Values.Any(entry => entry.Changed.HasChanged))
                 return;
 
             var changes = user.Changes;
             var changed = changes.Watch(ChangeTopic.Account());
+            var providerChoices = changes.Watch(IUserProviders.Changed);
             var grants = await connections.LoadAllAsync(ct);
-            var next = await BindEntriesAsync(grants, changed, changes, ct);
+            var next = await BindEntriesAsync(grants, changed, choicesChanged, ct);
             foreach (var (alias, entry) in _entries)
             {
                 if (next.ContainsKey(alias))
@@ -93,6 +97,7 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
 
             _entries = next;
             _changed = changed;
+            _providerChoices = providerChoices;
         }
         finally
         {
@@ -101,7 +106,7 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
     }
 
     private async Task<Dictionary<string, Entry>> BindEntriesAsync(IReadOnlyList<AccountGrant> grants,
-        IChangeToken changed, IOwnerChanges changes, CancellationToken ct)
+        IChangeToken changed, bool choicesChanged, CancellationToken ct)
     {
         var next = new Dictionary<string, Entry>(StringComparer.Ordinal);
         try
@@ -109,23 +114,35 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
             foreach (var grant in grants)
             {
                 var alias = grant.ConnectionId;
-                if (_entries.TryGetValue(alias, out var existing) && !existing.Changed.HasChanged && existing.Revision == grant.Revision)
+                if (_entries.TryGetValue(alias, out var existing) && !existing.Changed.HasChanged && existing.Revision == grant.Revision
+                    && (!choicesChanged || existing.Account is null && !existing.Disabled
+                        || existing.Disabled != await user.Providers.IsEnabledAsync(grant.Provider, ct)))
                 {
                     next.Add(alias, existing);
                     continue;
                 }
 
-                var accountChanged = changes.Watch(ChangeTopic.Account(alias));
+                var accountChanged = user.Changes.Watch(ChangeTopic.Account(alias));
                 // The aggregate watch covers aliases that weren't known before the query.
                 if (changed.HasChanged)
                     accountChanged = new CompositeChangeToken([accountChanged, changed]);
                 // Hosts without readable grants don't need the binder or its OAuth settings.
                 var binder = services.GetRequiredService<IConnectedAccountBinder>();
-                var account = await binder.BindAsync(user, grant, accountChanged, ct);
+                IConnectedAccount? account = null;
+                string? disabledProvider = null;
+                try
+                {
+                    account = await binder.BindAsync(user, grant, accountChanged, ct);
+                }
+                catch (ProviderDisabledException ex)
+                {
+                    disabledProvider = ex.ProviderName;
+                }
                 var unavailable = account is null
                     ? new AccountProviderUnavailable(alias, grant.Provider, grant.DisplayName ?? grant.Provider, grant.Access)
+                        { DisabledProviderName = disabledProvider }
                     : null;
-                next.Add(alias, new(grant.Revision, accountChanged, account, unavailable));
+                next.Add(alias, new(grant.Revision, accountChanged, account, unavailable, disabledProvider is not null));
             }
 
             return next;
@@ -142,5 +159,6 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
         }
     }
 
-    private sealed record Entry(Guid Revision, IChangeToken Changed, IConnectedAccount? Account, AccountProviderUnavailable? Unavailable);
+    private sealed record Entry(Guid Revision, IChangeToken Changed, IConnectedAccount? Account, AccountProviderUnavailable? Unavailable,
+        bool Disabled);
 }

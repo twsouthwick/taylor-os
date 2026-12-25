@@ -7,6 +7,7 @@ using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
@@ -42,6 +43,7 @@ internal static class PaneViewExtensions
         return services.AddSharedPaneInputs()
             .AddTodayPaneInputs().AddPaneView<TodayPaneView>()
             .AddAccountsPaneInputs()
+            .AddSettingsSection<ProvidersSection>()
             .AddWeatherPaneInputs()
             .AddCalendarPaneInputs()
             .AddTasksPaneInputs()

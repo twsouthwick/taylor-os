@@ -456,9 +456,9 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             services.AddJobSystemStore();
-            builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks();
+            builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks(optIn: false);
             services.AddSingleton<ConnectedAccountScopes>();
-            services.AddSingleton(new ConnectedAccountSettings([], _ => null));
+            services.AddSingleton(new ConnectedAccountSettings(builder.TayOs.AccountProviders, _ => null));
             services.AddKeyedScoped<IAccountProvider>(Provider.Kind.Id, (_, _) => Provider.Unavailable ? null! : Provider);
             services.AddHttpClient();
             _services = services.BuildServiceProvider(validateScopes: true);
@@ -473,6 +473,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
 
         internal async Task<string> ConnectAsync(ITayOsUser owner, string account, ConnectedAccountAccess access)
         {
+            await owner.Providers.SetEnabledAsync(Provider.Kind.Id, true, default);
             await SaveGrantAsync(owner, account, access, null);
             return Assert.Single(await Services(owner).GetRequiredService<AccountConnections>().LoadAllAsync(default),
                 grant => grant.DisplayName == account).ConnectionId;

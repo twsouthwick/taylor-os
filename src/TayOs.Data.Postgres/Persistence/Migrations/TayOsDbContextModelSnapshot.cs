@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224025951_DropSharedConnectedAccounts";
+    public override string LastMigrationId => "20261225201442_AddProviderOptIns";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -144,6 +144,21 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("owners");
             });
 
+        modelBuilder.Entity("TayOs.Data.ProviderOptIn", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ProviderId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.HasKey("OwnerId", "ProviderId");
+
+                b.ToTable("provider_opt_ins");
+            });
+
         modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
@@ -163,6 +178,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.ProviderOptIn", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

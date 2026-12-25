@@ -327,7 +327,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     {
         public JobKind Kind => workflow.Kind;
 
-        public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
+        public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
             runs.AdmitAsync(workflow, request, db, ct);
     }
 
@@ -506,7 +506,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         services.AddSingleton(new ProtectedCache(protection));
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IAgentFactory>(agent);
-        builder.TayOs.AddUserCopilot();
+        builder.TayOs.AddUserCopilot().AllowFakeProviders();
         services.AddTayOsUserHost();
         services.AddSingleton<ITestAgentReadSource>(access);
         builder.TayOs.AddTestAgentTools();

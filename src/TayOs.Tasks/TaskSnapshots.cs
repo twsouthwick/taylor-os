@@ -23,7 +23,17 @@ internal sealed class TaskSnapshots(TaskStore store, IConnectedAccountRevisions 
             }
 
             // Bind the same revision as the query, not whichever revision happened to be in the circuit.
-            var (account, status) = await revisions.BindAsync(state.Alias, state.Revision, ct);
+            IConnectedAccount? account;
+            AccountGrantBindingStatus status;
+            try
+            {
+                (account, status) = await revisions.BindAsync(user, state.Alias, state.Revision, ct);
+            }
+            catch (ProviderDisabledException)
+            {
+                results.Add(new(source, state.DisplayName, false, TaskSourceStatus.Unavailable, null, []));
+                continue;
+            }
             if (status == AccountGrantBindingStatus.ProviderUnavailable)
                 results.Add(new(source, state.DisplayName, false, TaskSourceStatus.Unavailable, null, []));
             if (account?.Alias != state.Alias || account.Features.Get<ITaskReadFeature>() is null)

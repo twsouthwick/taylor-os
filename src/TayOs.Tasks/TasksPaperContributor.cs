@@ -11,6 +11,7 @@ internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions
 {
     private const int MaxTasks = 4;
     private TaskSourceKey[] _includedSources = [];
+    private ITayOsUser? _user;
 
     public PaperSectionDescriptor Section => new("tasks", "Tasks", 40, KeepAll: true,
         Display: new("Tasks", "Due today or overdue", "Tasks", "No overdue tasks or tasks due today."));
@@ -22,6 +23,7 @@ internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions
     {
         _includedSources = [];
         var user = context.User ?? throw new InvalidOperationException("Reading Tasks for the paper requires its user.");
+        _user = user;
         var sources = await user.Tasks.Snapshots.ReadAsync(ct);
         if (sources.Count == 0)
             return new([], [new(PaperSourceState.Disabled, "Tasks are disabled. Connect an account with Tasks access.")]);
@@ -69,11 +71,11 @@ internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions
     {
         if (stories.Count == 0)
             return true;
-        if (_includedSources.Length == 0)
+        if (_includedSources.Length == 0 || _user is not { } user)
             return false;
 
         foreach (var source in _includedSources)
-            if (await revisions.ReadAsync<ITaskReadFeature>(source.AccountAlias, ct) != source.Revision)
+            if (await revisions.ReadAsync<ITaskReadFeature>(user, source.AccountAlias, ct) != source.Revision)
                 return false;
         return true;
     }

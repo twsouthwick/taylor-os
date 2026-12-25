@@ -33,7 +33,7 @@ internal static class MailJobHost
         });
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddScoped<IChatClient, CopilotChatClient>();
-        UserMailOverrides.Register(builder.TayOs.AddMail());
+        UserMailOverrides.Register(builder.TayOs.AddMail().AllowFakeProviders());
         builder.Services.AddJobTestUser();
         builder.Services.AddTaylorOsExecutionScopes();
         return builder.Services.BuildServiceProvider();

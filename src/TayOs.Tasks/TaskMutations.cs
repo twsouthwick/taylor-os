@@ -69,7 +69,8 @@ internal sealed class TaskMutations(TaskStore store, IConnectedAccountRevisions 
             await store.MarkReconnectAsync(source, generation);
             return new TaskAccessLost(true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is not ProviderDisabledException &&
+            (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {
             logger.LogWarning("Tasks write preparation failed ({FailureType}).", ex.GetType().Name);
             return new TaskWriteUnavailable();
@@ -94,20 +95,29 @@ internal sealed class TaskMutations(TaskStore store, IConnectedAccountRevisions 
         changes.Publish(source.OwnerId, TaskChangeTopics.Sources(source.AccountAlias));
 
         TaskMutationResult result;
+        ProviderDisabledException? disabled = null;
         var receipt = Guid.NewGuid();
         await using (var db = await store.OpenAsync(CancellationToken.None, locked: true))
         {
             var row = await TaskStore.SourceAsync(db, source.AccountAlias, CancellationToken.None);
             if (row?.Generation != attempt)
                 return new TaskSnapshotChanged();
-            if (!TaskStore.CanWrite(await store.AccountAsync(db, source.AccountAlias, CancellationToken.None), source) ||
-                await BindAsync(source, CancellationToken.None) is null)
-                result = new TaskAccessLost(false);
-            else if (ct.IsCancellationRequested || lease is { } sendLease &&
-                !await jobs.HoldsLeaseAsync(db, sendLease, lockForCommit: false, CancellationToken.None))
+            try
+            {
+                if (!TaskStore.CanWrite(await store.AccountAsync(db, source.AccountAlias, CancellationToken.None), source) ||
+                    await BindAsync(source, CancellationToken.None) is null)
+                    result = new TaskAccessLost(false);
+                else if (ct.IsCancellationRequested || lease is { } sendLease &&
+                    !await jobs.HoldsLeaseAsync(db, sendLease, lockForCommit: false, CancellationToken.None))
+                    result = new TaskWriteUnavailable();
+                else
+                    result = await SendOnceAsync(prepared, current, request, ct);
+            }
+            catch (ProviderDisabledException ex)
+            {
+                disabled = ex;
                 result = new TaskWriteUnavailable();
-            else
-                result = await SendOnceAsync(prepared, current, request, ct);
+            }
 
             row.Status = result switch
             {
@@ -141,6 +151,8 @@ internal sealed class TaskMutations(TaskStore store, IConnectedAccountRevisions 
             }
         }
         changes.Publish(source.OwnerId, TaskChangeTopics.Sources(source.AccountAlias));
+        if (disabled is not null)
+            throw disabled;
         if (result is TaskItem or TaskConflict && !ct.IsCancellationRequested)
             await RefreshListAsync(source, list, features.Read, receipt, ct);
         return result;
@@ -206,7 +218,7 @@ internal sealed class TaskMutations(TaskStore store, IConnectedAccountRevisions 
                 _ => throw new InvalidOperationException("The provider returned an invalid Tasks write result.")
             };
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ProviderDisabledException)
         {
             logger.LogWarning("Tasks write outcome could not be confirmed ({FailureType}).", ex.GetType().Name);
             return new TaskOutcomeUnconfirmed();
@@ -218,7 +230,7 @@ internal sealed class TaskMutations(TaskStore store, IConnectedAccountRevisions 
 
     private async Task<(ITaskReadFeature Read, ITaskWriteFeature Write)?> BindAsync(TaskSourceKey source, CancellationToken ct)
     {
-        var (account, status) = await revisions.BindAsync(source.AccountAlias, source.Revision, ct);
+        var (account, status) = await revisions.BindAsync(store.User, source.AccountAlias, source.Revision, ct);
         return status == AccountGrantBindingStatus.Bound && account?.Alias == source.AccountAlias &&
             account.Features.Get<ITaskReadFeature>() is { } read && account.Features.Get<ITaskWriteFeature>() is { } write
             ? (read, write) : null;

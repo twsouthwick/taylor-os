@@ -1,4 +1,5 @@
 using TayOs.Feeds;
+using TayOs.Services;
 
 namespace TayOs.Provider.Rss;
 
@@ -8,6 +9,7 @@ internal sealed class WsdotSourceHelper : IFeedSourceHelper
     private static readonly Uri FeedUrl = new($"{Homepage}/rss.xml");
 
     public string Id => "wsdot-news";
+    public IntegrationProvider Provider => RssFeedProvider.Registration;
 
     public string Title => "WSDOT news";
 

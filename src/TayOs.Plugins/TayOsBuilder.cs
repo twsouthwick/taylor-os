@@ -52,6 +52,24 @@ public static class TayOsBuilderExtensions
 
     extension(ITayOsBuilder tayOs)
     {
+        /// <summary>Declares stable identity and display metadata without constructing the integration.</summary>
+        public ITayOsBuilder AddIntegrationProvider(IntegrationProvider provider)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(provider.DisplayName);
+            if (provider.Id.Length is 0 or > 64 || !provider.Id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+                throw new ArgumentException("Register a stable integration provider ID of at most 64 characters.", nameof(provider));
+
+            var services = tayOs.Builder.Services;
+            var existing = services.Where(service => !service.IsKeyedService && service.ServiceType == typeof(IntegrationProvider))
+                .Select(service => service.ImplementationInstance).OfType<IntegrationProvider>()
+                .FirstOrDefault(candidate => candidate.Id == provider.Id);
+            if (existing is null)
+                services.AddSingleton(provider);
+            else if (existing != provider)
+                throw new InvalidOperationException($"Integration provider '{provider.Id}' was already registered with different metadata.");
+            return tayOs;
+        }
+
         public ITayOsBuilder AddAccountProvider<TProvider, TRow>(AccountProviderKind kind,
             Func<Func<string, string?>, AccountProviderConfiguration> readConfiguration,
             AccountProviderMetadata? metadata = null)
@@ -171,6 +189,7 @@ public static class TayOsBuilderExtensions
             return tayOs;
         }
         var services = tayOs.Builder.Services;
+        tayOs.AddIntegrationProvider(new(id, definition.Kind.Label));
         services.AddSingleton(definition);
         services.TryAddKeyedSingleton<IAccountProvider, TProvider>(id);
         services.AddSingleton(new AccountStoreRegistration(id, definition.CredentialFields is not null,

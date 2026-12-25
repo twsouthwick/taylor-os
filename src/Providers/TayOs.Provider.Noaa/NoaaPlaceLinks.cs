@@ -30,13 +30,17 @@ internal sealed class NoaaRadarLink(NoaaRadarProvider provider) : IFeatureProvid
     public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         if (NoaaCoverage.Covers(context.Host))
-            context.Host.Features.Set<IRadarFeature>(new Radar(provider, context.Host.Latitude, context.Host.Longitude));
+            context.Host.Features.Set<IRadarFeature>(new Radar(provider, context.User.Providers, context.Host.Latitude, context.Host.Longitude));
         return next();
     }
 
-    private sealed class Radar(NoaaRadarProvider provider, double latitude, double longitude) : IRadarFeature
+    private sealed class Radar(NoaaRadarProvider provider, IUserProviders choices, double latitude, double longitude) : IRadarFeature
     {
-        public Task<RadarReport> ReadRadarAsync(CancellationToken ct) => provider.ReadRadarAsync(latitude, longitude, ct);
+        public async Task<RadarReport> ReadRadarAsync(CancellationToken ct)
+        {
+            await choices.RequireEnabledAsync(NoaaExtensions.Registration, ct);
+            return await provider.ReadRadarAsync(latitude, longitude, ct);
+        }
     }
 }
 
@@ -46,12 +50,16 @@ internal sealed class NwsAlertLink(NwsAlertProvider provider) : IFeatureProvider
     public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         if (NoaaCoverage.Covers(context.Host))
-            context.Host.Features.Set<IAlertFeature>(new Alerts(provider, context.Host.Latitude, context.Host.Longitude));
+            context.Host.Features.Set<IAlertFeature>(new Alerts(provider, context.User.Providers, context.Host.Latitude, context.Host.Longitude));
         return next();
     }
 
-    private sealed class Alerts(NwsAlertProvider provider, double latitude, double longitude) : IAlertFeature
+    private sealed class Alerts(NwsAlertProvider provider, IUserProviders choices, double latitude, double longitude) : IAlertFeature
     {
-        public Task<AlertReport> ReadAlertsAsync(CancellationToken ct) => provider.ReadAlertsAsync(latitude, longitude, ct);
+        public async Task<AlertReport> ReadAlertsAsync(CancellationToken ct)
+        {
+            await choices.RequireEnabledAsync(NoaaExtensions.Registration, ct);
+            return await provider.ReadAlertsAsync(latitude, longitude, ct);
+        }
     }
 }

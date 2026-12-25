@@ -79,7 +79,7 @@ public static class AiJobReplies
         {
             throw;
         }
-        catch (JobFailureException)
+        catch (Exception ex) when (ex is JobFailureException or ProviderDisabledException)
         {
             throw;
         }

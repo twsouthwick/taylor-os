@@ -11,12 +11,15 @@ namespace TayOs.Ai;
 internal sealed class CopilotChatClient(IAgentFactory agents, IOptions<CopilotOptions> options, TimeProvider time,
     ITayOsUser user) : IChatClient
 {
+    internal static IntegrationProvider Provider { get; } = new("copilot", "GitHub Copilot");
+
     private volatile bool _disposed;
 
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        await user.Providers.RequireEnabledAsync(Provider, cancellationToken);
         var name = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.AgentName, out var value) == true
             && value is string { Length: > 0 } agentName ? agentName : "tayos-chat";
         var request = new AgentRequest(name, chatOptions?.Instructions ?? string.Empty,

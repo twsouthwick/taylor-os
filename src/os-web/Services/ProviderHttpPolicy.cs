@@ -72,15 +72,17 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
     }
 
     public HttpClient Create(ServerAccountCredential credential, Func<CancellationToken, Task>? rejected = null,
-        bool needsUpdate = false) =>
-        CreateClient(credential, new RequestHandler(credential, handlers.CreateHandler(ClientName), time, rejected, needsUpdate));
+        bool needsUpdate = false, Func<CancellationToken, Task>? checkProvider = null) =>
+        CreateClient(credential, new RequestHandler(credential, handlers.CreateHandler(ClientName), time, rejected, needsUpdate,
+            checkProvider: checkProvider));
 
     public async Task<ProviderAccount?> VerifyAsync(ICredentialAccountProvider provider, ServerAccountCredential credential,
-        ConnectedAccountAccess access, CancellationToken ct)
+        ConnectedAccountAccess access, CancellationToken ct, Func<CancellationToken, Task>? checkProvider = null)
     {
         using var deadline = new CancellationTokenSource(Timeout, time);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        var handler = new RequestHandler(credential, handlers.CreateHandler(ClientName), time, null, false, verifying: true);
+        var handler = new RequestHandler(credential, handlers.CreateHandler(ClientName), time, null, false, verifying: true,
+            checkProvider: checkProvider);
         using var client = CreateClient(credential, handler);
         var profile = await provider.VerifyAsync(client, access, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
@@ -92,7 +94,8 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
             MaxResponseContentBufferSize = MaxResponseBytes };
 
     private sealed class RequestHandler(ServerAccountCredential credential, HttpMessageHandler transport, TimeProvider time,
-        Func<CancellationToken, Task>? rejected, bool needsUpdate, bool verifying = false) : HttpMessageHandler
+        Func<CancellationToken, Task>? rejected, bool needsUpdate, bool verifying = false,
+        Func<CancellationToken, Task>? checkProvider = null) : HttpMessageHandler
     {
         private readonly HttpMessageInvoker _transport = new(transport, disposeHandler: false);
         private readonly AuthenticationHeaderValue? _authorization =
@@ -104,6 +107,9 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (checkProvider is not null)
+                await checkProvider(ct);
+
             if (Volatile.Read(ref _rejected) != 0)
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             if (verifying && request.Method.Method is not ("GET" or "HEAD" or "PROPFIND" or "REPORT"))

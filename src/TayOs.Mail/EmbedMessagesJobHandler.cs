@@ -7,10 +7,14 @@ internal sealed class EmbedMessagesJobHandler(MailEmbeddings embeddings) : IJobH
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        if (embeddings is not { Generator: { } generator, Settings: { } settings })
+        if (embeddings.Settings is not { } settings
+            || context.User.Features.Get<IEmbeddingGenerator<string, Embedding<float>>>() is not { } generator)
         {
             throw new JobFailedException("embeddings_not_configured", "The semantic Inbox index isn't configured on this server.");
         }
+        if (generator.GetService<IntegrationProvider>() is { } provider)
+            await context.User.Providers.RequireEnabledAsync(provider, ct);
+
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Embedding requires a connection.");
         var store = UserMail.Of(context.User).EmbeddingStore;
         var count = 0;

@@ -30,3 +30,17 @@ internal sealed class AppUserConfiguration : IEntityTypeConfiguration<AppUser>
             .OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class ProviderOptInConfiguration : IEntityTypeConfiguration<ProviderOptIn>
+{
+    public void Configure(EntityTypeBuilder<ProviderOptIn> entity)
+    {
+        entity.ToTable("provider_opt_ins");
+        entity.HasKey(choice => new { choice.OwnerId, choice.ProviderId });
+        entity.Property(choice => choice.ProviderId).HasMaxLength(64).AsOrdinal();
+        entity.HasOne<OwnerRecord>()
+            .WithMany()
+            .HasForeignKey(choice => choice.OwnerId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

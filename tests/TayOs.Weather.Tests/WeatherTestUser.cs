@@ -35,6 +35,7 @@ internal sealed class WeatherTestUser
         var services = scope.ServiceProvider;
         var features = services.GetRequiredService<FeatureHostLifetime>().CreateFeatures();
         features.Set<IUserChanges>(new Changes(services.GetRequiredService<Fakes>().Owner));
+        features.Set<IUserProviders>(new WeatherTestServices.WeatherChoices());
         var user = new OpenedUser(Guid.NewGuid(), features, scope);
         services.GetRequiredService<Holder>().User = user;
         await services.GetRequiredService<IFeatureChain<IUserFeatureContext>>().AddFeaturesAsync(new Context(user, services), default);

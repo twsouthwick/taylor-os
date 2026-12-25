@@ -29,6 +29,8 @@ public sealed class UserCopilotLinkTests
             .BuildServiceProvider();
         var lifetime = new FeatureHostLifetime(error => throw error);
         var user = new User(Guid.NewGuid(), lifetime.CreateFeatures());
+        var choices = Substitute.For<IUserProviders>();
+        user.Features.Set(choices);
         var next = false;
 
         await new UserCopilotLink().AddFeaturesAsync(new Context(user, services), () =>
@@ -40,9 +42,15 @@ public sealed class UserCopilotLinkTests
         Assert.True(next);
         Assert.Same(user.CopilotSessionStore, user.CopilotSessions);
         var chat = Assert.IsType<CopilotChatClient>(user.Features.Get<IChatClient>());
-        var reply = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "Synthetic prompt.")]);
+        var messages = new[] { new ChatMessage(ChatRole.User, "Synthetic prompt.") };
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => chat.GetResponseAsync(messages));
+        Assert.Empty(factory.Requests);
+        choices.IsEnabledAsync(CopilotChatClient.Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
+        var reply = await chat.GetResponseAsync(messages);
         Assert.Equal("Synthetic reply.", reply.Text);
         Assert.Equal(user.Id, Assert.Single(factory.Requests).OwnerId);
+        choices.IsEnabledAsync(CopilotChatClient.Provider.Id, Arg.Any<CancellationToken>()).Returns(false);
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => chat.GetResponseAsync(messages));
 
         await lifetime.DisposeAsync();
 

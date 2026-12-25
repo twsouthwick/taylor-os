@@ -31,8 +31,8 @@ public interface IFeedFeatureContext : IFeatureContext<IFeedSource>
 {
     Guid OwnerId { get; }
 
-    /// <summary>The opened user whose data a followed source can read. An unsaved preview doesn't need it.</summary>
-    ITayOsUser? User => null;
+    /// <summary>The opened user whose provider choices apply to this read, including an unsaved preview.</summary>
+    ITayOsUser User { get; }
 
     /// <summary>
     /// An unsaved preview, such as a URL being validated or an uploaded OPML file. Links must not read or write stored
@@ -53,6 +53,9 @@ public interface IFeedFeatureContext : IFeatureContext<IFeedSource>
 
 public interface IFeedEntriesFeature
 {
+    /// <summary>The registered provider to check before fetching articles on behalf of this source.</summary>
+    IntegrationProvider? Provider => null;
+
     Task<FeedRead<FeedItem, FeedMetadata>> ReadAsync(CancellationToken ct);
 }
 

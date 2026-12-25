@@ -397,9 +397,9 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             services.AddJobSystemStore();
-            builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks();
+            builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks(optIn: false);
             services.AddSingleton<ConnectedAccountScopes>();
-            services.AddSingleton(new ConnectedAccountSettings([], _ => null));
+            services.AddSingleton(new ConnectedAccountSettings(builder.TayOs.AccountProviders, _ => null));
             services.AddKeyedScoped<IAccountProvider>(Provider.Kind.Id, (_, _) => ProviderUnavailable ? null! : Provider);
             services.AddHttpClient();
             Services = services.BuildServiceProvider(validateScopes: true);
@@ -418,6 +418,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
 
         internal async Task<string> ConnectAsync(ITayOsUser user, string account)
         {
+            await user.Providers.SetEnabledAsync(Provider.Kind.Id, true, default);
             var store = CalendarModuleTests.Services(user).GetRequiredService<AccountConnections>();
             Assert.Equal("connected", await store.SaveAsync(Provider.Kind.Id, null, new(account, account),
                 new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default,

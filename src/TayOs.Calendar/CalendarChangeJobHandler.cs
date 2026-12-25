@@ -66,7 +66,7 @@ internal sealed class CalendarChangeJobHandler(TimeProvider clock,
         var destination = await safety.RequireConnectionAsync(request.Destination.Connection, ct);
         var source = request.Source is null ? null : request.Source.Connection == destination.Alias ? destination
             : await safety.RequireConnectionAsync(request.Source.Connection, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(safety, destination, source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(context.User, safety, destination, source, ct);
         var changes = await destinationCalendar.PreviewAsync(request, sourceCalendar, ct);
         var plan = new CalendarChangePlan(context.User.Id, context.Job.Id, clock.GetUtcNow() + PreviewLifetime,
             request, destination, source, changes);
@@ -97,7 +97,7 @@ internal sealed class CalendarChangeJobHandler(TimeProvider clock,
             throw Stale();
         }
         await RequireCurrentAsync(safety, plan.Destination, plan.Source, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(safety, plan.Destination, plan.Source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(context.User, safety, plan.Destination, plan.Source, ct);
         var current = await destinationCalendar.PreviewAsync(plan.Request, sourceCalendar, ct);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(plan.Changes), JsonSerializer.SerializeToElement(current)))
         {
@@ -197,18 +197,18 @@ internal sealed class CalendarChangeJobHandler(TimeProvider clock,
     };
 
     private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(
-        CalendarChangeSafety safety, CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
+        ITayOsUser user, CalendarChangeSafety safety, CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
     {
-        var destinationCalendar = await BindAsync(safety, destination, ct, destination: true);
+        var destinationCalendar = await BindAsync(user, safety, destination, ct, destination: true);
         return (destinationCalendar,
-            source is null ? null : source == destination ? destinationCalendar : await BindAsync(safety, source, ct));
+            source is null ? null : source == destination ? destinationCalendar : await BindAsync(user, safety, source, ct));
     }
 
-    private async Task<ICalendarWriteFeature> BindAsync(CalendarChangeSafety safety, CalendarConnection scope, CancellationToken ct,
+    private async Task<ICalendarWriteFeature> BindAsync(ITayOsUser user, CalendarChangeSafety safety, CalendarConnection scope, CancellationToken ct,
         bool destination = false)
     {
         // The account has calendar changes only where its provider supports them and the grant includes calendar access.
-        var (account, _) = await revisions.BindAsync(scope.Alias, scope.Revision, ct);
+        var (account, _) = await revisions.BindAsync(user, scope.Alias, scope.Revision, ct);
         if (scope != await safety.RequireConnectionAsync(scope.Alias, ct))
         {
             throw Stale();
@@ -257,7 +257,7 @@ internal sealed class CalendarPreviewAdmission(IConnectedAccountState accounts) 
 {
     public JobKind Kind => CalendarJobKinds.PreviewCalendarChanges;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         var change = RequireChange(request);
         change.Validate();
@@ -287,7 +287,7 @@ internal sealed class CalendarApplyAdmission(IConnectedAccountState accounts, IJ
 {
     public JobKind Kind => CalendarJobKinds.ApplyCalendarChanges;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         if (request.Input is not null || request.PreviewJobId is not { } id
             || await CalendarChangePlans.ReadCompletedAsync(db, id, jobs, protection, logger, ct) is not { } plan

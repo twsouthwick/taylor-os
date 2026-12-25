@@ -51,10 +51,11 @@ public interface IConnectedAccountRevisions
     /// The revision of the grant for <paramref name="alias"/>, or null when the account is missing, doesn't bind as that
     /// alias or doesn't bind <typeparamref name="TFeature"/>.
     /// </summary>
-    Task<Guid?> ReadAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class;
+    Task<Guid?> ReadAsync<TFeature>(ITayOsUser user, string alias, CancellationToken ct) where TFeature : class;
 
     /// <summary>Binds the stored grant only if it matches the revision the caller is fencing its work on.</summary>
-    Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(string alias, Guid revision, CancellationToken ct);
+    Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(ITayOsUser user, string alias, Guid revision,
+        CancellationToken ct);
 }
 
 public enum AccountGrantBindingStatus

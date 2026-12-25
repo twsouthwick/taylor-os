@@ -422,12 +422,14 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             if (!provider)
                 return;
             await using var scope = await services.CreateUserScopeAsync(Owner);
+            var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+            await user.Providers.SetEnabledAsync(SyncProvider.ProviderKind.Id, true, ct);
             var accounts = scope.ServiceProvider.GetRequiredService<AccountConnections>();
             Assert.Equal("connected", await accounts.SaveAsync(SyncProvider.ProviderKind.Id, null,
                 new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",
                     clock.GetUtcNow().AddHours(1), SyncProvider.ClientId), ct,
                 ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead));
-            Alias = Assert.Single(await scope.ServiceProvider.GetRequiredService<ITayOsUser>().ReadAccountsAsync(ct)).Alias;
+            Alias = Assert.Single(await user.ReadAccountsAsync(ct)).Alias;
             var changes = scope.ServiceProvider.GetRequiredService<IOwnerChanges>();
             InboxChanged = changes.Watch(MailChangeTopics.Inbox(Alias));
             CalendarChanged = changes.Watch(CalendarChangeTopics.Calendar(Alias));

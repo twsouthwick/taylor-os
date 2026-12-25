@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using TayOs.Plugins;
+using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -127,13 +128,30 @@ public sealed class NewsSourceHelperTests
         Assert.Equal("<p>Café</p>", text);
     }
 
-    private static NewsSourceHelpers Create(IFeedSourceHelper helper, PublicHttpFetcher? fetcher = null) =>
-        new([helper], fetcher!, null!, null!, NullLogger<NewsSourceHelpers>.Instance);
+    [Fact]
+    public async Task ProviderHelperIsDiscoverableButNeverInvokedWhileDisabled()
+    {
+        var user = TestUsers.Features(Guid.NewGuid());
+        var provider = new IntegrationProvider("synthetic", "Synthetic feed provider");
+        await user.Providers.SetEnabledAsync(provider.Id, false, default);
+        var helper = new FakeHelper((_, _, _) => throw new InvalidOperationException("Provider helper must not run."))
+            { Provider = provider };
+        var helpers = Create(helper, user: user);
+
+        Assert.Equal(helper.Id, Assert.Single(helpers.Helpers).Id);
+        var denied = await Assert.ThrowsAsync<FeedInputException>(() => helpers.ResolveAsync(helper.Id, "Feed query", default));
+        Assert.Contains("Synthetic feed provider is disabled", denied.Message, StringComparison.Ordinal);
+        Assert.Empty(helper.Inputs);
+    }
+
+    private static NewsSourceHelpers Create(IFeedSourceHelper helper, PublicHttpFetcher? fetcher = null, ITayOsUser? user = null) =>
+        new([helper], fetcher!, null!, null!, NullLogger<NewsSourceHelpers>.Instance, user ?? TestUsers.Features(Guid.NewGuid()));
 
     private sealed class FakeHelper(Func<string, IFeedSourcePageReader, CancellationToken, Task<FeedSourceResolution>> resolve)
         : IFeedSourceHelper
     {
         public List<string> Inputs { get; } = [];
+        public IntegrationProvider? Provider { get; init; }
         public string Id => "fake";
         public string Title => "Fake site";
         public string Prompt => "Name";

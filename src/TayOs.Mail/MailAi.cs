@@ -103,7 +103,7 @@ internal static class AiJobFailures
         {
             throw;
         }
-        catch (Exception exception) when (exception is InboxTriageSupersededException or InboxTriageReconnectException)
+        catch (Exception exception) when (exception is ProviderDisabledException or InboxTriageSupersededException or InboxTriageReconnectException)
         {
             throw;
         }

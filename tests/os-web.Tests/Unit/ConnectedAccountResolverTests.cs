@@ -267,8 +267,8 @@ public sealed class ConnectedAccountResolverTests
         var resolver = CreateResolver();
 
         Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
-            await resolver.Revisions.BindAsync(grant.ConnectionId, Guid.NewGuid(), default));
-        var (bound, status) = await resolver.Revisions.BindAsync(grant.ConnectionId, grant.Revision, default);
+            await resolver.Revisions.BindAsync(resolver.User, grant.ConnectionId, Guid.NewGuid(), default));
+        var (bound, status) = await resolver.Revisions.BindAsync(resolver.User, grant.ConnectionId, grant.Revision, default);
 
         Assert.Equal(AccountGrantBindingStatus.Bound, status);
         Assert.NotNull(bound?.Inbox);
@@ -330,6 +330,25 @@ public sealed class ConnectedAccountResolverTests
 
         await _writer.ReceivedWithAnyArgs(1).MoveAsync(default!, default!, default!, default, default!, default!, default);
         await refresher.DidNotReceiveWithAnyArgs().RefreshAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task APreviouslyBoundMailFeatureCannotSendAfterTheOwnerDisablesItsProvider()
+    {
+        var provider = ConnectedAccountProviders.Google;
+        Seed(Owner, "alias-1", provider, Mail, cleanupEnabled: true);
+        var resolver = CreateResolver();
+        await resolver.User.Providers.SetEnabledAsync(provider, false, default);
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => resolver.GetAsync("alias-1", default));
+
+        await resolver.User.Providers.SetEnabledAsync(provider, true, default);
+        var account = Assert.IsAssignableFrom<IConnectedAccount>(await resolver.GetAsync("alias-1", default));
+        var move = account.Features.GetRequiredFeature<IMailMoveFeature>();
+
+        await resolver.User.Providers.SetEnabledAsync(provider, false, default);
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => move.MoveAsync("message-1", GmailCleanupDestination.Archive,
+            (_, _) => Task.FromResult(true), default));
+        await _writer.DidNotReceiveWithAnyArgs().MoveAsync(default!, default!, default!, default, default!, default!, default);
     }
 
     [Fact]
@@ -467,26 +486,29 @@ public sealed class ConnectedAccountResolverTests
             http.CreateClient(TestAccountProviders.GoogleCalendarClient).Returns(_ => googleCalendar ?? new HttpClient());
             services.AddSingleton(http);
         }
-        services.AddSingleton(TestAccountStores.User(user, new Dictionary<string, IProviderAccountStore>
+        var boundUser = TestAccountStores.User(user, new Dictionary<string, IProviderAccountStore>
         {
             [ConnectedAccountProviders.Graph] = _accounts[user],
             [ConnectedAccountProviders.Google] = _accounts[user]
-        }));
+        });
         var changes = new CurrentUserChanges(_changes, TestUsers.User(user));
+        boundUser.Features.Set<IUserChanges>(new TestUsers.UserChanges(changes));
+        services.AddSingleton(boundUser);
         services.AddSingleton(sp => new ConnectedAccountResolver(settings,
             sp.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, sp,
-            sp.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), _time, changes, NullLogger<ConnectedAccountResolver>.Instance));
+            sp.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), _time, NullLogger<ConnectedAccountResolver>.Instance));
         var provider = services.BuildServiceProvider();
-        return new(new ConnectedAccountRevisions(provider.GetRequiredService<AccountConnections>(), provider, changes));
+        return new(new ConnectedAccountRevisions(provider.GetServices<AccountProviderDefinition>(),
+            provider.GetRequiredService<IConnectedAccountBinder>()), boundUser);
     }
 
-    private sealed record TestResolver(ConnectedAccountRevisions Revisions)
+    private sealed record TestResolver(ConnectedAccountRevisions Revisions, ITayOsUser User)
     {
         public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct) => (await ResolveAsync(alias, ct)).Account;
 
         public async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(string alias, CancellationToken ct)
         {
-            var (account, status, _) = await Revisions.ResolveAsync(alias, null, ct);
+            var (account, status, _) = await Revisions.ResolveAsync(User, alias, null, ct);
             return (account, status == AccountGrantBindingStatus.ProviderUnavailable);
         }
     }
