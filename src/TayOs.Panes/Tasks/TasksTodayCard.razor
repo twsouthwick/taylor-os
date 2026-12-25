@@ -16,7 +16,16 @@
     return;
 }
 <section class="tasks-today" aria-labelledby="tasks-today-title">
-    <h3 id="tasks-today-title"><a href="@PaneRoutes.Href(new(TasksPaneView.PaneId))">Tasks</a></h3>
+    <h3 id="tasks-today-title">
+        @if (CanOpenTasks)
+        {
+            <a href="@PaneRoutes.Href(new(TasksPaneView.PaneId))">Tasks</a>
+        }
+        else
+        {
+            <text>Tasks</text>
+        }
+    </h3>
     @if (_loading || _zone is null)
     {
         <TodaySkeleton Label="Loading tasks" />
@@ -54,25 +63,39 @@
                 @foreach (var task in due.Take(MaxShown))
                 {
                     <li @key="task.Item.Key" class="tasks-today__task">
-                        <button type="button" class="tasks-today__title" @onclick="() => NavigateAsync(TasksDue.TaskDestination(task.Item.Key))">
-                            @task.Item.Fields.Title
-                        </button>
+                        @if (CanOpenTasks)
+                        {
+                            <button type="button" class="tasks-today__title" @onclick="() => NavigateAsync(TasksDue.TaskDestination(task.Item.Key))">
+                                @task.Item.Fields.Title
+                            </button>
+                        }
+                        else
+                        {
+                            <span class="tasks-today__title">@task.Item.Fields.Title</span>
+                        }
                         <span class="tasks-today__meta">
                             @if (task.Overdue)
                             {
                                 <StatusChip Tone="StatusTone.Warning">Overdue</StatusChip>
                             }
                             <span class="tasks-today__due">@DueText(task)</span>
-                            <button type="button" class="tasks-today__source"
-                                    aria-label="@($"Open {task.Source.DisplayName} / {task.List.Name} in Tasks")"
-                                    @onclick="() => NavigateAsync(TasksDue.ListDestination(task.List.Key))">
-                                @task.Source.DisplayName · @task.List.Name
-                            </button>
+                            @if (CanOpenTasks)
+                            {
+                                <button type="button" class="tasks-today__source"
+                                        aria-label="@($"Open {task.Source.DisplayName} / {task.List.Name} in Tasks")"
+                                        @onclick="() => NavigateAsync(TasksDue.ListDestination(task.List.Key))">
+                                    @task.Source.DisplayName · @task.List.Name
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="tasks-today__source">@task.Source.DisplayName · @task.List.Name</span>
+                            }
                         </span>
                     </li>
                 }
             </ol>
-            @if (due.Count > MaxShown)
+            @if (CanOpenTasks && due.Count > MaxShown)
             {
                 <p class="tasks-today__more" data-state="tasks-today-more">
                     <a href="@PaneRoutes.Href(new(TasksPaneView.PaneId))">@(due.Count - MaxShown) more</a>
@@ -93,6 +116,8 @@
     private TimeZoneInfo? _zone;
     private bool _loading = true, _failed, _zoneUnavailable;
     private int _loadVersion;
+
+    private bool CanOpenTasks => Context.HiddenPanes?.Contains(TasksPaneView.PaneId) != true;
 
     private sealed record Notice(string Key, string State, string Text, bool Reconnect = false);
 

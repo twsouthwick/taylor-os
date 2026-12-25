@@ -1048,6 +1048,24 @@ public sealed class TodayTabTests
             Task.FromResult<WorkItemProgress?>(null);
     }
 
+    [Fact]
+    public async Task TodayIsVisibleOnlyOnceARegisteredSectionIsConfigured()
+    {
+        var user = new FakeFeatureUser(new FakeOwnerChanges(OwnerId));
+        var weather = new FakeSetupSection<WeatherSource>("weather", null);
+        var view = new TodayPaneView([new FakeSetupSection<AccountSource>("accounts", null), weather]);
+        Task<bool?> ReadAsync() => view.Visibility.Requirement!.ReadAsync(user, new FakeFailures(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, default);
+
+        Assert.False(await ReadAsync());
+        user.Features.Set(new WeatherSource());
+        Assert.True(await ReadAsync());
+
+        user.Features.Set<WeatherSource>(null);
+        weather.Failure = new TimeoutException();
+        Assert.Null(await ReadAsync());
+    }
+
     private sealed class FakeSetupSection<T>(string id, PaneButton? choice) : ISettingsSection where T : class
     {
         public Exception? Failure { get; set; }
