@@ -45,7 +45,15 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
         UseProxy = false,
         UseCookies = false,
         ActivityHeadersPropagator = null,
-        SslOptions = new() { CertificateChainPolicy = new X509ChainPolicy { DisableCertificateDownloads = true } },
+        SslOptions = new()
+        {
+            // Certificate validation must not open connections outside the checked transport.
+            CertificateChainPolicy = new X509ChainPolicy
+            {
+                DisableCertificateDownloads = true,
+                RevocationMode = X509RevocationMode.NoCheck
+            }
+        },
         AutomaticDecompression = DecompressionMethods.All,
         MaxResponseHeadersLength = 32,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
@@ -123,7 +131,7 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
                     var response = await _transport.SendAsync(request, token);
                     try
                     {
-                        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                        if (response.StatusCode == HttpStatusCode.Unauthorized)
                         {
                             if (rejected is not null)
                                 await rejected(token);

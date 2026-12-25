@@ -80,7 +80,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Empty(await store.LoadAllAsync(default));
         Assert.Equal(1, server.Requests);
 
-        await AssertOutcomeAsync(aliceBrowser, Connect, Address, OldSecret, "connected");
+        await AssertOutcomeAsync(aliceBrowser, Connect, "webcal" + Address["https".Length..], OldSecret, "connected");
         var original = Assert.Single(await store.LoadAllAsync(default));
         Assert.Equal(ConnectedAccountAccess.CalendarRead, original.Access);
         Assert.Equal("https://calendar.example.test", original.DisplayName);
@@ -149,17 +149,22 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal("Verify and update", form.Find("button[type='submit']").TextContent);
     }
 
-    [Fact]
+    [Theory]
+    [InlineData("https://169.254.169.254/")]
+    [InlineData("https://public.example.test/")]
     [Trait("Category", "Unit")]
-    public async Task CredentialClientRechecksRedirectsAndNeverSendsAuthCrossOrigin()
+    public async Task CredentialClientRechecksRedirectsAndNeverSendsAuthCrossOrigin(string redirect)
     {
         var addresses = new List<string>();
-        using var transport = new RedirectTransport(request =>
+        using var transport = new ResponseTransport(request =>
         {
             addresses.Add(request.RequestUri!.AbsoluteUri);
             Assert.Equal(OldSecret, request.Headers.Authorization?.Parameter);
             Assert.Null(request.Headers.Host);
-            return new Uri(addresses.Count == 1 ? "/same-origin" : "https://169.254.169.254/", UriKind.RelativeOrAbsolute);
+            return new HttpResponseMessage(HttpStatusCode.Redirect)
+            {
+                Headers = { Location = new Uri(addresses.Count == 1 ? "/same-origin" : redirect, UriKind.RelativeOrAbsolute) }
+            };
         });
         var factory = new StubHandlerFactory(transport);
         var http = new CredentialAccountHttp(factory, new FakeTimeProvider());
@@ -169,6 +174,41 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var error = await Assert.ThrowsAsync<AccountProviderException>(() => client.SendAsync(request));
         Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
         Assert.Equal([Address, "https://calendar.example.test/same-origin"], addresses);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task ForbiddenResourceDoesNotRejectCredentialsForOtherReads()
+    {
+        using var transport = new ResponseTransport(request => new HttpResponseMessage(
+            request.RequestUri!.AbsolutePath == "/forbidden" ? HttpStatusCode.Forbidden : HttpStatusCode.OK));
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider());
+        var rejections = 0;
+        using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"), _ =>
+        {
+            rejections++;
+            return Task.CompletedTask;
+        });
+        using var denied = await client.GetAsync("/forbidden");
+        using var allowed = await client.GetAsync(Address);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Equal(0, rejections);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task CredentialClientChecksBodySizeEvenWhenTheCallerOnlyWaitsForHeaders()
+    {
+        using var transport = new ResponseTransport(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("") { Headers = { ContentLength = CredentialAccountHttp.MaxResponseBytes + 1L } }
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider());
+        using var client = http.Create(new(new Uri(Address)));
+        var error = await Assert.ThrowsAsync<AccountProviderException>(
+            () => client.GetAsync(Address, HttpCompletionOption.ResponseHeadersRead));
+        Assert.Equal(AccountProviderFailure.Transient, error.Failure);
     }
 
     private static async Task AssertOutcomeAsync(Browser browser, string path, string address, string secret, string outcome)
@@ -235,10 +275,10 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         public HttpMessageHandler CreateHandler(string name) => handler;
     }
 
-    private sealed class RedirectTransport(Func<HttpRequestMessage, Uri> redirect) : HttpMessageHandler
+    private sealed class ResponseTransport(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = redirect(request) } });
+            Task.FromResult(response(request));
     }
 
     private sealed class FakeTransport : HttpMessageHandler

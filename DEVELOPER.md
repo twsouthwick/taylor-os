@@ -1360,8 +1360,9 @@ under the owner, provider and account identity. Renewal resets the reconnect mar
 the same grant revision that jobs check. Register each feature with `AddCredentialAccountAccess`
 and bind it from `context.Http`, not `context.Tokens`. That client uses public HTTPS, pins the dial
 to an approved address, keeps authentication on the account's origin (including on checked
-redirects), and bounds response size and request time. A 401 or 403 marks that revision for a
-credential update and raises `ReconnectRequired`; it does not remove the connection.
+redirects), and bounds response size and request time. A 401 marks that revision for a credential
+update and raises `ReconnectRequired`; it does not remove the connection. A 403 is returned to the
+provider to interpret because it can mean valid credentials lack access to just one resource.
 
 ### Feed hosts and keyed entries
 
