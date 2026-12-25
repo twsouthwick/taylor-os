@@ -60,39 +60,62 @@ public sealed class FeatureHostLifetime(Action<Exception> reportFailure) : IAsyn
     private sealed class OwnedFeatures(FeatureHostLifetime owner) : FeatureCollection
     {
         private List<IAsyncDisposable>? _resources;
-        private bool _released;
+        private Task? _release;
 
         internal void Register(IAsyncDisposable resource)
         {
             lock (owner._gate)
             {
-                ObjectDisposedException.ThrowIf(_released || owner._disposed, this);
+                ObjectDisposedException.ThrowIf(_release is not null || owner._disposed, this);
                 (_resources ??= []).Add(resource);
                 owner._hosts.Add(this);
             }
         }
 
-        internal ValueTask ReleaseAsync() =>
-            TakeResources() is { } resources ? DisposeResourcesAsync(resources) : ValueTask.CompletedTask;
+        internal ValueTask ReleaseAsync() => new(BeginRelease(onThreadPool: false));
 
-        internal void Release()
-        {
-            // Synchronous callers must not run async disposal on their synchronization context.
-            if (TakeResources() is { } resources)
-                Task.Run(async () => await DisposeResourcesAsync(resources)).GetAwaiter().GetResult();
-        }
+        internal void Release() => BeginRelease(onThreadPool: true).GetAwaiter().GetResult();
 
-        private List<IAsyncDisposable>? TakeResources()
+        private Task BeginRelease(bool onThreadPool)
         {
+            List<IAsyncDisposable> resources;
+            TaskCompletionSource completion;
             lock (owner._gate)
             {
-                if (_released)
-                    return null;
-                _released = true;
-                var resources = _resources;
+                if (_release is not null)
+                    return _release;
+                if (_resources is null)
+                    return _release = Task.CompletedTask;
+
+                resources = _resources;
                 _resources = null;
-                owner._hosts.Remove(this);
-                return resources;
+                completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _release = completion.Task;
+            }
+
+            // Publish the shared task before disposal starts, and don't run user code under the lock.
+            if (onThreadPool)
+                _ = Task.Run(() => CompleteReleaseAsync(resources, completion));
+            else
+                _ = CompleteReleaseAsync(resources, completion);
+            return completion.Task;
+        }
+
+        private async Task CompleteReleaseAsync(List<IAsyncDisposable> resources, TaskCompletionSource completion)
+        {
+            try
+            {
+                await DisposeResourcesAsync(resources).ConfigureAwait(false);
+                completion.SetResult();
+            }
+            catch (Exception error)
+            {
+                completion.SetException(error);
+            }
+            finally
+            {
+                lock (owner._gate)
+                    owner._hosts.Remove(this);
             }
         }
 

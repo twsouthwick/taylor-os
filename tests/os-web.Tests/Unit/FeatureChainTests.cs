@@ -108,6 +108,34 @@ public sealed class FeatureChainTests
         Assert.Contains("other", released);
     }
 
+    [Fact]
+    public async Task ScopeDisposalWaitsForAKeyedHostAlreadyBeingReleased()
+    {
+        var lifetime = new FeatureHostLifetime(error => throw new InvalidOperationException("Unexpected disposal error.", error));
+        ITestContext context = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        var resource = new GatedResource();
+        context.RegisterForDispose(resource);
+        var userFeatures = new FeatureCollection();
+        userFeatures.AddKeyed("entry", context.Host);
+
+        var removing = userFeatures.RemoveKeyedAsync<TestHost>("entry").AsTask();
+        var releasingAgain = FeatureHostLifetime.ReleaseAsync(context.Host).AsTask();
+        var closingScope = lifetime.DisposeAsync().AsTask();
+        try
+        {
+            Assert.Equal(1, resource.Disposals);
+            Assert.False(releasingAgain.IsCompleted);
+            Assert.False(closingScope.IsCompleted);
+        }
+        finally
+        {
+            resource.Finish.SetResult();
+            await Task.WhenAll(removing, releasingAgain, closingScope);
+        }
+
+        Assert.Equal(1, resource.Disposals);
+    }
+
     private static HostApplicationBuilder CreateBuilder() =>
         Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
 
@@ -191,6 +219,18 @@ public sealed class FeatureChainTests
             await Task.Yield();
             Disposed = true;
             release();
+        }
+    }
+
+    private sealed class GatedResource : IAsyncDisposable
+    {
+        public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Disposals { get; private set; }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposals++;
+            return new(Finish.Task);
         }
     }
 
