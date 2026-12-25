@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Weather.Noaa;
+using TayOs.Provider.Noaa;
 using Xunit;
 
 namespace TayOs.Weather.Tests;

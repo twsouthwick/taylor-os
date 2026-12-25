@@ -47,7 +47,7 @@ provider.
 ## Add an account provider
 
 1. Implement `IAccountProvider` (its kind) and an internal `IFeatureProvider<IAccountFeatureContext>`
-   link in `src/TayOs.<Vendor>/<Vendor>AccountProvider.cs` (see `GoogleAccountProvider.cs`).
+   link in `src/Providers/TayOs.Provider.<Vendor>/<Vendor>AccountProvider.cs` (see `GoogleAccountProvider.cs`).
    Register both from `Add<Provider>()`:
    `AddAccountProvider<TProvider, TRow>(...)`, `AddAccountScopes(...)` for each access area and the
    features it covers, and `AddFeatureProvider<IAccountFeatureContext, TLink>()` at order `0`.
@@ -77,7 +77,7 @@ Cover the absent prior feature and confirm neither replacement nor denial bypass
 ## Feed links
 
 - Put the link in the provider and register `AddFeatureProvider<IFeedFeatureContext, TLink>()` at
-  order 0 from its `Add<Provider>()` extension (see `src/TayOs.News.Rss/RssFeedProvider.cs`). Bind only
+  order 0 from its `Add<Provider>()` extension (see `src/Providers/TayOs.Provider.Rss/RssFeedProvider.cs`). Bind only
   the `Host.Kind` values it reads, and stands aside when `CredentialRequired` and `Credential` is null.
   Features capture the setup they need (owner, ID, kind, revision, credential, `FetchAsync`), never the
   context. When `IsPreview` is true, read and write no stored provider state.
@@ -95,7 +95,7 @@ Cover the absent prior feature and confirm neither replacement nor denial bypass
 
 ## Weather place links
 
-Put the link in the provider (see `src/TayOs.Weather.Noaa/NoaaPlaceLinks.cs`) and register it at
+Put the link in the provider (see `src/Providers/TayOs.Provider.Noaa/NoaaPlaceLinks.cs`) and register it at
 order 0 from `Add<Provider>()`. Bind a place feature (`IForecastFeature`, `IRadarFeature`, `IAlertFeature`) from the provider's
 `IFeatureProvider<IWeatherPlaceFeatureContext>`, capturing only `Host.Latitude` and `Host.Longitude`.
 Bind only where the provider can serve the place, using its own coverage check without a network

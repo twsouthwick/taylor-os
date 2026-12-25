@@ -4,8 +4,8 @@ using Microsoft.Extensions.Hosting;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.Weather;
-using TayOs.Weather.Noaa;
-using TayOs.Weather.OpenMeteo;
+using TayOs.Provider.Noaa;
+using TayOs.Provider.OpenMeteo;
 using Xunit;
 
 namespace TayOs.Weather.Tests;

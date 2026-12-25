@@ -34,15 +34,15 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.News` | News: owner-scoped feed subscriptions and followed OPML lists, refresh and its schedule, public fetching with the SSRF policy and robots handling, article reading, publisher sign-in, the News digest agent and the `news` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNews()` and exposes only Core interfaces. Only the host references it. |
 | `src/TayOs.Today` | The Today Paper's curation: the edition built from saved sources, the `CurateTodayPaper` job, its daily schedule and admission policy, and the `today` schema. Reads mail, calendar, News and weather only through the Core contracts those modules register (`ISavedTodayInbox`, `ICalendarAgenda`, `INewsGroupedDigestReader`, `IDailyWeather`) and shows a section as disabled when its module isn't added; reaches the model only through `IChatClient`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddToday()`. The host keeps the Today Paper page and the Today pane input adapter. |
 | `src/TayOs.Weather` | Saved weather places, the °C/°F preference and the default place behind the Today weather summary, in the `weather` schema. Implements Core's `IWeatherPlaces` and `IDailyWeather` (`TayOs.Services.Weather`), the default place's forecast for one date in the owner's unit, which the Today Paper reads from the place's `IForecastFeature`. Its user link adds `user.WeatherPlaces`, which builds each saved place as an `IWeatherPlace` host. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWeather()`. |
-| `src/TayOs.Weather.OpenMeteo` | Open-Meteo place search and forecasts, with the shared request budget. Implements Core's `IWeatherPlaceSearch` and a place link that binds `IForecastFeature` with Open-Meteo's credit to every place. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddOpenMeteo()`. |
-| `src/TayOs.Weather.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Place links bind `IRadarFeature` and `IAlertFeature` only to places inside NOAA/NWS coverage, checked without a network call. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNoaa()`. Each weather provider applies the same outbound HTTP policy to its named clients, covered by `WeatherHttpPolicyTests`. |
+| `src/Providers/TayOs.Provider.OpenMeteo` | Open-Meteo place search and forecasts, with the shared request budget. Implements Core's `IWeatherPlaceSearch` and a place link that binds `IForecastFeature` with Open-Meteo's credit to every place. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddOpenMeteo()`. |
+| `src/Providers/TayOs.Provider.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Place links bind `IRadarFeature` and `IAlertFeature` only to places inside NOAA/NWS coverage, checked without a network call. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNoaa()`. Each weather provider applies the same outbound HTTP policy to its named clients, covered by `WeatherHttpPolicyTests`. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces, and the contracts a module's providers implement live with them (such as the weather provider contracts in `TayOs.Weather`). Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | Provider-neutral EF Core contexts and stores, owner scopes, retention, startup migration orchestration, the Data Protection key repository and EF readiness check registration. Exports no public types. |
 | `src/TayOs.Data.Postgres` | PostgreSQL operations (including atomic key inserts), model mappings, all production migrations and their design-time tooling, and the probe's PostgreSQL connection settings. The host selects it with `builder.TayOs.AddPostgres()`. |
-| `src/TayOs.Google` | Google OAuth registration data and Gmail, Calendar and Tasks features. Uses the provider SDK and the Gmail, Calendar and Tasks SDKs, not the web host. Named for its vendor because it serves several modules. |
-| `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail, calendar and Microsoft To Do features. Uses the provider SDK and Microsoft Graph, not the web host. |
-| `src/TayOs.News.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its module because it serves only News. |
+| `src/Providers/TayOs.Provider.Google` | Google OAuth registration data and Gmail, Calendar and Tasks features. Uses the provider SDK and the Gmail, Calendar and Tasks SDKs, not the web host. Named for its vendor because it serves several modules. |
+| `src/Providers/TayOs.Provider.Microsoft` | Microsoft OAuth registration data and Outlook mail, calendar and Microsoft To Do features. Uses the provider SDK and Microsoft Graph, not the web host. |
+| `src/Providers/TayOs.Provider.Rss` | The News module's RSS and OPML provider: feed features, parsing and the fetch state model. Uses the provider SDK, not the web host or the News module. Named for its source because it serves only News. |
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in `TayOs.Jobs`. |
@@ -60,13 +60,13 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.AI.Tests` | `TayOs.AI` tests: the Copilot SDK adapter, chat and embedding clients, and session journaling and export, with fakes for the SDK. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
-| `tests/TayOs.Google.Tests` | Google configuration and Gmail, Calendar and Tasks adapter tests using fake HTTP responses. No real accounts or host. |
-| `tests/TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail, calendar and To Do adapter tests using fake HTTP responses. No real accounts or host. |
+| `tests/TayOs.Provider.Google.Tests` | Google configuration and Gmail, Calendar and Tasks adapter tests using fake HTTP responses. No real accounts or host. |
+| `tests/TayOs.Provider.Microsoft.Tests` | Microsoft configuration and Outlook mail, calendar and To Do adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Agents.Tests` | Agent runs module tests: admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.News.Tests` | News module tests: fetching and the SSRF policy, robots handling, refresh, OPML, subscriptions, publishers, the digest agent and the news stores, plus the News pane against the module's real inputs. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.Today.Tests` | Today module tests: the saved-source edition with modules left out, curation validation and dispatch through a recording `IChatClient`, and the daily schedule. Compiles the module's source so it can test internal types without friend access. Scheduler cases use `[PostgresFact]`. |
 | `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, reading features from places built by their links; coverage-based binding, an override link and the user's place entries; each provider's HTTP client policy; and `IDailyWeather` through `AddWeather()` with fake places and a fake forecast link. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
-| `tests/TayOs.News.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
+| `tests/TayOs.Provider.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render Queue from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Tests/CopilotSessions` | bUnit tests for the session list order and filter, event rendering as plain text, live updates with `FakeTimeProvider`, paging, not-found, loading, empty and error states using fake pane inputs. No Aspire, database or credentials. |
@@ -109,7 +109,7 @@ Every project under `src/` has one layer, listed in [`Directory.Build.targets`](
 | Host | `os-web` | Anything below. It's the only production consumer of modules and providers, and the only direct project reference to `TayOs.Data.Postgres`. |
 | Platform services | `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`, `TayOs.Data.Postgres` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET and ASP.NET Core shared frameworks. The PostgreSQL provider also references `TayOs.Data`. |
 | Modules | `TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Agents`, `TayOs.Tasks`, `TayOs.Weather`, `TayOs.Today` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET shared framework. |
-| Providers | `TayOs.Google`, `TayOs.Microsoft`, `TayOs.News.Rss`, `TayOs.Weather.OpenMeteo`, `TayOs.Weather.Noaa` | The same as modules. |
+| Providers | `TayOs.Provider.Google`, `TayOs.Provider.Microsoft`, `TayOs.Provider.Rss`, `TayOs.Provider.OpenMeteo`, `TayOs.Provider.Noaa` | The same as modules. |
 | Shared | `TayOs.Core`, `TayOs.Plugins`, `TayOs.Panes`, `TayOs.ServiceDefaults`, `TayOs.AppHost` | What their own project checks allow. None references the layers above. |
 
 A module never references another module or a provider, and a provider never references its module:
@@ -145,19 +145,19 @@ assembly's exported types against its reviewed list, the host's types and folder
 #### Adding a feature or plugin
 
 Every new feature or plugin starts as its own `TayOs.<Area>` module, with any sources it reads in
-`TayOs.<Area>.<Source>` providers, and one `Add<Area>()` call on `ITayOsBuilder`. Add the project to
+`TayOs.Provider.<Source>` providers, and one `Add<Area>()` call on `ITayOsBuilder`. Add the project to
 its layer and package allowlist in `Directory.Build.targets` and its entry point to `ProviderBoundaryTests`.
 The host only adds a pane input adapter in `Components/Panes/<Pane>/<Pane>PaneInputs.cs` and the
 registration call in `Program.cs`. See [adding a module](#adding-a-module) and
 [adding a provider assembly](#adding-a-provider-assembly).
 
-Projects are named `TayOs.<Area>[.<Provider>]`:
+Modules are named `TayOs.<Area>` and providers `TayOs.Provider.<Name>`, in `src/Providers/`:
 
 - A module is `TayOs.<Area>`, such as `TayOs.Mail` or `TayOs.Weather`.
-- A provider that serves only one module is named for that module and its source:
-  `TayOs.<Area>.<Source>`, such as `TayOs.News.Rss` or `TayOs.Weather.OpenMeteo`.
+- A provider that serves only one module is named for its source:
+  `TayOs.Provider.<Source>`, such as `TayOs.Provider.Rss` or `TayOs.Provider.OpenMeteo`.
 - A provider that serves several modules through a connected account is named for its vendor:
-  `TayOs.<Vendor>`, such as `TayOs.Microsoft` (Outlook mail and calendar) or `TayOs.Google`.
+  `TayOs.Provider.<Vendor>`, such as `TayOs.Provider.Microsoft` (Outlook mail and calendar) or `TayOs.Provider.Google`.
 
 #### Module and provider ownership
 
@@ -1177,7 +1177,7 @@ feeds and lists in the job payload, and the `AgentWorkflow` registration through
 runs admit and run the News digest. Its `ResultProjector` maps the saved `NewsDigest` to the text and links agent run
 history shows, so `TayOs.Agents` never decodes it; workflows without a projector use the standard summary.
 News also registers the `tayos.news` read tool and its feed scope. Feed providers keep their own state: News calls each registered
-`IDbFeedStateCleanup` in the transaction that removes a feed or list, so `TayOs.News.Rss` needs no
+`IDbFeedStateCleanup` in the transaction that removes a feed or list, so `TayOs.Provider.Rss` needs no
 foreign key to a News table.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
@@ -1213,7 +1213,7 @@ same run. If a feed's stored credential revision differs from the bound revision
 reconnect on another instance, the job rebinds before reading and saves only against the revision
 the entry was bound with.
 
-`TayOs.News.Rss` parses the document and supplies an opaque pending state update. Both news stores
+`TayOs.Provider.Rss` parses the document and supplies an opaque pending state update. Both news stores
 apply it on their user context in the transaction that saves the read. The RSS provider ignores
 cached state from earlier credential revisions, and its `IDbFeedStateCleanup` removes the state when
 the source is unfollowed.
@@ -1331,8 +1331,8 @@ weather store. Each place is then added to the user's features with `AddKeyed(id
 The store publishes an owner change when a place is saved, renamed, removed or made the default; the
 places' `ChangeToken` fires and the next read rebuilds them all.
 
-`TayOs.Weather.OpenMeteo` binds `IForecastFeature`, which carries its `WeatherCredit`, everywhere.
-`TayOs.Weather.Noaa` binds `IRadarFeature` and
+`TayOs.Provider.OpenMeteo` binds `IForecastFeature`, which carries its `WeatherCredit`, everywhere.
+`TayOs.Provider.Noaa` binds `IRadarFeature` and
 `IAlertFeature` only inside NOAA/NWS coverage. Coverage is the provider's own check on the coordinates
 and makes no network call; a covered point the service rejects still reads as not covered. Readers
 treat a missing radar or alert feature as not covered and a missing forecast as unavailable. A module
@@ -1342,7 +1342,7 @@ stays a module service, `IWeatherPlaceSearch`.
 
 ### Worked examples
 
-**Provider link.** In `TayOs.Weather.OpenMeteo/OpenMeteoProvider.cs`, implement
+**Provider link.** In `src/Providers/TayOs.Provider.OpenMeteo/OpenMeteoProvider.cs`, implement
 `IFeatureProvider<IWeatherPlaceFeatureContext>` in an internal `OpenMeteoForecastLink`. Inject the
 provider dependency and use the host's coordinates to construct the feature without retaining the
 context:
@@ -1466,8 +1466,8 @@ the OAuth request stands in for the response. A write scope includes read in its
 provider consent never expands a narrower selection. Replacing a grant invalidates previews and prepared
 operations bound to its previous revision. The provider's app permissions page handles revoking its consent separately.
 
-Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
-while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label, and its
+Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/Providers/TayOs.Provider.Google`,
+while `GraphAccountProvider` lives in `src/Providers/TayOs.Provider.Microsoft`. A provider owns its kind and label, and its
 account link (`GoogleAccountFeatures` or `GraphAccountFeatures`) adds the features one account has. The
 bound collection is the only record of what an account can do; there's no separate list of supported
 features. Its static `ReadConfiguration` builds an
@@ -1488,8 +1488,8 @@ Add a provider link as described in
 `IAccountFeatureContext` chain and feed sources the `IFeedFeatureContext` chain.
 
 Create the provider as a class library referencing `TayOs.Core` and `TayOs.Plugins`
-(plus any necessary provider SDK packages). Name it `TayOs.<Area>.<Source>` when it serves one module,
-or `TayOs.<Vendor>` when it serves several modules through a connected account; see
+(plus any necessary provider SDK packages). Put it in `src/Providers/` and name it `TayOs.Provider.<Source>` when it serves one module,
+or `TayOs.Provider.<Vendor>` when it serves several modules through a connected account; see
 [assembly layering](#assembly-layering). It implements contracts from Core, never from its module. Do not reference the web host, other providers or the
 ASP.NET Core framework, and do not add friend assemblies. Keep implementation types internal;
 only the `ITayOsBuilder` extension class and any public options should be exposed.
@@ -1610,13 +1610,13 @@ To add a feature:
 ## Microsoft Graph requests
 
 Outlook mail, calendar and Microsoft To Do requests use the official Microsoft Graph .NET SDK through
-`GraphSdkSession` in `src/TayOs.Microsoft`. It wraps the caller's typed
+`GraphSdkSession` in `src/Providers/TayOs.Provider.Microsoft`. It wraps the caller's typed
 `HttpClient` with one connected-account grant, sends the grant only to `https://graph.microsoft.com`,
 adds no SDK retry or redirect middleware, and fails a claims challenge instead of re-sending the
 request. Build requests with the SDK's v1.0 request builders. Send a provider continuation link
 with `GraphSdkSession.Get` only after checking it with `IsGraphEndpoint`. `SendAsync` returns typed
 results with the raw JSON root. `SendRawAsync` returns the response so an adapter can keep its own
-status mapping and JSON validation. SDK types stay in `TayOs.Microsoft`, out of the host, Core, Data and Panes.
+status mapping and JSON validation. SDK types stay in `TayOs.Provider.Microsoft`, out of the host, Core, Data and Panes.
 Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
 
 Microsoft To Do reads follow `/me/todo` continuation links only on the original collection path.
@@ -1633,14 +1633,14 @@ removed. Tokens are never logged.
 ## Gmail, Google Calendar and Google Tasks requests
 
 Gmail, Google Calendar and Google Tasks requests use the official Gmail v1, Calendar v3 and Tasks v1 .NET clients through
-`GoogleSdkSession` in `src/TayOs.Google`. Build each request with the SDK's
+`GoogleSdkSession` in `src/Providers/TayOs.Provider.Google`. Build each request with the SDK's
 request builders and decode responses into its models, but send it with `SendRawAsync` or
 `GetAsync`, which send it once through the caller's typed `HttpClient` with one connected-account
 grant, only to `gmail.googleapis.com`, `tasks.googleapis.com` or `www.googleapis.com`. The SDK's own transport, with its
 retries, back-off, redirects and credential refresh, refuses to send, so a write can't be replayed.
 `GetAsync` keeps the Inbox readers' status mapping and returns the provider's error text for the
 adapter's own failure mapping. An unreadable success throws `GooglePayloadException`. SDK types
-stay in `TayOs.Google`, out of the host, Core, Data and Panes. The host supplies the HTTP transport
+stay in `TayOs.Provider.Google`, out of the host, Core, Data and Panes. The host supplies the HTTP transport
 and the shared HTML-to-text converter. Token refresh and the OIDC userinfo lookup are
 part of the OAuth flow and don't use the SDK.
 

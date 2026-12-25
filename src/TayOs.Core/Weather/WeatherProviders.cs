@@ -23,7 +23,7 @@ public interface IWeatherPlace : IFeatureHost
 /// </summary>
 public interface IWeatherPlaceFeatureContext : IFeatureContext<IWeatherPlace>;
 
-/// <summary>The place's current conditions and forecast, from a forecast provider such as <c>TayOs.Weather.OpenMeteo</c>.</summary>
+/// <summary>The place's current conditions and forecast, from a forecast provider such as <c>TayOs.Provider.OpenMeteo</c>.</summary>
 public interface IForecastFeature
 {
     /// <summary>The attribution the provider's terms require, shown in the Weather pane.</summary>
@@ -33,21 +33,21 @@ public interface IForecastFeature
     Task<WeatherReport> ReadWeatherAsync(CancellationToken ct);
 }
 
-/// <summary>Recent precipitation radar centered on the place, from a radar provider such as <c>TayOs.Weather.Noaa</c>.</summary>
+/// <summary>Recent precipitation radar centered on the place, from a radar provider such as <c>TayOs.Provider.Noaa</c>.</summary>
 public interface IRadarFeature
 {
     /// <exception cref="RadarUnavailableException">The provider is unavailable.</exception>
     Task<RadarReport> ReadRadarAsync(CancellationToken ct);
 }
 
-/// <summary>Active official alerts for the place, from an alert provider such as <c>TayOs.Weather.Noaa</c>.</summary>
+/// <summary>Active official alerts for the place, from an alert provider such as <c>TayOs.Provider.Noaa</c>.</summary>
 public interface IAlertFeature
 {
     /// <exception cref="AlertsUnavailableException">The provider is unavailable.</exception>
     Task<AlertReport> ReadAlertsAsync(CancellationToken ct);
 }
 
-/// <summary>Place search, which isn't tied to a saved place. Implemented by a forecast provider such as <c>TayOs.Weather.OpenMeteo</c>.</summary>
+/// <summary>Place search, which isn't tied to a saved place. Implemented by a forecast provider such as <c>TayOs.Provider.OpenMeteo</c>.</summary>
 public interface IWeatherPlaceSearch
 {
     /// <exception cref="WeatherUnavailableException">The provider is unavailable.</exception>
