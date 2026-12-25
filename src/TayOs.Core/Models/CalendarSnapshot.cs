@@ -5,6 +5,7 @@ public sealed record CalendarEvent(string Id, string? MeetingId, string Title,
     string Availability, string Response, bool IsCancelled)
 {
     public bool HasUnknownAllDayDates { get; init; }
+    public bool IsFloating { get; init; }
     public string? WebLink { get; init; }
 
     /// <summary>The provider's display text for where the event takes place, or null when it has none.</summary>
@@ -13,6 +14,19 @@ public sealed record CalendarEvent(string Id, string? MeetingId, string Title,
     public bool BlocksTime => !IsCancelled && AllDayStart is null && !HasUnknownAllDayDates && End > Start
         && !string.Equals(Availability, "free", StringComparison.OrdinalIgnoreCase)
         && !string.Equals(Response, "declined", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Resolve a floating event's wall-clock times in the viewer's zone.</summary>
+    public CalendarEvent ResolveFloating(TimeZoneInfo zone) => IsFloating
+        ? this with { Start = Resolve(Start.DateTime, zone), End = Resolve(End.DateTime, zone), IsFloating = false }
+        : this;
+
+    private static DateTimeOffset Resolve(DateTime wall, TimeZoneInfo zone)
+    {
+        var before = wall;
+        while (zone.IsInvalidTime(before)) before = before.AddMinutes(-1);
+        var offset = zone.IsAmbiguousTime(before) ? zone.GetAmbiguousTimeOffsets(before).Max() : zone.GetUtcOffset(before);
+        return new DateTimeOffset(wall, offset);
+    }
 }
 
 public sealed record ProviderCalendar(string Id, string Name, CalendarEvent[] Events);

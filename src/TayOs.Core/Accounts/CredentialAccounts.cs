@@ -24,7 +24,7 @@ public interface ICredentialAccountProvider : IAccountProvider
 
     /// <summary>
     /// Verify the selected access through a read using the supplied authenticated client.
-    /// Return a stable, non-secret account identity, or null if verification failed.
+    /// Return a stable, non-secret identity and safe default display name, or null if verification failed.
     /// </summary>
-    Task<string?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct);
+    Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct);
 }

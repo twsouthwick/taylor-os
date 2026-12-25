@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TayOs.Accounts;
+using TayOs.Calendar;
 using TayOs.Components.Panes.Layout;
 using TayOs.Mail;
 using TayOs.Models;
@@ -113,6 +114,13 @@ public sealed class AccountsTab : ControlPane
             account = account with { AddAccess = access };
         }
         var latest = Context.WorkItems.Where(item => item.ConnectionAlias == account.Alias).MaxBy(item => item.UpdatedAt);
+        if (account.Access.HasFlag(ConnectedAccountAccess.CalendarRead)
+            && Context.WorkItems.Where(item => item.ConnectionAlias == account.Alias && item.Kind == CalendarJobs.Sync
+                && item.Status is WorkItemStatus.Completed or WorkItemStatus.Failed).MaxBy(item => item.UpdatedAt)
+                is { Status: WorkItemStatus.Failed } refresh)
+        {
+            account = account with { CalendarSyncWarning = refresh.Message };
+        }
         return account.Provider?.CredentialFields is null && latest is { Status: WorkItemStatus.Reconnect }
             ? account with { NeedsReconnect = true }
             : account;

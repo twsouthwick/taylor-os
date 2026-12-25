@@ -387,24 +387,29 @@ internal static class CredentialAccountEndpoints
         if (credential is null)
             return Outcome("credential-invalid");
 
-        string? identity;
+        var names = form["displayName"];
+        var name = names.FirstOrDefault()?.Trim();
+        if (names.Count > 1 || name is { Length: > 256 } || name?.Any(char.IsControl) == true)
+            return Outcome("credential-invalid");
+
+        ProviderAccount? profile;
         try
         {
-            identity = await http.VerifyAsync(provider, credential, access, ct);
+            profile = await http.VerifyAsync(provider, credential, access, ct);
         }
         catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or FormatException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             return Outcome("credential-verification-failed");
         }
-        if (string.IsNullOrWhiteSpace(identity) || identity.Length > 255)
+        if (profile is null || string.IsNullOrWhiteSpace(profile.Id) || profile.Id.Length > 255)
             return Outcome("credential-verification-failed");
 
         if (!sessions.IsActive(sessionId))
             return Results.Forbid();
         var store = context.RequestServices.GetRequiredKeyedService<ICredentialAccountStore>(providerId);
-        var display = credential.Address.GetLeftPart(UriPartial.Authority);
-        var saved = await store.SaveCredentialAsync(target, new(identity, display), credential, access, ct);
+        var display = string.IsNullOrEmpty(name) ? profile.DisplayName : name;
+        var saved = await store.SaveCredentialAsync(target, profile with { DisplayName = display }, credential, access, ct);
         return Outcome(saved.Outcome switch
         {
             "already-connected" => "credential-already-connected",

@@ -12,6 +12,10 @@
                     @ReconnectMessage
                 </p>
             }
+            else if (Account.CalendarSyncWarning is { } warning)
+            {
+                <p class="account-card__warning" role="status">@warning</p>
+            }
         </div>
     </div>
     @if ((Account.ChangeAccessAction is not null && Account.Provider is not null) || Calendars is not null || ShowFolders)
@@ -23,7 +27,7 @@
                                     Summary="@AccessSummary"
                                     Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)" FocusOnOpen="@(Account.Setup is not null)">
                     <AccountAccessChooser @key="(Account.Access, Account.AddAccess, Account.Setup)" Provider="accountProvider" Action="@changeAction"
-                                          Initial="@(Account.Access | SuggestedRead)" Setup="Account.Setup" />
+                                          Initial="@(Account.Access | SuggestedRead)" Setup="Account.Setup" DisplayName="@Account.DisplayName" />
                     @if (accountProvider.PermissionsUrl is { } permissions)
                     {
                         <p class="account-card__notice">Changes here apply to Taylor OS. To revoke permissions at the provider too,

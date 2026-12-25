@@ -53,10 +53,15 @@ until you confirm that review. For deleted junk whose sender signed a one-click 
 It's off until you choose it, sends one HTTPS request to the signed address and never sends email or
 opens a link. Activity reports the outcome with the signing domain only, never the unsubscribe address.
 
-Open **Calendar** for a read-only week or day view of your selected Outlook and Google calendars.
+Open **Calendar** for a read-only week or day view of your selected Outlook, Google and subscribed calendars.
 Open an event to see its details. The **Calendars** drawer shows sync freshness and lets you
 refresh your calendars or change which ones Taylor OS uses. The Calendar pane doesn't offer
 import or clear actions.
+
+To subscribe to a calendar feed, go to **Settings → Accounts → Add account → ICS calendar** and
+paste its `https://` or `webcal://` link. The calendar's published name is used unless you enter a
+display name. You can change it under **Update credentials**. Taylor OS hides the saved link and
+keeps the last cached agenda if a refresh fails.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the header's theme picker to
 choose **System** (follows your device), **Paper** (light blue and white), or **Midnight** (dark navy).
