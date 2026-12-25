@@ -91,19 +91,20 @@ public sealed partial class FeedXmlTests
         ReadAsync<IFeedEntriesFeature, FeedRead<FeedItem, FeedMetadata>>(FeedSourceKind.Feed, xml, charset, feature => feature.ReadAsync(default));
 
     private static async Task<TResult> ReadAsync<TFeature, TResult>(FeedSourceKind kind, byte[] xml, string? charset,
-        Func<TFeature, Task<TResult>> read) where TFeature : class
+        Func<TFeature, Task<TResult>> read, Uri? feedUrl = null) where TFeature : class
     {
+        var url = feedUrl ?? FeedUrl;
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddRss();
         builder.Services.AddSingleton<IUserDbContextFactory, UnavailableContextFactory>();
         await using var services = builder.Services.BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
         var features = new FeatureCollection();
-        var context = new TestFeedContext(new TestFeedSource(Guid.Empty, kind, FeedUrl, features), scope.ServiceProvider,
+        var context = new TestFeedContext(new TestFeedSource(Guid.Empty, kind, url, features), scope.ServiceProvider,
             Guid.NewGuid(), (validators, _) =>
             {
                 Assert.Null(validators);
-                return Task.FromResult(new FeedResponse(FeedUrl, FeedUrl, xml, charset, new FeedValidators(FeedUrl.AbsoluteUri, null, null)));
+                return Task.FromResult(new FeedResponse(url, url, xml, charset, new FeedValidators(url.AbsoluteUri, null, null)));
             });
         await scope.ServiceProvider.GetRequiredService<IFeatureChain<IFeedFeatureContext>>().AddFeaturesAsync(context, default);
         return await read(Assert.IsAssignableFrom<TFeature>(features.Get<TFeature>()));

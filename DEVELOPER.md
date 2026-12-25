@@ -1311,6 +1311,12 @@ straight to `https://www.youtube.com/feeds/videos.xml?channel_id=…` or `?playl
 the page's canonical link or channel metadata; if that fails, it asks the owner for the channel's
 `/channel/UC…` link. No API key or sign-in is used.
 
+To follow Washington State Department of Transportation press releases, choose **WSDOT news**
+in News settings under **Find a site's feed** and enter `WSDOT` or `https://wsdot.wa.gov/`.
+The helper resolves the official `https://wsdot.wa.gov/rss.xml` feed without looking up a page.
+Select the candidate to preview it, then confirm **Follow feed**. It uses the same feed policies
+as a directly entered RSS URL.
+
 #### Robots exemptions
 
 News checks the publisher's robots.txt before every fetch. Some publishers serve feeds to feed
