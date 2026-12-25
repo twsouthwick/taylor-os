@@ -23,6 +23,8 @@ public sealed class AccountsTab : ControlPane
     private bool _hasFolderSelection;
     private PaneAccount[] _accounts = [];
     private Dictionary<string, CalendarAccount> _calendars = [];
+    private IReadOnlySet<string> _unsuccessfulSyncs = new HashSet<string>();
+    private int _syncStatusLoadVersion;
     private bool _calendarBusy;
     private AccountCalendarError? _calendarError;
     private bool _calendarsUnavailable;
@@ -41,8 +43,11 @@ public sealed class AccountsTab : ControlPane
         _hasFolderSelection = Services.GetService<IMailFolderSelection>() is not null;
         Watch(ChangeTopic.Account(), LoadAsync);
         if (_calendarSource is not null)
+        {
             Watch(CalendarChangeTopics.Calendar(), LoadCalendarsAsync);
-        return Task.WhenAll(LoadAsync(), LoadCalendarsAsync());
+            Watch(ChangeTopic.Jobs, LoadSyncStatusesAsync);
+        }
+        return Task.WhenAll(LoadAsync(), LoadCalendarsAsync(), LoadSyncStatusesAsync());
     }
 
     protected override IEnumerable<PaneControl> DescribeControls()
@@ -114,16 +119,32 @@ public sealed class AccountsTab : ControlPane
             account = account with { AddAccess = access };
         }
         var latest = Context.WorkItems.Where(item => item.ConnectionAlias == account.Alias).MaxBy(item => item.UpdatedAt);
-        if (account.Access.HasFlag(ConnectedAccountAccess.CalendarRead)
-            && Context.WorkItems.Where(item => item.ConnectionAlias == account.Alias && item.Kind == CalendarJobs.Sync
-                && item.Status is WorkItemStatus.Completed or WorkItemStatus.Failed).MaxBy(item => item.UpdatedAt)
-                is { Status: WorkItemStatus.Failed } refresh)
+        if (account.Access.HasFlag(ConnectedAccountAccess.CalendarRead) && _unsuccessfulSyncs.Contains(account.Alias))
         {
-            account = account with { CalendarSyncWarning = refresh.Message };
+            account = account with { CalendarSyncWarning = "The latest calendar refresh did not complete." };
         }
         return account.Provider?.CredentialFields is null && latest is { Status: WorkItemStatus.Reconnect }
             ? account with { NeedsReconnect = true }
             : account;
+    }
+
+    private async Task LoadSyncStatusesAsync()
+    {
+        if (_calendarSource is not { } source) return;
+        var version = ++_syncStatusLoadVersion;
+        try
+        {
+            var unsuccessful = await source.ReadUnsuccessfulSyncsAsync(Lifetime);
+            if (version == _syncStatusLoadVersion && !Lifetime.IsCancellationRequested)
+                _unsuccessfulSyncs = unsuccessful;
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception) || Failures.IsSavedDataUnavailable(exception))
+        {
+            Logger.LogWarning("Could not load calendar refresh statuses ({FailureType}).", exception.GetType().Name);
+        }
     }
 
     private async Task LoadCalendarsAsync()

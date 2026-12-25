@@ -92,6 +92,36 @@ public sealed class IcsProviderTests
         Assert.Equal([Day(27).AddHours(9), Day(28).AddHours(11), Day(29).AddHours(11)],
             calendar.Events.Select(item => item.Start));
         Assert.Equal(Day(29).AddHours(13), calendar.Events[2].End);
+        Assert.All(calendar.Events, item => Assert.Equal("series", item.MeetingId));
+        Assert.Equal(3, calendar.Events.DistinctBy(item => item.Id).Count());
+    }
+
+    [Theory]
+    [InlineData("20270314T013000", "DURATION:PT2H", 2)]
+    [InlineData("20270313T023000", "DURATION:P1DT2H", 26)]
+    [InlineData("20270313T033000", "DURATION:P1DT2H", 25)]
+    [InlineData("20270314T013000", "DTEND:20270314T033000", 1)]
+    public async Task ResolvesFloatingDurationsAcrossDaylightSaving(string start, string end, int elapsedHours)
+    {
+        var body = $"""
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            PRODID:-//Taylor OS tests//Floating duration fixture//EN
+            BEGIN:VEVENT
+            UID:floating-duration
+            DTSTART:{start}
+            {end}
+            END:VEVENT
+            END:VCALENDAR
+            """;
+        using var host = CreateHost();
+        using var client = Client(_ => new(HttpStatusCode.OK) { Content = new StringContent(body) });
+        var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
+        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(13), Day(16), default));
+        var item = Assert.Single(calendar.Events);
+        Assert.True(item.IsFloating);
+        var resolved = item.ResolveFloating(TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles"));
+        Assert.Equal(TimeSpan.FromHours(elapsedHours), resolved.End - resolved.Start);
     }
 
     [Fact]

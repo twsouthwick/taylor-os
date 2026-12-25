@@ -111,23 +111,30 @@ internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset 
             throw IcsFeed.Unreadable("window limit");
         var identity = slot is { } value ? $"{value.ToString(CultureInfo.InvariantCulture)}:{item.Uid}" : $":{item.Uid}";
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        events.Add(new(id, null, string.IsNullOrWhiteSpace(item.Summary) ? "(Untitled event)" : item.Summary,
+        var floating = start.HasTime && start.IsFloating && _floatingZone is null;
+        var duration = FindDuration(item, period);
+        events.Add(new(id, item.Uid, string.IsNullOrWhiteSpace(item.Summary) ? "(Untitled event)" : item.Summary,
             begins, ends, start.HasTime ? null : start.Date, start.HasTime ? null : DateOnly.FromDateTime(ends.UtcDateTime),
             string.Equals(item.Transparency, "TRANSPARENT", StringComparison.OrdinalIgnoreCase) ? "free" : "busy", "", false)
         {
             Location = item.Location,
-            IsFloating = start.HasTime && start.IsFloating && _floatingZone is null
+            IsFloating = floating,
+            FloatingDurationDays = floating && duration is { } explicitDuration ? Days(explicitDuration) : null
         });
     }
+
+    private static Duration? FindDuration(IcalEvent item, Period? period) =>
+        period?.EndTime is not null ? null : period?.Duration ?? item.Duration;
+
+    private static int Days(Duration duration) => checked((duration.Weeks ?? 0) * 7 + (duration.Days ?? 0));
 
     private DateTimeOffset End(IcalEvent item, CalDateTime start, Period? period)
     {
         if (period?.EndTime is { } periodEnd)
             return Instant(periodEnd);
-        if ((period?.Duration ?? item.Duration) is { } duration)
+        if (FindDuration(item, period) is { } duration)
         {
-            var days = checked((duration.Weeks ?? 0) * 7 + (duration.Days ?? 0));
-            return Instant(start.AddDays(days)).AddHours(duration.Hours ?? 0)
+            return Instant(start.AddDays(Days(duration))).AddHours(duration.Hours ?? 0)
                 .AddMinutes(duration.Minutes ?? 0).AddSeconds(duration.Seconds ?? 0);
         }
         if (item.DtEnd is { } end && item.DtStart is { } first)

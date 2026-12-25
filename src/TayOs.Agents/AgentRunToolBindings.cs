@@ -29,8 +29,8 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
         return scope?.ToolLabel ?? requirement.UnavailableLabel ?? requirement.Id;
     }
 
-    public AgentRunToolSession OpenSession(AgentRunAuthorization authorization, Action requireInference, CancellationToken ct) =>
-        new(services, this, authorization, requireInference, ct, failures);
+    public AgentRunToolSession OpenSession(AgentRunAuthorization authorization, Action requireInference, CancellationToken ct,
+        TimeZoneInfo? timeZone = null) => new(services, this, authorization, requireInference, ct, failures, timeZone);
 
     public async Task ValidateSelectionAsync(AgentRunToolSelection selection, CancellationToken ct) =>
         _ = await BindAsync(user.User.Id, selection, ct);
@@ -108,7 +108,8 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
 }
 
 internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToolBindings bindings,
-    AgentRunAuthorization authorization, Action requireInference, CancellationToken runToken, ITransientFailureDetector failures)
+    AgentRunAuthorization authorization, Action requireInference, CancellationToken runToken, ITransientFailureDetector failures,
+    TimeZoneInfo? timeZone = null)
 {
     internal const int MaxResultBytes = 16 * 1024;
     private const int MaxArgumentsBytes = 4 * 1024;
@@ -140,7 +141,8 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     internal async ValueTask<AgentReadItem[]> ReadBriefingAsync(AgentRunToolBindings.Binding selected, CancellationToken ct) =>
         await ReadCheckedAsync(selected, async token =>
         {
-            var items = await selected.Tool.ReadBriefingAsync(services, authorization.OwnerId, selected.Resource, token).WaitAsync(token);
+            var items = await selected.Tool.ReadBriefingAsync(services, authorization.OwnerId, selected.Resource, token, timeZone)
+                .WaitAsync(token);
             if (items is null || items.Any(item => item?.Excerpt is null))
             {
                 throw new AgentToolContractException("A briefing source returned invalid excerpts.");
@@ -162,7 +164,8 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             {
                 throw new JobFailedException("agent_tool_contract", "The agent supplied too much tool input.");
             }
-            var result = await selected.Tool.ReadAsync(services, authorization.OwnerId, selected.Resource, input, token).WaitAsync(token);
+            var result = await selected.Tool.ReadAsync(services, authorization.OwnerId, selected.Resource, input, token, timeZone)
+                .WaitAsync(token);
             CheckSize(result);
             return result;
         }, ct);

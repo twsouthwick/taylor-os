@@ -58,21 +58,42 @@ internal sealed class CalendarAgentScope(ICalendarAgenda agenda, ITayOsUser user
     public override string Describe(AgentCalendarResource resource) => $"Calendar on {resource.AccountAlias}";
 }
 
-internal sealed class ReadAgentCalendar(TimeProvider clock, ICalendarAgenda agenda)
-    : IAgentToolHandler<AgentCalendarResource, RecentItemsArguments, AgentExcerpts>
+internal sealed record CalendarItemsArguments(int? Limit = null, string? TimeZoneId = null)
 {
-    public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentCalendarResource> context, RecentItemsArguments arguments,
-        CancellationToken ct) => new([.. (await ReadItemsAsync(context.Resource, arguments, ct)).Select(item => item.Excerpt)]);
+    public int GetCount() => new RecentItemsArguments(Limit).GetCount();
+    public static bool Valid(CalendarItemsArguments arguments) =>
+        RecentItemsArguments.Valid(new(arguments.Limit))
+        && (arguments.TimeZoneId is null || arguments.TimeZoneId.Length <= 64 && arguments.Zone() is not null);
 
-    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentCalendarResource selected, RecentItemsArguments arguments, CancellationToken ct)
+    public TimeZoneInfo? Zone() => TimeZoneId is { } id && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone)
+        ? zone : null;
+}
+
+internal sealed class ReadAgentCalendar(TimeProvider clock, ICalendarAgenda agenda)
+    : IAgentToolHandler<AgentCalendarResource, CalendarItemsArguments, AgentExcerpts>
+{
+    public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentCalendarResource> context, CalendarItemsArguments arguments,
+        CancellationToken ct) => new([.. (await ReadItemsAsync(context, arguments, ct)).Select(item => item.Excerpt)]);
+
+    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentToolContext<AgentCalendarResource> context,
+        CalendarItemsArguments arguments, CancellationToken ct)
     {
+        var selected = context.Resource;
         var selection = await agenda.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct)
             ?? throw new AgentToolAccessException();
         var now = clock.GetUtcNow();
-        // Adapters preserve shifted end instants and represent date-only bounds as exclusive UTC midnights.
-        return [.. selection.Calendar.Events.Where(item => !item.IsCancelled && item.End > now)
-            .OrderBy(item => item.Start).ThenBy(item => item.Id, StringComparer.Ordinal).Take(arguments.GetCount())
-            .Select(item => new AgentReadItem(AgentExcerpts.Item(item.Id, item.Title, item.Start), item.WebLink))];
+        var zone = context.TimeZone ?? arguments.Zone();
+        // Background briefings have no device zone. Keep unresolved events that could still be upcoming,
+        // and report the wall time rather than giving those events an invented UTC timestamp.
+        var earliestPossibleWallEnd = now.UtcDateTime.AddHours(-14);
+        return [.. selection.Calendar.Events.Select(item => zone is null ? item : item.ResolveFloating(zone))
+            .Where(item => !item.IsCancelled && (item.IsFloating ? item.End.DateTime > earliestPossibleWallEnd : item.End > now))
+            .OrderBy(item => item.IsFloating ? item.Start.DateTime : item.Start.UtcDateTime)
+            .ThenBy(item => item.Id, StringComparer.Ordinal).Take(arguments.GetCount())
+            .Select(item => new AgentReadItem(item.IsFloating
+                ? AgentExcerpts.Item(item.Id, item.Title, null,
+                    FormattableString.Invariant($"Local time (floating): {item.Start.DateTime:yyyy-MM-dd HH:mm}"))
+                : AgentExcerpts.Item(item.Id, item.Title, item.Start), item.WebLink))];
     }
 }
 
@@ -83,9 +104,9 @@ internal static class CalendarAgentTools
         internal ITayOsBuilder AddCalendarAgentTools() =>
             builder.Builder.Services.Any(service => service.ServiceType == typeof(ReadAgentCalendar)) ? builder
             : builder.AddAgentToolScope<AgentCalendarResource, CalendarAgentScope>()
-                .AddAgentTool<ReadAgentCalendar, AgentCalendarResource, RecentItemsArguments, AgentExcerpts>(
-                    "tayos.calendar", "Read upcoming events from the selected calendar's saved agenda. Limit 1-10, default 5.",
-                    RecentItemsArguments.Valid, AgentExcerpts.Valid,
-                    (reader, context, ct) => reader.ReadItemsAsync(context.Resource, new(), ct));
+                .AddAgentTool<ReadAgentCalendar, AgentCalendarResource, CalendarItemsArguments, AgentExcerpts>(
+                    "tayos.calendar", "Read upcoming events from the selected calendar's saved agenda. Limit 1-10, default 5. If the user's time zone is known, pass its IANA timeZoneId for floating events.",
+                    CalendarItemsArguments.Valid, AgentExcerpts.Valid,
+                    (reader, context, ct) => reader.ReadItemsAsync(context, new(), ct));
     }
 }

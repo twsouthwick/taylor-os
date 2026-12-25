@@ -61,7 +61,9 @@ import or clear actions.
 To subscribe to a calendar feed, go to **Settings → Accounts → Add account → ICS calendar** and
 paste its `https://` or `webcal://` link. The calendar's published name is used unless you enter a
 display name. You can change it under **Update credentials**. Taylor OS hides the saved link and
-keeps the last cached agenda if a refresh fails.
+keeps the last cached agenda if a refresh fails. Accounts shows a warning until a later refresh
+succeeds. Events published without a time zone use your device's zone in Calendar and Today.
+Scheduled agents use their schedule's zone; agents without a known zone report those events as local times.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the header's theme picker to
 choose **System** (follows your device), **Paper** (light blue and white), or **Midnight** (dark navy).

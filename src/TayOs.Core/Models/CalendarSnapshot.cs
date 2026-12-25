@@ -6,6 +6,8 @@ public sealed record CalendarEvent(string Id, string? MeetingId, string Title,
 {
     public bool HasUnknownAllDayDates { get; init; }
     public bool IsFloating { get; init; }
+    /// <summary>Nominal days in a floating duration. The remaining time is exact; null means the end is a wall time.</summary>
+    public int? FloatingDurationDays { get; init; }
     public string? WebLink { get; init; }
 
     /// <summary>The provider's display text for where the event takes place, or null when it has none.</summary>
@@ -16,9 +18,16 @@ public sealed record CalendarEvent(string Id, string? MeetingId, string Title,
         && !string.Equals(Response, "declined", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Resolve a floating event's wall-clock times in the viewer's zone.</summary>
-    public CalendarEvent ResolveFloating(TimeZoneInfo zone) => IsFloating
-        ? this with { Start = Resolve(Start.DateTime, zone), End = Resolve(End.DateTime, zone), IsFloating = false }
-        : this;
+    public CalendarEvent ResolveFloating(TimeZoneInfo zone)
+    {
+        if (!IsFloating) return this;
+
+        var start = Resolve(Start.DateTime, zone);
+        var end = FloatingDurationDays is { } days
+            ? (days == 0 ? start : Resolve(Start.DateTime.AddDays(days), zone)) + (End - Start - TimeSpan.FromDays(days))
+            : Resolve(End.DateTime, zone);
+        return this with { Start = start, End = end, IsFloating = false, FloatingDurationDays = null };
+    }
 
     private static DateTimeOffset Resolve(DateTime wall, TimeZoneInfo zone)
     {
