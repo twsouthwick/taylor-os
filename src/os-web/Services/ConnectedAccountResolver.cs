@@ -26,7 +26,7 @@ internal sealed class ConnectedAccountResolver(
 
     public async Task<IConnectedAccount?> BindAsync(ITayOsUser user, AccountGrant grant, IChangeToken changed, CancellationToken ct)
     {
-        if (settings.Kind(grant.Provider) is not { } kind)
+        if ((grant.LocalProvider ?? settings.Kind(grant.Provider)) is not { } kind)
             return null;
 
         var policy = user.Providers;
@@ -34,22 +34,30 @@ internal sealed class ConnectedAccountResolver(
         Task CheckProviderAsync(CancellationToken token) => policy.RequireEnabledAsync(registration, token);
         await CheckProviderAsync(ct);
 
-        if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
+        if (grant.LocalProvider is null)
         {
-            return null;
+            if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
+                return null;
+            kind = provider.Kind;
         }
 
-        var account = new ConnectedAccount(grant.ConnectionId, provider.Kind,
-            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName,
+        var account = new ConnectedAccount(grant.ConnectionId, kind,
+            string.IsNullOrEmpty(grant.DisplayName) ? kind.Label : grant.DisplayName,
             services.GetRequiredService<FeatureHostLifetime>().CreateFeatures(), changed);
         account.Features.Set(new AccountAccess(grant.Access));
         try
         {
             IAccountFeatureContext context;
-            if (grant.Credential is { } credential)
+            HttpClient? client = null;
+            if (grant.LocalProvider is not null)
+            {
+                account.Features.Set(new LocalAccount());
+                context = new AccountFeatureContext(account, grant, null, null, scopes, services, false);
+            }
+            else if (grant.Credential is { } credential)
             {
                 var store = user.CredentialAccountStore(grant.Provider);
-                var client = services.GetRequiredService<CredentialAccountHttp>().Create(credential,
+                client = services.GetRequiredService<CredentialAccountHttp>().Create(credential,
                     token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected,
                     CheckProviderAsync);
                 context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
@@ -58,13 +66,14 @@ internal sealed class ConnectedAccountResolver(
             }
             else
             {
-                var client = http.CreateClient(HttpClientName);
+                client = http.CreateClient(HttpClientName);
                 var tokens = new DelegatedAccessTokens(user.AccountStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client,
                     CheckProviderAsync);
                 var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
                 context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
             }
-            context.RegisterForDispose(new OwnedClient(context.Http));
+            if (client is not null)
+                context.RegisterForDispose(new OwnedClient(client));
             await chain.AddFeaturesAsync(context, ct);
             return account;
         }
@@ -87,14 +96,14 @@ internal sealed class ConnectedAccountResolver(
 
 /// <summary>The context one account's feature chain runs with. Only the chain sees it.</summary>
 internal sealed class AccountFeatureContext(IConnectedAccount account, AccountGrant grant, IAccessTokenSource? tokens,
-    HttpClient http, ConnectedAccountScopes scopes, IServiceProvider services, bool isCurrentClient) : IAccountFeatureContext
+    HttpClient? http, ConnectedAccountScopes scopes, IServiceProvider services, bool isCurrentClient) : IAccountFeatureContext
 {
     public IConnectedAccount Host => account;
     public IServiceProvider Services => services;
     public ConnectedAccountAccess Access => grant.Access;
     public Guid Revision => grant.Revision;
     public IAccessTokenSource Tokens => tokens ?? throw new InvalidOperationException("This account does not use delegated tokens.");
-    public HttpClient Http => http;
+    public HttpClient Http => http ?? throw new InvalidOperationException("This account has no provider HTTP client.");
     public bool IsCurrentClient => isCurrentClient;
 
     public bool Allows(Type feature) => scopes.Allows(grant.Provider, grant.Access, feature);
@@ -150,7 +159,7 @@ internal static class ConnectedAccountResolverExtensions
         public IServiceCollection AddAccountConnections()
         {
             services.TryAddScoped(provider => new AccountConnections(provider.GetRequiredService<ITayOsUser>,
-                provider.GetServices<AccountProviderDefinition>()));
+                provider.GetServices<AccountProviderDefinition>(), provider.GetServices<ILocalAccountSource>()));
             return services;
         }
     }
@@ -187,7 +196,8 @@ internal static class ConnectedAccountResolverExtensions
     }
 }
 
-internal sealed class ConnectedAccountRevisions(IEnumerable<AccountProviderDefinition> providers, IConnectedAccountBinder binder)
+internal sealed class ConnectedAccountRevisions(IEnumerable<AccountProviderDefinition> providers, IConnectedAccountBinder binder,
+    IEnumerable<ILocalAccountSource>? local = null)
     : IConnectedAccountRevisions
 {
     public async Task<Guid?> ReadAsync<TFeature>(ITayOsUser user, string alias, CancellationToken ct) where TFeature : class
@@ -225,7 +235,7 @@ internal sealed class ConnectedAccountRevisions(IEnumerable<AccountProviderDefin
     internal async Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status, Guid? Revision)> ResolveAsync(
         ITayOsUser user, string alias, Guid? expectedRevision, CancellationToken ct)
     {
-        var accounts = new AccountConnections(user, providers);
+        var accounts = new AccountConnections(user, providers, local);
         var changed = user.Changes.Watch(ChangeTopic.Account(alias));
         if (await accounts.GetGrantAsync(alias, ct) is not { } grant || grant.ConnectionId != alias
             || grant.Revision == Guid.Empty)
@@ -271,9 +281,11 @@ internal sealed record ConnectedAccount(string Alias, AccountProviderKind Provid
 /// Routes account operations to one user's provider account stores. The user is read on the first operation, so an
 /// endpoint can take this before it checks the request's owner.
 /// </summary>
-internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<AccountProviderDefinition> providers)
+internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<AccountProviderDefinition> providers,
+    IEnumerable<ILocalAccountSource>? local = null)
 {
-    public AccountConnections(ITayOsUser user, IEnumerable<AccountProviderDefinition> providers) : this(() => user, providers)
+    public AccountConnections(ITayOsUser user, IEnumerable<AccountProviderDefinition> providers,
+        IEnumerable<ILocalAccountSource>? local = null) : this(() => user, providers, local)
     {
     }
 
@@ -282,8 +294,9 @@ internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<Acco
     public ICredentialAccountStore GetCredentialStore(string provider) => user().CredentialAccountStore(provider);
 
     private readonly string[] _providerIds = [.. providers.Select(provider => provider.Kind.Id).Order(StringComparer.Ordinal)];
+    private readonly ILocalAccountSource[] _local = [.. local ?? []];
 
-    public bool HasProviders => _providerIds.Length != 0;
+    public bool HasProviders => _providerIds.Length != 0 || _local.Length != 0;
 
     public async Task<IReadOnlyList<AccountGrant>> LoadAllAsync(CancellationToken ct)
     {
@@ -291,6 +304,10 @@ internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<Acco
         foreach (var provider in _providerIds)
         {
             accounts.AddRange(await GetStore(provider).LoadAllAsync(ct));
+        }
+        foreach (var source in _local)
+        {
+            accounts.AddRange(await source.ReadAsync(user(), null, ct));
         }
         return accounts;
     }
@@ -318,6 +335,11 @@ internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<Acco
             {
                 return grant;
             }
+        }
+        foreach (var source in _local)
+        {
+            if ((await source.ReadAsync(user(), alias, ct)).SingleOrDefault() is { } grant)
+                return grant;
         }
         return null;
     }

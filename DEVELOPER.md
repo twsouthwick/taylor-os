@@ -1005,6 +1005,20 @@ Server configuration makes an integration available; it does not grant permissio
 Each owner opts in under **Settings → Providers**. Existing connections, feeds, and places do not
 imply consent. GitHub Copilot and embeddings are separate choices.
 
+### Try Tasks without connecting an account
+
+In Development (including local Aspire), open **Settings → Providers**, select **Enable Test provider**,
+then **Enable Sample Tasks**. In **Tasks**, select **Refresh** for **Test provider (sample account)**
+to load the read-only **Sample Tasks** list. It contains open and completed examples, including
+date-only and timed deadlines. No OAuth, credentials, additional resource, or AI call is needed.
+
+Both settings start off and are saved per user. Disabling Sample Tasks hides the account and its
+Tasks; disabling the Test provider does the same without resetting the Sample Tasks setting.
+Sample tasks are not copied into saved Today Paper editions. The provider and its data are unavailable
+outside Development, even if the database was previously used in Development.
+
+### Registering integrations
+
 Account registrations declare provider identity automatically. Other provider registrations call
 `AddIntegrationProvider` with a stable ID and display name. Check `user.Providers.RequireEnabledAsync`
 with that metadata just before dispatch, including from jobs and previously bound features. Read the

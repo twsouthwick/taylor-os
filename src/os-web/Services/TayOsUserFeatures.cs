@@ -27,7 +27,8 @@ internal sealed class UserAccountLink : IFeatureProvider<IUserFeatureContext>
     {
         context.Watch(ChangeTopic.Account());
         context.Watch(IUserProviders.Changed);
-        var connections = new AccountConnections(context.Host, context.Services.GetServices<AccountProviderDefinition>());
+        var connections = new AccountConnections(context.Host, context.Services.GetServices<AccountProviderDefinition>(),
+            context.Services.GetServices<ILocalAccountSource>());
         if (connections.HasProviders)
         {
             var entries = new UserAccountEntries(context.Host, connections, context.Services);
@@ -138,7 +139,7 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
                 {
                     disabledProvider = ex.ProviderName;
                 }
-                var unavailable = account is null
+                var unavailable = account is null && grant.LocalProvider is null
                     ? new AccountProviderUnavailable(alias, grant.Provider, grant.DisplayName ?? grant.Provider, grant.Access)
                         { DisabledProviderName = disabledProvider }
                     : null;

@@ -10,7 +10,10 @@ internal sealed class EfConnectedAccountState(IEnumerable<ProviderAccountStateQu
 {
     public IQueryable<ConnectedAccountState> Query(TayOsDbContextBase db)
     {
-        var accounts = providers.Select(provider => provider.Query(db)).Aggregate(
+        var accounts = providers.Select(provider => provider.RequiredProviderOptIn is { } id
+            ? provider.Query(db).Where(account => db.Set<ProviderOptIn>()
+                .Any(choice => choice.OwnerId == account.OwnerId && choice.ProviderId == id))
+            : provider.Query(db)).Aggregate(
             (IQueryable<ConnectedAccountState>?)null, (all, provider) => all?.Concat(provider) ?? provider)
             ?? db.Set<AccountConnection>().Where(_ => false).Select(account => new ConnectedAccountState
         {

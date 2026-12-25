@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Encodings.Web;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
@@ -24,6 +26,7 @@ using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
+using TayOs.Jobs;
 using TayOs.Provider.Google;
 using TayOs.Models;
 using TayOs.News;
@@ -34,6 +37,7 @@ using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Services.News;
+using TayOs.Tasks;
 using TayOs.Tests.Infrastructure;
 using TayOs.Today;
 using Xunit;
@@ -89,7 +93,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             ("today", "20261223013534_InitialCreate"),
             ("weather", "20261223013536_InitialCreate"),
         ];
-        string[] postBaselinePlugins = ["caldav", "google", "ics", "microsoft", "tasks"];
+        string[] postBaselinePlugins = ["caldav", "google", "ics", "microsoft", "tasks", "test_provider"];
         Assert.Equal(baselines.Skip(1).Select(baseline => baseline.Name).Concat(postBaselinePlugins).Order(),
             contributions.Keys.Order());
 
@@ -392,12 +396,143 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await app.StopAsync(ct);
     }
 
-    private static WebApplicationBuilder NewBuilder(string connectionString, Dictionary<string, string?>? settings = null)
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TestProviderGatesTheNormalTasksPathIncludingSavedDataAndPreviouslyQueuedRefresh(bool disableProvider)
+    {
+        const string providerId = "test-provider";
+        const string featureId = "tasks";
+        const string alias = "sample:test-provider";
+        await using var database = await fixture.CreateEmptyAsync();
+        await using var app = DashboardHost.Build(NewBuilder(database.ConnectionString));
+        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
+        var owners = app.Services.GetRequiredService<AppUserStore>();
+        var aliceId = await owners.ResolveAsync("https://issuer.example.test", "alice", null, default);
+        var bobId = await owners.ResolveAsync("https://issuer.example.test", "bob", null, default);
+        await using var alice = await OpenAsync(app, aliceId);
+        await using var bob = await OpenAsync(app, bobId);
+        var settings = FeatureSettings(alice);
+        Assert.False(Assert.Single(await alice.Providers.ListAsync(default), choice => choice.Provider.Id == providerId).Enabled);
+        Assert.Null(await alice.ReadAccountAsync(alias, default));
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => settings.SetEnabledAsync(featureId, true, default));
+
+        await alice.Providers.SetEnabledAsync(providerId, true, default);
+        Assert.False(Assert.Single(await settings.ListAsync(default)).Enabled);
+        await alice.Providers.SetEnabledAsync(providerId, false, default);
+        await alice.Providers.SetEnabledAsync(providerId, true, default);
+        Assert.False(Assert.Single(await settings.ListAsync(default)).Enabled);
+        Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(alice));
+
+        await settings.SetEnabledAsync(featureId, true, default);
+        var account = Assert.Single(await alice.ReadAccountsAsync(default));
+        Assert.Equal(alias, account.Alias);
+        Assert.Null(account.Features.Get<ITaskWriteFeature>());
+        var read = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
+        var list = Assert.Single(await read.ListListsAsync(default));
+        await bob.Providers.SetEnabledAsync(providerId, true, default);
+        Assert.False(Assert.Single(await FeatureSettings(bob).ListAsync(default)).Enabled);
+        Assert.Empty(await bob.Tasks.Snapshots.ReadAsync(default));
+        Assert.Null(await bob.ReadAccountAsync(alias, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(bob));
+
+        var worker = app.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
+        var refresh = await QueueAsync(alice);
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.Equal(WorkItemStatus.Completed, (await alice.Jobs.GetByIdAsync(refresh.Id))?.Status);
+        var snapshot = Assert.Single(await alice.Tasks.Snapshots.ReadAsync(default));
+        Assert.Equal(TaskSourceStatus.Fresh, snapshot.Status);
+        Assert.False(snapshot.HasWriteGrant);
+        Assert.False(snapshot.CanArchive);
+        Assert.False(snapshot.CanChangeAccess);
+        var items = Assert.Single(snapshot.Lists).Items;
+        Assert.Contains(items, item => !item.IsCompleted && item.Fields.Due is { } due && due is DateDue);
+        Assert.Contains(items, item => !item.IsCompleted && item.Fields.Due is { } due && due is TimedDue);
+        Assert.Contains(items, item => item.IsCompleted);
+
+        var queued = await QueueAsync(alice);
+        if (disableProvider)
+        {
+            await alice.Providers.SetEnabledAsync(providerId, false, default);
+            await Assert.ThrowsAsync<ProviderDisabledException>(() => read.ListTasksAsync(list.Key, default));
+        }
+        else
+        {
+            await settings.SetEnabledAsync(featureId, false, default);
+            var denied = await Assert.ThrowsAsync<AccountProviderException>(() => read.ListTasksAsync(list.Key, default));
+            Assert.Equal(AccountProviderFailure.NotFound, denied.Failure);
+        }
+        Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
+        Assert.Null(await alice.ReadAccountAsync(alias, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(alice));
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        var failure = Assert.IsType<WorkItemProgress>(await alice.Jobs.GetByIdAsync(queued.Id));
+        Assert.Equal((WorkItemStatus.Failed, "tasks_unavailable"), (failure.Status, failure.ErrorCode));
+        Assert.Null(await alice.Jobs.RetryAsync(queued.Id));
+
+        await using var restarted = DashboardHost.Build(NewBuilder(database.ConnectionString));
+        await using var resumed = await OpenAsync(restarted, aliceId);
+        Assert.Equal(!disableProvider, await resumed.Providers.IsEnabledAsync(providerId, default));
+        if (disableProvider)
+            await resumed.Providers.SetEnabledAsync(providerId, true, default);
+        Assert.Equal(disableProvider, Assert.Single(await FeatureSettings(resumed).ListAsync(default)).Enabled);
+        if (!disableProvider)
+            await FeatureSettings(resumed).SetEnabledAsync(featureId, true, default);
+        var restored = Assert.Single(await resumed.Tasks.Snapshots.ReadAsync(default));
+        Assert.Equal(snapshot.Source, restored.Source);
+        Assert.Equal(items.OrderBy(item => item.Key.TaskId), Assert.Single(restored.Lists).Items.OrderBy(item => item.Key.TaskId));
+
+        var pending = await QueueAsync(resumed);
+        await using var production = BuildProduction(database.ConnectionString);
+        await using var productionUser = await OpenAsync(production, aliceId);
+        Assert.DoesNotContain(await productionUser.Providers.ListAsync(default), choice => choice.Provider.Id == providerId);
+        Assert.Null(productionUser.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+        Assert.Null(await productionUser.ReadAccountAsync(alias, default));
+        Assert.Empty(await productionUser.Tasks.Snapshots.ReadAsync(default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(productionUser));
+        Assert.True(await production.Services.GetServices<IHostedService>().OfType<JobWorker>().Single().ClaimAndRunAsync(default));
+        Assert.Equal("tasks_unavailable", (await productionUser.Jobs.GetByIdAsync(pending.Id))?.ErrorCode);
+        Assert.Null(await productionUser.Jobs.RetryAsync(pending.Id));
+
+        static ValueTask<IOpenTayOsUser> OpenAsync(WebApplication host, Guid owner) =>
+            host.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
+        static Task<WorkItemProgress> QueueAsync(ITayOsUser user) =>
+            user.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: alias));
+        static IIntegrationProviderFeatures FeatureSettings(ITayOsUser user) =>
+            Assert.IsAssignableFrom<IIntegrationProviderFeatures>(user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+    }
+
+    private static WebApplication BuildProduction(string connectionString)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=Taylor OS test", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var now = TimeProvider.System.GetUtcNow();
+        using var certificate = request.CreateSelfSigned(now.AddHours(-1), now.AddHours(1));
+        var password = Guid.NewGuid().ToString("N");
+        var certificatePath = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Pkcs12, password));
+            return DashboardHost.Build(NewBuilder(connectionString, new()
+            {
+                ["DataProtection:CertificatePath"] = certificatePath,
+                ["DataProtection:CertificatePassword"] = password
+            }, Environments.Production));
+        }
+        finally
+        {
+            File.Delete(certificatePath);
+        }
+    }
+
+    private static WebApplicationBuilder NewBuilder(string connectionString, Dictionary<string, string?>? settings = null,
+        string? environment = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ApplicationName = typeof(DashboardHost).Assembly.GetName().Name,
-            EnvironmentName = Environments.Development
+            EnvironmentName = environment ?? Environments.Development
         }).UseSettings(new Dictionary<string, string?>(settings ?? [])
         {
             ["ConnectionStrings:taylordb"] = connectionString,
