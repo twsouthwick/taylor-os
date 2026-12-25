@@ -367,6 +367,7 @@ public sealed class AccountsTabTests
         await using var component = CreateContext(source);
         component.Services.AddSingleton<ICalendarPaneSource>(calendars);
         component.Services.AddSingleton<IOwnerChanges>(changes);
+        component.AddCurrentUser();
         var tab = Render(component, owner: OwnerId);
 
         Assert.Contains("The latest calendar refresh did not complete.", tab.Find(".account-card__warning").TextContent);
