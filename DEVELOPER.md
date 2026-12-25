@@ -265,9 +265,15 @@ inserts itself ahead of every hosted service, wherever it's registered.
 
 ### Durable jobs
 
-Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `TayOs.Jobs` registers
-`AgentOrchestrator`, `JobQueue` and `JobWorker` through `builder.TayOs.AddJobs()`.
-The orchestrator uses the queue for user-scoped enqueue, reads, cancellation and retry. `JobWorker`
+Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `TayOs.Jobs` registers its owner link,
+the job state and log stores and `JobWorker` through `builder.TayOs.AddJobs()`. The owner link creates each
+user's `JobQueue` and `AgentOrchestrator`, which use the user's ID and `user.Data` for enqueue, reads,
+cancellation and retry. Read the work items with `user.Jobs` (Core), and the owner's latest jobs and job
+logs with `user.JobStates` and `user.JobLogs` (`TayOs.Plugins`). Until each module and the host take
+their user, the shared `IAgentOrchestratorService`, `IJobStateStore` and `IJobLogReader` registrations
+forward to the scope's user when called; the rest of `IJobStateStore` works on the caller's context and
+binds no owner. Claims, leases and `AccountSyncScheduler`'s due-account listing are owner-agnostic and take
+owner IDs explicitly; the scheduler then opens each owner's user to queue its jobs. `JobWorker`
 claims work in a system scope, then opens the claimed owner's user around the handler and disposes
 it afterwards. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
 context, ct)`. `context.User` is that opened `ITayOsUser`, not an identity from the

@@ -66,9 +66,9 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
 
         AgentOrchestrator JobsFor(Guid owner)
         {
-            var user = new TestCurrentUser(owner);
-            return new(new JobQueue(new UserDbContextFactory(user, scopedFactory.Factory), user, signals, cache, changes,
-                registrations: TestJobRegistrations.Platform), user, cache,
+            var user = scopedFactory.User(owner);
+            return new(user, new JobQueue(user, signals, cache, changes,
+                registrations: TestJobRegistrations.Platform), cache,
                 [JobRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
         }
         var alicesJob = await jobs.QueueAsync(new TabWorkRequest("same-request", "test", "Alice's job"));

@@ -56,9 +56,6 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(signals);
         services.AddSingleton(cache);
-        services.AddScoped<JobQueue>();
-        services.AddScoped<IJobQueue>(sp => sp.GetRequiredService<JobQueue>());
-        services.AddScoped<AgentOrchestrator>();
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(clock);
         services.AddHybridCache();
@@ -274,8 +271,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
 
         ValueTask<IOpenTayOsUser> OpenUserAsync(Guid id) => provider.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(id));
 
-        AgentOrchestrator JobsFor(Guid id) => Services(id == owner ? ownerUser : id == other ? otherUser : googleUser)
-            .GetRequiredService<AgentOrchestrator>();
+        IAgentOrchestratorService JobsFor(Guid id) => (id == owner ? ownerUser : id == other ? otherUser : googleUser).Jobs;
 
         Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: alias));
 

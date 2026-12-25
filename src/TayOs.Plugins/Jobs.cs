@@ -245,7 +245,7 @@ public interface IJobExecutionJournal
     IDisposable Begin(Guid ownerId, Guid jobId, int attempt);
 }
 
-/// <summary>Reads the recent application-authored logs for one of the current owner's jobs.</summary>
+/// <summary>Reads the recent application-authored logs for one of a user's jobs. Read it from <c>user.JobLogs</c>.</summary>
 public interface IJobLogReader
 {
     Task<IReadOnlyList<JobLogEntry>> ReadAsync(string jobId, CancellationToken ct);

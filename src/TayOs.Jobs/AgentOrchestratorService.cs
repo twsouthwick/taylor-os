@@ -7,9 +7,10 @@ using TayOs.Services;
 
 namespace TayOs.Jobs;
 
+/// <summary>One user's dashboard work items over the user's job queue, created for the user by <see cref="UserJobsLink"/>.</summary>
 internal sealed class AgentOrchestrator(
+    ITayOsUser user,
     IJobQueue queue,
-    ICurrentUser currentUser,
     ProtectedJobData jobData,
     IEnumerable<JobRegistration> handlers,
     IEnumerable<AgentWorkflow>? workflows = null) : IAgentOrchestratorService
@@ -55,9 +56,9 @@ internal sealed class AgentOrchestrator(
 
     private WorkItemProgress ToProgress(JobSnapshot job)
     {
-        if (job.OwnerId != currentUser.User.Id)
+        if (job.OwnerId != user.Id)
         {
-            throw new UnauthorizedAccessException("The job does not belong to the current user.");
+            throw new UnauthorizedAccessException("The job does not belong to this user.");
         }
 
         if (jobData.TryGetProgress(job, out var cached))
