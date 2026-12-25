@@ -73,6 +73,8 @@ public sealed class TodaySetupBrowserTests
         await page.GoBackAsync();
         await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
+        // Wait for the interactive dashboard; a key press on the prerendered link can be lost while the circuit starts.
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
 
         await page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })
             .GetByRole(AriaRole.Link, new() { Name = "Weather places" }).PressAsync("Enter");
