@@ -16,6 +16,7 @@ using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
@@ -189,7 +190,7 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
 
-        List<Type> expectedSetup = [typeof(AccountsSection)];
+        List<Type> expectedSetup = [typeof(AccountsSection), typeof(ProvidersSection)];
         if (weather) expectedSetup.Add(typeof(WeatherPlacesSection));
         if (news) expectedSetup.Add(typeof(NewsSourcesSection));
         expectedSetup.Add(typeof(AppearanceSection));

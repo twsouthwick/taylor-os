@@ -165,8 +165,8 @@ public sealed class AgentReadToolTests
         await using var db = new TayOsDbContext(new DbContextOptionsBuilder<TayOsDbContext>().Options);
         db.SetOwner(test.Owner);
         var admission = new AgentRunAdmission(() => test.User, test.Definitions, Substitute.For<IJobStateStore>(), new AgentWorkflows([]));
-        await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(), db, default));
-        var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(approval), db, default));
+        await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(test.User, Request(), db, default));
+        var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(test.User, Request(approval), db, default));
         Assert.Equal("agent_target_access", stale.ErrorCode);
 
         TabWorkRequest Request(AgentRunAuthorization? authorization = null) => new("slot", "agents", "Run agent",

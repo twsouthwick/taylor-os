@@ -11,6 +11,8 @@ namespace TayOs.Provider.Rss;
 /// <summary>Binds the RSS and Atom entries feature to feeds, and the list feature to OPML lists, that it can read.</summary>
 internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
 {
+    internal static IntegrationProvider Registration { get; } = new("rss", "RSS and OPML");
+
     public ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         var kind = context.Host.Kind;
@@ -24,8 +26,7 @@ internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
         var preview = context.IsPreview;
         var binding = new Binding(context.OwnerId, preview ? null : context.Host.Id, kind,
             context.CredentialRevision, context.Credential, context.FetchAsync,
-            preview ? null : context.User?.Data
-                ?? throw new InvalidOperationException("A followed RSS source requires an opened user."));
+            context.User, preview ? null : context.User.Data);
         if (binding.Kind == FeedSourceKind.Opml)
         {
             features.Set<IFeedListFeature>(new ListFeature(binding));
@@ -40,13 +41,14 @@ internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
     // Features capture only the setup they read with; the context itself isn't kept.
     private sealed record Binding(Guid OwnerId, Guid? SourceId, FeedSourceKind Kind, Guid CredentialRevision,
         IFeedCredential? Credential, Func<FeedValidators?, CancellationToken, Task<FeedResponse>> FetchAsync,
-        IUserData? Data);
+        ITayOsUser User, IUserData? Data);
 
     private static async Task<(FeedResponse Response, bool Unchanged, RssFeedStateUpdate? Update)> ReadAsync(
         Binding binding, CancellationToken ct)
     {
         var previous = await ReadStateAsync(binding, ct);
         var validators = previous is null ? null : new FeedValidators(previous.ValidatorUrl, previous.ETag, previous.LastModified);
+        await binding.User.Providers.RequireEnabledAsync(Registration, ct);
         var response = await binding.FetchAsync(validators, ct);
         if (response.Partial)
         {
@@ -93,6 +95,8 @@ internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
 
     private sealed class EntriesFeature(Binding binding) : IFeedEntriesFeature
     {
+        public IntegrationProvider Provider => Registration;
+
         public async Task<FeedRead<FeedItem, FeedMetadata>> ReadAsync(CancellationToken ct)
         {
             var (response, unchanged, update) = await RssFeedProvider.ReadAsync(binding, ct);

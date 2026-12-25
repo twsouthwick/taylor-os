@@ -17,6 +17,8 @@ internal sealed class UserCopilotLink : IFeatureProvider<IUserFeatureContext>
         var chat = ActivatorUtilities.CreateInstance<CopilotChatClient>(context.Services, user);
         context.RegisterForDispose(chat.Lifetime);
         user.Features.Set<IChatClient>(chat);
+        if (context.Services.GetService<IEmbeddingGenerator<string, Embedding<float>>>() is { } embeddings)
+            user.Features.Set<IEmbeddingGenerator<string, Embedding<float>>>(new UserEmbeddingGenerator(user, embeddings));
         return next();
     }
 }
@@ -41,7 +43,9 @@ internal static class UserCopilotRegistration
         internal ITayOsBuilder AddUserCopilot()
         {
             tayOs.Builder.Services.AddCopilotChatClient();
-            return tayOs.AddFeatureProvider<IUserFeatureContext, UserCopilotLink>();
+            return tayOs.AddIntegrationProvider(CopilotChatClient.Provider)
+                .AddIntegrationProvider(UserEmbeddingGenerator.Provider)
+                .AddFeatureProvider<IUserFeatureContext, UserCopilotLink>();
         }
     }
 }

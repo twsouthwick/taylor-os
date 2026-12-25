@@ -84,8 +84,8 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
             new ConnectedAccount("unreadable", kind, "Unshared", new FeatureCollection(), NullChangeToken.Singleton)
         ];
         var grants = Substitute.For<IConnectedAccountRevisions>();
-        grants.ReadAsync<IInboxChangesFeature>("inbox", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
-        grants.ReadAsync<ICalendarReadFeature>("calendar", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
+        grants.ReadAsync<IInboxChangesFeature>(Arg.Any<ITayOsUser>(), "inbox", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
+        grants.ReadAsync<ICalendarReadFeature>(Arg.Any<ITayOsUser>(), "calendar", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
         var chat = new RecordingChat();
 
         var builder = Host.CreateEmptyApplicationBuilder(null);

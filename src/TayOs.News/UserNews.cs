@@ -32,7 +32,7 @@ internal sealed class UserNews(ITayOsUser user, IServiceProvider services) : IUs
     public INewsCredentialReader Credentials => CredentialStore;
     public INewsCredentialSettings CredentialSettings => field ??= Create<NewsCredentialSettings>(CredentialStore, user);
     public INewsFeedValidator FeedValidator => Binder;
-    public INewsSourceHelpers SourceHelpers => field ??= Create<NewsSourceHelpers>(Binder, SubscriptionStore);
+    public INewsSourceHelpers SourceHelpers => field ??= Create<NewsSourceHelpers>(Binder, SubscriptionStore, user);
     public INewsGroupedDigestReader GroupedDigest => field ??= new NewsGroupedDigestReader(DigestStore);
     public INewsPreferenceSettings Preferences => field ??= new NewsPreferenceSettings(Create<NewsPreferenceStore>(user.Data));
     public INewsPublisherSettings Publishers => field ??= new NewsPublisherSettings(PublisherCatalog, PublisherStore);

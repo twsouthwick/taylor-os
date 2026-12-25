@@ -52,7 +52,7 @@ internal sealed class TaskWriteAdmission(IConnectedAccountState accounts, IJobSt
 {
     public JobKind Kind => TaskJobKinds.Write;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         var write = RequireInput(request);
         if (db.CurrentOwnerId != write.Source.OwnerId ||

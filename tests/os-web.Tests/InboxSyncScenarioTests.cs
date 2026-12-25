@@ -191,12 +191,13 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync(queued));
 
         // A calendar-only grant binds no Inbox feature.
+        var user = test.Alice.GetRequiredService<ITayOsUser>();
+        await user.Providers.SetEnabledAsync(ConnectedAccountProviders.Graph, true, default);
         var accounts = test.Alice.GetRequiredService<AccountConnections>();
         Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
-        var calendar = (await test.Alice.GetRequiredService<ITayOsUser>().ReadAccountsAsync(default))
-            .Single(a => a.DisplayName == "Calendar only").Alias;
+        var calendar = (await user.ReadAccountsAsync(default)).Single(a => a.DisplayName == "Calendar only").Alias;
         var generation = await GenerationAsync(test, calendar, ConnectedAccountProviders.Graph);
 
         var missingAccess = await Assert.ThrowsAsync<JobFailedException>(() => test.SyncAsync(test.OwnerId, calendar));

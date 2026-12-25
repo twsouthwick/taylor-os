@@ -31,7 +31,7 @@ internal static class TestFeedSources
         var builder = Substitute.For<IHostApplicationBuilder>();
         builder.Services.Returns(services);
         builder.Properties.Returns(new Dictionary<object, object>());
-        builder.TayOs.AddRss().AddNewsModel().AddNewsFeedSources();
+        builder.TayOs.AddRss().AddNewsModel().AddNewsFeedSources().AllowFakeProviders();
         configure?.Invoke(builder.TayOs);
         services.AddTayOsUserHost();
     }

@@ -23,6 +23,8 @@ internal sealed class TayOsDbContext(
 
     public DbSet<AppUser> AppUsers => Set<AppUser>();
 
+    internal DbSet<ProviderOptIn> ProviderOptIns => Set<ProviderOptIn>();
+
     public DbSet<AccountConnection> AccountConnections => Set<AccountConnection>();
 
 
@@ -57,6 +59,7 @@ internal sealed class TayOsDbContext(
         // and data protection key configurations take this context for their own filters.
         modelBuilder.ApplyConfiguration(new OwnerRecordConfiguration(this));
         modelBuilder.ApplyConfiguration(new AppUserConfiguration());
+        modelBuilder.ApplyConfiguration(new ProviderOptInConfiguration());
 
         modelBuilder.ApplyConfiguration(new AccountConnectionConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());

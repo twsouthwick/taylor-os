@@ -99,6 +99,50 @@ public sealed class NewsOpmlSyncTests
     }
 
     [Fact]
+    public async Task AProviderDisabledDuringReconciliationDoesNotCompleteTheList()
+    {
+        const string feedUrl = "https://new.example/feed";
+        var test = new Harness();
+        var user = test.Execution.User;
+        var choices = Substitute.For<IUserProviders>();
+        var enabled = true;
+        var disableAfterList = true;
+        var feedReads = 0;
+        choices.IsEnabledAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => enabled);
+        user.Features.Set(choices);
+        user.Features.Set<IUserData>(Substitute.For<IUserData>());
+        using var fetcher = NewsFeedTests.FakeFetcher(uri =>
+        {
+            if (uri.AbsoluteUri == ListUrl)
+            {
+                enabled = !disableAfterList;
+                return Ok($"""<opml version="2.0"><body><outline xmlUrl="{feedUrl}"/></body></opml>""");
+            }
+            Interlocked.Increment(ref feedReads);
+            return Ok(Rss);
+        });
+        using var services = TestFeedSources.Services();
+        var binder = new FeedSourceBinder(user, fetcher, services);
+        var execution = await test.ExecutionAsync(binder);
+        var sync = new NewsOpmlSync(test.Store, binder);
+
+        var disabled = await Assert.ThrowsAsync<ProviderDisabledException>(() => sync.SyncAsync(test.ListId, execution, default));
+
+        Assert.Equal(0, feedReads);
+        await test.Store.Received(1).FailAsync(test.Job.Lease, test.ListId, disabled.Message, Arg.Any<CancellationToken>());
+        await test.Store.DidNotReceiveWithAnyArgs().SaveAsync(default, default, null!, default);
+
+        enabled = true;
+        disableAfterList = false;
+        await sync.SyncAsync(test.ListId, execution, default);
+
+        Assert.Equal(1, feedReads);
+        await test.Store.Received(1).SaveAsync(test.Job.Lease, test.ListId,
+            Arg.Is<NewsOpmlSyncResult>(result => result.Reconcile && result.Pending == 0
+                && result.Additions.Single().Feed.Url == feedUrl), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task AnUnchangedListPassesItsPendingUpdateWithoutReconciling()
     {
         var test = new Harness();

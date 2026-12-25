@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using TayOs.Feeds;
+using TayOs.Services;
 using TayOs.Services.News;
 
 namespace TayOs.Provider.Rss;
@@ -32,6 +33,7 @@ internal sealed partial class YouTubeSourceHelper : IFeedSourceHelper
     };
 
     public string Id => "youtube";
+    public IntegrationProvider Provider => RssFeedProvider.Registration;
 
     public string Title => "YouTube";
 

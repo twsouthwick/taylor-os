@@ -133,6 +133,7 @@ internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : 
             return new(new([], [], 0, 0), "No saved places to refresh.");
 
         var result = new JobResult([], [], 0, 0);
+        ProviderDisabledException? disabled = null;
         for (var index = 0; index < places.Count; index++)
         {
             var place = places[index];
@@ -141,10 +142,11 @@ internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : 
                 ReadAsync<WeatherUnavailableException>(features.Get<IForecastFeature>()?.ReadWeatherAsync(ct)),
                 ReadAsync<AlertsUnavailableException>(features.Get<IAlertFeature>()?.ReadAlertsAsync(ct)),
                 ReadAsync<RadarUnavailableException>(features.Get<IRadarFeature>()?.ReadRadarAsync(ct)));
-            var failed = reads.Count(read => read == false);
+            disabled ??= reads.Select(read => read.Disabled).FirstOrDefault(failure => failure is not null);
+            var failed = reads.Count(read => read.Succeeded == false);
             result = result with
             {
-                SuccessfulSteps = result.SuccessfulSteps + reads.Count(read => read == true),
+                SuccessfulSteps = result.SuccessfulSteps + reads.Count(read => read.Succeeded == true),
                 FailedSteps = result.FailedSteps + failed,
             };
             if (failed > 0)
@@ -155,28 +157,36 @@ internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : 
                     $"Refreshed {index + 1} of {places.Count} places.", result, ct);
         }
 
+        if (result.SuccessfulSteps == 0 && disabled is not null)
+            throw disabled;
+
         if (result.SuccessfulSteps == 0 && result.FailedSteps > 0)
             throw new TransientJobException("Weather providers are temporarily unavailable. Try again shortly.");
 
         var count = places.Count == 1 ? "1 place" : $"{places.Count} places";
-        return new(result, result.FailedSteps == 0
+        return new(result, disabled is not null ? $"Some readings were skipped. {disabled.Message}" : result.FailedSteps == 0
             ? $"Refreshed weather for {count}."
             : $"Refreshed weather for {count}; {result.FailedSteps} {(result.FailedSteps == 1 ? "reading" : "readings")} couldn't be updated.");
     }
 
     /// <summary>True when the read succeeded, false when its provider was unavailable, and null when the place has no such feature.</summary>
-    private static async Task<bool?> ReadAsync<TFailure>(Task? read) where TFailure : Exception
+    private static async Task<(bool? Succeeded, ProviderDisabledException? Disabled)> ReadAsync<TFailure>(Task? read)
+        where TFailure : Exception
     {
         if (read is null)
-            return null;
+            return (null, null);
         try
         {
             await read;
-            return true;
+            return (true, null);
+        }
+        catch (ProviderDisabledException ex)
+        {
+            return (false, ex);
         }
         catch (TFailure)
         {
-            return false;
+            return (false, null);
         }
     }
 }

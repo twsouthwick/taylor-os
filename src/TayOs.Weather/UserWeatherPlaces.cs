@@ -75,7 +75,7 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
                     var host = new WeatherPlace(place.Location.Id, place.Label ?? place.Location.City, place.Location.Latitude,
                         place.Location.Longitude, lifetime.CreateFeatures(), changed);
                     if (chain is not null)
-                        await chain.AddFeaturesAsync(new Context(host, services, user.Id), ct);
+                        await chain.AddFeaturesAsync(new Context(host, services, user), ct);
                     places.Add(host);
                 }
             }
@@ -102,5 +102,5 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
     private sealed record WeatherPlace(long Id, string Name, double Latitude, double Longitude, IFeatureCollection Features,
         IChangeToken ChangeToken) : IWeatherPlace;
 
-    private sealed record Context(IWeatherPlace Host, IServiceProvider Services, Guid OwnerId) : IWeatherPlaceFeatureContext;
+    private sealed record Context(IWeatherPlace Host, IServiceProvider Services, ITayOsUser User) : IWeatherPlaceFeatureContext;
 }

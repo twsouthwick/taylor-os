@@ -42,7 +42,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
 
     /// <summary>Starts the host with each signed-in user's scope resolving that user's store from <paramref name="stores"/>.</summary>
     public static async Task<ConnectedAccountTestHost> StartAsync(Func<Guid, IProviderAccountStore> stores, TimeProvider time,
-        string provider = "google", bool inMemory = true, Action<ITayOsBuilder>? configure = null)
+        string provider = "google", bool inMemory = true, Action<ITayOsBuilder>? configure = null, bool optIn = true)
     {
         var variables = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
@@ -90,7 +90,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.RemoveAllKeyed<IAccountProvider>(registration.ProviderId);
         builder.Services.AddKeyedSingleton<IAccountProvider>(registration.ProviderId, (services, _) =>
             new FakeAccountProvider(services.GetRequiredService<FakeMailProvider>()));
-        builder.TayOs.UseFakeAccountLinks().AddUserFeatures();
+        builder.TayOs.UseFakeAccountLinks(optIn).AddUserFeatures();
         builder.Services.AddAuthentication(OidcSignIn.CookieScheme).AddCookie();
         builder.Services.AddOptions<CookieAuthenticationOptions>(OidcSignIn.CookieScheme)
             .Configure<OwnerSessions>((options, sessions) =>

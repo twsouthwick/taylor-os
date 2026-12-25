@@ -25,7 +25,7 @@ internal sealed class SummarizeMessagesAdmission(MailPlatform platform) : IJobAd
 {
     public JobKind Kind => MailJobKinds.SummarizeMessages;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         var alias = request.ConnectionAlias;
         if (request.MessageId is { } messageId && (messageId.Length is 0 or > MailAdmission.MaxMessageIdLength
@@ -43,7 +43,7 @@ internal sealed class PrepareBriefingCleanupAdmission(ProtectedCache cache, Mail
 {
     public JobKind Kind => MailJobKinds.PrepareBriefingCleanup;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         MailAdmission.RequireNoMessageSelection(request);
         var selection = RequireSelection(request);
@@ -68,7 +68,7 @@ internal sealed class ApplyCleanupPlanAdmission(ProtectedCache cache, MailPlatfo
 {
     public JobKind Kind => MailJobKinds.ApplyCleanupPlan;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         MailAdmission.RequireNoMessageSelection(request);
         var preview = await platform.Jobs(db).SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
@@ -103,7 +103,7 @@ internal sealed class TriageInboxAdmission(MailPlatform platform) : IJobAdmissio
 {
     public JobKind Kind => MailJobKinds.TriageInbox;
 
-    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         MailAdmission.RequireNoMessageSelection(request);
         var alias = request.ConnectionAlias ?? throw new InboxTriageNotDueException();

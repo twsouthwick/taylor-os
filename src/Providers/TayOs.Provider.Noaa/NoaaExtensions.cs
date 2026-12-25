@@ -2,11 +2,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Plugins;
+using TayOs.Services;
 
 namespace TayOs.Provider.Noaa;
 
 public static class NoaaExtensions
 {
+    internal static IntegrationProvider Registration { get; } = new("noaa", "NOAA / National Weather Service");
+
     extension(ITayOsBuilder builder)
     {
         /// <summary>
@@ -34,7 +37,8 @@ public static class NoaaExtensions
                     client.DefaultRequestHeaders.UserAgent.ParseAdd(NwsAlertProvider.DefaultUserAgent);
                 client.DefaultRequestHeaders.Accept.ParseAdd("application/geo+json");
             });
-            return builder.AddFeatureProvider<IWeatherPlaceFeatureContext, NoaaRadarLink>()
+            return builder.AddIntegrationProvider(Registration)
+                .AddFeatureProvider<IWeatherPlaceFeatureContext, NoaaRadarLink>()
                 .AddFeatureProvider<IWeatherPlaceFeatureContext, NwsAlertLink>();
         }
     }

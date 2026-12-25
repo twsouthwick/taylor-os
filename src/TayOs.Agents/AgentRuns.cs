@@ -141,7 +141,7 @@ internal sealed class AgentRunAdmission(Func<ITayOsUser> readUser, BuiltInAgentC
             && (input.Schedule is not { } slot             || await AgentScheduleStore.AdmitRetryAsync(platform, slot, original.ExecutionId, jobs, ct));
     }
 
-    public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
+    public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
         AdmitAsync(request, Read(request), Kind, db, ct);
 
     internal async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, AgentRunInput input, JobKind kind,

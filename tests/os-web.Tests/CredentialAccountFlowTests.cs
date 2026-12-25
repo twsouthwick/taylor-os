@@ -65,7 +65,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             tayOs.Builder.Services.AddSingleton<ProtectedJobData>();
             tayOs.Builder.Services.AddOwnerChanges();
             tayOs.Builder.Services.AddHttpClient(CredentialAccountHttp.ClientName).ConfigurePrimaryHttpMessageHandler(() => server);
-        });
+        }, optIn: false);
         using var aliceBrowser = await host.SignInAsync(alice);
         using var bobBrowser = await host.SignInAsync(bob);
         await using var scope = await host.Services.CreateUserScopeAsync(alice);
@@ -74,6 +74,9 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
         using (var denied = await PostAsync(aliceBrowser, Connect, Address, OldSecret, antiforgery: false))
             Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+        await AssertOutcomeAsync(aliceBrowser, Connect, Address, OldSecret, "provider-disabled");
+        Assert.Equal(0, server.Requests);
+        await user.Providers.SetEnabledAsync(ProviderId, true, default);
         await AssertOutcomeAsync(aliceBrowser, Connect, "https://127.0.0.1/hidden", OldSecret, "credential-invalid");
         Assert.Equal(0, server.Requests);
         await AssertOutcomeAsync(aliceBrowser, Connect, Address, "rejected", "credential-verification-failed");
@@ -121,7 +124,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Null(account.Features.Get<AccountCredentialUpdateRequired>());
         Assert.Equal("verified", await account.Features.Get<CalendarProbe>()!.ReadAsync());
         var revisions = scope.ServiceProvider.GetRequiredService<IConnectedAccountRevisions>();
-        Assert.Equal(AccountGrantBindingStatus.RevisionChanged, (await revisions.BindAsync(alias, original.Revision, default)).Status);
+        Assert.Equal(AccountGrantBindingStatus.RevisionChanged, (await revisions.BindAsync(user, alias, original.Revision, default)).Status);
 
         using var removed = await aliceBrowser.PostAsync(remove);
         Assert.Equal("/settings/accounts?accounts=removed-credential", removed.Headers.Location?.OriginalString);

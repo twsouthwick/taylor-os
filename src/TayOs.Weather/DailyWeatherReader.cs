@@ -21,7 +21,7 @@ internal sealed class DailyWeatherReader(ITayOsUser user) : IDailyWeather
         {
             report = await forecast.ReadWeatherAsync(ct);
         }
-        catch (WeatherUnavailableException ex)
+        catch (Exception ex) when (ex is WeatherUnavailableException or ProviderDisabledException)
         {
             throw new DailyWeatherUnavailableException(ex);
         }

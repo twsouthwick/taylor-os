@@ -20,7 +20,7 @@ internal sealed class MailAgentScope(ITayOsUser user, IConnectedAccountRevisions
         foreach (var mailbox in await user.Mail.Briefings.MailboxesAsync(ct))
         {
             if (mailbox.LastSuccessAtUtc is not null && mailbox.Status != InboxSyncStatus.Reconnect
-                && await accounts.ReadAsync<IInboxChangesFeature>(mailbox.Alias, ct) is not null)
+                && await accounts.ReadAsync<IInboxChangesFeature>(user, mailbox.Alias, ct) is not null)
             {
                 choices.Add(new(mailbox.Alias, mailbox.DisplayName));
             }
@@ -29,7 +29,7 @@ internal sealed class MailAgentScope(ITayOsUser user, IConnectedAccountRevisions
     }
 
     public override async Task<AgentToolResourceGrant<AgentAccountResource>?> ResolveAsync(Guid ownerId, string alias, CancellationToken ct) =>
-        ownerId == user.Id && await accounts.ReadAsync<IInboxChangesFeature>(alias, ct) is { } revision
+        ownerId == user.Id && await accounts.ReadAsync<IInboxChangesFeature>(user, alias, ct) is { } revision
             ? new(new(alias), revision) : null;
 
     public override string Describe(AgentAccountResource resource) => $"Account: {resource.Alias}";
