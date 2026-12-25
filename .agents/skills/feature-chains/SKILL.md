@@ -165,7 +165,8 @@ Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>
    Create the host's collection with the scope's `FeatureHostLifetime.CreateFeatures()`.
    Construct the context and await `IFeatureChain<TContext>` in the owning
    scope before publishing the host. Do not do async binding in a DI factory. The user chain runs
-   in `CreateUserScopeAsync`, the HTTP request middleware and the circuit handler; resolving
+   in `TayOsUsers.OpenAsync` (and `CreateUserScopeAsync` on top of it), the HTTP request middleware
+   and the circuit handler, after owner-bound `user.Data` and `user.Changes` are seeded; resolving
    `ITayOsUser` before then throws. Preserve owner isolation       and rebuild invalidated entries in long-lived scopes. Keyed replacement and removal release
    the old host's resources; use the async keyed APIs. Remaining resources are released in
    reverse registration order per host at scope disposal.

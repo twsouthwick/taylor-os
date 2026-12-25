@@ -172,7 +172,23 @@ public interface IUserDbContextFactory
     Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken cancellationToken = default);
 }
 
-/// <summary>Opens an unbound context for cross-owner maintenance in a system scope.</summary>
+/// <summary>
+/// Opens contexts for one opened user, with that owner set. <c>TayOsUsers</c> seeds it as a feature before the user
+/// feature chain runs; read it with <c>user.Data</c>.
+/// </summary>
+public interface IUserData : IUserDbContextFactory;
+
+public static class UserDataExtensions
+{
+    extension(TayOs.Services.ITayOsUser user)
+    {
+        /// <summary>Opens contexts bound to this user's owner, whichever scope reads them.</summary>
+        public IUserData Data => user.Features.Get<IUserData>()
+            ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with its data feature.");
+    }
+}
+
+/// <summary>Opens an unbound context for cross-owner maintenance. Queries see every owner's rows.</summary>
 public interface ISystemDbContextFactory
 {
     Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken ct);
@@ -184,7 +200,11 @@ public interface ISystemDbContextFactory
 /// </summary>
 public interface IOwnerScopeFactory
 {
+    /// <summary>Opens a scope that isn't bound to any owner, for owner-agnostic services that take owner IDs explicitly.</summary>
     ValueTask<AsyncServiceScope> CreateSystemScopeAsync();
+
+    /// <summary>Opens <paramref name="ownerId"/>'s user explicitly. The caller disposes it when the work completes.</summary>
+    ValueTask<TayOs.Services.IOpenTayOsUser> OpenUserAsync(Guid ownerId, CancellationToken ct = default);
 
     /// <summary>Opens a scope for <paramref name="ownerId"/> and builds its user through the user feature chain.</summary>
     ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId, CancellationToken ct = default);

@@ -46,9 +46,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var cache = new ProtectedJobData(protection);
         var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
-        var system = new CurrentUserScope();
-        system.MarkSystem();
-        var systemJobs = new JobSystemStore(new SystemDbContextFactory(system, factory), options, changes, signals, cache);
+        var systemJobs = new JobSystemStore(new SystemDbContextFactory(factory), options, changes, signals, cache);
         services.AddLogging();
         services.AddSingleton(changes);
         services.AddOwnerChanges();

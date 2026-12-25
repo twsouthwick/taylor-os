@@ -60,9 +60,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         var changes = new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance);
         var signals = new JobSignals();
         using var cache = new ProtectedJobData(new EphemeralDataProtectionProvider());
-        var system = new CurrentUserScope();
-        system.MarkSystem();
-        var systemJobs = new JobSystemStore(new SystemDbContextFactory(system, dbFactory), options, changes, signals, cache);
+        var systemJobs = new JobSystemStore(new SystemDbContextFactory(dbFactory), options, changes, signals, cache);
         var jobs = JobsFor(ownerA);
         var otherJobs = JobsFor(ownerB);
 
