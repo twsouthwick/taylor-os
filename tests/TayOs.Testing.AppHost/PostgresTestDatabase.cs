@@ -8,10 +8,10 @@ using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TayOs.Ai;
 using TayOs.Data;
-using TayOs.Google;
+using TayOs.Provider.Google;
 using TayOs.Jobs;
 using TayOs.Plugins;
-using TayOs.Providers.Microsoft;
+using TayOs.Provider.Microsoft;
 using TayOs.Services;
 
 namespace TayOs.Tests.Infrastructure;

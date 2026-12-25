@@ -1,18 +1,18 @@
 using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Data;
-using TayOs.Google;
+using TayOs.Provider.Google;
 using TayOs.Models;
-using TayOs.News.Rss;
-using TayOs.Providers.Microsoft;
+using TayOs.Provider.Rss;
+using TayOs.Provider.Microsoft;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.News;
 using TayOs.Tasks;
 using TayOs.Today;
 using TayOs.Weather;
-using TayOs.Weather.Noaa;
-using TayOs.Weather.OpenMeteo;
+using TayOs.Provider.Noaa;
+using TayOs.Provider.OpenMeteo;
 
 namespace TayOs;
 

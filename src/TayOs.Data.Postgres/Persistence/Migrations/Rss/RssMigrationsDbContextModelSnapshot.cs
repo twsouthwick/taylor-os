@@ -57,7 +57,7 @@ partial class RssMigrationsDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
-        modelBuilder.Entity("TayOs.News.Rss.RssFeedState", b =>
+        modelBuilder.Entity("TayOs.Provider.Rss.RssFeedState", b =>
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
@@ -121,7 +121,7 @@ partial class RssMigrationsDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
-        modelBuilder.Entity("TayOs.News.Rss.RssFeedState", b =>
+        modelBuilder.Entity("TayOs.Provider.Rss.RssFeedState", b =>
             {
                 b.HasOne("owners", null)
                     .WithMany()

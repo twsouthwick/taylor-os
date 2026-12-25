@@ -5,7 +5,7 @@ using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Weather.Noaa;
+using TayOs.Provider.Noaa;
 using Xunit;
 
 namespace TayOs.Weather.Tests;

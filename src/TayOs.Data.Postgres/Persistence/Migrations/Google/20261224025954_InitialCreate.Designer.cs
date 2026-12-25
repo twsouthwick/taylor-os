@@ -55,7 +55,7 @@ partial class _20261224025954_InitialCreate
                     });
             });
 
-        modelBuilder.Entity("TayOs.Google.GoogleAccountRow", b =>
+        modelBuilder.Entity("TayOs.Provider.Google.GoogleAccountRow", b =>
             {
                 b.Property<Guid>("OwnerId")
                     .HasColumnType("uuid");
@@ -104,11 +104,11 @@ partial class _20261224025954_InitialCreate
                     });
             });
 
-        modelBuilder.Entity("TayOs.Google.GoogleAccountRow", b =>
+        modelBuilder.Entity("TayOs.Provider.Google.GoogleAccountRow", b =>
             {
                 b.HasOne("TayOs.Data.AccountConnection", "Connection")
                     .WithOne()
-                    .HasForeignKey("TayOs.Google.GoogleAccountRow", "OwnerId", "Alias")
+                    .HasForeignKey("TayOs.Provider.Google.GoogleAccountRow", "OwnerId", "Alias")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 

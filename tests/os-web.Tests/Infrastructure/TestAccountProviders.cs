@@ -3,9 +3,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TayOs.Data;
-using TayOs.Google;
+using TayOs.Provider.Google;
 using TayOs.Plugins;
-using TayOs.Providers.Microsoft;
+using TayOs.Provider.Microsoft;
 using TayOs.Services;
 
 namespace TayOs.Tests.Infrastructure;
@@ -63,8 +63,8 @@ internal static class TestAccountProviders
     {
         var (assembly, name) = provider switch
         {
-            ConnectedAccountProviders.Google => (typeof(GoogleExtensions).Assembly, "TayOs.Google.GoogleAccountRow"),
-            ConnectedAccountProviders.Graph => (typeof(MicrosoftExtensions).Assembly, "TayOs.Providers.Microsoft.MicrosoftAccountRow"),
+            ConnectedAccountProviders.Google => (typeof(GoogleExtensions).Assembly, "TayOs.Provider.Google.GoogleAccountRow"),
+            ConnectedAccountProviders.Graph => (typeof(MicrosoftExtensions).Assembly, "TayOs.Provider.Microsoft.MicrosoftAccountRow"),
             _ => (null, null),
         };
         if (assembly is null)

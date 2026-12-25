@@ -9,7 +9,7 @@
     - Host: os-web, the only project that references platform services, modules and providers.
     - Platform: the shared services every module uses.
     - Module: one feature area, TayOs.<Area>.
-    - Provider: one source for a module or for connected accounts, TayOs.<Area>.<Source> or TayOs.<Vendor>.
+    - Provider: one source for a module or for connected accounts, TayOs.Provider.<Source> or TayOs.Provider.<Vendor>, under src/Providers.
     - Shared: Core, the Plugins SDK, the pane library and the Aspire projects, which check their own references.
     Platform services, modules and providers reference only TayOs.Core, TayOs.Plugins and their allowlisted packages,
     except that the PostgreSQL provider also references the provider-neutral TayOs.Data.
@@ -19,7 +19,7 @@
     <TayOsHostProjects>os-web</TayOsHostProjects>
     <TayOsPlatformProjects>TayOs.Jobs;TayOs.AI;TayOs.Data;TayOs.Data.Postgres</TayOsPlatformProjects>
     <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.News;TayOs.Tasks;TayOs.Today;TayOs.Weather</TayOsModuleProjects>
-    <TayOsProviderProjects>TayOs.Google;TayOs.Microsoft;TayOs.News.Rss;TayOs.Weather.Noaa;TayOs.Weather.OpenMeteo</TayOsProviderProjects>
+    <TayOsProviderProjects>TayOs.Provider.Google;TayOs.Provider.Microsoft;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo</TayOsProviderProjects>
     <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
     <_TayOsImplementationProjects>;$(TayOsPlatformProjects);$(TayOsModuleProjects);$(TayOsProviderProjects);</_TayOsImplementationProjects>
     <_TayOsSourceDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'src'))</_TayOsSourceDirectory>
@@ -45,10 +45,10 @@
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;MimeKit;DnsClient;AngleSharp</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.News'">Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI;Microsoft.Extensions.Http;AngleSharp</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Today'">Microsoft.Extensions.AI</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Google'">Microsoft.Extensions.Http;Google.Apis.Calendar.v3;Google.Apis.Gmail.v1;Google.Apis.Tasks.v1</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Microsoft'">AngleSharp;Microsoft.Extensions.Http;Microsoft.Graph</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.Noaa'">Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Weather.OpenMeteo'">Microsoft.Extensions.Http</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Google'">Microsoft.Extensions.Http;Google.Apis.Calendar.v3;Google.Apis.Gmail.v1;Google.Apis.Tasks.v1</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Microsoft'">AngleSharp;Microsoft.Extensions.Http;Microsoft.Graph</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Noaa'">Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.OpenMeteo'">Microsoft.Extensions.Http</TayOsAllowedPackages>
     <!-- Platform services may also use ASP.NET Core; modules and providers stay on the base framework. -->
     <TayOsAllowedFrameworks>Microsoft.NETCore.App</TayOsAllowedFrameworks>
     <TayOsAllowedFrameworks Condition="'$(TayOsLayer)' == 'Platform'">Microsoft.NETCore.App;Microsoft.AspNetCore.App</TayOsAllowedFrameworks>
