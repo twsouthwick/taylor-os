@@ -48,7 +48,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Workstreams` | The Queue pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in `TayOs.Jobs`. |
-| `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.AI`'s owner-scoped `ICopilotSessionReader`. |
+| `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads the user's `ICopilotSessionReader` (`user.CopilotSessions`). |
 | `src/TayOs.Panes/AgentRuns` | The Agent runs pane opens to owner-scoped run history and results. Its navigation separates built-in agents, private definitions and cron schedules, preserving open drafts when switching between views. It reads and acts through the Core agent contracts (`IAgentRunHistory`, `IBuiltInAgents`, `IPrivateAgents`, `IAgentSchedules`), which `TayOs.Agents` implements. |
 | `src/TayOs.Panes/Accounts` | The Accounts Settings section in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations, and `ICalendarPaneSource` for the owner's calendar selection. The web host owns OAuth, provider configuration and the antiforgery-protected POST endpoints. |
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It opens on the **Inbox** tab, the whole saved Inbox newest first (`PaneInboxOverview.Inbox`) with synced folders and no triage status or actions; the **Analysis** tab (`/mail/analysis`) holds the triage folders, Briefing, Cleanup and the reading pane's analysis actions. Plain message links open in Inbox and `PaneDestination.MailAnalysisMessage` links open under `analysis/`. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
@@ -227,6 +227,12 @@ from `TayOs.Plugins` so failures map to job states as before. `TayOs.AI` keeps `
 internal: it's the Copilot SDK seam that `CopilotChatClient` and the session journal decorate, not a
 consumer contract. Agent runs pass their per-run tools, instructions, response schema and the pre-dispatch
 recheck through `ChatOptions`.
+
+`TayOs.AI`'s owner link creates each user's Copilot chat client and Copilot session journal. Read the client
+from the user's `IChatClient` feature and the journal with `user.CopilotSessions`, whose contracts live in Core.
+The client closes with the user. Until each module takes its user, the shared `IChatClient` and
+`ICopilotSessionReader` registrations forward to the scope's user; they bind no owner themselves, and the
+embedding generator stays owner-agnostic.
 
 ### Service registration
 

@@ -1,25 +1,5 @@
 namespace TayOs.Ai;
 
-public enum CopilotSessionStatus
-{
-    Running,
-    Completed,
-    Failed,
-    Cancelled
-}
-
-/// <summary>The only event types a Copilot session journal stores. Each has a fixed payload shape.</summary>
-public enum CopilotSessionEventType
-{
-    UserMessage,
-    AssistantMessage,
-    ToolCall,
-    ToolResult,
-    ToolFailed,
-    RunFailed,
-    ContentOmitted
-}
-
 /// <summary>One Copilot session a job attempt ran, owned by the job's owner.</summary>
 internal sealed class CopilotSession : IOwnedEntity
 {

@@ -7,8 +7,8 @@ namespace TayOs.Ai;
 
 /// <summary>
 /// Records the Copilot sessions a job attempt runs (#263). The job worker begins an attempt around each handler run;
-/// agents created by <see cref="IAgentFactory"/> during it are journaled under the job's owner, through a store resolved
-/// in a scope bound to that owner. Agents created outside a job attempt aren't recorded.
+/// agents created by <see cref="IAgentFactory"/> during it are journaled under the job's owner, through the store on that
+/// owner's opened user. Agents created outside a job attempt aren't recorded.
 /// </summary>
 internal sealed class CopilotSessionJournal(IOwnerScopeFactory scopes, IOptions<CopilotOptions> copilot,
     ITransientFailureDetector failures, ILogger<CopilotSessionJournal> logger) : IJobExecutionJournal
@@ -46,7 +46,7 @@ internal sealed class CopilotSessionAttempt(CopilotSessionJournal journal, Guid 
     : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private AsyncServiceScope? _scope;
+    private IOpenTayOsUser? _user;
     private ICopilotSessionStore? _store;
 
     public Guid OwnerId => ownerId;
@@ -54,7 +54,7 @@ internal sealed class CopilotSessionAttempt(CopilotSessionJournal journal, Guid 
     public int Attempt => attempt;
     internal CopilotSessionJournal Journal => journal;
 
-    /// <summary>The job owner's session store, resolved in a scope bound to that owner when the first event is recorded.</summary>
+    /// <summary>The job owner's session store, from the owner's user opened when the first event is recorded.</summary>
     internal async ValueTask<ICopilotSessionStore> GetStoreAsync(CancellationToken ct)
     {
         if (_store is { } store)
@@ -67,9 +67,9 @@ internal sealed class CopilotSessionAttempt(CopilotSessionJournal journal, Guid 
         {
             if (_store is null)
             {
-                var scope = await journal.Scopes.CreateOwnerScopeAsync(ownerId, ct);
-                _scope = scope;
-                _store = scope.ServiceProvider.GetRequiredService<ICopilotSessionStore>();
+                var user = await journal.Scopes.OpenUserAsync(ownerId, ct);
+                _user = user;
+                _store = user.CopilotSessionStore;
             }
 
             return _store;
@@ -83,7 +83,11 @@ internal sealed class CopilotSessionAttempt(CopilotSessionJournal journal, Guid 
     public void Dispose()
     {
         CopilotSessionJournal.End(this);
-        _scope?.Dispose();
+        // The journal's Begin is synchronous, so the opened user is released synchronously when it supports it.
+        if (_user is IDisposable user)
+            user.Dispose();
+        else
+            _user?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _gate.Dispose();
     }
 }
@@ -323,8 +327,15 @@ internal sealed class CopilotSessionRecorder(CopilotSessionAttempt attempt, stri
 
 internal static class CopilotSessionServiceCollectionExtensions
 {
+    /// <summary>Forwards the session reader to the scope's user, for host endpoints and panes that still take it from DI.</summary>
+    internal static IServiceCollection AddCopilotSessionReader(this IServiceCollection services)
+    {
+        services.TryAddScoped<ICopilotSessionReader>(provider => provider.GetRequiredService<ITayOsUser>().CopilotSessions);
+        return services;
+    }
+
     /// <summary>
-    /// Registers the Copilot session store and retention options, and decorates the registered <see cref="IAgentFactory"/>
+    /// Registers the Copilot session journal and retention options, and decorates the registered <see cref="IAgentFactory"/>
     /// so job attempts journal their sessions. Call after the agent factory is registered.
     /// </summary>
     internal static IServiceCollection AddTayOsCopilotSessions(this IServiceCollection services)
@@ -339,8 +350,6 @@ internal static class CopilotSessionServiceCollectionExtensions
             .Validate(options => options.Retention > TimeSpan.Zero, "CopilotSessions:Retention must be positive.")
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddScoped<ICopilotSessionStore, CopilotSessionStore>();
-        services.TryAddScoped<ICopilotSessionReader>(provider => provider.GetRequiredService<ICopilotSessionStore>());
         services.TryAddSingleton<CopilotSessionJournal>();
         services.TryAddSingleton<IJobExecutionJournal>(provider => provider.GetRequiredService<CopilotSessionJournal>());
 
