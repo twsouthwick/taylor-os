@@ -123,6 +123,29 @@ public sealed class CalDavProviderTests
     }
 
     [Fact]
+    public async Task MapsExplicitAndDurationDueDatesUsingTheEmbeddedTimeZone()
+    {
+        using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        server.TaskObjects.Clear();
+        server.TaskObjects["timed.ics"] = (null, Todo("timed", "File report", """
+            DTSTART;TZID=Custom/Office:20270313T120000
+            DURATION:P1DT2H
+            """, OfficeZone));
+        server.TaskObjects["explicit.ics"] = (null, Todo("explicit", "Pay invoice", "DUE;TZID=Custom/Office:20270313T120000", OfficeZone));
+        server.TaskObjects["date.ics"] = (null, Todo("date", "Renew pass", "DTSTART;VALUE=DATE:20270313\nDURATION:P2D"));
+        using var client = server.Client();
+        var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
+        var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
+        var list = Assert.Single(await feature.ListListsAsync(default));
+        var items = (await feature.ListTasksAsync(list.Key, default)).ToDictionary(item => item.Fields.Title);
+
+        Assert.True(items["File report"].Fields.Due is TimedDue { At: var derived } && derived == Day(14).AddHours(18));
+        Assert.True(items["Pay invoice"].Fields.Due is TimedDue { At: var explicitDue } && explicitDue == Day(13).AddHours(17));
+        Assert.True(items["Renew pass"].Fields.Due is DateDue { Date: var date } && date == new DateOnly(2027, 3, 15));
+    }
+
+    [Fact]
     public async Task ReusesSyncTokensAndFallsBackToAFullReadWhenTheTokenIsInvalidated()
     {
         using var host = CreateHost();
@@ -381,15 +404,34 @@ public sealed class CalDavProviderTests
         END:VCALENDAR
         """;
 
-    private static string Todo(string uid, string title, string completion) => $"""
+    private const string OfficeZone = """
+        BEGIN:VTIMEZONE
+        TZID:Custom/Office
+        BEGIN:DAYLIGHT
+        DTSTART:20260308T020000
+        RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+        TZOFFSETFROM:-0500
+        TZOFFSETTO:-0400
+        END:DAYLIGHT
+        BEGIN:STANDARD
+        DTSTART:20261101T020000
+        RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
+        TZOFFSETFROM:-0400
+        TZOFFSETTO:-0500
+        END:STANDARD
+        END:VTIMEZONE
+        """;
+
+    private static string Todo(string uid, string title, string properties, string zone = "") => $"""
         BEGIN:VCALENDAR
         VERSION:2.0
         PRODID:-//Taylor OS tests//CalDAV fixture//EN
+        {zone}
         BEGIN:VTODO
         UID:{uid}
         DTSTAMP:20270101T000000Z
         SUMMARY:{title}
-        {completion}
+        {properties}
         END:VTODO
         END:VCALENDAR
         """;
@@ -406,6 +448,12 @@ public sealed class CalDavProviderTests
         {
             ["/calendars/taylor/family/standup.ics"] = ("\"standup-1\"", Standup),
             ["/calendars/taylor/family/dentist.ics"] = ("\"dentist-1\"", Single("dentist", "Dentist", "20270310T180000Z"))
+        };
+        public Dictionary<string, (string? ETag, string Data)> TaskObjects { get; } = new()
+        {
+            ["bins.ics"] = ("\"chores-1\"", RecurringTodo),
+            ["water.ics"] = (null, Todo("water", "Water plants", "COMPLETED:20270308T120000Z")),
+            ["seeds.ics"] = (null, Todo("seeds", "Buy seeds", "STATUS:IN-PROCESS"))
         };
         public Dictionary<string, (string[] Changed, string[] Deleted)> Changes { get; } = [];
         public string? SyncToken { get; set; } = "token-1";
@@ -443,13 +491,9 @@ public sealed class CalDavProviderTests
                         new XElement(C + "schedule-inbox"))),
                     ExposesTaskLists ? Response(Chores, new XElement(D + "resourcetype", new XElement(D + "collection"),
                         new XElement(C + "calendar")), new XElement(D + "displayname", "Chores"), Components("VTODO")) : null),
-                ("REPORT", Chores, "calendar-query") => Multistatus(
-                    Response(Chores + "bins.ics", new XElement(D + "getetag", "\"chores-1\""),
-                        new XElement(C + "calendar-data", RecurringTodo)),
-                    Response(Chores + "water.ics", new XElement(C + "calendar-data",
-                        Todo("water", "Water plants", "COMPLETED:20270308T120000Z"))),
-                    Response(Chores + "seeds.ics", new XElement(C + "calendar-data",
-                        Todo("seeds", "Buy seeds", "STATUS:IN-PROCESS")))),
+                ("REPORT", Chores, "calendar-query") => Multistatus([.. TaskObjects.Select(pair => Response(Chores + pair.Key,
+                    pair.Value.ETag is { } etag ? new XElement(D + "getetag", etag) : null,
+                    new XElement(C + "calendar-data", pair.Value.Data)))]),
                 ("REPORT", Family, "calendar-query") when QueryBody is not null => new(HttpStatusCode.MultiStatus)
                 {
                     Content = new StringContent(QueryBody, Encoding.UTF8, "application/xml")

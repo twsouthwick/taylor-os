@@ -77,7 +77,7 @@ Reminders and calendar-only servers may not expose any. After refreshing the acc
 successful discovery with no lists displays **No task lists found**, not an account error. CalDAV tasks
 are read-only and due items can appear on Today. Taylor OS reads the recurring tasks and exceptions the
 server returns; it doesn't generate future tasks from recurrence rules. Timed due dates without a time
-zone are read as UTC.
+zone use the calendar's default zone when supplied, and otherwise UTC.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the header's theme picker to
 choose **System** (follows your device), **Paper** (light blue and white), or **Midnight** (dark navy).

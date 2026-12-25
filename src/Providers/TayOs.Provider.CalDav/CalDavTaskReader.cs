@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using Ical.Net.CalendarComponents;
 using Ical.Net.DataTypes;
 using TayOs.Accounts;
 using TayOs.Provider.ICalendar;
@@ -36,6 +37,7 @@ internal sealed class CalDavTaskReader(HttpClient client, string alias) : ITaskR
                 ? AccountProviderFailure.NotFound : AccountProviderFailure.Incomplete);
 
         var tasks = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
+        var budget = new ICalendarBudget();
         foreach (var response in body.Responses)
         {
             ct.ThrowIfCancellationRequested();
@@ -48,7 +50,9 @@ internal sealed class CalDavTaskReader(HttpClient client, string alias) : ITaskR
             var version = Text(response[Dav + "getetag"], 1024) ?? Hash(data);
             ICalendarText.Guard(() =>
             {
-                foreach (var todo in ICalendarText.Load(data, ct).Todos)
+                var calendar = ICalendarText.Load(data, ct);
+                var time = new ICalendarTime(calendar, budget, ct);
+                foreach (var todo in calendar.Todos)
                 {
                     ct.ThrowIfCancellationRequested();
                     if (todo.IsCancelled)
@@ -61,7 +65,7 @@ internal sealed class CalDavTaskReader(HttpClient client, string alias) : ITaskR
                         : Hash(todo.Uid);
                     var item = new TaskItem(new(list, id), new(
                         string.IsNullOrWhiteSpace(todo.Summary) ? "Untitled task" : todo.Summary,
-                        todo.Description, Due(todo.Due)),
+                        todo.Description, Due(todo, time)),
                         todo.Completed is not null || string.Equals(todo.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase),
                         version)
                     {
@@ -91,12 +95,16 @@ internal sealed class CalDavTaskReader(HttpClient client, string alias) : ITaskR
         ? recurrence.Value.ToString("O", CultureInfo.InvariantCulture) + ":" + recurrence.TzId
         : recurrence.Date.ToString("O", CultureInfo.InvariantCulture);
 
-    private static TaskDue? Due(CalDateTime? date) => date switch
+    private static TaskDue? Due(Todo todo, ICalendarTime time)
     {
-        null => (TaskDue?)null,
-        { HasTime: false } => new TaskDue(new DateDue(date.Date)),
-        // The task contract stores an instant, not a floating time. Use UTC when no zone is supplied.
-        { IsFloating: true } => new TaskDue(new TimedDue(new(date.Value, TimeSpan.Zero))),
-        _ => new TaskDue(new TimedDue(new(date.AsUtc, TimeSpan.Zero)))
-    };
+        if (todo.Due is { } due)
+            return due.HasTime ? new TaskDue(new TimedDue(time.Instant(due))) : new TaskDue(new DateDue(due.Date));
+        if (todo.DtStart is not { } start || todo.Duration is not { } duration)
+            return null;
+        if (duration.Sign < 0 || !start.HasTime && duration.HasTime)
+            throw Unreadable("task duration");
+
+        return start.HasTime ? new TaskDue(new TimedDue(time.AddDuration(start, duration)))
+            : new TaskDue(new DateDue(start.Date.AddDays(ICalendarTime.Days(duration))));
+    }
 }
