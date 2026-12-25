@@ -11,12 +11,13 @@ using TayOs.Services;
 
 namespace TayOs.Calendar;
 
-internal sealed class SyncCalendarJobHandler(CalendarStore store, CalendarAgendaCache agenda, TimeProvider clock,
+internal sealed class SyncCalendarJobHandler(TimeProvider clock,
     ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes, IConnectedAccountRevisions revisions)
     : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
+        var (store, agenda, _, _) = UserCalendarStores.Of(context.User);
         CalendarConnection? connected = null;
         var label = "Calendar";
         var service = "the calendar provider";
@@ -52,10 +53,6 @@ internal sealed class SyncCalendarJobHandler(CalendarStore store, CalendarAgenda
             label = account.Provider.CalendarLabel;
             service = account.Provider.Service;
             connected = connection;
-            // Read the generation before the provider: a later reconnect or disconnect bumps it, so this write can't
-            // become readable under the new connection state.
-            var scope = CacheScope.Connection(context.User.Id, connection.Alias, connection.Generation);
-
             // Pad the UTC window for the viewer's zone and modest staleness between refreshes.
             var utcDay = new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date, TimeSpan.Zero);
             var from = utcDay.AddDays(-2);
@@ -66,7 +63,8 @@ internal sealed class SyncCalendarJobHandler(CalendarStore store, CalendarAgenda
 
             context.Log.LogInformation("Saving the refreshed agenda.");
             EnsureSaved(await store.MarkSyncedAsync(context.Job.Lease, connection, ct), ct);
-            await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
+            // Save under the generation captured before the provider read, not a later reconnect's generation.
+            await agenda.SaveAsync(connection.Alias, connection.Generation, new CalendarSnapshot(from, until, calendars), ct);
             changes.Publish(context.User.Id, CalendarTopics.Calendar(connection.Alias));
             return new(new([], [], 1, 0), $"{label} calendars refreshed.");
         }
@@ -138,13 +136,13 @@ internal sealed class SyncCalendarJobHandler(CalendarStore store, CalendarAgenda
         new("calendar_connection_changed", "The connection changed. Queue a new calendar refresh.");
 }
 
-internal sealed class CalendarSyncAdmission(CalendarStore store) : IJobAdmissionPolicy
+internal sealed class CalendarSyncAdmission(IConnectedAccountState accounts) : IJobAdmissionPolicy
 {
     public JobKind Kind => CalendarJobs.Sync;
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        if (request.ConnectionAlias is not { } alias || await store.ReadConnectionAsync(db, alias, ct) is null)
+        if (request.ConnectionAlias is not { } alias || await CalendarStore.ReadConnectionAsync(accounts, db, alias, ct) is null)
         {
             throw new InvalidOperationException("Select an owned account with calendar access to refresh its calendars.");
         }
