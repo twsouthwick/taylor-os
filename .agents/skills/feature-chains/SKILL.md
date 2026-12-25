@@ -68,7 +68,7 @@ provider.
   `CredentialAccountRow`, and use `ProviderAccountRow.Configure` in the provider's schema.
   Register with `AddCredentialAccountProvider<TProvider, TRow>(kind, fields)` and
   `AddCredentialAccountAccess(...)` for every feature's access area instead of OAuth scopes.
-- Declare Settings form fields by name, label and kind. Validate submitted values, then verify
+- Declare Settings form fields by name, label and kind, with optional `Help` guidance. Validate submitted values, then verify
   the selected access with a successful read through the host-supplied client. Return only a
   stable, non-secret account identity and a safe default display name. Never include the
   address, payload or secret in diagnostics.

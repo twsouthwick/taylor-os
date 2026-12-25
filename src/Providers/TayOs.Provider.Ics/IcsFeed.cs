@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using Microsoft.Extensions.Caching.Memory;
 using TayOs.Accounts;
 using TayOs.Calendar;
+using TayOs.Provider.ICalendar;
 using TayOs.Services;
 
 namespace TayOs.Provider.Ics;
@@ -44,7 +44,6 @@ internal sealed class IcsReadFeature(HttpClient client, IcsFeedCache cache, IcsC
 internal static class IcsFeed
 {
     internal const int MaxBodyBytes = 4 * 1024 * 1024;
-    private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
     internal static async Task<IcsDownload> DownloadAsync(HttpClient client, IcsDownload? cached, CancellationToken ct)
     {
@@ -95,60 +94,16 @@ internal static class IcsFeed
 
     internal static ProviderCalendar Parse(byte[] body, DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
     {
-        try
+        var text = ICalendarText.Decode(body);
+        return ICalendarText.Guard(() =>
         {
-            var text = Utf8.GetString(body).TrimStart('\uFEFF');
-            CheckEnvelope(text, ct);
-            var calendar = Ical.Net.Calendar.Load(text) ?? throw Unreadable("parse");
-            if (calendar.Version != "2.0")
-                throw Unreadable("parse");
+            var calendar = ICalendarText.Load(text, ct);
             var name = (calendar.Properties["X-WR-CALNAME"]?.Value as string)?.Trim();
             if (name is not { Length: > 0 and <= 256 } || name.Any(char.IsControl))
                 name = "ICS calendar";
-            return new("primary", name, new IcsOccurrences(calendar, from, until, ct).Read());
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException
-            or OverflowException or Ical.Net.Evaluation.EvaluationException or TimeZoneNotFoundException
-            or System.Runtime.Serialization.SerializationException or NodaTime.TimeZones.DateTimeZoneNotFoundException)
-        {
-            // Library exceptions can include feed contents. Never keep them as inner exceptions.
-            throw Unreadable("parse or expansion");
-        }
+            return new ProviderCalendar("primary", name, new ICalendarOccurrences(calendar, from, until, new(), ct).Read());
+        });
     }
 
-    private static void CheckEnvelope(string text, CancellationToken ct)
-    {
-        // The library tolerates partial input; never replace a saved agenda with a truncated calendar.
-        using var lines = new StringReader(text);
-        var scopes = new Stack<string>();
-        var complete = false;
-        var unfoldedLength = 0;
-        while (lines.ReadLine() is { } line)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (line.Length == 0)
-                continue;
-            unfoldedLength = line[0] is ' ' or '\t' ? unfoldedLength + line.Length : line.Length;
-            if (unfoldedLength > 64 * 1024)
-                throw Unreadable("line limit");
-            if (complete || scopes.Count == 0 && !line.Equals("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase))
-                throw Unreadable("parse");
-            if (line.StartsWith("BEGIN:", StringComparison.OrdinalIgnoreCase))
-            {
-                if (scopes.Count >= 8)
-                    throw Unreadable("parse");
-                scopes.Push(line[6..]);
-            }
-            else if (line.StartsWith("END:", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!scopes.TryPop(out var scope) || !line.AsSpan(4).Equals(scope, StringComparison.OrdinalIgnoreCase))
-                    throw Unreadable("parse");
-                complete = scopes.Count == 0;
-            }
-        }
-        if (!complete)
-            throw Unreadable("parse");
-    }
-
-    internal static CalendarPayloadException Unreadable(string stage) => new(stage, "VCALENDAR");
+    internal static CalendarPayloadException Unreadable(string stage) => ICalendarText.Unreadable(stage);
 }

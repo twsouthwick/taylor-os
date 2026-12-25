@@ -141,13 +141,17 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
                         if (response.StatusCode is HttpStatusCode.Moved or HttpStatusCode.Redirect or HttpStatusCode.RedirectMethod
                             or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
                         {
+                            // WebDAV discovery (RFC 6764) redirects PROPFIND, which reads like GET.
                             if (redirects == 3 || request.Method != HttpMethod.Get && request.Method != HttpMethod.Head
+                                    && request.Method.Method != "PROPFIND"
                                 || response.Headers.Location is not { } location || !Uri.TryCreate(normalized, location, out address!))
                                 throw new AccountProviderException(AccountProviderFailure.Incomplete);
                             response.Dispose();
                             continue;
                         }
                         await response.Content.LoadIntoBufferAsync(MaxResponseBytes, token);
+                        // Callers resolve relative WebDAV hrefs against the final, rechecked address.
+                        response.RequestMessage = request;
                         if (response.IsSuccessStatusCode)
                             Interlocked.Exchange(ref _verified, 1);
                         return response;

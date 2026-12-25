@@ -5,6 +5,9 @@ public enum AccountCredentialFieldKind { Text, Address, Secret }
 /// <summary>Form metadata only. Submitted values are never put back into this model.</summary>
 public sealed record AccountCredentialField(string Name, string Label, AccountCredentialFieldKind Kind, bool Required = true)
 {
+    /// <summary>Optional provider guidance shown with the field, such as which kind of password the server needs.</summary>
+    public string? Help { get; init; }
+
     public string FormName => $"credential.{Name}";
 }
 

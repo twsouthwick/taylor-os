@@ -14,6 +14,7 @@
     <Project Path="src/TayOs.Core/TayOs.Core.csproj" />
     <Project Path="src/TayOs.Data/TayOs.Data.csproj" />
     <Project Path="src/TayOs.Data.Postgres/TayOs.Data.Postgres.csproj" />
+    <Project Path="src/Providers/TayOs.Provider.CalDav/TayOs.Provider.CalDav.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Google/TayOs.Provider.Google.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Ics/TayOs.Provider.Ics.csproj" />
     <Project Path="src/TayOs.Jobs/TayOs.Jobs.csproj" />
@@ -35,6 +36,7 @@
     <Project Path="tests/TayOs.Agents.Tests/TayOs.Agents.Tests.csproj" />
     <Project Path="tests/TayOs.AI.Tests/TayOs.AI.Tests.csproj" />
     <Project Path="tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj" />
+    <Project Path="tests/TayOs.Provider.CalDav.Tests/TayOs.Provider.CalDav.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.Google.Tests/TayOs.Provider.Google.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.Ics.Tests/TayOs.Provider.Ics.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.Microsoft.Tests/TayOs.Provider.Microsoft.Tests.csproj" />
