@@ -5,15 +5,16 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskStore(IUserDbContextFactory contexts, IConnectedAccountState accounts, ICurrentUser currentUser,
-    IOwnerChangePublisher changes)
+internal sealed class TaskStore(ITayOsUser user, IConnectedAccountState accounts, IOwnerChangePublisher changes)
 {
+    internal ITayOsUser User => user;
+
     internal async Task<TayOsDbContextBase> OpenAsync(CancellationToken ct, bool locked = false)
     {
-        var db = await contexts.CreateDbContextAsync(ct);
+        var db = await user.Data.CreateDbContextAsync(ct);
         try
         {
-            if (db.CurrentOwnerId != currentUser.User.Id)
+            if (db.CurrentOwnerId != user.Id)
                 throw new UnauthorizedAccessException("Tasks require the current owner's database scope.");
             if (locked)
             {
@@ -29,12 +30,18 @@ internal sealed class TaskStore(IUserDbContextFactory contexts, IConnectedAccoun
         }
     }
 
-    internal IQueryable<ConnectedAccountState> ReadableAccounts(TayOsDbContextBase db) =>
+    internal IQueryable<ConnectedAccountState> ReadableAccounts(TayOsDbContextBase db) => ReadableAccounts(accounts, db);
+
+    internal Task<ConnectedAccountState?> AccountAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
+        AccountAsync(accounts, db, alias, ct);
+
+    internal static IQueryable<ConnectedAccountState> ReadableAccounts(IConnectedAccountState accounts, TayOsDbContextBase db) =>
         accounts.Query(db).Where(row => row.OwnerId == db.CurrentOwnerId &&
             (row.Access & ConnectedAccountAccess.TasksRead) != 0);
 
-    internal Task<ConnectedAccountState?> AccountAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
-        ReadableAccounts(db).SingleOrDefaultAsync(row => row.Alias == alias, ct);
+    internal static Task<ConnectedAccountState?> AccountAsync(IConnectedAccountState accounts, TayOsDbContextBase db, string alias,
+        CancellationToken ct) =>
+        ReadableAccounts(accounts, db).SingleOrDefaultAsync(row => row.Alias == alias, ct);
 
     internal static bool CanWrite(ConnectedAccountState? account, TaskSourceKey source) =>
         account is not null && account.Revision == source.Revision &&

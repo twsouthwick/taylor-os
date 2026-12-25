@@ -29,7 +29,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Agents` | Agent runs: the run job and its admission, tool bindings and source access, the built-in catalog and Daily Briefing, private agents, cron schedules, card output and the `agents` schema. Only references Core, `TayOs.Plugins` and its own packages (`Microsoft.Extensions.AI` for the model); registers through `builder.TayOs.AddAgents()` and exposes only the Core agent contracts in `TayOs.Services.Agents`. It uses the read tools and scope providers registered by modules, so any optional source module can be left out. Only the host references it. |
 | `src/TayOs.AI` | Copilot and AI services: the Copilot SDK adapter, the `IChatClient` and `IEmbeddingGenerator` registrations, and Copilot session journaling with its `ai` schema model. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddAI()`. Only the host references it; modules depend on `Microsoft.Extensions.AI` abstractions instead. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
-| `src/TayOs.Tasks` | Owner- and connection-scoped task snapshots, refresh jobs, user-initiated writes, and a read-only Today Paper contribution. The Paper includes up to four incomplete overdue or due-today tasks from saved snapshots; the contribution never sends task text to the model. It works with any account provider that binds Tasks features. |
+| `src/TayOs.Tasks` | Owner- and connection-scoped task snapshots, refresh jobs, user-initiated writes, and a read-only Today Paper contribution. The Paper includes up to four incomplete overdue or due-today tasks from saved snapshots; the contribution never sends task text to the model. It works with any account provider that binds Tasks features. Its user link adds `user.Tasks`. |
 | `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox operations, the HTML-to-text conversion that connected accounts' mail features use for message bodies, and the `mail` schema. Only references Core, `TayOs.Plugins` and its allowlisted packages (such as AngleSharp); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
 | `src/TayOs.News` | News: owner-scoped feed subscriptions and followed OPML lists, refresh and its schedule, public fetching with the SSRF policy and robots handling, article reading, publisher sign-in, the News digest agent and the `news` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNews()` and exposes only Core interfaces. Only the host references it. |
 | `src/TayOs.Today` | The Today Paper's curation: the edition built from saved sources, the `CurateTodayPaper` job, its daily schedule and admission policy, and the `today` schema. Reads mail, calendar, News and weather only through the Core contracts those modules register (`ISavedTodayInbox`, `ICalendarAgenda`, `INewsGroupedDigestReader`, `IDailyWeather`) and shows a section as disabled when its module isn't added; reaches the model only through `IChatClient`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddToday()`. The host keeps the Today Paper page and the Today pane input adapter. |
@@ -1162,12 +1162,14 @@ own `calendar.__ef_migrations_calendar` history. Calendar events live only in th
 `TayOs.Tasks` owns the `tasks.sources`, `tasks.lists` and `tasks.items` tables, with its own
 `tasks.__ef_migrations_tasks` history. Queue `TaskJobKinds.Refresh` for an owned connection.
 Providers implementing `ITaskReadFeature` return complete results or fail; a failed refresh keeps
-the last good data, while a revoked or replaced grant cannot serve it. `ITaskSnapshots` supplies
-the saved lists, last-good time and source status without making provider reads. Watch
+the last good data, while a revoked or replaced grant cannot serve it. The Tasks user link creates
+the module's stores for each user and sets them as `user.Tasks`; nothing resolves them from DI.
+`user.Tasks.Snapshots` supplies the saved lists, last-good time and source status without making
+provider reads, and Tasks jobs read the same stores from `JobContext.User`. Watch
 `TaskChangeTopics.Sources()` and account changes when displaying that data.
 
 User-initiated writes pass the snapshot's `TaskSourceKey` and the selected list or task (and its
-version for existing tasks) to `ITaskMutations`. The provider's write feature prepares its token
+version for existing tasks) to `user.Tasks.Mutations`. The provider's write feature prepares its token
 before the owner lock, then sends one request under the lock with no retry. An unconfirmed outcome
 requires a fresh read, never a replay. Date-only values never shift; classify timed values with
 `TaskDue.InTimeZone`. A timed value can be kept unchanged or replaced with a date-only value or

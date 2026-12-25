@@ -9,7 +9,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, IEnumerable<IT
 {
     public async Task<TodayPaperEdition> ReadAsync(TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
     {
-        var context = new PaperReadContext(clock.GetUtcNow(), zone);
+        var context = new PaperReadContext(clock.GetUtcNow(), zone) { User = services.GetService<ITayOsUser>() };
         var ordered = contributors.Select(owner => (Owner: owner, Section: owner.Section))
             .OrderBy(item => item.Section.Order).ThenBy(item => item.Section.Id, StringComparer.Ordinal).ToArray();
         if (ordered.Any(item => string.IsNullOrWhiteSpace(item.Section.Id))
