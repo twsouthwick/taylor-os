@@ -14,31 +14,8 @@ public sealed class CopilotSessionOptions
     public TimeSpan Retention { get; set; } = TimeSpan.FromDays(30);
 }
 
-public sealed record CopilotSessionView(Guid Id, Guid JobId, int Attempt, string Agent, string? Model,
-    CopilotSessionStatus Status, DateTimeOffset StartedAtUtc, DateTimeOffset? EndedAtUtc);
-
-/// <param name="Payload">The redacted payload, or null when it can no longer be decrypted.</param>
-public sealed record CopilotSessionEventView(long Sequence, CopilotSessionEventType Type, DateTimeOffset TimestampUtc,
-    JsonObject? Payload);
-
-/// <summary>Reads the current user's Copilot session journals (#263), for the dashboard and the JSONL export.</summary>
-public interface ICopilotSessionReader
-{
-    /// <summary>The most sessions or events one read returns.</summary>
-    const int MaxPage = 500;
-
-    /// <summary>The owner's running sessions, then the most recently started, up to <paramref name="limit"/>.</summary>
-    Task<IReadOnlyList<CopilotSessionView>> ListAsync(int limit, CancellationToken ct);
-
-    Task<CopilotSessionView?> GetAsync(Guid sessionId, CancellationToken ct);
-
-    /// <summary>Reads the session's events in sequence order, after <paramref name="afterSequence"/>.</summary>
-    Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid sessionId, long afterSequence, int limit,
-        CancellationToken ct);
-}
-
 /// <summary>
-/// Copilot session journals (#263) for the current user. Background jobs run in their job owner's scope, never a request's.
+/// Copilot session journals (#263) for one user. Background jobs record under their job owner's user, never a request's.
 /// Payloads are validated, redacted and protected before they're saved, and are never logged. Sessions end with their job
 /// attempt through <see cref="CopilotSessionLifecycle"/>, from the job's final status.
 /// </summary>
@@ -56,16 +33,17 @@ internal interface ICopilotSessionStore : ICopilotSessionReader
         CancellationToken ct);
 }
 
-internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurrentUser currentUser,
-    IDataProtectionProvider protection, TimeProvider time, IJobStateStore jobs)
-    : ICopilotSessionStore
+/// <summary>One user's Copilot session journals, created for the user by <see cref="UserCopilotLink"/>.</summary>
+internal sealed class CopilotSessionStore(ITayOsUser user, IDataProtectionProvider protection, TimeProvider time,
+    IJobStateStore jobs) : ICopilotSessionStore
 {
+
     internal const int MaxNameLength = 128;
     internal const int MaxPage = ICopilotSessionReader.MaxPage;
 
     public async Task<Guid> StartAsync(Guid jobId, int attempt, string agent, string? model, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         if (!await jobs.Query(db).AnyAsync(j => j.Id == jobId, ct))
         {
             throw new InvalidOperationException("The job isn't the owner's.");
@@ -85,10 +63,10 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
     public async Task<bool> AppendAsync(Guid sessionId, long sequence, CopilotSessionEventType type,
         JsonObject payload, CancellationToken ct)
     {
-        var ownerId = currentUser.User.Id;
+        var ownerId = user.Id;
         ArgumentOutOfRangeException.ThrowIfLessThan(sequence, 1);
         var json = CopilotSessionPayloads.Sanitize(type, payload).ToJsonString();
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // The row lock serializes the append with the job finishing or retention ending the session.
         if (!await db.CopilotSessionOperations.LockRunningAsync(db, ownerId, sessionId, ct))
@@ -108,7 +86,7 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
 
     public async Task<IReadOnlyList<CopilotSessionView>> ListAsync(int limit, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         // Running sessions come first so the limit never hides one behind newer finished sessions.
         return await Views(db.CopilotSessions.AsNoTracking().OrderByDescending(s => s.Status == CopilotSessionStatus.Running)
                 .ThenByDescending(s => s.StartedAtUtc).ThenBy(s => s.Id))
@@ -117,15 +95,15 @@ internal sealed class CopilotSessionStore(IUserDbContextFactory contexts, ICurre
 
     public async Task<CopilotSessionView?> GetAsync(Guid sessionId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         return await Views(db.CopilotSessions.AsNoTracking().Where(s => s.Id == sessionId)).SingleOrDefaultAsync(ct);
     }
 
     public async Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid sessionId, long afterSequence,
         int limit, CancellationToken ct)
     {
-        var ownerId = currentUser.User.Id;
-        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = user.Id;
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         var rows = await db.CopilotSessionEvents.AsNoTracking()
             .Where(e => e.SessionId == sessionId && e.Sequence > afterSequence)
             .OrderBy(e => e.Sequence).Take(Math.Clamp(limit, 0, MaxPage)).ToListAsync(ct);

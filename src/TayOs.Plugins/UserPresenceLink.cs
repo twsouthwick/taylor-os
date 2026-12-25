@@ -16,7 +16,12 @@ public abstract class UserPresenceLink<TMarker> : IFeatureProvider<IUserFeatureC
     protected abstract TMarker Marker { get; }
 
     /// <summary>Reads the owner's persisted state in <paramref name="services"/>, the user's scope.</summary>
-    protected abstract Task<bool> HasAsync(IServiceProvider services, CancellationToken ct);
+    protected virtual Task<bool> HasAsync(IServiceProvider services, CancellationToken ct) =>
+        throw new NotSupportedException($"{GetType().Name} must override a HasAsync overload.");
+
+    /// <summary>Reads <paramref name="user"/>'s persisted state, such as through <c>user.Data</c>.</summary>
+    protected virtual Task<bool> HasAsync(ITayOsUser user, IServiceProvider services, CancellationToken ct) =>
+        HasAsync(services, ct);
 
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
@@ -42,7 +47,7 @@ public abstract class UserPresenceLink<TMarker> : IFeatureProvider<IUserFeatureC
                     return;
                 // Watch before reading, so a change that commits during the read fires the next refresh.
                 var changed = new CompositeChangeToken([.. link.Topics.Select(user.Changes.Watch)]);
-                var has = await link.HasAsync(services, ct);
+                var has = await link.HasAsync(user, services, ct);
                 user.Features.Set(has ? link.Marker : null);
                 Volatile.Write(ref _changed, changed);
             }

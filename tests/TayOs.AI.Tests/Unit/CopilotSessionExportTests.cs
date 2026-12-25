@@ -7,8 +7,10 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Primitives;
 using TayOs.Data;
 using TayOs.Services;
 using TayOs.Ai;
@@ -124,8 +126,9 @@ public sealed class CopilotSessionExportTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
-        builder.Services.AddTaylorOsExecutionScopes();
-        builder.Services.AddScoped<ICopilotSessionReader>(sp => store.For(sp.GetRequiredService<ICurrentUser>()));
+        builder.Services.AddScoped<RequestUser>();
+        builder.Services.AddScoped<ICopilotSessionReader>(sp => sp.GetRequiredService<RequestUser>().User?.CopilotSessions
+            ?? throw new InvalidOperationException("No user was opened for the request."));
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
             options.Events.OnRedirectToLogin = context =>
             {
@@ -136,12 +139,12 @@ public sealed class CopilotSessionExportTests
             policy => policy.RequireAuthenticatedUser().RequireClaim(OwnerClaim));
         var app = builder.Build();
         app.UseAuthentication();
-        // Stands in for the host's current-user binding: the signed-in owner becomes the request's database owner.
+        // Stands in for the host opening the signed-in owner's user, with the session reader the AI link adds.
         app.Use(async (context, next) =>
         {
             if (Guid.TryParse(context.User.FindFirst(OwnerClaim)?.Value, out var owner))
             {
-                context.RequestServices.GetRequiredService<CurrentUserScope>().BindDatabaseOwner(owner);
+                context.RequestServices.GetRequiredService<RequestUser>().User = store.Open(owner);
             }
             await next(context);
         });
@@ -192,7 +195,12 @@ public sealed class CopilotSessionExportTests
             events.Add(new(events.Count + 1, type, Started.AddSeconds(events.Count), null));
         }
 
-        public ICopilotSessionStore For(ICurrentUser user) => new Scoped(this, user);
+        public ITayOsUser Open(Guid owner)
+        {
+            var features = new FeatureCollection();
+            features.Set<ICopilotSessionReader>(new Scoped(this, owner));
+            return new User(owner, features);
+        }
 
         private Task<CopilotSessionView?> GetAsync(Guid ownerId, Guid sessionId)
         {
@@ -209,13 +217,13 @@ public sealed class CopilotSessionExportTests
             return Task.FromResult(page);
         }
 
-        /// <summary>The store as the signed-in user's request scope sees it.</summary>
-        private sealed class Scoped(FakeStore store, ICurrentUser user) : ICopilotSessionStore
+        /// <summary>The store as the signed-in owner's user sees it.</summary>
+        private sealed class Scoped(FakeStore store, Guid owner) : ICopilotSessionStore
         {
-            public Task<CopilotSessionView?> GetAsync(Guid sessionId, CancellationToken ct) => store.GetAsync(user.User.Id, sessionId);
+            public Task<CopilotSessionView?> GetAsync(Guid sessionId, CancellationToken ct) => store.GetAsync(owner, sessionId);
 
             public Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid sessionId, long afterSequence, int limit,
-                CancellationToken ct) => store.ReadEventsAsync(user.User.Id, sessionId, afterSequence, limit);
+                CancellationToken ct) => store.ReadEventsAsync(owner, sessionId, afterSequence, limit);
 
             public Task<Guid> StartAsync(Guid jobId, int attempt, string agent, string? model, CancellationToken ct) =>
                 throw new NotSupportedException();
@@ -226,5 +234,15 @@ public sealed class CopilotSessionExportTests
             public Task<IReadOnlyList<CopilotSessionView>> ListAsync(int limit, CancellationToken ct) =>
                 throw new NotSupportedException();
         }
+    }
+
+    private sealed class RequestUser
+    {
+        public ITayOsUser? User { get; set; }
+    }
+
+    private sealed record User(Guid Id, IFeatureCollection Features) : ITayOsUser
+    {
+        public IChangeToken ChangeToken => new CancellationChangeToken(CancellationToken.None);
     }
 }
