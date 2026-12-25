@@ -328,7 +328,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         public JobKind Kind => workflow.Kind;
 
         public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
-            runs.AdmitAsync(workflow, request, db, ct);
+            runs.AdmitAsync(user, workflow, request, db, ct);
     }
 
     private sealed class TestWorkflowHandler(AgentWorkflow workflow, IAgentWorkflowRuns runs, AgentWorkflowStep step)

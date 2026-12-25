@@ -126,8 +126,8 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
             : null;
 }
 
-internal sealed class AgentRunAdmission(Func<ITayOsUser> readUser, BuiltInAgentCatalog definitions,
-    IJobStateStore jobs, AgentWorkflows workflows) : IJobAdmissionPolicy, IJobRetryPolicy
+internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobStateStore jobs, AgentWorkflows workflows)
+    : IJobAdmissionPolicy, IJobRetryPolicy
 {
     public JobKind Kind => AgentRunService.Kind;
 
@@ -142,12 +142,11 @@ internal sealed class AgentRunAdmission(Func<ITayOsUser> readUser, BuiltInAgentC
     }
 
     public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
-        AdmitAsync(request, Read(request), Kind, db, ct);
+        AdmitAsync(user, request, Read(request), Kind, db, ct);
 
-    internal async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, AgentRunInput input, JobKind kind,
+    internal async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, AgentRunInput input, JobKind kind,
         TayOsDbContextBase db, CancellationToken ct)
     {
-        var user = readUser();
         if (user.Id != db.RequiredOwnerId)
         {
             throw AgentRunToolBindings.AccessChanged();
@@ -287,8 +286,9 @@ internal static class AgentRunRegistration
                     options.RunTimeout = configuration.GetValue("Copilot:RunTimeout", options.RunTimeout))
                 .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
                 .Validate<BuiltInAgentCatalog>((_, _) => true).ValidateOnStart();
-            services.TryAddScoped<AgentRunAdmission>(CreateAdmission);
-            services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>(CreateAdmission));
+            services.TryAddScoped<AgentRunAdmission>();
+            services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>(
+                provider => provider.GetRequiredService<AgentRunAdmission>()));
             services.TryAddSingleton<AgentWorkflows>();
             services.TryAddScoped<IAgentWorkflowRuns, AgentWorkflowRuns>();
             return builder.AddUserAgents().AddAgentSourceAccess().AddBuiltInAgentCatalog()
@@ -297,9 +297,4 @@ internal static class AgentRunRegistration
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
         }
     }
-
-    // The queue supplies an owner transaction, not a user. Defer the compatibility lookup until admission.
-    private static AgentRunAdmission CreateAdmission(IServiceProvider services) => new(
-        services.GetRequiredService<ITayOsUser>, services.GetRequiredService<BuiltInAgentCatalog>(),
-        services.GetRequiredService<IJobStateStore>(), services.GetRequiredService<AgentWorkflows>());
 }

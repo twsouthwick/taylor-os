@@ -203,12 +203,14 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         }
     }
 
-    private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda) : IFeatureProvider<IUserFeatureContext>
+    private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda, IChatClient chat)
+        : IFeatureProvider<IUserFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             foreach (var account in accounts)
                 context.Host.Features.AddKeyed(account.Alias, account);
+            context.Host.Features.Set(chat);
             if (context.Host.Features.Get<ICalendarAgenda>() is not null)
                 context.Host.Features.Set(agenda);
             return next();

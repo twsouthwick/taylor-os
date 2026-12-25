@@ -1,7 +1,9 @@
 
+using Microsoft.AspNetCore.Http.Features;
+
 namespace TayOs.Mail;
 
-internal sealed class DigestMessagesJobHandler(IChatClient agents, TimeProvider time) : IJobHandler<DashboardJobPayload>
+internal sealed class DigestMessagesJobHandler(TimeProvider time) : IJobHandler<DashboardJobPayload>
 {
     internal const string DefaultModel = "copilot-default";
 
@@ -10,7 +12,7 @@ internal sealed class DigestMessagesJobHandler(IChatClient agents, TimeProvider 
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
-        var ownerId = context.User.Id;
+        var agents = context.User.Features.GetRequiredFeature<IChatClient>();
         var store = UserMail.Of(context.User).DigestStore;
         var workflow = new MessageDigestWorkflow(context.User.Mail.Threads, time);
         var model = agents.GetService<ChatClientMetadata>()?.DefaultModelId is { Length: > 0 } configured ? configured : DefaultModel;

@@ -19,7 +19,7 @@ internal sealed class TodayPaperSource(IEnumerable<ITodayPaperContributor> contr
 
         var allSections = Task.WhenAll(ordered.Select(async item => new PaperEditionSection(item.Section,
             await ReadSectionAsync(item.Section.Label, () => item.Owner.ReadAsync(context, ct)))));
-        var weather = ReadWeatherAsync(user, context.Date, ct);
+        var weather = ReadWeatherAsync(context, ct);
         await Task.WhenAll(allSections, weather);
         var sections = await allSections;
         var lead = sections.Zip(ordered)
@@ -28,14 +28,14 @@ internal sealed class TodayPaperSource(IEnumerable<ITodayPaperContributor> contr
         return TodayPaperEdition.FromSections(context.Now, zone, zoneNotice, sections, lead) with { Weather = await weather };
     }
 
-    private async Task<PaperSection<DailyWeather>> ReadWeatherAsync(ITayOsUser user, DateOnly date, CancellationToken ct)
+    private async Task<PaperSection<DailyWeather>> ReadWeatherAsync(PaperReadContext context, CancellationToken ct)
     {
-        if (user.Features.Get<IDailyWeather>() is not { } daily)
+        if (context.User?.Features.Get<IDailyWeather>() is not { } daily)
             return Section<DailyWeather>(Disabled, "Weather is disabled.");
 
         try
         {
-            return await daily.ReadAsync(date, ct) is { } forecast
+            return await daily.ReadAsync(context.Date, ct) is { } forecast
                 ? new([forecast], [])
                 : Section<DailyWeather>(Missing, "No default weather place is saved.");
         }

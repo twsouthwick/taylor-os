@@ -140,7 +140,7 @@ public sealed class AgentReadToolTests
 
         await using var db = new TayOsDbContext(new DbContextOptionsBuilder<TayOsDbContext>().Options);
         db.SetOwner(test.Owner);
-        var admission = new AgentRunAdmission(() => test.User, test.Definitions, Substitute.For<IJobStateStore>(), new AgentWorkflows([]));
+        var admission = new AgentRunAdmission(test.Definitions, Substitute.For<IJobStateStore>(), new AgentWorkflows([]));
         await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(test.User, Request(), db, default));
         var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(test.User, Request(approval), db, default));
         Assert.Equal("agent_target_access", stale.ErrorCode);
@@ -349,7 +349,8 @@ public sealed class AgentReadToolTests
             var options = Substitute.For<IOptionsMonitor<TayOs.Agents.AgentRunOptions>>();
             options.CurrentValue.Returns(new TayOs.Agents.AgentRunOptions { AllowHostedInference = true });
             User.Features.Set(store);
-            var handler = new AgentRunJobHandler(chat, options, TimeProvider.System, Definitions,
+            User.Features.Set(chat);
+            var handler = new AgentRunJobHandler(options, TimeProvider.System, Definitions,
                 new AgentWorkflows([]), new TransientDatabaseFailureDetector());
 
             return await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>(), user: User), default);

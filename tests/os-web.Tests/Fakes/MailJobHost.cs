@@ -32,7 +32,6 @@ internal static class MailJobHost
             Classifications = classifications is null ? null : _ => classifications
         });
         builder.Services.TryAddSingleton(TimeProvider.System);
-        builder.Services.TryAddScoped<IChatClient, CopilotChatClient>();
         UserMailOverrides.Register(builder.TayOs.AddMail().AllowFakeProviders());
         builder.Services.AddJobTestUser();
         builder.Services.AddTaylorOsExecutionScopes();
@@ -65,6 +64,9 @@ internal static class MailJobHost
         var scope = Assert.IsAssignableFrom<IServiceScope>(user);
         if (execution.User.Features.Get<IUserMail>() is null)
             await execution.User.AddLinkedFeaturesAsync(scope.ServiceProvider, ct);
+        var chat = ActivatorUtilities.CreateInstance<CopilotChatClient>(scope.ServiceProvider, execution.User);
+        await using var chatLifetime = chat.Lifetime;
+        execution.User.Features.Set<IChatClient>(chat);
         return await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(payload), execution, ct);
     }
 

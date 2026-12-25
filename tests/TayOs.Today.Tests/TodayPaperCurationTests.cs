@@ -99,13 +99,13 @@ public sealed class TodayPaperCurationTests
         var failing = Substitute.For<IDailyWeather>();
         failing.ReadAsync(default, default).ReturnsForAnyArgs<DailyWeather?>(_ => throw new DailyWeatherUnavailableException());
 
-        async Task<TodayPaperEdition> ReadWith(IDailyWeather weather)
+        await using var services = new ServiceCollection().BuildServiceProvider();
+        var source = Source(services);
+        Task<TodayPaperEdition> ReadWith(IDailyWeather weather)
         {
-            var user = Substitute.For<ITayOsUser>();
-            user.Features.Returns(new FeatureCollection());
-            user.Features.Set(weather);
-            await using var services = new ServiceCollection().AddSingleton(user).BuildServiceProvider();
-            return await ReadAsync(services);
+            var features = new FeatureCollection();
+            features.Set(weather);
+            return source.ReadAsync(UserWith(features), Pacific, null, default);
         }
 
         var forecast = await ReadWith(daily);
@@ -584,6 +584,7 @@ public sealed class TodayPaperCurationTests
             account.Features.Returns(accountFeatures);
             var userFeatures = new FeatureCollection();
             userFeatures.AddKeyed("office", account);
+            userFeatures.Set<IChatClient>(Chat);
             if (mail)
                 userFeatures.Set(MailFor(Inbox));
             _user = Substitute.For<ITayOsUser>();
@@ -599,13 +600,14 @@ public sealed class TodayPaperCurationTests
                 host.Services.AddSingleton(extra);
             var contributors = BuildSourceServices(host).GetServices<ITodayPaperContributor>().ToArray();
             // As the real source does, the Mail and Calendar sections are read for the edition's user before curation rechecks them.
-            source.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(async _ =>
+            source.ReadAsync(_user, Arg.Any<TimeZoneInfo>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(async call =>
             {
+                var readContext = new PaperReadContext(Now, call.Arg<TimeZoneInfo>()) { User = call.Arg<ITayOsUser>() };
                 foreach (var contributor in contributors.Where(contributor => contributor.Section.Id is "mail" or "agenda"))
-                    await contributor.ReadAsync(new PaperReadContext(Now, Pacific) { User = _user }, default);
+                    await contributor.ReadAsync(readContext, call.Arg<CancellationToken>());
                 return edition;
             });
-            _handler = new(source, Chat, contributors, new FakeTimeProvider(Now));
+            _handler = new(source, contributors, new FakeTimeProvider(Now));
         }
 
         public ISavedTodayInbox Inbox { get; } = Substitute.For<ISavedTodayInbox>();

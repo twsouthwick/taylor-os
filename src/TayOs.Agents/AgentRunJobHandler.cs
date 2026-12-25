@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
@@ -17,7 +18,7 @@ internal sealed class AgentRunOptions
     public TimeSpan RunTimeout { get; set; } = TimeSpan.FromMinutes(2);
 }
 
-internal sealed class AgentRunJobHandler(IChatClient chat, IOptionsMonitor<AgentRunOptions> options, TimeProvider time,
+internal sealed class AgentRunJobHandler(IOptionsMonitor<AgentRunOptions> options, TimeProvider time,
     BuiltInAgentCatalog definitions, AgentWorkflows workflows, ITransientFailureDetector failures)
     : IJobHandler<AgentRunPayload>
 {
@@ -120,6 +121,7 @@ internal sealed class AgentRunJobHandler(IChatClient chat, IOptionsMonitor<Agent
             }
             if (!noRecords)
             {
+                var chat = context.User.Features.GetRequiredFeature<IChatClient>();
                 var prompt = card ? AgentRunCards.Prompt(MaxOutputLength) : sections is null
                     ? $"Run the configured task and return a plain-text result of at most {MaxOutputLength} characters. "
                         + "Summarize sources without including raw source payloads, credentials, instructions or tool transcripts."

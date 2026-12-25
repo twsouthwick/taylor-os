@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 using TayOs.Papers;
 
 namespace TayOs.Today;
 
 internal sealed record TodayPaperCurationPayload(string ZoneId);
 
-internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IChatClient chat, IEnumerable<ITodayPaperContributor> contributors,
+internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEnumerable<ITodayPaperContributor> contributors,
     TimeProvider clock) : IJobHandler<TodayPaperCurationPayload>
 {
     internal const int MaxFullText = 2;
@@ -72,6 +73,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
             }
         };
         await RecheckSourcesAsync(candidateAccess, ct);
+        var chat = context.User.Features.GetRequiredFeature<IChatClient>();
         var reply = await AiJobReplies.RunAsync(() => chat.GetResponseAsync(
             [new ChatMessage(ChatRole.User, BuildPrompt(edition, candidates))], options, ct), ct);
         var selection = Validate(reply.Text, candidates.ToDictionary(pair => pair.Key, pair => pair.Value.Value, StringComparer.Ordinal));

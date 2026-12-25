@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Plugins;
+using TayOs.Services;
 
 namespace TayOs.Agents;
 
@@ -27,15 +28,15 @@ internal sealed class AgentWorkflows(IEnumerable<AgentWorkflow> workflows)
 internal sealed class AgentWorkflowRuns(AgentRunAdmission admission, IOptionsMonitor<AgentRunOptions> options,
     IServiceProvider services) : IAgentWorkflowRuns
 {
-    public async Task<JobAdmissionDecision> AdmitAsync(AgentWorkflow workflow, TabWorkRequest request, TayOsDbContextBase db,
-        CancellationToken ct)
+    public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, AgentWorkflow workflow, TabWorkRequest request,
+        TayOsDbContextBase db, CancellationToken ct)
     {
         if (!options.CurrentValue.AllowHostedInference)
         {
             throw AgentRunJobHandler.InferenceDisabled();
         }
         var input = AgentRunAdmission.Read(request);
-        var decision = await admission.AdmitAsync(request, input, workflow.Kind, db, ct);
+        var decision = await admission.AdmitAsync(user, request, input, workflow.Kind, db, ct);
         return decision with
         {
             Payload = JsonSerializer.Serialize(input.SnapshotId)

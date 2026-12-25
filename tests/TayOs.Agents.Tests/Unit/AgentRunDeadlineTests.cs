@@ -115,8 +115,7 @@ public sealed class AgentRunDeadlineTests
         }
 
         public AgentRunJobHandler Handler(BuiltInAgentCatalog definitions) =>
-            new(new CopilotChatClient(Agents, Options.Create(new CopilotOptions { RunTimeout = Deadline }), Time, TestUsers.Features(Claim.OwnerId)),
-                _options, Time, definitions, new AgentWorkflows([]), _failures);
+            new(_options, Time, definitions, new AgentWorkflows([]), _failures);
     }
 
     private sealed class SavedRunLink(IAgentRunStore store) : IFeatureProvider<IUserFeatureContext>

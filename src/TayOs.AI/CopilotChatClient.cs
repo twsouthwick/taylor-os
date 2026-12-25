@@ -88,20 +88,3 @@ internal sealed class CopilotChatClient(IAgentFactory agents, IOptions<CopilotOp
         }
     }
 }
-
-internal static class CopilotChatClientExtensions
-{
-    extension(IServiceCollection services)
-    {
-        /// <summary>
-        /// Forwards the shared <see cref="IChatClient"/> to the scope's user's client, for modules that still take it from
-        /// DI. The registration binds no owner; <see cref="UserCopilotLink"/> creates the client for the user.
-        /// </summary>
-        internal IServiceCollection AddCopilotChatClient()
-        {
-            services.TryAddScoped<IChatClient>(provider => provider.GetRequiredService<ITayOsUser>().Features.Get<IChatClient>()
-                ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with a Copilot chat client."));
-            return services;
-        }
-    }
-}
