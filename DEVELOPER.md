@@ -1258,6 +1258,13 @@ candidate runs the unsaved preview chain. The feed is followed through the usual
 `INewsSubscriptionStore.AddAsync` only when the owner confirms the preview. A followed result is
 an ordinary feed subscription, so nothing site-specific is stored.
 
+`TayOs.Provider.Rss` keeps its site helpers in `SourceHelpers/`, one file per site, and registers
+them in `AddRss()`. The YouTube helper maps `/channel/UC…` links and playlist (`?list=`) links
+straight to `https://www.youtube.com/feeds/videos.xml?channel_id=…` or `?playlist_id=…`. For a
+`@handle` or custom channel link it reads the channel page once and takes the channel ID only from
+the page's canonical link or channel metadata; if that fails, it asks the owner for the channel's
+`/channel/UC…` link. No API key or sign-in is used.
+
 ## Sign-in and ownership
 
 Sign-in uses OpenID Connect (authorization code with PKCE) and is configured only through the
