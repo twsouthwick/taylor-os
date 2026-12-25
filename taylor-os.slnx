@@ -30,6 +30,7 @@
     <Project Path="src/TayOs.Tasks/TayOs.Tasks.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Noaa/TayOs.Provider.Noaa.csproj" />
     <Project Path="src/Providers/TayOs.Provider.OpenMeteo/TayOs.Provider.OpenMeteo.csproj" />
+    <Project Path="src/Providers/TayOs.Provider.Test/TayOs.Provider.Test.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/os-web.Tests/os-web.Tests.csproj" />

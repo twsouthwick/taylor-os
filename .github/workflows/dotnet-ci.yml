@@ -101,6 +101,8 @@ jobs:
             dotnet ef migrations has-pending-model-changes --project src/TayOs.Data.Postgres --startup-project src/os-web \
               --context "${plugin}MigrationsDbContext" --configuration Release --no-build
           done
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.Data.Postgres --startup-project src/os-web \
+            --context TestProviderMigrationsDbContext --configuration Release --no-build -- --environment Development
           dotnet ef migrations has-pending-model-changes --project tests/TayOs.Testing.Postgres \
             --startup-project tests/TayOs.Testing.Postgres --configuration Release --no-build
 

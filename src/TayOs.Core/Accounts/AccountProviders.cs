@@ -66,6 +66,11 @@ public sealed record AccountGrant
         (ConnectionId, Provider, ProviderAccountId, Revision, Access, DisplayName) =
         (connectionId, provider, providerAccountId, revision, access, displayName);
 
+    /// <summary>Creates a provider-managed grant with no external credentials.</summary>
+    public AccountGrant(string connectionId, AccountProviderKind provider, Guid revision,
+        ConnectedAccountAccess access, string displayName)
+        : this(connectionId, provider.Id, connectionId, revision, access, displayName) => LocalProvider = provider;
+
     public string ConnectionId { get; init; }
     public string Provider { get; init; }
     public string ProviderAccountId { get; init; }
@@ -75,6 +80,7 @@ public sealed record AccountGrant
     [System.Text.Json.Serialization.JsonIgnore]
     public ServerAccountCredential? Credential { get; }
     public bool CredentialRejected { get; }
+    public AccountProviderKind? LocalProvider { get; }
     public DelegatedTokens Tokens
     {
         get => _tokens ?? throw new InvalidOperationException("This grant has no delegated tokens.");
@@ -91,7 +97,7 @@ public sealed record AccountGrant
         (ConnectionId, Provider, ProviderAccountId, Revision, Tokens, ProtectedTokens, Access, DisplayName) =
         (this.ConnectionId, this.Provider, this.ProviderAccountId, this.Revision, this.Tokens, this.ProtectedTokens, this.Access, this.DisplayName);
 
-    /// <summary>The provider's own row the grant was read from, which only the account chain's context exposes.</summary>
+    /// <summary>The provider's own binding data, normally the row the grant was read from. Only the account context exposes it.</summary>
     public object? ProviderRow { get; init; }
 
     public override string ToString() => $"{nameof(AccountGrant)} {{ {Provider} }}";
@@ -176,7 +182,7 @@ public interface IAccountFeatureContext : IFeatureContext<IConnectedAccount>
     bool Allows(Type feature);
 
     /// <summary>
-    /// The provider's own stored row for the account, or null when it isn't a <typeparamref name="TRow"/>. Row types are
+    /// The provider's own binding data for the account, or null when it isn't a <typeparamref name="TRow"/>. Types are
     /// internal to their provider, so a provider link binds only its own accounts and stands aside for every other one.
     /// </summary>
     TRow? ProviderRow<TRow>() where TRow : class;

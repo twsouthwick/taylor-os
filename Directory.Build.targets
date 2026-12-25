@@ -19,7 +19,7 @@
     <TayOsHostProjects>os-web</TayOsHostProjects>
     <TayOsPlatformProjects>TayOs.Jobs;TayOs.AI;TayOs.Data;TayOs.Data.Postgres</TayOsPlatformProjects>
     <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.News;TayOs.Tasks;TayOs.Today;TayOs.Weather</TayOsModuleProjects>
-    <TayOsProviderProjects>TayOs.Provider.CalDav;TayOs.Provider.Google;TayOs.Provider.Ics;TayOs.Provider.Microsoft;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo</TayOsProviderProjects>
+    <TayOsProviderProjects>TayOs.Provider.CalDav;TayOs.Provider.Google;TayOs.Provider.Ics;TayOs.Provider.Microsoft;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo;TayOs.Provider.Test</TayOsProviderProjects>
     <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
     <_TayOsImplementationProjects>;$(TayOsPlatformProjects);$(TayOsModuleProjects);$(TayOsProviderProjects);</_TayOsImplementationProjects>
     <_TayOsSourceDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'src'))</_TayOsSourceDirectory>
