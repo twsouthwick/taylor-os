@@ -121,6 +121,66 @@ public sealed class TayOsUserFeaturesTests
     }
 
     [Fact]
+    public async Task OpenedUsersWatchOnlyTheirOwnersChangesFromTheFirstLink()
+    {
+        var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, SeededChangesLink>(order: -10);
+        using var host = builder.Build();
+        var users = host.Services.GetRequiredService<TayOsUsers>();
+
+        await using var aliceUser = await users.OpenAsync(TestUsers.Identity(alice));
+        await using var bobUser = await users.OpenAsync(TestUsers.Identity(bob));
+        var topic = new ChangeTopic("test.feature");
+        var seeded = aliceUser.Features.Get<IChangeToken>()!;
+        var aliceToken = aliceUser.Changes.Watch(topic);
+        var bobToken = bobUser.Changes.Watch(topic);
+        host.Services.GetRequiredService<IOwnerChangePublisher>().Publish(alice, topic);
+
+        Assert.Equal(alice, aliceUser.Id);
+        Assert.True(seeded.HasChanged);
+        Assert.True(aliceToken.HasChanged);
+        Assert.False(bobToken.HasChanged);
+        Assert.False(bobUser.Features.Get<IChangeToken>()!.HasChanged);
+    }
+
+    [Fact]
+    public async Task DisposingAnOpenedUserDisposesItsResourcesInReverseOrderBeforeItsScope()
+    {
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, DisposableLink>();
+        builder.Services.AddScoped<ScopedService>();
+        using var host = builder.Build();
+
+        var user = await host.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(Guid.NewGuid()));
+        var resources = user.Features.Get<DisposalLog>()!;
+        Assert.Empty(resources.Disposed);
+
+        await user.DisposeAsync();
+        await user.DisposeAsync();
+
+        Assert.Equal(["second", "first", "scope"], resources.Disposed);
+    }
+
+    [Fact]
+    public async Task DisposingAUserScopeDisposesItsOpenedUsersResources()
+    {
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, DisposableLink>();
+        builder.Services.AddScoped<ScopedService>();
+        using var host = builder.Build();
+
+        DisposalLog resources;
+        await using (var scope = await host.Services.CreateUserScopeAsync(Guid.NewGuid()))
+        {
+            resources = scope.ServiceProvider.GetRequiredService<ITayOsUser>().Features.Get<DisposalLog>()!;
+            Assert.Empty(resources.Disposed);
+        }
+
+        Assert.Equal(["second", "first", "scope"], resources.Disposed);
+    }
+
+    [Fact]
     public async Task ScopeLoadsEachProviderOnceAndLaterLinksSeeAndExtendTheKeyedEntries()
     {
         var builder = NewAccountBuilder();
@@ -335,6 +395,53 @@ public sealed class TayOsUserFeaturesTests
             context.Services.GetRequiredService<LinkLog>().Ran.Add(nameof(Remover));
             context.Host.Features.Set<RemovedFeature>(null);
             return next();
+        }
+    }
+
+    private sealed class SeededChangesLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set(context.Host.Changes.Watch(new("test.feature")));
+            return next();
+        }
+    }
+
+    private sealed class DisposalLog
+    {
+        public List<string> Disposed { get; } = [];
+    }
+
+    private sealed class ScopedService : IAsyncDisposable
+    {
+        public DisposalLog? Log { get; set; }
+
+        public ValueTask DisposeAsync()
+        {
+            Log?.Disposed.Add("scope");
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class DisposableLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            var log = new DisposalLog();
+            context.Host.Features.Set(log);
+            context.Services.GetRequiredService<ScopedService>().Log = log;
+            context.RegisterForDispose(new Resource(log, "first"));
+            context.RegisterForDispose(new Resource(log, "second"));
+            return next();
+        }
+
+        private sealed class Resource(DisposalLog log, string name) : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync()
+            {
+                log.Disposed.Add(name);
+                return ValueTask.CompletedTask;
+            }
         }
     }
 

@@ -95,7 +95,7 @@ does not run Inbox triage or offer cleanup actions.
 |---|---|
 | Compose registered pane descriptors in the Blazor host. | `Home.razor` gives `PaneViewManager` a `PaneViewContext` with live job state and callbacks. The manager turns descriptors into tabs for `DashboardShell`. Panes use narrow inputs instead of reaching into the host or another pane, so they can render with fakes. |
 | Put long-running work behind `IAgentOrchestratorService` and a PostgreSQL queue. | Jobs, progress, and outcomes outlive a Blazor circuit. The worker owns execution and retries; the pane submits work and renders its status. |
-| Bind the user at the request, circuit or job boundary. | Normal stores and topic subscribers take their owner from the scope, not from an ID supplied by UI code or a job payload. Cross-owner operations require a separate system scope. |
+| Bind the user at the request, circuit or job boundary. | Normal stores and topic subscribers take their owner from the scope or an opened user, not from an ID supplied by UI code or a job payload. Cross-owner operations use owner-agnostic system services that take owner IDs explicitly. |
 | Bind provider capabilities to each connected account. | A provider can support a feature that a particular grant doesn't allow. Callers ask for the typed feature instead of branching on Outlook versus Gmail. |
 | Invalidate saved data by owner and topic. | Panes reread only their inputs when data changes; PostgreSQL records, not process-local notifications, are the source of truth. |
 | Keep runtime wiring in Aspire and provider SDKs behind provider features. | Libraries can be tested without running the stack. Hosted environments supply the same web-host configuration without depending on local development resources. |
@@ -884,11 +884,20 @@ same user for its lifetime. The chain never runs in a DI factory, so resolving `
 that hasn't built it, such as a system scope, throws `InvalidOperationException`. Add user features
 with a link; see [Feature hosts and feature chains](#feature-hosts-and-feature-chains).
 
-Cross-owner work such as claiming jobs or retention starts a separate, explicit system scope
-with `CreateSystemScopeAsync()` and resolves the relevant system service there. A system scope
-has no `TayOsUser` and can't open a user context. When a scheduler finds work for one owner,
-start a user scope with the user returned from the system query before calling ordinary stores.
-Never substitute an empty GUID for either scope.
+Code that is handed an owner opens the user explicitly with the singleton
+`TayOsUsers.OpenAsync(owner, ct)`, or `IOwnerScopeFactory.OpenUserAsync(ownerId, ct)` from a
+module's system work. The result is an `IAsyncDisposable` `ITayOsUser`; dispose it when the work
+completes to release the resources its feature hosts registered, then its service scope. Before the
+user chain runs, the platform seeds two owner-bound features: `user.Data` (`IUserData`, which opens
+contexts with the owner set) and `user.Changes` (`IUserChanges`, which watches that owner's change
+topics). They stay bound to the user's owner whichever scope reads them. `CreateUserScopeAsync`
+opens its user the same way, and disposing the scope disposes the user.
+
+Cross-owner work such as claiming jobs or retention uses owner-agnostic system services, such as
+`ISystemDbContextFactory`, that take any owner ID they act on explicitly. `CreateSystemScopeAsync()`
+opens a scope bound to no owner: it has no `TayOsUser` and can't open a user context. When a
+scheduler finds work for one owner, open that owner's user or user scope from the owner ID the
+system query returned before calling ordinary stores. Never substitute an empty GUID for an owner.
 
 ## Dashboard themes
 
@@ -1320,8 +1329,9 @@ not the entire user, when their change tokens invalidate a read.
 
 ### User scopes
 
-The user chain runs when `CreateUserScopeAsync`, the HTTP request middleware or the Blazor circuit
-binds its owner (`TayOsUserHost` in `TayOs.Data`). It doesn't run in a DI factory; resolving
+The user chain runs when `TayOsUsers.OpenAsync`, `CreateUserScopeAsync`, the HTTP request middleware
+or the Blazor circuit binds its owner (`TayOsUserHost` in `TayOs.Data`). The owner-bound `IUserData`
+and `IUserChanges` features are set before the first link runs. It doesn't run in a DI factory; resolving
 `ITayOsUser` before the owner is bound throws. User links can resolve optional dependencies only
 when needed. In particular, the account link doesn't resolve the binder or its OAuth settings if
 there are no readable grants, and weather places aren't loaded until a place read.

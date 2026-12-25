@@ -10,6 +10,19 @@ public interface ITayOsUser : IFeatureHost
     Guid Id { get; }
 }
 
+/// <summary>A user opened by <see cref="TayOsUsers"/>. Disposing it releases the resources its feature hosts registered.</summary>
+public interface IOpenTayOsUser : ITayOsUser, IAsyncDisposable;
+
+/// <summary>Opens users explicitly, for code that is handed an owner rather than reading one from its scope.</summary>
+public abstract class TayOsUsers
+{
+    /// <summary>
+    /// Builds <paramref name="owner"/>'s user. Its owner-bound data and change features are set before the user feature
+    /// chain runs. The caller owns the result and disposes it when the work completes.
+    /// </summary>
+    public abstract ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default);
+}
+
 /// <summary>Refreshes a scope's connected account entries when their persisted state changes.</summary>
 public interface IUserAccountRefresh
 {
@@ -33,6 +46,10 @@ public static class TayOsUserExtensions
 {
     extension(ITayOsUser user)
     {
+        /// <summary>Watches this user's own change topics, whichever scope reads them.</summary>
+        public IUserChanges Changes => user.Features.Get<IUserChanges>()
+            ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with its change feature.");
+
         public IReadOnlyList<IConnectedAccount> Accounts => user.Features.GetAll<IConnectedAccount>();
 
         public IConnectedAccount? Account(string alias) => user.Features.GetKeyed<IConnectedAccount>(alias);

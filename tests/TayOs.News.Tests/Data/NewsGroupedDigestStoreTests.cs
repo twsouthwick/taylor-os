@@ -110,9 +110,7 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
         {
             get
             {
-                var scope = new CurrentUserScope();
-                scope.MarkSystem();
-                return new(new SystemDbContextFactory(scope, Factory), Options.Create(new JobRunnerOptions { MaxConcurrency = 1 }),
+                return new(new SystemDbContextFactory(Factory), Options.Create(new JobRunnerOptions { MaxConcurrency = 1 }),
                     Changes, _signals, JobData);
             }
         }
