@@ -75,16 +75,16 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
         bool needsUpdate = false) =>
         CreateClient(credential, new RequestHandler(credential, handlers.CreateHandler(ClientName), time, rejected, needsUpdate));
 
-    public async Task<string?> VerifyAsync(ICredentialAccountProvider provider, ServerAccountCredential credential,
+    public async Task<ProviderAccount?> VerifyAsync(ICredentialAccountProvider provider, ServerAccountCredential credential,
         ConnectedAccountAccess access, CancellationToken ct)
     {
         using var deadline = new CancellationTokenSource(Timeout, time);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var handler = new RequestHandler(credential, handlers.CreateHandler(ClientName), time, null, false, verifying: true);
         using var client = CreateClient(credential, handler);
-        var id = await provider.VerifyAsync(client, access, cancellation.Token);
+        var profile = await provider.VerifyAsync(client, access, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
-        return handler.Verified ? id : null;
+        return handler.Verified ? profile : null;
     }
 
     private static HttpClient CreateClient(ServerAccountCredential credential, HttpMessageHandler handler) =>

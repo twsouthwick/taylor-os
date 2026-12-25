@@ -8,14 +8,15 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskRefresh(TaskStore store, IConnectedAccountRevisions revisions,
+internal sealed class TaskRefresh(IConnectedAccountRevisions revisions,
     IJobStateStore jobs, TimeProvider clock, IOwnerChangePublisher changes) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
+        var store = UserTasks.Of(context.User).Store;
         var connection = context.Connection ?? throw ConnectionChanged();
         var alias = connection.Alias;
-        var (source, generation) = await BeginReadAsync(context, alias, ct);
+        var (source, generation) = await BeginReadAsync(store, context, alias, ct);
         var (account, binding) = await revisions.BindAsync(alias, source.Revision, ct);
         if (binding is AccountGrantBindingStatus.GrantMissing or AccountGrantBindingStatus.RevisionChanged)
             throw ConnectionChanged();
@@ -77,7 +78,8 @@ internal sealed class TaskRefresh(TaskStore store, IConnectedAccountRevisions re
         }
     }
 
-    private async Task<(TaskSourceKey Source, Guid? Generation)> BeginReadAsync(JobContext context, string alias, CancellationToken ct)
+    private async Task<(TaskSourceKey Source, Guid? Generation)> BeginReadAsync(TaskStore store, JobContext context, string alias,
+        CancellationToken ct)
     {
         await using var db = await store.OpenAsync(ct, locked: true);
         if (db.CurrentOwnerId != context.User.Id || await store.AccountAsync(db, alias, ct) is not { } state)
@@ -129,13 +131,13 @@ internal sealed class TaskRefresh(TaskStore store, IConnectedAccountRevisions re
         new("tasks_source_changed", "The Tasks source changed. Queue a new refresh.");
 }
 
-internal sealed class TaskRefreshAdmission(TaskStore store, IConnectedAccountRevisions revisions) : IJobAdmissionPolicy
+internal sealed class TaskRefreshAdmission(IConnectedAccountState accounts, IConnectedAccountRevisions revisions) : IJobAdmissionPolicy
 {
     public JobKind Kind => TaskJobKinds.Refresh;
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        if (request.ConnectionAlias is not { } alias || await store.AccountAsync(db, alias, ct) is not { } state ||
+        if (request.ConnectionAlias is not { } alias || await TaskStore.AccountAsync(accounts, db, alias, ct) is not { } state ||
             (await revisions.BindAsync(alias, state.Revision, ct)).Account?.Features.Get<ITaskReadFeature>() is null)
             throw new InvalidOperationException("Select an owned account with Tasks read access.");
         return new(alias);

@@ -29,11 +29,11 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Agents` | Agent runs: the run job and its admission, tool bindings and source access, the built-in catalog and Daily Briefing, private agents, cron schedules, card output and the `agents` schema. Only references Core, `TayOs.Plugins` and its own packages (`Microsoft.Extensions.AI` for the model); registers through `builder.TayOs.AddAgents()` and exposes only the Core agent contracts in `TayOs.Services.Agents`. It uses the read tools and scope providers registered by modules, so any optional source module can be left out. Only the host references it. |
 | `src/TayOs.AI` | Copilot and AI services: the Copilot SDK adapter, the `IChatClient` and `IEmbeddingGenerator` registrations, and Copilot session journaling with its `ai` schema model. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddAI()`. Only the host references it; modules depend on `Microsoft.Extensions.AI` abstractions instead. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
-| `src/TayOs.Tasks` | Owner- and connection-scoped task snapshots, refresh jobs, user-initiated writes, and a read-only Today Paper contribution. The Paper includes up to four incomplete overdue or due-today tasks from saved snapshots; the contribution never sends task text to the model. It works with any account provider that binds Tasks features. |
+| `src/TayOs.Tasks` | Owner- and connection-scoped task snapshots, refresh jobs, user-initiated writes, and a read-only Today Paper contribution. The Paper includes up to four incomplete overdue or due-today tasks from saved snapshots; the contribution never sends task text to the model. It works with any account provider that binds Tasks features. Its user link adds `user.Tasks`. |
 | `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox operations, the HTML-to-text conversion that connected accounts' mail features use for message bodies, and the `mail` schema. Only references Core, `TayOs.Plugins` and its allowlisted packages (such as AngleSharp); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
 | `src/TayOs.News` | News: owner-scoped feed subscriptions and followed OPML lists, refresh and its schedule, public fetching with the SSRF policy and robots handling, article reading, publisher sign-in, the News digest agent and the `news` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNews()` and exposes only Core interfaces. Only the host references it. |
 | `src/TayOs.Today` | The Today Paper's curation: the edition built from saved sources, the `CurateTodayPaper` job, its daily schedule and admission policy, and the `today` schema. Reads mail, calendar, News and weather only through the Core contracts those modules register (`ISavedTodayInbox`, `ICalendarAgenda`, `INewsGroupedDigestReader`, `IDailyWeather`) and shows a section as disabled when its module isn't added; reaches the model only through `IChatClient`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddToday()`. The host keeps the Today Paper page and the Today pane input adapter. |
-| `src/TayOs.Weather` | Saved weather places, the °C/°F preference and the default place behind the Today weather summary, in the `weather` schema. Implements Core's `IWeatherPlaces` and `IDailyWeather` (`TayOs.Services.Weather`), the default place's forecast for one date in the owner's unit, which the Today Paper reads from the place's `IForecastFeature`. Its user link adds `user.WeatherPlaces`, which builds each saved place as an `IWeatherPlace` host. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWeather()`. |
+| `src/TayOs.Weather` | Saved weather places, the °C/°F preference and the default place behind the Today weather summary, in the `weather` schema. Its owner link adds each opened user's store, Core's `IWeatherPlaces` (`user.SavedWeatherPlaces`), and `IDailyWeather` (`TayOs.Services.Weather`, `user.DailyWeather`), the default place's forecast for one date in the owner's unit, which the Today Paper reads from the place's `IForecastFeature`. It also adds `user.WeatherPlaces`, which builds each saved place as an `IWeatherPlace` host. No Weather service reads an ambient current user. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWeather()`. |
 | `src/Providers/TayOs.Provider.OpenMeteo` | Open-Meteo place search and forecasts, with the shared request budget. Implements Core's `IWeatherPlaceSearch` and a place link that binds `IForecastFeature` with Open-Meteo's credit to every place. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddOpenMeteo()`. |
 | `src/Providers/TayOs.Provider.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Place links bind `IRadarFeature` and `IAlertFeature` only to places inside NOAA/NWS coverage, checked without a network call. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNoaa()`. Each weather provider applies the same outbound HTTP policy to its named clients, covered by `WeatherHttpPolicyTests`. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
@@ -65,7 +65,7 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Agents.Tests` | Agent runs module tests: admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.News.Tests` | News module tests: fetching and the SSRF policy, robots handling, refresh, OPML, subscriptions, publishers, the digest agent and the news stores, plus the News pane against the module's real inputs. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.Today.Tests` | Today module tests: the saved-source edition with modules left out, curation validation and dispatch through a recording `IChatClient`, and the daily schedule. Compiles the module's source so it can test internal types without friend access. Scheduler cases use `[PostgresFact]`. |
-| `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, reading features from places built by their links; coverage-based binding, an override link and the user's place entries; each provider's HTTP client policy; and `IDailyWeather` through `AddWeather()` with fake places and a fake forecast link. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
+| `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, reading features from places built by their links; coverage-based binding, an override link and the user's place entries; each provider's HTTP client policy; and `user.DailyWeather` through `AddWeather()` with fake places and a fake forecast link. Tests open users through the registered user links (`WeatherTestUser`) rather than binding a current user. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
 | `tests/TayOs.Provider.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render Queue from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
@@ -1174,12 +1174,14 @@ own `calendar.__ef_migrations_calendar` history. Calendar events live only in th
 `TayOs.Tasks` owns the `tasks.sources`, `tasks.lists` and `tasks.items` tables, with its own
 `tasks.__ef_migrations_tasks` history. Queue `TaskJobKinds.Refresh` for an owned connection.
 Providers implementing `ITaskReadFeature` return complete results or fail; a failed refresh keeps
-the last good data, while a revoked or replaced grant cannot serve it. `ITaskSnapshots` supplies
-the saved lists, last-good time and source status without making provider reads. Watch
+the last good data, while a revoked or replaced grant cannot serve it. The Tasks user link creates
+the module's stores for each user and sets them as `user.Tasks`; nothing resolves them from DI.
+`user.Tasks.Snapshots` supplies the saved lists, last-good time and source status without making
+provider reads, and Tasks jobs read the same stores from `JobContext.User`. Watch
 `TaskChangeTopics.Sources()` and account changes when displaying that data.
 
 User-initiated writes pass the snapshot's `TaskSourceKey` and the selected list or task (and its
-version for existing tasks) to `ITaskMutations`. The provider's write feature prepares its token
+version for existing tasks) to `user.Tasks.Mutations`. The provider's write feature prepares its token
 before the owner lock, then sends one request under the lock with no retry. An unconfirmed outcome
 requires a fresh read, never a replay. Date-only values never shift; classify timed values with
 `TaskDue.InTimeZone`. A timed value can be kept unchanged or replaced with a date-only value or
@@ -1373,7 +1375,7 @@ Implement `ICredentialAccountProvider` and register it with
 the declared fields and send their values in an antiforgery-protected POST. Declare an address as
 a secret field if even its URL is sensitive. `Validate` returns an address and optional HTTP
 Authorization header; `VerifyAsync` must check the selected access with a successful read using
-the supplied client before returning a stable, non-secret identity. Don't include input or
+the supplied client before returning a stable, non-secret identity and safe default display name. Don't include input or
 upstream response text in errors. The host displays only the normalized server origin.
 
 Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`
@@ -1411,12 +1413,14 @@ projection (`longitude + 180`, `90 - latitude`) with coordinates rounded to 0.1 
 on a phone share one cluster pin, which expands into a list of those places below the map.
 
 Each saved weather place is an `IWeatherPlace` host (`Id`, `Name`, `Latitude` and `Longitude`) built by
-the `IWeatherPlaceFeatureContext` chain. The Weather module's `IUserFeatureContext` link adds
-`IUserWeatherPlaces`, read as `user.WeatherPlaces`. Places load on its first `ListAsync` or `GetAsync`,
-not when the user scope opens, so requests, jobs and hosts that never read weather don't query the
-weather store. Each place is then added to the user's features with `AddKeyed(id, place)`, in list order.
-The store publishes an owner change when a place is saved, renamed, removed or made the default; the
-places' `ChangeToken` fires and the next read rebuilds them all.
+the `IWeatherPlaceFeatureContext` chain, whose `OwnerId` is the owner who saved it. The Weather module's
+`IUserFeatureContext` owner link creates the user's store with `ActivatorUtilities`, opening contexts through
+`user.Data`, and adds it as `user.SavedWeatherPlaces`, with `user.DailyWeather` and `IUserWeatherPlaces`, read as
+`user.WeatherPlaces`. Places load on its first `ListAsync` or `GetAsync`, not when the user opens, so requests, jobs
+and hosts that never read weather don't query the weather store. Each place is then added to the user's features with
+`AddKeyed(id, place)`, in list order. The store publishes an owner change when a place is saved, renamed, removed or
+made the default; the places' `ChangeToken`, watched through `user.Changes`, fires and the next read rebuilds them
+all. Replacing a place releases the resources its links registered, and disposing the user releases the rest.
 
 `TayOs.Provider.OpenMeteo` binds `IForecastFeature`, which carries its `WeatherCredit`, everywhere.
 `TayOs.Provider.Noaa` binds `IRadarFeature` and

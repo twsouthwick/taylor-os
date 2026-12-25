@@ -157,6 +157,7 @@ internal static class CalendarDisplay
 
     private static CalendarEntry Project(CalendarEvent entry, CalendarSource source, string accountName, TimeZoneInfo zone)
     {
+        entry = entry.ResolveFloating(zone);
         var start = TimeZoneInfo.ConvertTime(entry.Start, zone);
         var end = TimeZoneInfo.ConvertTime(entry.End, zone);
         var first = entry.AllDayStart ?? DateOnly.FromDateTime(start.DateTime);

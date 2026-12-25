@@ -1,0 +1,260 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Ical.Net;
+using Ical.Net.DataTypes;
+using Ical.Net.Evaluation;
+using TayOs.Services;
+using IcalEvent = Ical.Net.CalendarComponents.CalendarEvent;
+using VTimeZone = Ical.Net.CalendarComponents.VTimeZone;
+
+namespace TayOs.Provider.Ics;
+
+internal sealed class IcsOccurrences(Ical.Net.Calendar calendar, DateTimeOffset from, DateTimeOffset until,
+    CancellationToken ct)
+{
+    private static readonly EvaluationOptions Rules = new() { MaxUnmatchedIncrementsLimit = 1000 };
+    private readonly Dictionary<string, Transition[]> _transitions = new(StringComparer.Ordinal);
+    private readonly string? _floatingZone = calendar.Properties["X-WR-TIMEZONE"]?.Value as string;
+    private const int MaxOccurrences = 25_000;
+    private int _occurrences;
+    private double _skippedIntervals;
+
+    public CalendarEvent[] Read()
+    {
+        var events = new List<CalendarEvent>();
+        foreach (var series in calendar.Events.GroupBy(item => item.Uid, StringComparer.Ordinal))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(series.Key))
+                throw IcsFeed.Unreadable("event identity");
+            var master = Latest(series.Where(item => item.RecurrenceIdentifier is null));
+            var overrides = series.Where(item => item.RecurrenceIdentifier is not null)
+                .GroupBy(item => Slot(item.RecurrenceIdentifier!.StartTime))
+                .ToDictionary(group => group.Key, group => Latest(group)!);
+            var ranges = overrides.Where(pair => pair.Value.RecurrenceIdentifier!.Range == RecurrenceRange.ThisAndFuture)
+                .OrderBy(pair => pair.Key).Select(pair => pair.Value).ToArray();
+            var rangeSlots = ranges.Select(item => Slot(item.RecurrenceIdentifier!.StartTime)).ToArray();
+
+            foreach (var (slot, item) in overrides)
+            {
+                if (item.IsActive)
+                    Add(events, item, item.DtStart ?? throw IcsFeed.Unreadable("event start"), null, slot);
+            }
+            if (master is not { IsActive: true })
+                continue;
+            var first = master.DtStart ?? throw IcsFeed.Unreadable("event start");
+            var dates = master.RecurrenceDates.GetAllPeriods()
+                .Concat(master.RecurrenceDates.GetAllDates().Select(date => new Period(date))).ToArray();
+            var recurring = master.RecurrenceRule is not null || dates.Length > 0 || overrides.Count > 0;
+            var exclusions = master.ExceptionDates.GetAllDates().ToArray();
+            var excludedSlots = exclusions.Where(date => date.HasTime).Select(Slot).ToHashSet();
+            var excludedDays = exclusions.Where(date => !date.HasTime).Select(date => date.Date).ToHashSet();
+            var addedSlots = new HashSet<long>();
+
+            void AddInstance(CalDateTime start, Period? period)
+            {
+                CountOccurrence();
+                var slot = Slot(start);
+                if (!overrides.ContainsKey(slot) && !excludedSlots.Contains(slot) && !excludedDays.Contains(start.Date)
+                    && addedSlots.Add(slot))
+                {
+                    var rangeIndex = ~Array.BinarySearch(rangeSlots, slot) - 1;
+                    if (rangeIndex < 0)
+                        Add(events, master, start, period, recurring ? slot : null);
+                    else if (ranges[rangeIndex] is { IsActive: true, DtStart: { } changed } range)
+                        Add(events, range, new CalDateTime(start.Value + Shift(range), changed.TzId, start.HasTime), null, slot);
+                }
+            }
+
+            // Explicit RDATE periods carry their own duration and win over the same RRULE slot.
+            foreach (var date in dates)
+                AddInstance(date.StartTime, date);
+            AddInstance(first, null);
+            if (master.RecurrenceRule is not { } rule)
+                continue;
+
+            var lookback = End(master, first, null) - Instant(first);
+            var forward = TimeSpan.Zero;
+            foreach (var range in ranges.Where(item => item is { IsActive: true, DtStart: not null }))
+            {
+                var shift = Shift(range);
+                var active = range.DtStart!;
+                var rangeLookback = shift + (End(range, active, null) - Instant(active));
+                if (rangeLookback > lookback)
+                    lookback = rangeLookback;
+                if (-shift > forward)
+                    forward = -shift;
+            }
+            var lower = from.UtcDateTime.AddDays(-2).Subtract(lookback > TimeSpan.Zero ? lookback : TimeSpan.Zero);
+            var upper = until.UtcDateTime.AddDays(2).Add(forward);
+            foreach (var date in Expand(rule, first, lower, upper))
+                AddInstance(date, null);
+        }
+        return [.. events.OrderBy(item => item.Start).ThenBy(item => item.Id, StringComparer.Ordinal)];
+    }
+
+    private static IcalEvent? Latest(IEnumerable<IcalEvent> items) =>
+        items.OrderBy(item => item.Sequence).ThenBy(item => item.LastModified?.Value).LastOrDefault();
+
+    private static TimeSpan Shift(IcalEvent range) => range.DtStart!.Value - range.RecurrenceIdentifier!.StartTime.Value;
+
+    private void Add(List<CalendarEvent> events, IcalEvent item, CalDateTime start, Period? period, long? slot)
+    {
+        var begins = Instant(start);
+        var ends = End(item, start, period);
+        if (ends < begins)
+            throw IcsFeed.Unreadable("event duration");
+        if (begins >= until || begins < from && ends <= from)
+            return;
+        if (events.Count >= 1000)
+            throw IcsFeed.Unreadable("window limit");
+        var identity = slot is { } value ? $"{value.ToString(CultureInfo.InvariantCulture)}:{item.Uid}" : $":{item.Uid}";
+        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        var floating = start.HasTime && start.IsFloating && _floatingZone is null;
+        var duration = FindDuration(item, period);
+        events.Add(new(id, item.Uid, string.IsNullOrWhiteSpace(item.Summary) ? "(Untitled event)" : item.Summary,
+            begins, ends, start.HasTime ? null : start.Date, start.HasTime ? null : DateOnly.FromDateTime(ends.UtcDateTime),
+            string.Equals(item.Transparency, "TRANSPARENT", StringComparison.OrdinalIgnoreCase) ? "free" : "busy", "", false)
+        {
+            Location = item.Location,
+            IsFloating = floating,
+            FloatingDurationDays = floating && duration is { } explicitDuration ? Days(explicitDuration) : null
+        });
+    }
+
+    private static Duration? FindDuration(IcalEvent item, Period? period) =>
+        period?.EndTime is not null ? null : period?.Duration ?? item.Duration;
+
+    private static int Days(Duration duration) => checked((duration.Weeks ?? 0) * 7 + (duration.Days ?? 0));
+
+    private DateTimeOffset End(IcalEvent item, CalDateTime start, Period? period)
+    {
+        if (period?.EndTime is { } periodEnd)
+            return Instant(periodEnd);
+        if (FindDuration(item, period) is { } duration)
+        {
+            return Instant(start.AddDays(Days(duration))).AddHours(duration.Hours ?? 0)
+                .AddMinutes(duration.Minutes ?? 0).AddSeconds(duration.Seconds ?? 0);
+        }
+        if (item.DtEnd is { } end && item.DtStart is { } first)
+            return Instant(start) + (Instant(end) - Instant(first));
+        return Instant(start.HasTime ? start : start.AddDays(1));
+    }
+
+    private long Slot(CalDateTime date) => !date.HasTime || date.IsFloating && _floatingZone is null
+        ? date.Value.Ticks : Instant(date).UtcTicks;
+
+    private DateTimeOffset Instant(CalDateTime date)
+    {
+        if (!date.HasTime || date.IsUtc)
+            return new(date.Value, TimeSpan.Zero);
+        var zone = date.TzId ?? _floatingZone;
+        if (zone is null)
+            return new(DateTime.SpecifyKind(date.Value, DateTimeKind.Unspecified), from.Offset);
+        if (calendar.TimeZones.FirstOrDefault(item => item.TzId == zone) is not { } definition)
+            return new(new CalDateTime(date.Value, zone).AsUtc, TimeSpan.Zero);
+
+        if (!_transitions.TryGetValue(zone, out var transitions))
+        {
+            transitions = ReadTransitions(definition);
+            _transitions.Add(zone, transitions);
+        }
+        var index = Array.BinarySearch(transitions, new Transition(date.Value, default, default),
+            Comparer<Transition>.Create((left, right) => left.At.CompareTo(right.At)));
+        if (index < 0)
+            index = ~index - 1;
+        var offset = index < 0 ? transitions[0].Before : transitions[index].After;
+        return new(date.Value.Subtract(offset), TimeSpan.Zero);
+    }
+
+    private Transition[] ReadTransitions(VTimeZone zone)
+    {
+        var transitions = new List<Transition>();
+        foreach (var observance in zone.TimeZoneInfos)
+        {
+            if (observance.Start is not { } start || observance.OffsetFrom is not { } before
+                || observance.OffsetTo is not { } after)
+                throw IcsFeed.Unreadable("timezone");
+
+            void AddTransition(CalDateTime date)
+            {
+                CountOccurrence();
+                // RFC 5545 picks the pre-transition offset in both gaps and ambiguous times.
+                var change = after.Offset - before.Offset;
+                transitions.Add(new(date.Value + (change > TimeSpan.Zero ? change : TimeSpan.Zero), before.Offset, after.Offset));
+            }
+
+            AddTransition(start);
+            foreach (var date in observance.RecurrenceDates.GetAllDates())
+                AddTransition(date);
+            if (observance.RecurrenceRule is { } rule)
+            {
+                var upper = until.UtcDateTime.AddYears(1);
+                foreach (var date in Expand(rule, start, null, upper, before.Offset))
+                    AddTransition(date);
+            }
+        }
+        return transitions.Count == 0 ? throw IcsFeed.Unreadable("timezone")
+            : [.. transitions.Distinct().OrderBy(transition => transition.At)];
+    }
+
+    private IEnumerable<CalDateTime> Expand(RecurrenceRule rule, CalDateTime start, DateTime? lower, DateTime upper,
+        TimeSpan? observanceOffset = null)
+    {
+        // Expand in wall time, then apply the calendar's zone, including non-system VTIMEZONEs.
+        // UTC UNTIL still compares instants; use a padded library cutoff to stop lazy evaluation.
+        var wallStart = new CalDateTime(start.Value, null, start.HasTime);
+        var effective = new RecurrenceRule();
+        effective.CopyFrom(rule);
+        if (rule.Count is null)
+        {
+            var cutoff = rule.Until is { } limit ? limit.Value.AddDays(limit.IsUtc ? 2 : 0) : upper;
+            effective.Until = new CalDateTime(cutoff < upper ? cutoff : upper, null, start.HasTime);
+        }
+        if (rule.Count is < 1 or > 50_000 || rule.Interval < 1
+            || (long)Math.Max(1, rule.ByHour.Count) * Math.Max(1, rule.ByMinute.Count) * Math.Max(1, rule.BySecond.Count) > 10_000)
+            throw IcsFeed.Unreadable("recurrence limit");
+
+        // Ical.Net walks skipped intervals synchronously before yielding the first occurrence.
+        if (rule.Count is null && lower is { } bound && bound > start.Value)
+        {
+            var interval = rule.Frequency switch
+            {
+                FrequencyType.Secondly => TimeSpan.FromSeconds(1),
+                FrequencyType.Minutely => TimeSpan.FromMinutes(1),
+                FrequencyType.Hourly => TimeSpan.FromHours(1),
+                FrequencyType.Daily => TimeSpan.FromDays(1),
+                FrequencyType.Weekly => TimeSpan.FromDays(7),
+                FrequencyType.Monthly => TimeSpan.FromDays(28),
+                FrequencyType.Yearly => TimeSpan.FromDays(365),
+                _ => throw IcsFeed.Unreadable("recurrence frequency")
+            };
+            _skippedIntervals += (bound - start.Value) / interval / rule.Interval;
+            if (_skippedIntervals > 100_000)
+                throw IcsFeed.Unreadable("recurrence limit");
+        }
+
+        var after = lower is { } boundary ? new CalDateTime(boundary, null, start.HasTime) : null;
+        foreach (var period in new RecurrencePatternEvaluator(effective).Evaluate(wallStart, after, Rules))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (period.StartTime.Value >= upper)
+                yield break;
+            var date = new CalDateTime(period.StartTime.Value, start.TzId, start.HasTime);
+            if (rule.Until is { IsUtc: true } end && (observanceOffset is { } offset
+                    ? date.Value.Subtract(offset) : Instant(date).UtcDateTime) > end.Value)
+                yield break;
+            yield return date;
+        }
+    }
+
+    private void CountOccurrence()
+    {
+        ct.ThrowIfCancellationRequested();
+        if (++_occurrences > MaxOccurrences)
+            throw IcsFeed.Unreadable("occurrence limit");
+    }
+
+    private readonly record struct Transition(DateTime At, TimeSpan Before, TimeSpan After);
+}

@@ -357,6 +357,26 @@ public sealed class AccountsTabTests
     }
 
     [Fact]
+    public async Task ShowsSavedCalendarRefreshFailureWithoutRecentJobsAndClearsItOnSuccess()
+    {
+        var source = new FakeAccounts([],
+            [new("school", "School", "ICS calendar", null, "/fake/remove/school", ConnectedAccountAccess.CalendarRead)]);
+        var calendars = new FakeCalendars([new CalendarAccount("school", "School", null, [], null)])
+            { UnsuccessfulSyncs = ["school"] };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<ICalendarPaneSource>(calendars);
+        component.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = Render(component, owner: OwnerId);
+
+        Assert.Contains("The latest calendar refresh did not complete.", tab.Find(".account-card__warning").TextContent);
+
+        calendars.UnsuccessfulSyncs.Clear();
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
+        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll(".account-card__warning")));
+    }
+
+    [Fact]
     public async Task ChoosesCalendarsOnEachAccountWithSavedCalendars()
     {
         var source = new FakeAccounts([],
@@ -509,7 +529,11 @@ public sealed class AccountsTabTests
     {
         public bool Result { get; init; } = true;
         public int ReadFailures { get; set; }
+        public HashSet<string> UnsuccessfulSyncs { get; init; } = [];
         public List<(string, string, bool)> Changes { get; } = [];
+
+        public Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlySet<string>>(UnsuccessfulSyncs.ToHashSet(StringComparer.Ordinal));
 
         public Task<CalendarAccount[]> ReadAsync(CancellationToken ct) => ReadFailures-- > 0
             ? Task.FromException<CalendarAccount[]>(new TimeoutException())
