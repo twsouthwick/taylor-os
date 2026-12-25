@@ -72,7 +72,8 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            Count++;
+            if (command.CommandText.Contains("account_connections", StringComparison.Ordinal))
+                Count++;
             return ValueTask.FromResult(result);
         }
     }
