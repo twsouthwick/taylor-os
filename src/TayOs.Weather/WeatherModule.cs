@@ -24,6 +24,7 @@ public static class WeatherModule
                     && bool.Parse(configured)) || builder.Builder.Environment.IsDevelopment()
             });
             return builder.AddWeatherModel().AddWeatherReadings()
+                .AddTodaySourceRequirement<WeatherTodaySource>()
                 .AddFeatureProvider<IUserFeatureContext, WeatherPlaceUserLink>();
         }
     }

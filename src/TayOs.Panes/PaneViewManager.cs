@@ -3,6 +3,8 @@ using TayOs.Services;
 
 namespace TayOs.Components.Panes;
 
+public sealed record PaneVisibilitySnapshot(IReadOnlySet<string> HiddenPanes, bool DefaultPaneConfirmed);
+
 public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
 {
     public IReadOnlyList<DashboardTab> Compose(PaneViewContext context, IReadOnlySet<string>? hiddenPanes = null)
@@ -20,16 +22,21 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
         }).ToArray();
     }
 
-    public async Task<IReadOnlySet<string>> ReadHiddenPanesAsync(ITayOsUser user, IPaneFailures failures, ILogger logger,
+    public async Task<PaneVisibilitySnapshot> ReadVisibilityAsync(ITayOsUser user, IPaneFailures failures, ILogger logger,
         CancellationToken ct)
     {
         var hidden = new HashSet<string>(StringComparer.Ordinal);
+        var defaultConfirmed = false;
         foreach (var pane in panes)
         {
-            if (pane.Visibility.Requirement is { } requirement && await requirement.ReadAsync(user, failures, logger, ct) == false)
+            var available = pane.Visibility.Requirement is { } requirement
+                ? await requirement.ReadAsync(user, failures, logger, ct) : true;
+            if (available is false)
                 hidden.Add(pane.Id);
+            if (pane.IsDefaultRoute)
+                defaultConfirmed = available is true;
         }
-        return hidden;
+        return new(hidden, defaultConfirmed);
     }
 
     public IEnumerable<PaneControl> TodayControls() => panes.SelectMany(pane => pane.TodayControls);

@@ -12,7 +12,7 @@ public interface IPaneView
     string RouteSegment => Id;
     bool IsDefaultRoute => false;
 
-    /// <summary>Opens at the root path instead of the default pane when the default pane is hidden for the owner.</summary>
+    /// <summary>Opens at the root path when the default pane isn't confirmed available for the owner.</summary>
     bool IsSetupLanding => false;
     bool HasRootRoute => Group != PaneGroup.RouteOnly;
     PaneDestination LandingDestination => new(Id);

@@ -2,6 +2,12 @@ using Microsoft.Extensions.Primitives;
 
 namespace TayOs.News;
 
+internal sealed class NewsTodaySource : ITodaySourceRequirement
+{
+    public async Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) =>
+        (await user.ReadFeedsAsync(ct)).Count > 0;
+}
+
 /// <summary>Adds the owner's followed feeds and OPML lists to the user as keyed entries when the scope opens.</summary>
 internal sealed class UserFeedsLink : IFeatureProvider<IUserFeatureContext>
 {

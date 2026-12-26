@@ -3,6 +3,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -10,6 +11,7 @@ using TayOs.Components;
 using TayOs.Components.Layout;
 using TayOs.Components.Pages;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Data;
 using TayOs.Models;
@@ -78,29 +80,28 @@ public sealed class HomeTests
     }
 
     [Fact]
-    public async Task NoSourceOwnerLandsInSettingsAndStaysThereWhenTodayAppears()
+    public async Task NoSourceOwnerStaysOnSetupUntilTheyNavigateAndLosingTheirOnlySourceHidesToday()
     {
         await using var ui = new BunitContext();
         var owner = Guid.NewGuid();
         var user = TestUsers.Features(owner);
-        using var first = new CancellationTokenSource();
-        var token = first.Token;
-        user.ChangeToken.Returns(_ => new CancellationChangeToken(token));
+        var clock = new FakeTimeProvider();
+        var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
+        user.ChangeToken.Returns(_ => user.Changes.Watch(ChangeTopic.Account()));
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
-        var nested = TestUsers.Features(owner);
-        nested.Features.Set(new TestReadFeature());
         var configured = false;
-        var read = new TaskCompletionSource();
-        var visibility = PaneVisibility.WhenUserHas<ITayOsUser, TestReadFeature>(async (current, _) =>
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var visibility = TodayVisibility(async () =>
         {
             await read.Task;
-            if (configured)
-                current.Features.AddKeyed("test", nested);
+            return configured;
         });
-        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
-            [new OwnerPaneView("today", visibility: visibility), new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
+        RegisterServices(ui, orchestrator, clock,
+            [new OwnerPaneView("today", "Today", visibility: visibility), new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
+        user.Features.Set<IUserChanges>(new OwnerUserChanges(owner, changes));
+        var navigation = ui.Services.GetRequiredService<NavigationManager>();
 
         var home = ui.Render<Home>();
         Assert.Empty(home.FindComponents<OwnerPane>());
@@ -111,9 +112,43 @@ public sealed class HomeTests
         Assert.Equal("Settings", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
 
         configured = true;
-        token = CancellationToken.None;
-        first.Cancel();
+        changes.Publish(owner, ChangeTopic.Account("fixture"));
         home.WaitForAssertion(() => Assert.Single(home.FindAll("#pane-list a[href='./today']")));
+        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+
+        await FollowAsync(ui, home, "#pane-list a[href='./settings']");
+        await home.InvokeAsync(() => navigation.NavigateTo("./"));
+        Assert.Equal("today", home.FindComponent<OwnerPane>().Instance.Id);
+        await FollowAsync(ui, home, "#pane-list a[href='./today']");
+
+        configured = false;
+        changes.Publish(owner, ChangeTopic.Account("fixture"));
+        home.WaitForAssertion(() => Assert.Equal("Today isn't available yet",
+            home.Find("section.pane-unavailable h2").TextContent));
+        Assert.Empty(home.FindAll("#pane-list a[href='./today']"));
+        Assert.EndsWith("/today", navigation.Uri);
+    }
+
+    [Fact]
+    public async Task FailedTodayRequirementKeepsTheLinkButDoesNotMakeTodayTheDefault()
+    {
+        await using var ui = new BunitContext();
+        var owner = Guid.NewGuid();
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        var visibility = TodayVisibility(() => Task.FromException<bool>(new InvalidOperationException("Unreadable fixture")));
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
+            [new OwnerPaneView("today", "Today", visibility: visibility), new OwnerPaneView("settings", "Settings", PaneGroup.Manage)],
+            TestUsers.Features(owner));
+
+        var home = ui.Render<Home>();
+        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Equal("Settings", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+
+        await FollowAsync(ui, home, "#pane-list a[href='./today']");
+        Assert.Equal("today", home.FindComponent<OwnerPane>().Instance.Id);
+        await home.InvokeAsync(() => ui.Services.GetRequiredService<NavigationManager>().NavigateTo("./"));
         Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
     }
 
@@ -381,6 +416,13 @@ public sealed class HomeTests
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);
 
     private sealed class TestReadFeature;
+
+    private static PaneVisibility TodayVisibility(Func<Task<bool>> read) => new TodayPaneView([new TestTodaySource(read)]).Visibility;
+
+    private sealed class TestTodaySource(Func<Task<bool>> read) : ITodaySourceRequirement
+    {
+        public Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) => read();
+    }
 
     private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null,
         PaneVisibility? visibility = null, PaneDestination? setup = null)

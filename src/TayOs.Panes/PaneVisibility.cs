@@ -6,11 +6,11 @@ namespace TayOs.Components.Panes;
 
 public sealed class UserFeatureRequirement
 {
-    private readonly Func<ITayOsUser, CancellationToken, Task<bool>> _read;
+    private readonly Func<ITayOsUser, IPaneFailures, ILogger, CancellationToken, Task<bool?>> _read;
 
-    private UserFeatureRequirement(Func<ITayOsUser, CancellationToken, Task<bool>> read) => _read = read;
+    private UserFeatureRequirement(Func<ITayOsUser, IPaneFailures, ILogger, CancellationToken, Task<bool?>> read) => _read = read;
 
-    public static UserFeatureRequirement Never { get; } = new((_, _) => Task.FromResult(false));
+    public static UserFeatureRequirement Never { get; } = new((_, _, _, _) => Task.FromResult<bool?>(false));
 
     public static UserFeatureRequirement Any<T>(Func<ITayOsUser, CancellationToken, Task>? refresh = null)
         where T : class => Create(refresh, user => user.Features.Get<T>() is not null || user.Features.GetAll<T>().Any());
@@ -20,14 +20,38 @@ public sealed class UserFeatureRequirement
         Create(refresh, user => user.Features.Get<THost>()?.Features.Get<TFeature>() is not null
             || user.Features.GetAll<THost>().Any(host => host.Features.Get<TFeature>() is not null));
 
+    /// <summary>True if any read confirms a match, unknown if none match and at least one could not be read.</summary>
+    public static UserFeatureRequirement Any(IEnumerable<Func<ITayOsUser, CancellationToken, Task<bool>>> reads)
+    {
+        var requirements = reads.Select(read => new UserFeatureRequirement(async (user, _, _, ct) => await read(user, ct))).ToArray();
+        return new(async (user, failures, logger, ct) =>
+        {
+            bool? result = false;
+            foreach (var requirement in requirements)
+            {
+                var read = await requirement.ReadAsync(user, failures, logger, ct);
+                if (read is true)
+                    return true;
+                if (read is null)
+                    result = null;
+            }
+            return result;
+        });
+    }
+
     public UserFeatureRequirement Or(UserFeatureRequirement other) =>
-        new(async (user, ct) => await _read(user, ct) || await other._read(user, ct));
+        new(async (user, failures, logger, ct) =>
+        {
+            var result = await _read(user, failures, logger, ct);
+            return result is true ? true : result | await other._read(user, failures, logger, ct);
+        });
 
     public async Task<bool?> ReadAsync(ITayOsUser user, IPaneFailures failures, ILogger logger, CancellationToken ct)
     {
         try
         {
-            return await _read(user, ct);
+            ct.ThrowIfCancellationRequested();
+            return await _read(user, failures, logger, ct);
         }
         catch (Exception exception) when (exception is not OperationCanceledException
             && (exception is InvalidOperationException || failures.IsTransient(exception) || failures.IsSavedDataUnavailable(exception)))
@@ -38,9 +62,8 @@ public sealed class UserFeatureRequirement
     }
 
     private static UserFeatureRequirement Create(Func<ITayOsUser, CancellationToken, Task>? refresh, Func<ITayOsUser, bool> matches) =>
-        new(async (user, ct) =>
+        new(async (user, _, _, ct) =>
         {
-            ct.ThrowIfCancellationRequested();
             if (refresh is not null)
                 await refresh(user, ct);
             return matches(user);
