@@ -5,19 +5,8 @@ namespace TayOs.Components.Panes;
 
 internal static class InboxPaneMapping
 {
-    internal static async Task<PaneInboxMailbox[]> ToPaneMailboxesAsync(IReadOnlyList<InboxMailboxView> mailboxes,
-        ConnectedAccountSettings accounts, IConnectedAccountAccessGaps gaps, CancellationToken ct)
-    {
-        var grantable = mailboxes.Any(mailbox => !mailbox.CanReadMail)
-            ? (await gaps.ReadMissingAsync(ConnectedAccountAccess.MailRead, ct)).Select(gap => gap.Alias).ToHashSet(StringComparer.Ordinal)
-            : null;
-        return ToPaneMailboxes(mailboxes, accounts, grantable);
-    }
-
-    internal static PaneInboxMailbox[] ToPaneMailboxes(IEnumerable<InboxMailboxView> mailboxes, ConnectedAccountSettings accounts,
-        IReadOnlySet<string>? grantable = null) =>
-        mailboxes.Where(mailbox => mailbox.CanReadMail || grantable?.Contains(mailbox.Alias) == true)
-            .Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray();
+    internal static PaneInboxMailbox[] ToPaneMailboxes(IEnumerable<InboxMailboxView> mailboxes, ConnectedAccountSettings accounts) =>
+        mailboxes.Where(mailbox => mailbox.CanReadMail).Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray();
 
     private static PaneInboxMailbox ToPaneMailbox(InboxMailboxView mailbox, ConnectedAccountSettings accounts) =>
         new(mailbox.Alias, mailbox.DisplayName, accounts.Label(mailbox.Provider),

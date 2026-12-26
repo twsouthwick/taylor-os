@@ -535,28 +535,28 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal("connected", await accounts.SaveAsync(provider.Id, null,
             new("synthetic-subject", "Calendar only"), new("synthetic-access", "synthetic-refresh",
                 TimeProvider.System.GetUtcNow().AddHours(1), SyncProvider.ClientId), default, ConnectedAccountAccess.CalendarRead));
-        var calendarOnly = Assert.Single(await user.ReadAccountsAsync(default), account => account.Provider.Id == provider.Id);
-        var todayGap = Assert.Single((await today.GetTodayAsync(default)).Mailboxes);
-        var inboxGap = Assert.Single((await inbox.GetOverviewAsync(query, default)).Mailboxes);
-        Assert.Equal((calendarOnly.Alias, false), (todayGap.Alias, todayGap.CanReadMail));
-        Assert.Equal((calendarOnly.Alias, false), (inboxGap.Alias, inboxGap.CanReadMail));
+        Assert.Single(await user.ReadAccountsAsync(default), account => account.Provider.Id == provider.Id);
+        Assert.Empty((await today.GetTodayAsync(default)).Mailboxes);
+        Assert.Empty((await inbox.GetOverviewAsync(query, default)).Mailboxes);
 
         await settings.SetEnabledAsync("mail", true, default);
-        var todayMailbox = Assert.Single((await today.GetTodayAsync(default)).Mailboxes, mailbox => mailbox.CanReadMail);
-        var inboxMailbox = Assert.Single((await inbox.GetOverviewAsync(query, default)).Mailboxes, mailbox => mailbox.CanReadMail);
+        var todayMailbox = Assert.Single((await today.GetTodayAsync(default)).Mailboxes);
+        var inboxMailbox = Assert.Single((await inbox.GetOverviewAsync(query, default)).Mailboxes);
         Assert.Equal((alias, "Test provider"), (todayMailbox.Alias, todayMailbox.ProviderLabel));
         Assert.Equal((alias, "Test provider"), (inboxMailbox.Alias, inboxMailbox.ProviderLabel));
     }
 
     [Fact]
     [Trait("Category", "Unit")]
-    public void InboxMappingFallsBackToTheUnknownProviderId()
+    public void InboxMappingSkipsMailboxesWithoutMailAndLabelsUnknownProviders()
     {
         var accounts = new ConnectedAccountSettings([], _ => null);
         var mailbox = new InboxMailboxView("unknown:mail", "unknown-provider", "Unknown mailbox",
             InboxSyncStatus.NeverSynced, null, null, null, false);
+        var noMail = new InboxMailboxView("unknown:tasks", "unknown-provider", "Tasks only",
+            InboxSyncStatus.NeverSynced, null, null, null, false) { CanReadMail = false };
 
-        Assert.Equal("unknown-provider", Assert.Single(InboxPaneMapping.ToPaneMailboxes([mailbox], accounts)).ProviderLabel);
+        Assert.Equal("unknown-provider", Assert.Single(InboxPaneMapping.ToPaneMailboxes([mailbox, noMail], accounts)).ProviderLabel);
     }
 
     [PostgresFact]
