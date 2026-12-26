@@ -38,7 +38,7 @@ public sealed class AccountsTabTests
     public async Task AnAccountWithAnUnavailableProviderStillCountsAsConfiguredAfterRefresh()
     {
         await using var component = CreateContext(new FakeAccounts([], []));
-        var section = new AccountsSection(component.Services);
+        var section = new AccountsSection(new(new Dictionary<string, AccountProvider>()));
         var user = new RefreshingUser();
 
         Assert.False(await section.ConfiguredWhen.ReadAsync(user, new FakeFailures(), NullLogger.Instance, default));
@@ -481,6 +481,7 @@ public sealed class AccountsTabTests
         component.Services.AddSingleton<AntiforgeryStateProvider, FakeAntiforgeryState>();
         component.Services.AddLogging();
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
+        component.AddCurrentUser(OwnerId);
         return component;
     }
 

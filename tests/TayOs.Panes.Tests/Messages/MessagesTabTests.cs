@@ -894,6 +894,7 @@ public sealed class MessagesTabTests
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         context.Services.AddLogging();
         context.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
+        context.AddCurrentUser(OwnerId);
         return context;
     }
 

@@ -1,6 +1,4 @@
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 using TayOs.Cards;
@@ -12,11 +10,8 @@ namespace TayOs.Components.Panes.Today;
 
 public sealed class TodayTab : ControlPane
 {
-    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
-    [Inject] private IServiceProvider Services { get; set; } = default!;
     [Inject] private TodayPaneFeatures Features { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
-    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private ILogger<TodayTab> Logger { get; set; } = default!;
@@ -57,9 +52,9 @@ public sealed class TodayTab : ControlPane
         }).ToArray();
 
         State = new TodayPaneState(
-            Features.Calendar ? Services.GetRequiredService<ICalendarPaneSource>() : null,
-            Features.Mail ? Services.GetRequiredService<ITodayPaneInbox>() : null,
-            Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
+            Features.Calendar ? RequireUserFeature<ICalendarPaneSource>() : null,
+            Features.Mail ? RequireUserFeature<ITodayPaneInbox>() : null,
+            Failures, Clock, Logger, User);
         if (Features.Calendar)
             Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], ReloadCalendarsAsync);
         if (Features.Mail)

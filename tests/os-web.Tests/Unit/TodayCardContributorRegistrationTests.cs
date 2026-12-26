@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using TayOs.Cards;
 using TayOs.Models;
 using TayOs.Plugins;
+using TayOs.Services;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -43,7 +44,7 @@ public sealed class TodayCardContributorRegistrationTests
     private sealed class TestActionHandler : ICardActionHandler
     {
         public string Verb => "test.registration";
-        public Task<CardActionResult> RunAsync(CardActionRequest request, CancellationToken cancellationToken) =>
+        public Task<CardActionResult> RunAsync(ITayOsUser user, CardActionRequest request, CancellationToken cancellationToken) =>
             Task.FromResult(CardActionResult.Done("Done."));
     }
 }

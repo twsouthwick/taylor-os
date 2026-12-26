@@ -8,9 +8,9 @@ namespace TayOs.Components.Panes.Messages;
 
 public sealed class MessagesTab : ControlPane
 {
-    [Inject] private IMessagesPaneSource Source { get; set; } = default!;
-    [Inject] private IMessagesPaneDigest DigestSource { get; set; } = default!;
-    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
+    private IMessagesPaneSource Source => RequireUserFeature<IMessagesPaneSource>();
+    private IMessagesPaneDigest DigestSource => RequireUserFeature<IMessagesPaneDigest>();
+    private IAgentOrchestratorService Orchestrator => RequireUserFeature<IAgentOrchestratorService>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private ILogger<MessagesTab> Logger { get; set; } = default!;

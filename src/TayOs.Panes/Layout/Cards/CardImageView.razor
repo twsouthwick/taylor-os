@@ -1,5 +1,6 @@
 @implements IDisposable
 @inject IServiceProvider Services
+@using TayOs.Services
 
 @if (_state == ImageState.Loaded && _source is { } source)
 {
@@ -13,6 +14,7 @@ else
 
 @code {
     [Parameter, EditorRequired] public Image Image { get; set; } = default!;
+    [CascadingParameter] private ITayOsUser? User { get; set; }
 
     private enum ImageState { Blocked, Loading, Loaded, Failed }
 
@@ -55,7 +57,7 @@ else
 
         // Without a configured policy and image store, no image loads. The browser only loads the store's same-origin copy.
         var policy = Services.GetService(typeof(CardImagePolicy)) as CardImagePolicy ?? CardImagePolicy.BlockAll;
-        if (policy.Resolve(Image.Url) is null || Services.GetService(typeof(ICardImageStore)) is not ICardImageStore store)
+        if (policy.Resolve(Image.Url) is null || User?.Features.Get<ICardImageStore>() is not { } store)
         {
             _state = ImageState.Blocked;
             return;

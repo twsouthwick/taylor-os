@@ -55,8 +55,6 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
             context.UseNewsUser(user);
-            context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
-            context.Services.AddSingleton(orchestrator);
             context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
 
             var pane = new PaneViewContext(await orchestrator.GetAllAsync(), null, default, default);

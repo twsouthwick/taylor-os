@@ -54,11 +54,11 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         await using var services = BuildServices(factory, agent, configure: builder =>
         {
             builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
-            builder.TayOs.AddNews().AddAgents();
+            builder.TayOs.AddNews().AddAgents().AddFeatureProvider<IUserFeatureContext, NewsPaneInputs.Link>();
             builder.Services.AddNewsPaneInputs();
         });
         await using var ownerScope = await services.CreateUserScopeAsync(owner);
-        var pane = ownerScope.ServiceProvider.GetRequiredService<INewsDigestRuns>();
+        var pane = ownerScope.ServiceProvider.GetRequiredService<ITayOsUser>().Features.Get<INewsDigestRuns>()!;
         var history = ownerScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
 
         var obsoleteRun = Assert.Single((await history.ListAsync(null, default)).Runs);

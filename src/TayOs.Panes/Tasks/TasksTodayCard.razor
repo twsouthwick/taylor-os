@@ -4,7 +4,6 @@
 @using TayOs.Services
 @using TayOs.Tasks
 @inherits PaneControlComponent
-@inject ITasksPaneInputs Inputs
 @inject TimeProvider Clock
 @inject IPaneFailures Failures
 @inject IJSRuntime JS
@@ -111,6 +110,7 @@
 </section>
 
 @code {
+    private ITasksPaneInputs Inputs => RequireUserFeature<ITasksPaneInputs>();
     private const int MaxShown = 8;
     private readonly CancellationTokenSource _lifetime = new();
     private TasksPaneData? _data;

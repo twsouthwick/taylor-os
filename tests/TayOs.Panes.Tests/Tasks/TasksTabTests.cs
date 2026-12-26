@@ -326,6 +326,7 @@ public sealed class TasksTabTests
         ui.Services.AddSingleton(_jobs);
         ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         ui.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
+        ui.Services.AddSingleton(new AccountPaneProviders(new Dictionary<string, AccountProvider>()));
         ui.Services.AddSettingsSection<AccountsSection>().AddPaneView<SettingsPaneView>();
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/tasks.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);

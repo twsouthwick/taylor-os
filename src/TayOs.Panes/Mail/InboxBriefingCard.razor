@@ -1,7 +1,5 @@
 @using Microsoft.Extensions.Logging
 @inherits PaneControlComponent<InboxBriefingData>
-@inject IInboxBriefingInputs Inputs
-@inject IAgentOrchestratorService Jobs
 @inject IPaneFailures Failures
 @inject ILogger<InboxBriefingCard> Logger
 
@@ -210,6 +208,8 @@
 </section>
 
 @code {
+    private IInboxBriefingInputs Inputs => RequireUserFeature<IInboxBriefingInputs>();
+    private IAgentOrchestratorService Jobs => RequireUserFeature<IAgentOrchestratorService>();
     private InboxBriefingState _state = default!;
     private string _fyiAction = "Archive";
 

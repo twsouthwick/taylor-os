@@ -249,9 +249,6 @@ public sealed class TodaySetupBrowserTests
             .AddPaneView<TodayPaneView>().AddPaneView<WeatherPaneView>().AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
             .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<AppearanceSection>();
-        builder.Services.AddScoped<ITayOsUser>(_ => fixture.CreateUser());
-        builder.Services.AddFixtureUsers(fixture.CreateUser, () => fixture.CircuitOpening.Task);
-
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
         var inbox = Substitute.For<ITodayPaneInbox>();
@@ -265,22 +262,40 @@ public sealed class TodaySetupBrowserTests
             .Returns(Task.FromException<AlertReport>(new AlertsUnavailableException()));
         var weatherSettings = Substitute.For<IWeatherSettingsInputs>();
         weatherSettings.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<SavedWeatherPlace>)fixture.Places);
-        var news = Substitute.For<INewsSubscriptionStore>();
-        news.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<NewsSubscriptionView>)fixture.Feeds);
-        news.HasSourcesAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Feeds.Length > 0);
-        news.ListOpmlAsync(Arg.Any<CancellationToken>()).Returns([]);
-        news.ReadDigestAsync(Arg.Any<CancellationToken>()).Returns([]);
+        var subscriptions = Substitute.For<INewsSubscriptionStore>();
+        subscriptions.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<NewsSubscriptionView>)fixture.Feeds);
+        subscriptions.HasSourcesAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Feeds.Length > 0);
+        subscriptions.ListOpmlAsync(Arg.Any<CancellationToken>()).Returns([]);
+        subscriptions.ReadDigestAsync(Arg.Any<CancellationToken>()).Returns([]);
+        var news = Substitute.For<IUserNews>();
+        news.Subscriptions.Returns(subscriptions);
+        var credentials = Substitute.For<INewsCredentialSettings>();
+        credentials.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        news.CredentialSettings.Returns(credentials);
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
 
-        builder.Services.AddSingleton(changes).AddSingleton(calendars).AddSingleton(inbox).AddSingleton(weather)
-            .AddSingleton(weatherSettings).AddSingleton(news)
-            .AddSingleton<IAccountsPaneSource>(fixture.Accounts)
+        var digest = Substitute.For<INewsDigestRuns>();
+        var jobs = Substitute.For<IAgentOrchestratorService>();
+        var logs = Substitute.For<IJobLogReader>();
+        builder.Services.AddFixtureUsers(() =>
+        {
+            var user = fixture.CreateUser();
+            user.Features.Set(calendars);
+            user.Features.Set(inbox);
+            user.Features.Set(weather);
+            user.Features.Set(weatherSettings);
+            user.Features.Set<IAccountsPaneSource>(fixture.Accounts);
+            user.Features.Set(news);
+            user.Features.Set(digest);
+            user.Features.Set(jobs);
+            user.Features.Set(logs);
+            return user;
+        }, () => fixture.CircuitOpening.Task);
+        builder.Services.AddSingleton(changes)
+            .AddSingleton(new AccountPaneProviders(fixture.Accounts.Providers.ToDictionary(provider => provider.ConnectAction, StringComparer.Ordinal)))
             .AddSingleton(new TodayPaneFeatures(Mail: true, Calendar: true))
-            .AddSingleton(Substitute.For<INewsCredentialSettings>()).AddSingleton(Substitute.For<INewsPublisherSettings>())
-            .AddSingleton(Substitute.For<INewsDigestRuns>())
-            .AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IAgentOrchestratorService>())
-            .AddSingleton(Substitute.For<IJobLogReader>()).AddSingleton(Substitute.For<IPaneFailures>())
+            .AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
 
         var app = builder.Build();
