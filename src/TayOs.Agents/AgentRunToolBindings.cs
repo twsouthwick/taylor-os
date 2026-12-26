@@ -18,6 +18,8 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
     internal sealed record Binding(AgentToolRegistration Tool, AgentSourceApproval Approval, AgentToolResource Resource,
         AgentToolScopeProvider Scope);
 
+    internal ITayOsUser User => user;
+
     public IReadOnlyList<AgentToolRegistration> Catalog() =>
         services.GetKeyedServices<AgentToolRegistration>(KeyedService.AnyKey).OrderBy(tool => tool.Id, StringComparer.Ordinal).ToArray();
 
@@ -141,7 +143,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     internal async ValueTask<AgentReadItem[]> ReadBriefingAsync(AgentRunToolBindings.Binding selected, CancellationToken ct) =>
         await ReadCheckedAsync(selected, async token =>
         {
-            var items = await selected.Tool.ReadBriefingAsync(services, authorization.OwnerId, selected.Resource, token, timeZone)
+            var items = await selected.Tool.ReadBriefingAsync(services, bindings.User, selected.Resource, token, timeZone)
                 .WaitAsync(token);
             if (items is null || items.Any(item => item?.Excerpt is null))
             {
@@ -164,7 +166,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             {
                 throw new JobFailedException("agent_tool_contract", "The agent supplied too much tool input.");
             }
-            var result = await selected.Tool.ReadAsync(services, authorization.OwnerId, selected.Resource, input, token, timeZone)
+            var result = await selected.Tool.ReadAsync(services, bindings.User, selected.Resource, input, token, timeZone)
                 .WaitAsync(token);
             CheckSize(result);
             return result;

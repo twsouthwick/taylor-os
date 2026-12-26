@@ -77,7 +77,7 @@ internal static class CalendarAgendaRegistration
     {
         internal ITayOsBuilder AddCalendarAgenda()
         {
-            // Existing pane, Paper and agent tool consumers still take the agenda from their scope.
+            // Existing pane and Paper consumers still take the agenda from their scope.
             builder.Builder.Services.TryAddScoped(provider => provider.GetRequiredService<ITayOsUser>().CalendarAgenda);
             return builder;
         }

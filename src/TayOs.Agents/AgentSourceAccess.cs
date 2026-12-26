@@ -74,7 +74,7 @@ internal static class AgentTargetValues
     }
 }
 
-internal sealed class AgentOwnerScope : AgentToolScopeProvider<AgentOwnerResource>
+internal sealed class AgentOwnerScope(ITayOsUser user) : AgentToolScopeProvider<AgentOwnerResource>
 {
     public override string ScopeLabel => "My Taylor OS data";
 
@@ -82,7 +82,8 @@ internal sealed class AgentOwnerScope : AgentToolScopeProvider<AgentOwnerResourc
         Task.FromResult<IReadOnlyList<AgentToolScopeOption>>([new("owner", ScopeLabel)]);
 
     public override Task<AgentToolResourceGrant<AgentOwnerResource>?> ResolveAsync(Guid ownerId, string value, CancellationToken ct) =>
-        Task.FromResult<AgentToolResourceGrant<AgentOwnerResource>?>(value == "owner" ? new(new(), Guid.Empty) : null);
+        Task.FromResult<AgentToolResourceGrant<AgentOwnerResource>?>(
+            ownerId == user.Id && value == "owner" ? new(new(), Guid.Empty) : null);
 
     public override string Describe(AgentOwnerResource resource) => "Owner data";
 }
@@ -94,7 +95,7 @@ internal static class AgentSourceAccessRegistration
         internal ITayOsBuilder AddAgentSourceAccess()
         {
             builder.Builder.Services.TryAddScoped<IAgentSourceAccess, AgentSourceAccess>();
-            return builder.AddAgentToolScope<AgentOwnerResource, AgentOwnerScope>();
+            return builder;
         }
     }
 }
