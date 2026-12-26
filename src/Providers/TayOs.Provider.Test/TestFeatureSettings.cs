@@ -14,10 +14,22 @@ internal sealed record TestFeature(string Id, string DisplayName)
     internal static TestFeature Tasks { get; } = new("tasks", "Sample Tasks");
     internal static TestFeature Mail { get; } = new("mail", "Sample Mail");
     internal static TestFeature Calendar { get; } = new("calendar", "Sample Calendar");
+    internal static TestFeature News { get; } = new("news", "Sample News");
     internal static TestFeature Weather { get; } = new("weather", "Sample Weather");
-    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks, Mail, Calendar, Weather];
+    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks, Mail, Calendar, News, Weather];
 
     internal bool UsesAccount => this == Tasks || this == Mail || this == Calendar;
+
+    internal async Task<bool> IsEnabledAsync(ITayOsUser user, CancellationToken ct)
+    {
+        return await user.Providers.IsEnabledAsync(TestAccounts.Provider.Id, ct) && await HasChoiceAsync(user, ct);
+    }
+
+    internal async Task<bool> HasChoiceAsync(ITayOsUser user, CancellationToken ct)
+    {
+        await using var db = await user.Data.CreateDbContextAsync(ct);
+        return await db.Set<TestFeatureChoice>().AnyAsync(choice => choice.FeatureId == Id, ct);
+    }
 }
 
 internal sealed class TestFeatureChoice : IOwnedEntity

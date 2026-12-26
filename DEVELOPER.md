@@ -1028,6 +1028,18 @@ hourly and daily forecasts in your preferred units. No live provider configurati
 needed. Radar and alerts are not covered. The read-only sample is not a saved place or a default.
 Disabling Sample Weather or the Test provider hides it without changing your real places or preferences.
 
+### Try News without an external feed
+
+In Development, enable **Test provider** and **Sample News** under **Settings → Providers**.
+**Sample News (Test provider)** appears alongside your other News sources. In **News**, select
+**Refresh** to load three fictional stories and select any story to read its local excerpt.
+Sample stories have no external links, are not sent to AI summaries, and require no URL, login,
+or network setup.
+
+Sample News starts off and is independent of the other sample settings. Turning it off or
+disabling the Test provider hides the source and saved stories without affecting your other
+feeds. Re-enabling restores the same source and stories. They're never shown outside Development.
+
 ### Registering integrations
 
 Account registrations declare provider identity automatically. Other provider registrations call

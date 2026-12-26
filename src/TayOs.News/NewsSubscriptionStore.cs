@@ -7,23 +7,32 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
     internal sealed record ModelFeedExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp, string? Url);
 
-    public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) =>
-        WithDatabaseAsync<IReadOnlyList<NewsSubscriptionView>>(ct, async db => await db.NewsSubscriptions.AsNoTracking()
+    public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default, Guid[]? localIds = null)
+    {
+        var authorized = localIds ?? [];
+        return WithDatabaseAsync<IReadOnlyList<NewsSubscriptionView>>(ct, async db => await db.NewsSubscriptions.AsNoTracking()
+            .Where(feed => !feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix) || authorized.Contains(feed.Id))
             .OrderBy(feed => feed.Group).ThenBy(feed => feed.Title).ThenBy(feed => feed.Id)
-            .Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl, feed.Title, feed.SiteUrl,
+            .Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix) ? "" : feed.FeedUrl, feed.Title, feed.SiteUrl,
                 feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version,
                 feed.FeedSignInRequired, feed.OpmlListId)).ToListAsync(ct));
+    }
 
-    public Task<bool> AnyAsync(CancellationToken ct) => WithDatabaseAsync(ct, db => db.NewsSubscriptions.AnyAsync(ct));
+    public Task<bool> AnyAsync(CancellationToken ct) => WithDatabaseAsync(ct, db => NewsLocalFeeds.WebSubscriptions(db).AnyAsync(ct));
 
-    public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) =>
-        WithDatabaseAsync<IReadOnlyList<NewsDigestEntry>>(ct, async db => await db.NewsEntries.AsNoTracking()
+    public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct, Guid[]? localIds = null)
+    {
+        var authorized = localIds ?? [];
+        return WithDatabaseAsync<IReadOnlyList<NewsDigestEntry>>(ct, async db => await db.NewsEntries.AsNoTracking()
+            .Where(entry => authorized.Contains(entry.SubscriptionId)
+                || !db.Set<NewsSubscription>().Any(feed => feed.Id == entry.SubscriptionId && feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix)))
             .OrderByDescending(entry => entry.FirstSeenAtUtc)
             .ThenByDescending(entry => entry.PublishedAtUtc != null).ThenByDescending(entry => entry.PublishedAtUtc)
             .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50)
             .Select(entry => new NewsDigestEntry(entry.SubscriptionId, entry.Key, entry.Title, entry.FeedTitle,
                 entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason,
                 entry.ArticleCredentialOrigin, entry.FromPrivateFeed)).ToListAsync(ct));
+    }
 
     internal Task<Guid?> ReadModelFeedRevisionAsync(Guid subscription, CancellationToken ct) =>
         WithDatabaseAsync(ct, db => ModelFeeds(db).Where(feed => feed.Id == subscription)
@@ -45,7 +54,7 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
                 entry.PublishedAtUtc ?? entry.FirstSeenAtUtc, entry.Url)).ToListAsync(ct));
 
     private static IQueryable<NewsSubscription> ModelFeeds(TayOsDbContextBase db) =>
-        db.NewsSubscriptions.AsNoTracking().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired
+        NewsLocalFeeds.WebSubscriptions(db).AsNoTracking().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired
             && !db.Set<NewsCredential>().Any(credential => credential.SubscriptionId == feed.Id
                 && credential.Use == NewsCredentialUse.Feed && credential.Status == NewsCredentialStatus.Connected));
 
@@ -54,7 +63,8 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
         WithDatabaseAsync(ct, async db =>
         {
             var source = await db.NewsEntries
-                .Where(entry => entry.SubscriptionId == subscription && entry.Key == key && !entry.FromPrivateFeed)
+                .Where(entry => entry.SubscriptionId == subscription && entry.Key == key && !entry.FromPrivateFeed
+                    && !db.Set<NewsSubscription>().Any(feed => feed.Id == subscription && feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix)))
                 .Select(entry => new
                 {
                     entry.Excerpt,
@@ -84,7 +94,7 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
     {
         return await WithDatabaseAsync(ct, async db =>
         {
-            var feed = await db.NewsSubscriptions.SingleOrDefaultAsync(item => item.Id == id, ct);
+            var feed = await NewsLocalFeeds.WebSubscriptions(db).SingleOrDefaultAsync(item => item.Id == id, ct);
             if (feed is null)
             {
                 return NewsEditResult.Missing;
@@ -117,7 +127,7 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
     {
         // Digests are historical snapshots, not owned children of a subscription. A list's feeds leave with the list.
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var removed = await db.NewsSubscriptions.Where(feed => feed.Id == id && feed.OpmlListId == null).ExecuteDeleteAsync(ct) == 1;
+        var removed = await NewsLocalFeeds.WebSubscriptions(db).Where(feed => feed.Id == id && feed.OpmlListId == null).ExecuteDeleteAsync(ct) == 1;
         if (!removed)
         {
             return false;

@@ -1,0 +1,19 @@
+namespace TayOs.News;
+
+/// <summary>Provider-owned keyed sources use an opaque identity, not an HTTP subscription address.</summary>
+internal static class NewsLocalFeeds
+{
+    private const string Scheme = "local-feed";
+    internal const string Prefix = Scheme + ":";
+
+    internal static bool IsLocal(IFeedSource source) => source.Url.Scheme == Scheme;
+
+    internal static IQueryable<NewsSubscription> WebSubscriptions(TayOsDbContextBase db) =>
+        db.NewsSubscriptions.Where(feed => !feed.FeedUrl.StartsWith(Prefix));
+
+    internal static async Task<IFeedSource[]> ReadAsync(ITayOsUser user, CancellationToken ct) =>
+        [.. (await user.ReadFeedsAsync(ct)).Where(IsLocal)];
+
+    internal static NewsSubscriptionView Unrefreshed(IFeedSource source) =>
+        new(source.Id, "", source.Title, null, null, false, null, null, 0);
+}

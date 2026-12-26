@@ -49,7 +49,7 @@ internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvid
         }
         else
         {
-            feed = await db.NewsSubscriptions.SingleOrDefaultAsync(row => row.Id == subscription, ct);
+            feed = await NewsLocalFeeds.WebSubscriptions(db).SingleOrDefaultAsync(row => row.Id == subscription, ct);
             if (feed is null)
             {
                 return false;

@@ -25,7 +25,7 @@ public sealed class NewsSourcesSettingsTab : ControlPane
         var news = user.News;
         _state = new(news.Subscriptions, news.CredentialSettings, news.Publishers, user.Features.Get<IAgentOrchestratorService>(),
             Failures, Logger, news.SourceHelpers);
-        Watch([ChangeTopic.News, ChangeTopic.FeedSources], _state.ReloadChangedAsync);
+        Watch([ChangeTopic.News, ChangeTopic.FeedSources, IUserProviders.Changed, IIntegrationProviderFeatures.Changed], _state.ReloadChangedAsync);
         await _state.InitializeAsync(user.Id, Context.WorkItems);
     }
 
