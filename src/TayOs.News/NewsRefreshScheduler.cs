@@ -86,7 +86,7 @@ internal sealed class NewsRefreshScheduler(
         await using var db = await system.GetRequiredService<ISystemDbContextFactory>().CreateDbContextAsync(ct);
         var jobs = system.GetRequiredService<IJobStateStore>().Query(db);
         var kind = NewsJobKinds.RefreshNews;
-        var owners = db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
+        var owners = NewsLocalFeeds.WebSubscriptions(db).IgnoreQueryFilters().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
             .Select(feed => feed.OwnerId)
             .Union(db.NewsOpmlLists.IgnoreQueryFilters().Select(list => list.OwnerId));
         return await owners.Where(owner => !jobs.Any(job => job.OwnerId == owner && job.Kind == kind
@@ -102,8 +102,13 @@ internal sealed class NewsRefreshAdmission : IJobAdmissionPolicy
 
     public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        var subscriptionIds = await db.NewsSubscriptions.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
+        var subscriptionIds = await NewsLocalFeeds.WebSubscriptions(db).Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
             .OrderBy(feed => feed.Id).Select(feed => feed.Id).ToArrayAsync(ct);
+        if (request.ScheduledDueBeforeUtc is null)
+        {
+            var local = await NewsLocalFeeds.ReadAsync(user, ct);
+            subscriptionIds = [.. subscriptionIds, .. local.Select(source => source.Id)];
+        }
         var opmlListIds = await db.NewsOpmlLists.OrderBy(list => list.Id).Select(list => list.Id).ToArrayAsync(ct);
         return new(request.ConnectionAlias) { Payload = JsonSerializer.Serialize(new NewsRefreshPayload(subscriptionIds, opmlListIds)) };
     }

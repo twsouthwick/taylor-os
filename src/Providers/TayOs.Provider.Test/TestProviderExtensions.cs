@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using TayOs.Accounts;
 using TayOs.Calendar;
 using TayOs.Data;
+using TayOs.Feeds;
 using TayOs.Mail;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -29,6 +30,8 @@ public static class TestProviderExtensions
                     typeof(IInboxChangesFeature), typeof(IMessageBodyFeature))
                 .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.CalendarRead, typeof(ICalendarReadFeature))
                 .AddFeatureProvider<IUserFeatureContext, TestSettingsLink>()
+                .AddFeatureProvider<IUserFeatureContext, TestNewsSources>(order: 1)
+                .AddFeatureProvider<IFeedFeatureContext, TestNewsLink>()
                 .AddFeatureProvider<IAccountFeatureContext, TestTasksLink>()
                 .AddFeatureProvider<IAccountFeatureContext, TestMailLink>()
                 .AddFeatureProvider<IAccountFeatureContext, TestCalendarLink>();
