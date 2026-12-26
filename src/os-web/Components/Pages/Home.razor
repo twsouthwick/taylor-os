@@ -74,6 +74,7 @@
                 owner?.Id)
             {
                 ReadJob = owner is null ? null : (id, ct) => ReadJobAsync(owner, id, ct),
+                DefaultPaneConfirmed = _paneVisibility?.DefaultPaneConfirmed == true,
                 AccountSetup = AccountSetupContext.Read(PaneRoutes, SetupIntent, SetupReturn),
                 ChangeAccessAlias = ChangeAccessAlias,
                 AddAccess = int.TryParse(AddAccess, out var access) && (ConnectedAccountAccess)access is

@@ -3,7 +3,11 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 /// <summary>Discoverable metadata, not a provider instance or a grant.</summary>
-public sealed record IntegrationProvider(string Id, string DisplayName);
+public sealed record IntegrationProvider(string Id, string DisplayName)
+{
+    /// <summary>Capabilities this provider supplies for adding a source, not proof of the owner's consent.</summary>
+    public IReadOnlyList<Type> SetupCapabilities { get; init; } = [];
+}
 
 public sealed record IntegrationProviderChoice(IntegrationProvider Provider, bool Enabled);
 

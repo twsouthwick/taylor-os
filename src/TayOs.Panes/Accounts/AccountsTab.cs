@@ -117,15 +117,17 @@ public sealed class AccountsTab : ControlPane
         {
             account = account with { AddAccess = access };
         }
-        var latest = Context.WorkItems.Where(item => item.ConnectionAlias == account.Alias).MaxBy(item => item.UpdatedAt);
         if (account.Access.HasFlag(ConnectedAccountAccess.CalendarRead) && _unsuccessfulSyncs.Contains(account.Alias))
         {
             account = account with { CalendarSyncWarning = "The latest calendar refresh did not complete." };
         }
-        return account.Provider?.CredentialFields is null && latest is { Status: WorkItemStatus.Reconnect }
+        return account.Provider?.CredentialFields is null && LatestJobRequiresReconnect(Context.WorkItems, account.Alias)
             ? account with { NeedsReconnect = true }
             : account;
     }
+
+    internal static bool LatestJobRequiresReconnect(IReadOnlyList<WorkItemProgress> jobs, string alias) =>
+        jobs.Where(item => item.ConnectionAlias == alias).MaxBy(item => item.UpdatedAt) is { Status: WorkItemStatus.Reconnect };
 
     private async Task LoadSyncStatusesAsync()
     {

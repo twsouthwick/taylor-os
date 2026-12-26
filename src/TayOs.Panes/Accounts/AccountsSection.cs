@@ -1,11 +1,12 @@
 using TayOs.Accounts;
+using TayOs.Models;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes.Accounts;
 
 public sealed record AccountPaneProviders(IReadOnlyDictionary<string, AccountProvider> ById);
 
-public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSectionView<AccountsTab>
+public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSectionView<AccountsTab>, IOnboardingSource
 {
     public override string Id => AccountSetupLinks.Section;
     public override string Title => "Accounts";
@@ -15,19 +16,57 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
         UserFeatureRequirement.Any<IConnectedAccount>((user, ct) => user.ReadAccountsAsync(ct))
             .Or(UserFeatureRequirement.Any<AccountProviderUnavailable>());
 
-    public override IEnumerable<PaneControl> SetupActions
-    {
-        get
+    public override IEnumerable<PaneControl> SetupActions => providers.ById.Count == 0 ? [] :
+        [new PaneButtonControl("connect-account", PaneRegion.Main, new("Connect an account", default)
         {
-            if (providers.ById.Count > 0)
-            {
-                yield return new PaneButtonControl("connect-account", PaneRegion.Main, new("Connect an account", default)
-                {
-                    Href = AccountSetupLinks.Open(returnTo: ""),
-                    SameTab = true,
-                    Kind = PaneActionKind.Primary
-                });
-            }
+            Href = AccountSetupLinks.Open(returnTo: ""),
+            SameTab = true,
+            Kind = PaneActionKind.Primary
+        })];
+
+    IReadOnlyList<ChangeTopic> IOnboardingSource.ChangeTopics => [ChangeTopic.Account()];
+
+    public async Task<OnboardingContribution> ReadOnboardingAsync(ITayOsUser user, IReadOnlyList<IntegrationProviderChoice> choices,
+        string returnPath, CancellationToken ct)
+    {
+        var setup = OnboardingCard.ForProviders("connect-account", "Connect an account",
+            "Bring in mail, calendars or tasks. You decide what Taylor OS can access.",
+            new("Add account", default) { Href = AccountSetupLinks.Open(returnTo: returnPath), SameTab = true },
+            choices.Where(choice => providers.ById.ContainsKey(choice.Provider.Id)),
+            "Enable a provider before connecting. This does not sign you in or grant access.");
+
+        var accounts = await user.ReadAccountsAsync(ct);
+        var unavailable = user.Features.GetAll<AccountProviderUnavailable>().Where(account => user.Account(account.Alias) is null);
+        var recovery = new List<OnboardingCard>();
+        foreach (var account in unavailable)
+        {
+            var disabled = account.DisabledProviderName is not null
+                ? choices.FirstOrDefault(choice => choice.Provider.Id == account.ProviderId && !choice.Enabled)?.Provider
+                : null;
+            recovery.Add(new($"recover-{account.Alias}", account.DisplayName,
+                disabled is { } provider
+                    ? $"{provider.DisplayName} is disabled. Your saved account is still here."
+                    : "This saved account's provider is unavailable.",
+                Manage(account.Alias), disabled is null ? [] : [disabled],
+                disabled is null ? null : "Enable the provider to use this account again."));
         }
+
+        var connected = accounts.Where(account => providers.ById.ContainsKey(account.Provider.Id))
+            .Select(account => (account.Alias, account.DisplayName,
+                Credentials: providers.ById[account.Provider.Id].CredentialFields is not null,
+                RequiresCredentials: account.Features.Get<AccountCredentialUpdateRequired>() is not null)).ToArray();
+        return new(accounts.Count, setup, jobs =>
+            recovery.Concat(connected.Where(account => account.RequiresCredentials
+                    || (!account.Credentials && AccountsTab.LatestJobRequiresReconnect(jobs, account.Alias)))
+                .Select(account => new OnboardingCard($"recover-{account.Alias}", account.DisplayName,
+                    account.Credentials ? "Update the saved credentials to use this account again."
+                        : "Sign in again to restore access to this account.",
+                    Manage(account.Alias, "Repair account"), []))));
+
+        static PaneButton Manage(string alias, string label = "Manage account") => new(label, default)
+        {
+            Href = $"./{AccountSetupLinks.AccountsPath}#{AccountSetupLinks.AccountAnchor(Uri.EscapeDataString(alias))}",
+            SameTab = true
+        };
     }
 }

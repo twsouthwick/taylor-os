@@ -35,6 +35,7 @@ public static class AccountSetupLinks
     public const string AddPath = AccountsPath + "/" + AddSection;
     public static PaneDestination AccountsDestination { get; } = SettingsPaneView.Destination(Section);
     public static PaneDestination Destination { get; } = SettingsPaneView.Destination(Section, AddSection);
+    public static string AccountAnchor(string alias) => $"account-{alias}";
 
     public static string Open(string? intent = null, string? returnTo = null, string? account = null) =>
         QueryHelpers.AddQueryString("./" + AddPath, new Dictionary<string, string?>

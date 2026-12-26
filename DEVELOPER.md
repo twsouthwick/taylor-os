@@ -666,11 +666,11 @@ checks feature presence, not results from a provider or counts from a pane's rea
 rechecks on `ITayOsUser.ChangeToken` and leaves unreadable panes visible. A user link can call
 `IUserFeatureContext.Watch(topic)` for the owner topic that invalidates its entries.
 
-Today is visible once any registered section's `ConfiguredWhen` holds. When the default pane is hidden,
-the root path opens the pane that declares `IPaneView.IsSetupLanding` (Settings) and stays there when
-the first source appears. Global links back to the dashboard use the root path rather than a
-specific pane URL. The dashboard doesn't render the active pane until the owner's first visibility
-read finishes, so a hidden default never flashes.
+Today is selected at `/` only when a registered `ITodaySourceRequirement` confirms a useful source.
+If none does, including when a read fails, `/` opens the pane that declares `IPaneView.IsSetupLanding`
+(Get started). It stays there when the first source appears and offers an explicit Go to Today link.
+Global links back to the dashboard use the root path rather than a specific pane URL. The dashboard
+doesn't render the active pane until the owner's first visibility read finishes.
 
 A destination without a natural source feature gets a marker from its owning module. Derive a
 `UserPresenceLink<TMarker>` (`TayOs.Plugins`) that names the owner topics and an owner-scoped
@@ -681,12 +681,17 @@ and again after a topic changes, and a failed read keeps the previous marker. Qu
 any configured Settings section, so an owner with sources can start a first agent.
 
 At a hidden pane's route, the shell shows a labeled unavailable state. It links to the pane's
-`IPaneView.SetupDestination`, or to Settings when the pane has none, and back to the default pane
+`IPaneView.SetupDestination`, or to Get started when the pane has none, and back to the default pane
 only while that pane is visible.
 
 A section's `ConfiguredWhen` uses the same `UserFeatureRequirement` type and `SetupActions`
 contributes the commands shown on Today. An unreadable requirement is not evidence that an
 owner has no sources. Use `UserFeatureRequirement.Never` for sections that don't configure a source.
+
+To contribute to Get started, implement `IOnboardingSource` on the owning Settings section. Return
+the existing setup and recovery destinations, any per-owner provider opt-ins needed to use them,
+and a count from saved state. Provider metadata can advertise setup capabilities without opening
+a connection. The landing owns the presentation and does not fetch content or grant account access.
 
 ### Registering controls
 

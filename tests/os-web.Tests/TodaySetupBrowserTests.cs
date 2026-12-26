@@ -16,6 +16,7 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
 using TayOs.Data;
@@ -42,6 +43,12 @@ public sealed class TodaySetupBrowserTests
     private static readonly SavedWeatherPlace Place = new(new(1, "Portland", "Oregon", "United States", 45.52, -122.68), null, true);
     private static readonly NewsSubscriptionView Feed = new(Guid.NewGuid(), "https://news.example.test/feed", "Fixture feed", null, null,
         false, null, null, 1);
+    private static readonly IntegrationProvider[] Providers =
+    [
+        new("fixture", "Fixture Mail"),
+        new("fixture-feeds", "Fixture feeds") { SetupCapabilities = [typeof(IFeedEntriesFeature)] },
+        new("fixture-places", "Fixture places") { SetupCapabilities = [typeof(TayOs.Weather.IWeatherPlaceSearch)] }
+    ];
 
     [BrowserTheory]
     [InlineData(375)]
@@ -55,13 +62,29 @@ public sealed class TodaySetupBrowserTests
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
 
-        // Zero sources: the root lands in Settings source management, and Today isn't offered.
+        // Zero sources: the root lands in onboarding, with one-action setup links and no Today link.
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 })).ToBeVisibleAsync();
-        await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Settings");
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
+        await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Get started");
         await Expect(page.Locator("#pane-list a[href='./today'], .today-overview")).ToHaveCountAsync(0);
+        var addAccount = page.GetByRole(AriaRole.Link, new() { Name = "Add account", Exact = true });
+        var followFeed = page.GetByRole(AriaRole.Link, new() { Name = "Follow a feed", Exact = true });
+        var addPlace = page.GetByRole(AriaRole.Link, new() { Name = "Add a weather place", Exact = true });
+        await addAccount.FocusAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(addPlace).ToBeFocusedAsync();
+        Assert.Equal("solid", await addPlace.EvaluateAsync<string>("link => getComputedStyle(link).outlineStyle"));
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(followFeed).ToBeFocusedAsync();
         await AssertNoGapsAsync(page, width);
+
+        fixture.ChangePlaces([Place]);
+        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Go to Today", Exact = true })).ToBeVisibleAsync();
+        await Expect(page.Locator(".onboarding-progress")).ToHaveTextAsync("1 source added");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/").AbsoluteUri);
+        fixture.ChangePlaces([]);
+        await Expect(page.Locator(".onboarding-progress")).ToHaveTextAsync("0 sources added");
 
         // A hidden reader's route explains itself and leads to its Settings section, without a link to the hidden Today.
         await page.GotoAsync(new Uri(origin, "/weather").AbsoluteUri);
@@ -78,8 +101,7 @@ public sealed class TodaySetupBrowserTests
         // Wait for the interactive dashboard; a key press on the prerendered link can be lost while the circuit starts.
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
 
-        await page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })
-            .GetByRole(AriaRole.Link, new() { Name = "Weather places" }).PressAsync("Enter");
+        await addPlace.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Weather places", Level = 2 })).ToBeVisibleAsync();
         await AssertSettingsKeyboardAsync(page, origin, width);
@@ -98,7 +120,7 @@ public sealed class TodaySetupBrowserTests
 
         await page.GetByRole(AriaRole.Link, new() { Name = "Taylor OS", Exact = true }).PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/").AbsoluteUri);
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
 
         // Weather only works without a mailbox, and setup discovery moves to a compact entry.
         fixture.Places = [Place];
@@ -219,7 +241,7 @@ public sealed class TodaySetupBrowserTests
 
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
         await circuitStarted;
-        var heading = page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 });
+        var heading = page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 });
         await Expect(heading).ToBeVisibleAsync();
 
         // While the circuit's user is still opening, the interactive root holds its first render over the prerendered page.
@@ -248,7 +270,8 @@ public sealed class TodaySetupBrowserTests
         builder.Services.AddAntiforgery();
         builder.TayOs.AddTodayAccountSource<IInboxChangesFeature>().AddTodaySourceRequirement<FixtureWeatherSource>();
         builder.Services.AddPaneNotifications()
-            .AddPaneView<TodayPaneView>().AddPaneView<WeatherPaneView>().AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
+            .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<WeatherPaneView>()
+            .AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
             .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<AppearanceSection>();
         var calendars = Substitute.For<ICalendarPaneSource>();
@@ -295,7 +318,7 @@ public sealed class TodaySetupBrowserTests
             return user;
         }, () => fixture.CircuitOpening.Task);
         builder.Services.AddSingleton(changes)
-            .AddSingleton(new AccountPaneProviders(fixture.Accounts.Providers.ToDictionary(provider => provider.ConnectAction, StringComparer.Ordinal)))
+            .AddSingleton(new AccountPaneProviders(new Dictionary<string, AccountProvider> { ["fixture"] = Provider }))
             .AddSingleton(new TodayPaneFeatures(Mail: true, Calendar: true))
             .AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
@@ -341,9 +364,17 @@ public sealed class TodaySetupBrowserTests
         {
             var user = Infrastructure.TestUsers.Features(Guid.Parse(FixtureAuthentication.Owner));
             user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _placeChanges).Token));
+            var ownerChanges = Substitute.For<IUserChanges>();
+            ownerChanges.Watch(Arg.Any<ChangeTopic>()).Returns(call => call.Arg<ChangeTopic>() == WeatherPaneView.SavedPlacesChanged
+                ? user.ChangeToken : NullChangeToken.Singleton);
+            user.Features.Set(ownerChanges);
+            var providers = Substitute.For<IUserProviders>();
+            providers.ListAsync(Arg.Any<CancellationToken>()).Returns([.. Providers.Select(provider => new IntegrationProviderChoice(provider, true))]);
+            user.Features.Set(providers);
             foreach (var account in Accounts.Accounts)
             {
                 var bound = Substitute.For<IConnectedAccount>();
+                bound.Provider.Returns(new AccountProviderKind("fixture", Provider.Label));
                 bound.Features.Returns(new FeatureCollection());
                 bound.Features.Set(Substitute.For<IInboxChangesFeature>());
                 user.Features.AddKeyed(account.Alias, bound);
