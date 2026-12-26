@@ -153,17 +153,6 @@ internal sealed class AccountGrantRequirements(ConnectedAccountScopes scopes) : 
 
 internal static class ConnectedAccountResolverExtensions
 {
-    extension(IServiceCollection services)
-    {
-        /// <summary>Routes a built scope's account operations to its user's stores.</summary>
-        public IServiceCollection AddAccountConnections()
-        {
-            services.TryAddScoped(provider => new AccountConnections(provider.GetRequiredService<ITayOsUser>,
-                provider.GetServices<AccountProviderDefinition>(), provider.GetServices<ILocalAccountSource>()));
-            return services;
-        }
-    }
-
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
@@ -177,7 +166,6 @@ internal static class ConnectedAccountResolverExtensions
             tayOs.AddFeatureProvider<IAccountFeatureContext, AccountGrantRequirements>();
             tayOs.AddFeatureProvider<IUserFeatureContext, UserAccountLink>();
             services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
-            services.AddAccountConnections();
             services.TryAddScoped<ConnectedAccountResolver>();
             services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
             services.TryAddScoped<IConnectedAccountRevisions, ConnectedAccountRevisions>();
@@ -278,20 +266,14 @@ internal sealed record ConnectedAccount(string Alias, AccountProviderKind Provid
 }
 
 /// <summary>
-/// Routes account operations to one user's provider account stores. The user is read on the first operation, so an
-/// endpoint can take this before it checks the request's owner.
+/// Routes account operations to the handed user's provider account stores.
 /// </summary>
-internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<AccountProviderDefinition> providers,
+internal sealed class AccountConnections(ITayOsUser user, IEnumerable<AccountProviderDefinition> providers,
     IEnumerable<ILocalAccountSource>? local = null)
 {
-    public AccountConnections(ITayOsUser user, IEnumerable<AccountProviderDefinition> providers,
-        IEnumerable<ILocalAccountSource>? local = null) : this(() => user, providers, local)
-    {
-    }
+    public IProviderAccountStore GetStore(string provider) => user.AccountStore(provider);
 
-    public IProviderAccountStore GetStore(string provider) => user().AccountStore(provider);
-
-    public ICredentialAccountStore GetCredentialStore(string provider) => user().CredentialAccountStore(provider);
+    public ICredentialAccountStore GetCredentialStore(string provider) => user.CredentialAccountStore(provider);
 
     private readonly string[] _providerIds = [.. providers.Select(provider => provider.Kind.Id).Order(StringComparer.Ordinal)];
     private readonly ILocalAccountSource[] _local = [.. local ?? []];
@@ -307,7 +289,7 @@ internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<Acco
         }
         foreach (var source in _local)
         {
-            accounts.AddRange(await source.ReadAsync(user(), null, ct));
+            accounts.AddRange(await source.ReadAsync(user, null, ct));
         }
         return accounts;
     }
@@ -338,7 +320,7 @@ internal sealed class AccountConnections(Func<ITayOsUser> user, IEnumerable<Acco
         }
         foreach (var source in _local)
         {
-            if ((await source.ReadAsync(user(), alias, ct)).SingleOrDefault() is { } grant)
+            if ((await source.ReadAsync(user, alias, ct)).SingleOrDefault() is { } grant)
                 return grant;
         }
         return null;

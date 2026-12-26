@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Data;
 using TayOs.Plugins;
 using TayOs.Services;
 
@@ -6,6 +7,12 @@ namespace TayOs.Tests.Infrastructure;
 
 internal static class AccountConnectionTestExtensions
 {
+    public static AccountConnections AccountConnections(this ITayOsUser user)
+    {
+        var services = ((IServiceScope)user).ServiceProvider;
+        return new(user, services.GetServices<AccountProviderDefinition>(), services.GetServices<ILocalAccountSource>());
+    }
+
     public static async Task<string> SaveAsync(this AccountConnections accounts, string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
         ConnectedAccountAccess access = ConnectedAccountAccess.MailRead) =>

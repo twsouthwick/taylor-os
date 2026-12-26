@@ -70,7 +70,7 @@ public sealed class DatabaseDataProtectionTests : IDisposable
         var database = new UnusedDbContextFactory();
         var services = new ServiceCollection().AddLogging().AddScoped<IDbContextFactory<TayOsDbContext>>(sp =>
         {
-            Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
+            Assert.Null(sp.GetService<ITayOsUser>());
             return database;
         });
         services.AddDatabaseDataProtection(Configuration(), isDevelopment: false);

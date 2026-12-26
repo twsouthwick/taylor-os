@@ -71,6 +71,7 @@ internal static class TayOsUserHostExtensions
         /// <summary>Registers the user feature builder and its scope lifetime.</summary>
         public IServiceCollection AddTayOsUserHost()
         {
+            services.TryAddSingleton<TayOsUsers, ScopedTayOsUsers>();
             services.TryAddScoped<TayOsUserHost>();
             services.AddFeatureHostLifetime();
             services.AddOwnerChanges();

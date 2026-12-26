@@ -86,8 +86,6 @@ internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revisi
 internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunStore store, AgentRunToolBindings tools,
     AgentWorkflows workflows)
 {
-    internal static readonly JobKind Kind = new("RunAgent");
-
     public async Task<Guid> StartAsync(string requestId, AgentDefinitionSnapshot definition, AgentRunTrigger trigger,
         bool allowHostedInference, CancellationToken ct, AgentRunAuthorization? authorization = null)
         => Guid.Parse((await QueueAsync(requestId, definition, trigger, allowHostedInference, ct, authorization)).Id);
@@ -110,7 +108,7 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
         var workflow = trigger == AgentRunTrigger.EntryPoint ? workflows.Find(definition) : null;
         return await jobs.QueueAsync(new TabWorkRequest(requestId, workflow?.Source ?? "agents",
             workflow?.ActionTitle ?? "Run agent",
-            Detail: JsonSerializer.Serialize(input), Kind: workflow?.Kind ?? Kind), ct);
+            Detail: JsonSerializer.Serialize(input), Kind: workflow?.Kind ?? AgentJobKinds.Run), ct);
     }
 
     // A scheduler must save this approval with the owner's schedule, not mint a new approval when a slot fires.
@@ -129,7 +127,7 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
 internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobStateStore jobs, AgentWorkflows workflows)
     : IJobAdmissionPolicy, IJobRetryPolicy
 {
-    public JobKind Kind => AgentRunService.Kind;
+    public JobKind Kind => AgentJobKinds.Run;
 
     public async Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct)
     {
@@ -293,7 +291,7 @@ internal static class AgentRunRegistration
             services.TryAddScoped<IAgentWorkflowRuns, AgentWorkflowRuns>();
             return builder.AddUserAgents().AddAgentSourceAccess().AddBuiltInAgentCatalog()
                 .AddAgentSchedules()
-                .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
+                .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentJobKinds.Run, replaySafe: true, lane: "agent-runs",
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
         }
     }

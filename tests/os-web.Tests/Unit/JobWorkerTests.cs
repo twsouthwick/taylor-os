@@ -34,12 +34,12 @@ public sealed class JobWorkerTests
         claims.ClaimAsync(default).Returns(alice, bob);
         var registrations = new ServiceCollection().AddScoped<IJobClaimStore>(sp =>
         {
-            Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
+            Assert.Null(sp.GetService<ITayOsUser>());
             return claims;
         });
         registrations.AddScoped<IJobLeaseStore>(sp =>
         {
-            Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
+            Assert.Null(sp.GetService<ITayOsUser>());
             return queue;
         });
         Func<IServiceProvider, JobContext, Task<JobOutcome>>? run = null;
@@ -51,17 +51,14 @@ public sealed class JobWorkerTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         run = async (sp, execution) =>
         {
-            var user = sp.GetRequiredService<ICurrentUser>();
             if (execution.Job.Id == alice.Id)
             {
                 entered.SetResult();
                 await release.Task;
             }
 
-            Assert.Equal(execution.Job.Id == alice.Id ? alice.OwnerId : bob.OwnerId, user.User.Id);
-            Assert.Equal(user.User.Id, execution.User.Id);
-            // Services that still resolve the user from the job's scope see the user the worker opened.
-            Assert.Same(sp.GetRequiredService<ITayOsUser>().Features, execution.User.Features);
+            Assert.Equal(execution.Job.Id == alice.Id ? alice.OwnerId : bob.OwnerId, execution.User.Id);
+            Assert.Null(sp.GetService<ITayOsUser>());
             return new(Partial, "Done.");
         };
         var handler = JobRegistration.For<DashboardJobPayload>(kind, replaySafe: true);

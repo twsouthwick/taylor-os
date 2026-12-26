@@ -185,24 +185,23 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         client.DefaultRequestHeaders.Add(OwnerHeader, owner.ToString());
         Assert.Contains("<title>Dashboard</title>", await client.GetStringAsync("/", ct), StringComparison.Ordinal);
 
-        await using var user = await app.Services.CreateUserScopeAsync(owner);
+        await using var user = await app.Services.OpenUserAsync(owner);
         var services = user.ServiceProvider;
         Assert.Empty(services.GetRequiredService<ConnectedAccountSettings>().Diagnostics);
         string[] expectedAccountProviders = provider is ConnectedAccountProviders.Google or ConnectedAccountProviders.Graph
             ? [provider] : [];
-        var opened = services.GetRequiredService<ITayOsUser>();
-        var accounts = Assert.IsAssignableFrom<IAccountsPaneSource>(opened.Features.Get<IAccountsPaneSource>());
+        var accounts = Assert.IsAssignableFrom<IAccountsPaneSource>(user.Features.Get<IAccountsPaneSource>());
         Assert.Equal(expectedAccountProviders.Select(id => $"/auth/accounts/{id}/connect"),
             accounts.EnabledProviders.Select(account => account.ConnectAction));
         Assert.Equal(provider == "rss", services.GetServices<IDbFeedStateCleanup>().Any());
-        Assert.Empty(opened.Feeds);
+        Assert.Empty(user.Feeds);
         // News starts and reads the owner's sources whether or not a feed provider is installed.
-        Assert.Empty(await opened.News.Subscriptions.ListAsync(ct));
-        var feedScope = Assert.IsAssignableFrom<AgentToolScopeProvider>(opened.GetAgentToolScope(typeof(AgentFeedResource)));
+        Assert.Empty(await user.News.Subscriptions.ListAsync(ct));
+        var feedScope = Assert.IsAssignableFrom<AgentToolScopeProvider>(user.GetAgentToolScope(typeof(AgentFeedResource)));
         Assert.Empty(await feedScope.ListAsync(ct));
-        Assert.Null(await opened.News.GroupedDigest.ReadLatestAsync(ct));
+        Assert.Null(await user.News.GroupedDigest.ReadLatestAsync(ct));
 
-        var jobs = services.GetRequiredService<ITayOsUser>().Jobs;
+        var jobs = user.Jobs;
         var queued = await jobs.QueueAsync(new("startup-probe", "dashboard", "Provider startup test"), ct);
         using var workerDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var workerTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct, workerDeadline.Token);
@@ -264,7 +263,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var chat = Substitute.For<IChatClient>();
         chat.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Synthetic briefing.")));
-        builder.Services.AddScoped(_ => chat);
+        builder.Services.AddSingleton(chat);
+        tayOs.AddFeatureProvider<IUserFeatureContext, StartupChatLink>(order: 100);
 
         await using var app = builder.Build();
         app.UseDashboard();
@@ -305,7 +305,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Empty(await context.Database.GetPendingMigrationsAsync(ct));
         }
 
-        var queue = services.GetRequiredService<ITayOsUser>().JobQueue;
+        var queue = user.JobQueue;
         List<JobKind> expected = [];
         if (provider)
         {
@@ -318,7 +318,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         {
             Assert.Empty(services.GetRequiredService<ConnectedAccountSettings>().Enabled);
             Assert.Empty(await queue.ListAsync(ct));
-            await services.GetRequiredService<ITayOsUser>().Jobs
+            await user.Jobs
                 .QueueAsync(new("startup-probe", "dashboard", "Module startup test"), ct);
             expected.Add(JobKind.AnalyzeDashboard);
         }
@@ -344,7 +344,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Equal(calendar, seed.CalendarChanged!.HasChanged);
             if (mail)
             {
-                var inbox = await services.GetRequiredService<ITayOsUser>().Mail.Inbox.GetOverviewAsync(new(Mailbox: seed.Alias), ct);
+                var inbox = await user.Mail.Inbox.GetOverviewAsync(new(Mailbox: seed.Alias), ct);
                 Assert.Equal(SyncProvider.Subject, Assert.Single(inbox.Messages).Subject);
             }
             else
@@ -352,17 +352,17 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
             if (calendar)
             {
-                var agenda = Assert.Single(await services.GetRequiredService<ICalendarAgenda>().ReadAsync(ct));
+                var agenda = Assert.Single(await user.CalendarAgenda.ReadAsync(ct));
                 Assert.Equal(seed.Alias, agenda.Id);
                 Assert.NotNull(agenda.SyncedAt);
                 Assert.Equal(SyncProvider.CalendarName, Assert.Single(Assert.IsType<CalendarSnapshot>(agenda.Snapshot).Calendars).Name);
             }
             else
-                Assert.Null(services.GetService<ICalendarAgenda>());
+                Assert.Null(user.Features.Get<ICalendarAgenda>());
         }
 
         // Agent runs read mail, calendar and news only through the Core interfaces the installed modules register.
-        var builtIns = await services.GetRequiredService<IBuiltInAgents>().LoadAsync(ct);
+        var builtIns = await user.Agents.BuiltIn.LoadAsync(ct);
         var briefing = Assert.Single(builtIns.Agents, agent => agent.Title == "Daily Briefing");
         var selections = briefing.Sources.Where(source => source.Options.Any(option => !option.Disabled))
             .ToDictionary(source => source.Id, source => source.Options.First(option => !option.Disabled).Value);
@@ -370,7 +370,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.False(selections.ContainsKey("tayos.news"));
         if (!(calendar && provider))
             Assert.False(selections.ContainsKey("tayos.calendar"));
-        var start = await services.GetRequiredService<IBuiltInAgents>()
+        var start = await user.Agents.BuiltIn
             .StartAsync(briefing.Id, briefing.Version, selections, approved: true, ct);
         if (selections.Count == 0)
         {
@@ -382,7 +382,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             AgentRunDetail? detail;
             do
             {
-                detail = await services.GetRequiredService<IAgentRunHistory>().ReadAsync(runId, ct);
+                detail = await user.Agents.History.ReadAsync(runId, ct);
                 if (detail?.Run.Status is not (WorkItemStatus.Queued or WorkItemStatus.Running))
                     break;
                 await Task.Delay(TimeSpan.FromMilliseconds(50), TimeProvider.System, ct);
@@ -545,6 +545,15 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         return builder;
     }
 
+    private sealed class StartupChatLink(IChatClient chat) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set(chat);
+            return next();
+        }
+    }
+
     private sealed class SeedBeforeWorkers(IServiceProvider services, bool provider, TimeProvider clock) : IHostedService
     {
         public Guid Owner { get; private set; }
@@ -557,16 +566,15 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Owner = await services.GetRequiredService<AppUserStore>().ResolveAsync("https://issuer.example.test", "module-owner", null, ct);
             if (!provider)
                 return;
-            await using var scope = await services.CreateUserScopeAsync(Owner);
-            var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+            await using var user = await services.OpenUserAsync(Owner, ct);
             await user.Providers.SetEnabledAsync(SyncProvider.ProviderKind.Id, true, ct);
-            var accounts = scope.ServiceProvider.GetRequiredService<AccountConnections>();
+            var accounts = user.AccountConnections();
             Assert.Equal("connected", await accounts.SaveAsync(SyncProvider.ProviderKind.Id, null,
                 new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",
                     clock.GetUtcNow().AddHours(1), SyncProvider.ClientId), ct,
                 ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead));
             Alias = Assert.Single(await user.ReadAccountsAsync(ct)).Alias;
-            var changes = scope.ServiceProvider.GetRequiredService<IOwnerChanges>();
+            var changes = user.Changes;
             InboxChanged = changes.Watch(MailChangeTopics.Inbox(Alias));
             CalendarChanged = changes.Watch(CalendarChangeTopics.Calendar(Alias));
         }

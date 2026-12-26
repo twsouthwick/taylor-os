@@ -491,9 +491,7 @@ public sealed class ConnectedAccountResolverTests
             [ConnectedAccountProviders.Graph] = _accounts[user],
             [ConnectedAccountProviders.Google] = _accounts[user]
         });
-        var changes = new CurrentUserChanges(_changes, TestUsers.User(user));
-        boundUser.Features.Set<IUserChanges>(new TestUsers.UserChanges(changes));
-        services.AddSingleton(boundUser);
+        boundUser.Features.Set<IUserChanges>(new OwnerUserChanges(user, _changes));
         services.AddSingleton(sp => new ConnectedAccountResolver(settings,
             sp.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, sp,
             sp.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), _time, NullLogger<ConnectedAccountResolver>.Instance));

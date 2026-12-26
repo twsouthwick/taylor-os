@@ -371,7 +371,7 @@ public sealed class AgentReadToolTests
             var job = new JobSnapshot
             {
                 Id = Guid.NewGuid(), OwnerId = Owner, Attempts = 1, ReplaySafe = true,
-                Kind = AgentRunService.Kind, Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(payload)
+                Kind = AgentJobKinds.Run, Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(payload)
             };
             var store = Substitute.For<IAgentRunStore>();
             store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = job.Id, OwnerId = job.OwnerId }, input));

@@ -54,7 +54,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             Message("a", "Source"), Message("b", "Far"), Message("c", "Near"), Message("d", "Wrong size"));
         Assert.Equal("4 messages indexed", await EmbedAsync(test, test.OwnerId));
 
-        var matches = await test.Alice.GetRequiredService<ITayOsUser>().Mail.Similarity.FindSimilarMessagesAsync(alias, "a", 10, default);
+        var matches = await test.Alice.Mail.Similarity.FindSimilarMessagesAsync(alias, "a", 10, default);
 
         Assert.Equal(["c", "b"], matches.Select(match => match.MessageId));
     }
@@ -97,7 +97,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
         Assert.Equal(["Revised invoice", "Invoice copy", "Notice"], generator.Inputs.Select(Subject));
 
         // Disconnecting deletes the account's vectors and leaves the other owner's.
-        await test.Alice.GetRequiredService<AccountConnections>().RemoveAsync(alias, default);
+        await test.Alice.AccountConnections().RemoveAsync(alias, default);
         Assert.Equal([(test.OtherOwnerId, bobAlias)], await VectorOwnersAsync(test));
     }
 
@@ -335,8 +335,8 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             services => services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(generator)
                 .AddSingleton<IAgentFactory>(agents), optInToAI: false);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var alice = test.Alice.GetRequiredService<ITayOsUser>();
-        var bob = test.Bob.GetRequiredService<ITayOsUser>();
+        var alice = test.Alice;
+        var bob = test.Bob;
         var copilot = CopilotChatClient.Provider.Id;
         var embeddings = UserEmbeddingGenerator.Provider.Id;
         Assert.False(await alice.Providers.IsEnabledAsync(copilot, default));
@@ -385,7 +385,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
 
     private static async Task<Guid> QueuedEmbedAsync(InboxDatabaseTest test, Guid owner)
     {
-        var jobs = await test.For(owner).GetRequiredService<ITayOsUser>().Jobs.GetAllAsync();
+        var jobs = await test.For(owner).Jobs.GetAllAsync();
         return Guid.Parse(Assert.Single(jobs, job => job.Kind == MailJobKinds.EmbedMessages && job.Status == WorkItemStatus.Queued).Id);
     }
 

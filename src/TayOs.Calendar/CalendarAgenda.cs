@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -61,18 +59,5 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
         }
         changes.Publish(user.Id, CalendarTopics.Calendar(alias));
         return true;
-    }
-}
-
-internal static class CalendarAgendaRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddCalendarAgenda()
-        {
-            // Existing pane and Paper consumers still take the agenda from their scope.
-            builder.Builder.Services.TryAddScoped(provider => provider.GetRequiredService<ITayOsUser>().CalendarAgenda);
-            return builder;
-        }
     }
 }

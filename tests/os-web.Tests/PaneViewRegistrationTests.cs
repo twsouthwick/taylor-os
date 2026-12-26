@@ -298,7 +298,7 @@ public sealed class PaneViewRegistrationTests
         }
         if (calendar) AddJob(services, CalendarJobKinds.SyncCalendar);
         if (news) AddJob(services, NewsJobKinds.RefreshNews);
-        if (agents) services.AddSingleton(Substitute.For<IAgentRunHistory>());
+        if (agents) AddJob(services, AgentJobKinds.Run);
         if (tasks) AddTasksModule(services);
     }
 

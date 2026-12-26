@@ -61,15 +61,15 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
                 .AddCredentialAccountAccess(ProviderId, ConnectedAccountAccess.TasksRead, typeof(TasksProbe))
                 .AddFeatureProvider<IAccountFeatureContext, FakeLink>()
                 .AddJobStateStore().AddUserFeatures().AddConnectedAccountResolver();
-            tayOs.Builder.Services.AddSingleton(factory).AddScoped<IUserDbContextFactory, UserDbContextFactory>();
+            tayOs.Builder.Services.AddSingleton(factory);
             tayOs.Builder.Services.AddSingleton<ProtectedJobData>();
             tayOs.Builder.Services.AddOwnerChanges();
             tayOs.Builder.Services.AddHttpClient(CredentialAccountHttp.ClientName).ConfigurePrimaryHttpMessageHandler(() => server);
         }, optIn: false);
         using var aliceBrowser = await host.SignInAsync(alice);
         using var bobBrowser = await host.SignInAsync(bob);
-        await using var scope = await host.Services.CreateUserScopeAsync(alice);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await host.Services.OpenUserAsync(alice);
+        var user = scope;
         var store = user.AccountStore(ProviderId);
 
         using (var denied = await PostAsync(aliceBrowser, Connect, Address, OldSecret, antiforgery: false))

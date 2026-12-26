@@ -21,7 +21,7 @@ internal sealed class AgentWorkflows(IEnumerable<AgentWorkflow> workflows)
     internal AgentWorkflow? ForKind(JobKind kind) => all.FirstOrDefault(workflow => workflow.Kind == kind);
 
     /// <summary>The job kinds that run agents: general agent runs and every registered workflow's kind.</summary>
-    internal JobKind[] RunKinds { get; } = [AgentRunService.Kind, .. workflows.Select(workflow => workflow.Kind).Distinct()];
+    internal JobKind[] RunKinds { get; } = [AgentJobKinds.Run, .. workflows.Select(workflow => workflow.Kind).Distinct()];
 }
 
 /// <summary>Admits and runs module workflows with agent runs' approval, hosted-inference and deadline checks.</summary>

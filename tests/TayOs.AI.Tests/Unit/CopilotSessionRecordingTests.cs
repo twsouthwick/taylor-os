@@ -214,9 +214,6 @@ public sealed class CopilotSessionRecordingTests
         }
 
         public ValueTask<AsyncServiceScope> CreateSystemScopeAsync() => throw new NotSupportedException();
-
-        public ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId, CancellationToken ct) =>
-            throw new NotSupportedException();
     }
 
     private sealed record OpenUser(Harness Harness, Guid Id, IFeatureCollection Features) : IOpenTayOsUser

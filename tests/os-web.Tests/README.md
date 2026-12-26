@@ -262,8 +262,9 @@ For consumer tests, substitute the persistence interface (for example `INewsSubs
 or `IJobQueue`) without registering an EF context. Keep tests of owner scopes, grant and lease
 fences, and database transactions on the real implementations with the PostgreSQL fixture.
 
-For request, circuit and job tests, bind a synthetic `TayOsUser` to the test scope rather than
-passing an owner ID to user stores. [`CurrentUserTests`](Unit/CurrentUserTests.cs) covers request
+For request, circuit and job tests, hand a synthetic user to the consumer, or open it with
+`TayOsUsers.OpenAsync` for tests that exercise the feature chain. Don't resolve a user from DI or
+pass an owner ID to user stores. [`CurrentUserTests`](Unit/CurrentUserTests.cs) covers request
 and circuit identity, [`JobWorkerTests`](Unit/JobWorkerTests.cs) and
 [`JobContextTests`](Unit/JobContextTests.cs) cover the job context, and
 [`UserDbContextFactoryTests`](../TayOs.Data.IntegrationTests/UserDbContextFactoryTests.cs)

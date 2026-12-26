@@ -179,7 +179,7 @@ public sealed class AccountSetupBrowserTests
         public AccountSetupIntent AccountSetup => _calendar.AccountSetup;
     }
 
-    private sealed class FixtureUser : ICurrentUser, ITayOsUser
+    private sealed class FixtureUser : ITayOsUser
     {
         public TayOsUser User { get; } = TayOsUser.FromAuthenticatedPrincipal(new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(TayOsUser.OwnerClaimType, FixtureAuthentication.Owner)], "fixture")))!;

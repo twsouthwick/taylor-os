@@ -19,8 +19,8 @@ public sealed partial class AgentRunTests
             .ResolveAsync("https://login.example.test", "owner", null, default);
         var agent = new FakeAgent();
         await using var services = BuildServices(factory, agent, new(owner));
-        await using var scope = await services.CreateUserScopeAsync(owner);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await services.OpenUserAsync(owner);
+        var user = scope;
         var agents = user.Agents.PrivateAgents;
         var history = user.Agents.History;
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);

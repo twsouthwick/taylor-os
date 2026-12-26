@@ -33,17 +33,13 @@ public sealed partial class AgentRunTests
             builder.TayOs.AddBuiltInAgent(builtIn);
             builder.Services.AddSingleton<TimeProvider>(clock);
         });
-        await using var aliceScope = await services.CreateUserScopeAsync(alice);
-        await using var bobScope = await services.CreateUserScopeAsync(bob);
-        var owner = aliceScope.ServiceProvider;
-        var aliceUser = owner.GetRequiredService<ITayOsUser>();
-        var bobUser = bobScope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
+        var aliceUser = aliceScope;
+        var bobUser = bobScope;
         var aliceAgents = UserAgents.Of(aliceUser);
         var schedules = aliceUser.Agents.Schedules;
         var history = aliceUser.Agents.History;
-        Assert.Same(schedules, owner.GetRequiredService<IAgentSchedules>());
-        Assert.Same(history, owner.GetRequiredService<IAgentRunHistory>());
-        Assert.Same(aliceUser.Agents.PrivateAgents, owner.GetRequiredService<IPrivateAgents>());
 
         var page = await schedules.LoadAsync(default);
         var choice = Assert.Single(page.Agents);
@@ -169,16 +165,15 @@ public sealed partial class AgentRunTests
             builder.TayOs.AddBuiltInAgent(builtIn);
             builder.Services.AddSingleton<TimeProvider>(clock);
         });
-        await using var scope = await services.CreateUserScopeAsync(alice);
-        var owner = scope.ServiceProvider;
-        var schedules = owner.GetRequiredService<ITayOsUser>().Agents.Schedules;
+        await using var scope = await services.OpenUserAsync(alice);
+        var schedules = scope.Agents.Schedules;
         var choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
         await schedules.SaveAsync(new(null, null, choice.Key, "0 9 * * *", Pacific,
             new Dictionary<string, string> { [TestAgentTools.Feed] = Assert.Single(choice.Sources[0].Options).Value }), default);
         var id = Assert.Single((await schedules.LoadAsync(default)).Schedules).Draft.Id!.Value;
         await schedules.EnableAsync(id, 1, true, default);
         var scheduler = ActivatorUtilities.CreateInstance<AgentScheduleScheduler>(services);
-        var jobs = owner.GetRequiredService<ITayOsUser>().Jobs;
+        var jobs = scope.Jobs;
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         var grant = access.Revision;
 
@@ -227,9 +222,8 @@ public sealed partial class AgentRunTests
         var feed = Guid.NewGuid();
         await using var services = BuildServices(factory, new FakeAgent(), new ToolAccess(alice, new AgentFeedTarget(feed)),
             configure: builder => builder.Services.AddSingleton<TimeProvider>(clock));
-        await using var scope = await services.CreateUserScopeAsync(alice);
-        var owner = scope.ServiceProvider;
-        var user = owner.GetRequiredService<ITayOsUser>();
+        await using var scope = await services.OpenUserAsync(alice);
+        var user = scope;
         var stores = UserAgents.Of(user);
         var agents = user.Agents.PrivateAgents;
         await agents.SaveAsync(new(null, null, "Mine", "Read my feed.", [new(TestAgentTools.Feed, true, feed.ToString())]), default);

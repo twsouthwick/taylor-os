@@ -95,7 +95,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         Assert.Equal(TaskSourceStatus.NotRefreshed, reconnected.Status);
         Assert.False(reconnected.HasWriteGrant);
         Assert.Empty(reconnected.Lists);
-        Assert.NotNull(await Services(alice).GetRequiredService<AccountConnections>().RemoveAsync(personal, default));
+        Assert.NotNull(await alice.AccountConnections().RemoveAsync(personal, default));
         Assert.Equal(work, Assert.Single(await alice.Tasks.Snapshots.ReadAsync(default)).Source.AccountAlias);
     }
 
@@ -303,7 +303,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         var failure = await Assert.ThrowsAsync<JobFailedException>(() => host.RunWriteAsync(job));
         Assert.Equal(TaskJobKinds.WriteUnconfirmed, failure.ErrorCode);
         Assert.DoesNotContain("private write failure", failure.Message);
-        Assert.Null(await Services(owner).GetRequiredService<ITayOsUser>().Jobs.RetryAsync(queued.Id));
+        Assert.Null(await owner.Jobs.RetryAsync(queued.Id));
         Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, (await SourceAsync(owner, alias)).Status);
         Assert.Equal(1, host.Provider.Creates);
     }
@@ -454,7 +454,6 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             services.AddTaylorOsExecutionScopes();
             services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
-            services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             services.AddJobSystemStore();
             builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks(optIn: false);
             services.AddSingleton<ConnectedAccountScopes>();
@@ -475,20 +474,20 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         {
             await owner.Providers.SetEnabledAsync(Provider.Kind.Id, true, default);
             await SaveGrantAsync(owner, account, access, null);
-            return Assert.Single(await Services(owner).GetRequiredService<AccountConnections>().LoadAllAsync(default),
+            return Assert.Single(await owner.AccountConnections().LoadAllAsync(default),
                 grant => grant.DisplayName == account).ConnectionId;
         }
 
         internal async Task ReconnectAsync(ITayOsUser owner, string alias, string account, ConnectedAccountAccess access)
         {
-            var target = await Services(owner).GetRequiredService<AccountConnections>().GetReconnectTargetAsync(Provider.Kind.Id, alias, default);
+            var target = await owner.AccountConnections().GetReconnectTargetAsync(Provider.Kind.Id, alias, default);
             Assert.NotNull(target);
             await SaveGrantAsync(owner, account, access, target);
         }
 
         private async Task SaveGrantAsync(ITayOsUser owner, string account, ConnectedAccountAccess access, ReconnectTarget? target)
         {
-            var store = Services(owner).GetRequiredService<AccountConnections>();
+            var store = owner.AccountConnections();
             Assert.Equal(target is null ? "connected" : "reconnected", await store.SaveAsync(Provider.Kind.Id, target, new(account, account),
                 new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default, access: access));
         }
@@ -497,11 +496,11 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             await RunRefreshAsync(await ClaimRefreshAsync(owner, alias));
 
         internal async Task<JobSnapshot> ClaimRefreshAsync(ITayOsUser owner, string alias) =>
-            await ClaimAsync(await Services(owner).GetRequiredService<ITayOsUser>().Jobs.QueueAsync(
+            await ClaimAsync(await owner.Jobs.QueueAsync(
                 new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: alias)));
 
         internal Task<WorkItemProgress> QueueWriteAsync(ITayOsUser owner, TaskWriteRequest request) =>
-            Services(owner).GetRequiredService<ITayOsUser>().Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks",
+            owner.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks",
                 "Change", Kind: TaskJobKinds.Write, ConnectionAlias: request.Source.AccountAlias) { Input = request });
 
         internal async Task<JobSnapshot> ClaimAsync(WorkItemProgress work)

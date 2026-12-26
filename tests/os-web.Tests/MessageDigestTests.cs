@@ -58,7 +58,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         Assert.All(digest.Threads, thread => Assert.Matches("^[0-9a-f]{64}$", thread.ContentHash));
         Assert.Equal("Digested 3 conversations in 2 topics; summarized 3 new or changed.", outcome.Message);
         Assert.Equal(host.Test.OwnerId, Assert.Single(host.Threads.Reads));
-        Assert.Null(await host.Test.Bob.GetRequiredService<ITayOsUser>().Mail.Digests.ReadAsync(default));
+        Assert.Null(await host.Test.Bob.Mail.Digests.ReadAsync(default));
 
         var prompt = Assert.Single(host.Prompts(agent));
         Assert.Contains("\"ref\":\"t1\"", prompt);
@@ -84,7 +84,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         var action = Assert.Single(original.ActionItems);
         Assert.Equal(thread.Key, action.ThreadKey);
 
-        var store = host.Test.Alice.GetRequiredService<AccountConnections>();
+        var store = host.Test.Alice.AccountConnections();
         var reconnect = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default));
         Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountProviders.Google, reconnect, new("scoped", "Scoped"),
             new("synthetic-access", "synthetic-refresh", Now.AddHours(1), InboxDatabaseTest.GoogleClientId), default,
@@ -96,7 +96,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         Assert.Equal("Conversations", topic.Title);
         Assert.Equal([Dinner.Key], topic.ThreadKeys);
         Assert.Empty(digest.ActionItems);
-        Assert.False(await host.Test.Alice.GetRequiredService<ITayOsUser>().Mail.Digests
+        Assert.False(await host.Test.Alice.Mail.Digests
             .SetActionItemStateAsync(action.Key, ActionItemState.Done, Now, default));
     }
 
@@ -160,7 +160,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         var request = Assert.Single(host.Agents.Requests);
         Assert.Equal((host.Test.OwnerId, "tayos-messages-digest"), (request.OwnerId, request.Request.Name));
         Assert.Equal(Budget.Key, Assert.Single((await host.ReadAsync())!.Threads).Key);
-        Assert.Null(await host.Test.Bob.GetRequiredService<ITayOsUser>().Mail.Digests.ReadAsync(default));
+        Assert.Null(await host.Test.Bob.Mail.Digests.ReadAsync(default));
         Assert.DoesNotContain("Private.", Assert.Single(host.Prompts((FakeAIAgent)host.Test.Agent)));
     }
 
@@ -395,8 +395,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
 
         await using var ui = new BunitContext();
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
-        var alice = host.Test.Alice;
-        var user = alice.GetRequiredService<ITayOsUser>();
+        ITayOsUser user = host.Test.Alice;
         ui.Services.AddCascadingValue(_ => user);
         ui.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, host.Test.OwnerId.ToString()));
         ui.Services.AddLogging()
@@ -496,7 +495,7 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
             return (id, await Test.RunAsync(id));
         }
 
-        public Task<MessageDigest?> ReadAsync() => Test.Alice.GetRequiredService<ITayOsUser>().Mail.Digests.ReadAsync(default);
+        public Task<MessageDigest?> ReadAsync() => Test.Alice.Mail.Digests.ReadAsync(default);
 
         public IReadOnlyList<string> Prompts(FakeAIAgent agent) => [.. agent.Runs.Select(run => Assert.Single(run).Text!)];
 

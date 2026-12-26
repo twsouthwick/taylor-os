@@ -8,8 +8,8 @@ and activates the job worker and schedulers. The host owns shared Redis/HybridCa
 composes the separate provider assemblies; `TayOs.AppHost` supplies resources and connection
 references. Neither `TayOs.Panes` nor Core should reference Data.
 
-Open user data through the scoped `IUserDbContextFactory`. It reads the owner from `ICurrentUser`
-each time it opens a context; dispose that context at the end of the operation, not the Blazor
+Open user data through the handed user's `Data` feature. It applies the same owner each time
+it opens a context; dispose that context at the end of the operation, not the Blazor
 circuit. EF filters reads by owner and stamps unset owner IDs on inserts. It rejects owner changes
 and checks the owner in tracked updates and deletes, even for tables whose primary key omits it.
 Call `db.LockUserAsync(ct)` inside a transaction to serialize with other changes under the current
@@ -17,11 +17,11 @@ owner's row lock. It throws `OwnerMissingException` if that row is gone.
 
 The raw EF factory is reserved for startup migrations, sign-in before a local owner is known, the
 shared data protection key ring, system job operations, and system retention.
-`TayOs.Jobs` implements `IJobQueue`, which uses the current-user scope for admission, listing, cancellation, and retry.
+`TayOs.Jobs` implements the handed user's `JobQueue` for admission, listing, cancellation, and retry.
 Claim, scheduling, lease renewal, checkpointing, and finalization use an explicit system scope.
 The worker opens the job owner's user around the handler, which reads it from `JobContext.User`.
-User stores take `IUserDbContextFactory` (and `ICurrentUser` when they need the owner ID) rather
-than an owner ID. Plugin stores, such as the `TayOs.Mail` module's, use the same owner scope
+User feature links construct stores with `user.Data` or the handed user, not an owner ID or
+ambient DI. Plugin stores, such as the `TayOs.Mail` module's, use the same owner filters
 through their own context.
 
 Mail data (the synced Inbox, triage, briefings, cleanup plans, prepared mailbox operations,

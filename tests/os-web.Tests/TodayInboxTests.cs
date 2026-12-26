@@ -39,8 +39,8 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         var savedToday = await test.Inbox.GetTodayAsync(default);
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
         var outlookMessage = Assert.Single(savedToday.NeedsYou.Messages, message => message.MailboxAlias == outlook);
-        var queue = test.Alice.GetRequiredService<ITayOsUser>().JobQueue;
-        var grant = await test.Alice.GetRequiredService<AccountConnections>().GetGrantAsync(outlook, default);
+        var queue = test.Alice.JobQueue;
+        var grant = await test.Alice.AccountConnections().GetGrantAsync(outlook, default);
         await queue.EnqueueAsync(new("briefing", "mail", "Refresh briefing", Kind: MailJobKinds.DigestInboxBriefing,
             ConnectionAlias: outlook), replaySafe: true, default);
         var digestJob = await test.ClaimAsync();
@@ -53,16 +53,15 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await Assert.ThrowsAnyAsync<JobFailureException>(() => test.SyncAsync(test.OwnerId, gmail));
         test.Provider.SetFailure(test.Mailbox(test.OwnerId, gmail), null);
         test.Provider.InboxReads.Clear();
-        await test.Bob.GetRequiredService<ITayOsUser>().Jobs.QueueAsync(new TabWorkRequest("bob-refresh", "mail", "Private job",
+        await test.Bob.Jobs.QueueAsync(new TabWorkRequest("bob-refresh", "mail", "Private job",
             Kind: MailJobKinds.SyncInbox, ConnectionAlias: other));
 
         await using var ui = new BunitContext();
         ui.AddDashboardShell();
         ui.Services.AddSingleton(test.Inbox);
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<ITayOsUser>().Mail.Content);
-        ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
+        ui.Services.AddSingleton(test.Alice.Mail.Content);
         ui.Services.AddSingleton(TestAccountProviders.Settings());
-        var opened = test.Alice.GetRequiredService<ITayOsUser>();
+        var opened = test.Alice;
         var user = ui.CascadeUser(test.OwnerId, opened.Changes);
         user.Features.Set(opened.Mail);
         user.Features.Set(test.Orchestrator);
@@ -143,7 +142,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
             message => message.MessageId == "shared");
         Assert.NotNull(handled.HandledAtUtc);
         Assert.False(handled.IsRead);
-        Assert.Single((await test.Bob.GetRequiredService<ITayOsUser>().Mail.Inbox.GetTodayAsync(default)).NeedsYou.Messages);
+        Assert.Single((await test.Bob.Mail.Inbox.GetTodayAsync(default)).NeedsYou.Messages);
         Assert.Empty(test.Provider.InboxReads);
         Assert.Empty(test.Provider.AttemptedWrites);
     }

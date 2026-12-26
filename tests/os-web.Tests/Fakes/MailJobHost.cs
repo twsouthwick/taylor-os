@@ -44,7 +44,6 @@ internal static class MailJobHost
         .AddSingleton<IAgentFactory>(new FakeAgentFactory(agent))
         .AddSingleton(mail)
         .AddSingleton(classifications ?? new RecordingClassifications())
-        .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(owner))
         .AddSingleton(Microsoft.Extensions.Options.Options.Create(new CopilotOptions())));
 
     public static JobContext Execution(Guid owner, JobKind kind, string? alias = "personal", ITayOsUser? user = null) =>

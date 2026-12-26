@@ -26,7 +26,7 @@ public sealed class AgentRunDeadlineTests
             registrations.AddSingleton(claims).AddSingleton(test.Leases)
                 .AddScoped<IJobHandler<AgentRunPayload>>(sp => test.Handler(sp.GetRequiredService<BuiltInAgentCatalog>())));
         using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
-            [JobRegistration.For<AgentRunPayload>(AgentRunService.Kind, replaySafe: true)],
+            [JobRegistration.For<AgentRunPayload>(AgentJobKinds.Run, replaySafe: true)],
             Options.Create(new JobRunnerOptions { PollInterval = Harness.Deadline * 2 }),
             test.Time, NullLogger<JobWorker>.Instance, Substitute.For<ITransientFailureDetector>());
         try
@@ -96,7 +96,7 @@ public sealed class AgentRunDeadlineTests
             Claim = new()
             {
                 Id = Guid.NewGuid(), OwnerId = owner.Id, Attempts = 1, ReplaySafe = true,
-                Kind = AgentRunService.Kind, Status = WorkItemStatus.Running, Payload = System.Text.Json.JsonSerializer.Serialize(Payload)
+                Kind = AgentJobKinds.Run, Status = WorkItemStatus.Running, Payload = System.Text.Json.JsonSerializer.Serialize(Payload)
             };
             _store.FindAsync(Claim.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = Claim.Id, OwnerId = Claim.OwnerId }, input));
             _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true, RunTimeout = Deadline });

@@ -11,7 +11,6 @@ public static class CalendarModule
         public ITayOsBuilder AddCalendar() => builder
             .AddCalendarModel()
             .AddFeatureProvider<IUserFeatureContext, UserCalendarLink>()
-            .AddCalendarAgenda()
             .AddTodayPaperContributor<CalendarPaperContributor>()
             .AddCalendarAgentTools()
             .AddCalendarSync()

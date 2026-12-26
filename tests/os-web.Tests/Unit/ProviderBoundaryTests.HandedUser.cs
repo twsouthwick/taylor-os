@@ -1,7 +1,8 @@
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using TayOs.Panes.Tests;
 using TayOs.Data;
 using TayOs.Services;
 using Xunit;
@@ -45,12 +46,17 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void NothingReadsTheAmbientHttpContext()
     {
-        var violations = ProductionAssemblies().SelectMany(assembly => assembly.GetTypes())
-            .SelectMany(PaneNamespaceBoundary.DependenciesOf)
-            .Where(dependency => dependency.Target == typeof(IHttpContextAccessor))
-            .Select(dependency => dependency.Via).Distinct();
+        Assert.Empty(ProductionAssemblies().Where(ReferencesHttpContextAccessor).Select(assembly => assembly.GetName().Name));
+    }
 
-        Assert.Empty(violations);
+    private static bool ReferencesHttpContextAccessor(System.Reflection.Assembly assembly)
+    {
+        using var file = File.OpenRead(assembly.Location);
+        using var pe = new PEReader(file);
+        var metadata = pe.GetMetadataReader();
+        return metadata.TypeReferences.Select(metadata.GetTypeReference).Any(type =>
+            metadata.GetString(type.Namespace) == typeof(IHttpContextAccessor).Namespace &&
+            metadata.GetString(type.Name) == nameof(IHttpContextAccessor));
     }
 
     private static IEnumerable<string> UserBoundRegistrations(ServiceDescriptor descriptor)

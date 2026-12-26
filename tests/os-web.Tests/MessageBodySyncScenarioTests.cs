@@ -45,7 +45,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         await test.SeedAsync(test.OwnerId, alias, At("m1", "Plan", 3, "c1"), At("m3", "Re: Plan", 1, "c1"), At("solo", "Solo", 2.5, null));
 
         Assert.Equal(["m3", "s2", "solo", "m1"], bodies.Reads);
-        var source = test.Alice.GetRequiredService<ITayOsUser>().Mail.Threads;
+        var source = test.Alice.Mail.Threads;
         var list = await source.ListRecentThreadsAsync(new MessageThreadQuery(), default);
         var plan = Assert.Single(list.Threads, t => t.Subject == "Re: Plan");
         Assert.Equal([("Sender m1", false), ("Alice", true), ("Sender m3", false)], plan.Messages.Select(m => (m.Sender, m.IsFromOwner)));
@@ -65,7 +65,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         Assert.Equal(4, bodies.Reads.Count);
 
         // Sent stays out of the Inbox copy that triage, briefings and cleanup read.
-        Assert.DoesNotContain(await test.Alice.GetRequiredService<ITayOsUser>().Mail.Content.ReadMessagesAsync(alias, 50, default),
+        Assert.DoesNotContain(await test.Alice.Mail.Content.ReadMessagesAsync(alias, 50, default),
             m => m.ProviderMessageId == "s2");
         Assert.DoesNotContain((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Groups.SelectMany(g => g.Messages),
             m => m.MessageId == "s2");
@@ -99,7 +99,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         await test.SeedAsync(test.OwnerId, home, At("same", "Home", 2, "c"));
         await test.SeedAsync(test.OtherOwnerId, bob, At("same", "Bob", 1, "c"));
 
-        var source = test.Alice.GetRequiredService<ITayOsUser>().Mail.Threads;
+        var source = test.Alice.Mail.Threads;
         var threads = (await source.ListRecentThreadsAsync(new MessageThreadQuery(), default)).Threads;
         Assert.Equal(2, threads.Count);
         foreach (var (subject, text) in new[] { ("Work", "Work text"), ("Home", "Home text") })
@@ -107,9 +107,9 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
             var thread = await source.ReadThreadAsync(Assert.Single(threads, t => t.Subject == subject).Key, default);
             Assert.Equal(text, Assert.Single(thread!.Messages).Body);
         }
-        var bobThread = Assert.Single((await test.Bob.GetRequiredService<ITayOsUser>().Mail.Threads.ListRecentThreadsAsync(new(), default)).Threads);
+        var bobThread = Assert.Single((await test.Bob.Mail.Threads.ListRecentThreadsAsync(new(), default)).Threads);
         Assert.Null(await source.ReadThreadAsync(bobThread.Key, default));
-        Assert.Equal("Bob text", Assert.Single((await test.Bob.GetRequiredService<ITayOsUser>().Mail.Threads.ReadThreadAsync(bobThread.Key, default))!.Messages).Body);
+        Assert.Equal("Bob text", Assert.Single((await test.Bob.Mail.Threads.ReadThreadAsync(bobThread.Key, default))!.Messages).Body);
     }
 
     [PostgresFact]
@@ -122,7 +122,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         test.Provider.Folders = _ => folders;
         test.Provider.MessageBodies = _ => bodies;
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var selection = test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection;
+        var selection = test.Alice.Mail.FolderSelection;
         Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
         folders.Add("archive", At("a1", "Archived", 3, null));
         folders.Add("SENT", At("s1", "Sent", 2, null));
@@ -160,7 +160,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         Assert.Equal(["m2"], await BodiesAsync(test));
 
         // Removing the account removes its bodies.
-        await test.Alice.GetRequiredService<AccountConnections>().RemoveAsync(alias, default);
+        await test.Alice.AccountConnections().RemoveAsync(alias, default);
         Assert.Empty(await BodiesAsync(test));
     }
 
@@ -180,7 +180,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         }
 
         // The disconnected source keeps its saved conversation, but not its full text.
-        var source = test.Alice.GetRequiredService<ITayOsUser>().Mail.Threads;
+        var source = test.Alice.Mail.Threads;
         var thread = Assert.Single((await source.ListRecentThreadsAsync(new(), default)).Threads);
         var message = Assert.Single((await source.ReadThreadAsync(thread.Key, default))!.Messages);
         Assert.Equal((ThreadMessageBodyState.Unavailable, (string?)null, "Preview of Saved"), (message.BodyState, message.Body, message.Text));
@@ -191,8 +191,8 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         }
         // Only Bob's body remains.
         Assert.Equal(["m1"], await BodiesAsync(test));
-        Assert.Equal("Kept text", Assert.Single((await test.Bob.GetRequiredService<ITayOsUser>().Mail.Threads.ReadThreadAsync(
-            Assert.Single((await test.Bob.GetRequiredService<ITayOsUser>().Mail.Threads.ListRecentThreadsAsync(new(), default)).Threads).Key,
+        Assert.Equal("Kept text", Assert.Single((await test.Bob.Mail.Threads.ReadThreadAsync(
+            Assert.Single((await test.Bob.Mail.Threads.ListRecentThreadsAsync(new(), default)).Threads).Key,
             default))!.Messages).Body);
     }
 
@@ -208,11 +208,11 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         // A watched folder makes Inbox removals hand off before they're discarded.
         Assert.Equal(MailFolderWatchResult.Saved,
-            await test.Alice.GetRequiredService<ITayOsUser>().Mail.FolderSelection.SetWatchedAsync(alias, "archive", true, default));
+            await test.Alice.Mail.FolderSelection.SetWatchedAsync(alias, "archive", true, default));
         folders.Add("SENT", At("self", "Plan", 1, "c1", "Alice <alice@example.test>"));
         await test.SeedAsync(test.OwnerId, alias, At("m1", "Plan", 2, "c1"), At("self", "Plan", 1, "c1", "Alice <alice@example.test>"));
 
-        var source = test.Alice.GetRequiredService<ITayOsUser>().Mail.Threads;
+        var source = test.Alice.Mail.Threads;
         var thread = Assert.Single((await source.ListRecentThreadsAsync(new(), default)).Threads);
         Assert.Equal([("Sender m1", false), ("Alice", true)], thread.Messages.Select(m => (m.Sender, m.IsFromOwner)));
 
@@ -237,7 +237,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
 
         await test.SyncAsync(test.OwnerId, alias);
         Assert.Equal(["new", "old"], bodies.Reads);
-        var source = test.Alice.GetRequiredService<ITayOsUser>().Mail.Threads;
+        var source = test.Alice.Mail.Threads;
         var threads = (await source.ListRecentThreadsAsync(new(), default)).Threads;
         Assert.Equal(ThreadMessageBodyState.Failed,
             Assert.Single((await source.ReadThreadAsync(Assert.Single(threads, t => t.Subject == "Newer").Key, default))!.Messages).BodyState);

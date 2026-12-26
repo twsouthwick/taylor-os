@@ -284,7 +284,7 @@ alias and lease. `context.Connection` resolves the job's connected account from 
 user's scope with `GetAsync` or `ResolveAsync`. It is null for kinds registered with
 `JobConnection.None`, and its account is null when the connection is missing or its provider is
 unavailable; the handler maps that to its reconnect or failure outcome. Don't inject
-`ICurrentUser` or `ITayOsUser` into a handler, or check the owner yourself: the worker resolves
+`ITayOsUser` into a handler, or check the owner yourself: the worker resolves
 the handler from the scope of the user it opened for the job's owner, and a host that calls
 `AddJobs()` without registering the user features fails at startup. `TayOs.Jobs` models the `jobs`
 schema using EF Core; `TayOs.Data.Postgres` owns its PostgreSQL migrations. The worker keeps
@@ -759,8 +759,8 @@ For a module-owned Today card, implement `ITodayCardContributor` from Core and r
 its stable, app-unique ID, `TodayCardPlacement`, order, refresh topics and fallback text, then returns
 a `Card` from `GetCardAsync` with that fallback passed to `Build`. Today reloads that card only for
 its declared topics, isolates a failed contribution with its fallback text, and clears cached cards
-when the pane owner changes. The contributor gets its owner from the scoped `ICurrentUser`; it must
-not accept an owner ID from the caller. Existing Razor Today cards do not need to be converted.
+when the pane owner changes. The contributor uses the handed user, not an owner ID from the caller.
+Existing Razor Today cards do not need to be converted.
 
 For incoming JSON, use only `CardParser.Parse(json)`. On `CardParseResult.Success`, use the returned `Card`; on `CardParseResult.Failure`, use the typed `Reason` and show the source's plain-text result or an explicit unavailable state. For generated output, put `<CardView Model="card" />` inside `CopilotOutput` in the presenting control to preserve the provenance label. Each `CardView` has its own error boundary and shows the card's fallback text (or an unavailable message) if rendering fails.
 
@@ -891,12 +891,9 @@ from DI:
 - **Jobs.** The worker opens the job owner's user around each handler; handlers read it only from
   `JobContext.User`.
 
-Don't accept a caller-provided owner ID to select a user's data. Until their stores move onto the
-user, services can still inject scoped `ICurrentUser` for the owner bound to the request, circuit or
-job scope; its `User` throws `UnauthorizedAccessException` when there is no valid owner.
-
-User stores inject [`IUserDbContextFactory`](src/TayOs.Plugins/TayOsDbContextBase.cs)
-and open and dispose a context per operation. The factory binds the current owner to the context;
+Don't accept a caller-provided owner ID to select a user's data. User feature links construct stores
+with the handed user's [`IUserData`](src/TayOs.Plugins/TayOsDbContextBase.cs); stores open and
+dispose a context per operation. The data feature binds its owner to the context;
 EF query filters restrict reads of owner-scoped entities and `SaveChanges` stamps or validates
 their owner on writes. Every entity with an `OwnerId` implements `IOwnedEntity`, which gets the named
 `owner` query filter (a test fails otherwise), and its `OwnerId` is a concurrency token unless the key
@@ -906,12 +903,9 @@ stores in `TayOs.Data` use the internal `CreatePlatformDbContextAsync()` to get 
 don't add an owner parameter to a normal store API or bypass those filters.
 
 The user carries the owner's features, such as `user.Accounts` and `user.Feeds`, built by the
-`IUserFeatureContext` chain. Services that haven't moved onto the handed user can still inject
-`ITayOsUser`: `CreateUserScopeAsync` (schedulers and other system-to-user hops) builds it for its
-scope, and requests and circuits expose the user their entry point opened. The chain never runs in a
-DI factory, so resolving `ITayOsUser` in a scope without one, such as a system scope or a circuit
-before its boundary opens the user, throws `InvalidOperationException`. Add user features
-with a link; see [Feature hosts and feature chains](#feature-hosts-and-feature-chains).
+`IUserFeatureContext` chain. `ITayOsUser`, `IUserData` and `IUserChanges` aren't injectable:
+pass the user explicitly or use the features already bound to it. Don't use `IHttpContextAccessor`
+to recover an ambient owner. See [Feature hosts and feature chains](#feature-hosts-and-feature-chains).
 
 Code that is handed an owner opens the user explicitly with the singleton
 `TayOsUsers.OpenAsync(owner, ct)`, or `IOwnerScopeFactory.OpenUserAsync(ownerId, ct)` from a
@@ -919,13 +913,12 @@ module's system work. The result is an `IAsyncDisposable` `ITayOsUser`; dispose 
 completes to release the resources its feature hosts registered, then its service scope. Before the
 user chain runs, the platform seeds two owner-bound features: `user.Data` (`IUserData`, which opens
 contexts with the owner set) and `user.Changes` (`IUserChanges`, which watches that owner's change
-topics). They stay bound to the user's owner whichever scope reads them. `CreateUserScopeAsync`
-opens its user the same way, and disposing the scope disposes the user.
+topics). They stay bound to the user's owner whichever scope reads them.
 
 Cross-owner work such as claiming jobs or retention uses owner-agnostic system services, such as
 `ISystemDbContextFactory`, that take any owner ID they act on explicitly. `CreateSystemScopeAsync()`
 opens a scope bound to no owner: it has no `TayOsUser` and can't open a user context. When a
-scheduler finds work for one owner, open that owner's user or user scope from the owner ID the
+scheduler finds work for one owner, open that owner's user from the owner ID the
 system query returned before calling ordinary stores. Never substitute an empty GUID for an owner.
 
 ## Dashboard themes
@@ -1417,10 +1410,10 @@ not the entire user, when their change tokens invalidate a read.
 
 ### User scopes
 
-The user chain runs when `TayOsUsers.OpenAsync`, `CreateUserScopeAsync`, the HTTP request middleware
-or the Blazor circuit binds its owner (`TayOsUserHost` in `TayOs.Data`). The owner-bound `IUserData`
-and `IUserChanges` features are set before the first link runs. It doesn't run in a DI factory; resolving
-`ITayOsUser` before the owner is bound throws. User links can resolve optional dependencies only
+`TayOsUsers.OpenAsync` runs the user chain (`TayOsUserHost` in `TayOs.Data`) for requests,
+interactive circuits and job handlers. The owner-bound `IUserData` and `IUserChanges` features are
+set before the first link runs. DI supplies owner-independent dependencies only; user links
+construct user-bound features from `context.Host`. User links can resolve optional dependencies only
 when needed. In particular, the account link doesn't resolve the binder or its OAuth settings if
 there are no readable grants, and weather places aren't loaded until a place read.
 

@@ -25,8 +25,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     internal const string GoogleClientId = "synthetic-client.apps.googleusercontent.com";
 
     private readonly Dictionary<(Guid, string), ProviderAccountKey> _mailboxes = [];
-    private AsyncServiceScope _alice;
-    private AsyncServiceScope _bob;
+    private ScopedTayOsUsers.OpenedUser? _alice;
+    private ScopedTayOsUsers.OpenedUser? _bob;
     private AsyncServiceScope _system;
 
     public ServiceProvider Services { get; private set; } = null!;
@@ -35,18 +35,18 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public FakeMailProvider Provider { get; } = new();
     public FaultInterceptor Faults { get; } = new();
     public IDbContextFactory<TayOsDbContext> Factory { get; private set; } = null!;
-    public IServiceProvider Alice => _alice.ServiceProvider;
-    public IServiceProvider Bob => _bob.ServiceProvider;
+    public ScopedTayOsUsers.OpenedUser Alice => _alice!;
+    public ScopedTayOsUsers.OpenedUser Bob => _bob!;
     public IServiceProvider System => _system.ServiceProvider;
     /// <summary>Answers Copilot runs, unless the test registered its own agent factory.</summary>
     public AIAgent? Agent { get; set; }
 
     /// <summary>Runs while the default agent factory starts an agent, before the prompt is sent.</summary>
     public Func<CancellationToken, Task>? OnAgentStart { get; set; }
-    public IMailInbox Inbox => Alice.GetRequiredService<ITayOsUser>().Mail.Inbox;
-    public IAgentOrchestratorService Orchestrator => Alice.GetRequiredService<ITayOsUser>().Jobs;
+    public IMailInbox Inbox => Alice.Mail.Inbox;
+    public IAgentOrchestratorService Orchestrator => Alice.Jobs;
 
-    public IServiceProvider For(Guid ownerId) => ownerId == OwnerId ? Alice
+    public ScopedTayOsUsers.OpenedUser For(Guid ownerId) => ownerId == OwnerId ? Alice
         : ownerId == OtherOwnerId ? Bob
         : throw new ArgumentOutOfRangeException(nameof(ownerId));
 
@@ -106,7 +106,6 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddSingleton<ISharedCache, SharedCache>();
         services.AddTaylorOsExecutionScopes();
         services.AddPostgresModuleServices();
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddJobSystemStore();
         builder.TayOs.AddConnectedAccountResolver();
         services.AddSingleton<ConnectedAccountScopes>();
@@ -134,14 +133,14 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         OwnerId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         OtherOwnerId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var scopes = Services.GetRequiredService<IServiceScopeFactory>();
-        _alice = await scopes.CreateUserScopeAsync(TestUsers.Identity(OwnerId));
-        _bob = await scopes.CreateUserScopeAsync(TestUsers.Identity(OtherOwnerId));
+        _alice = await Services.OpenUserAsync(OwnerId);
+        _bob = await Services.OpenUserAsync(OtherOwnerId);
         _system = await scopes.CreateSystemScopeAsync();
         if (optInToAI)
         {
             foreach (var owner in new[] { Alice, Bob })
             {
-                var choices = owner.GetRequiredService<ITayOsUser>().Providers;
+                var choices = owner.Providers;
                 await choices.SetEnabledAsync(CopilotChatClient.Provider.Id, true, default);
                 await choices.SetEnabledAsync(UserEmbeddingGenerator.Provider.Id, true, default);
             }
@@ -153,8 +152,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         bool cleanup = false)
     {
         var owner = For(ownerId);
-        await owner.GetRequiredService<ITayOsUser>().Providers.SetEnabledAsync(provider, true, default);
-        var store = owner.GetRequiredService<AccountConnections>();
+        await owner.Providers.SetEnabledAsync(provider, true, default);
+        var store = owner.AccountConnections();
         var access = ConnectedAccountAccess.MailRead;
         if (provider == ConnectedAccountProviders.Graph)
         {
@@ -167,7 +166,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         Assert.Equal("connected", await store.SaveAsync(provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
             new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: access));
-        var account = (await owner.GetRequiredService<ITayOsUser>().ReadAccountsAsync(default))
+        var account = (await owner.ReadAccountsAsync(default))
             .Single(a => a.Provider.Id == provider && a.DisplayName == $"{subject}@example.test");
         var mailbox = Provider.Seed(ownerId, subject, $"{subject}@example.test");
         _mailboxes[(ownerId, account.Alias)] = mailbox;
@@ -188,7 +187,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     /// <summary>Queues and runs one Inbox sync for the account.</summary>
     public async Task<JobOutcome> SyncAsync(Guid ownerId, string alias)
     {
-        var job = await For(ownerId).GetRequiredService<ITayOsUser>().Jobs.QueueAsync(
+        var job = await For(ownerId).Jobs.QueueAsync(
             new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias));
         return await RunAsync(Guid.Parse(job.Id));
     }
@@ -197,8 +196,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public async Task ClassifyAsync(Guid ownerId, string alias, params (string Id, MailCategory Category, MailSuggestion Suggestion)[] results)
     {
         var owner = For(ownerId);
-        var read = await owner.GetRequiredService<ITayOsUser>().Mail.Content.ReadMessagesAsync(alias, 50, default);
-        await owner.GetRequiredService<ITayOsUser>().Mail.Classifications.SaveAsync(alias, results.Select(result =>
+        var read = await owner.Mail.Content.ReadMessagesAsync(alias, 50, default);
+        await owner.Mail.Classifications.SaveAsync(alias, results.Select(result =>
         {
             var message = read.Single(m => m.Id.EndsWith(":" + result.Id, StringComparison.Ordinal));
             return new MailClassification(message.Id, message.Subject, result.Category, "Reason.", result.Suggestion);
@@ -224,9 +223,9 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public async Task<JobOutcome> ExecuteAsync(JobSnapshot job, CancellationToken ct = default)
     {
         var entry = Assert.Single(Services.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
-        await using var scope = await Services.CreateUserScopeAsync(job.OwnerId);
+        await using var scope = await Services.OpenUserAsync(job.OwnerId);
         return await entry.RunAsync(scope.ServiceProvider, job.Payload,
-            TestUsers.ExecutionIn(scope.ServiceProvider, entry, job, System.GetRequiredService<IJobLeaseStore>()), ct);
+            TestUsers.Execution(job, System.GetRequiredService<IJobLeaseStore>(), user: scope, connection: entry.Connection), ct);
     }
 
     /// <summary>Runs a claimed job and records the outcome; a failure is recorded, then rethrown.</summary>
@@ -262,13 +261,11 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     {
         if (Services is not null)
         {
-            foreach (var scope in new[] { _system, _bob, _alice })
-            {
-                if (scope.ServiceProvider is not null)
-                {
-                    await scope.DisposeAsync();
-                }
-            }
+            await _system.DisposeAsync();
+            if (_bob is not null)
+                await _bob.DisposeAsync();
+            if (_alice is not null)
+                await _alice.DisposeAsync();
             await Services.DisposeAsync();
         }
         await database.DisposeAsync();

@@ -50,18 +50,7 @@ internal static class UserAgentsRegistration
 {
     extension(ITayOsBuilder builder)
     {
-        internal ITayOsBuilder AddUserAgents()
-        {
-            var services = builder.Builder.Services;
-            Forward(services, user => user.Agents.History);
-            Forward(services, user => user.Agents.BuiltIn);
-            Forward(services, user => user.Agents.PrivateAgents);
-            Forward(services, user => user.Agents.Schedules);
-            Forward<IAgentWorkflowEntryPoints>(services, user => UserAgents.Of(user).Workflows);
-            return builder.AddFeatureProvider<IUserFeatureContext, UserAgentsLink>();
-        }
+        internal ITayOsBuilder AddUserAgents() =>
+            builder.AddFeatureProvider<IUserFeatureContext, UserAgentsLink>();
     }
-
-    private static void Forward<T>(IServiceCollection services, Func<ITayOsUser, T> get) where T : class =>
-        services.TryAddScoped(provider => get(provider.GetRequiredService<ITayOsUser>()));
 }

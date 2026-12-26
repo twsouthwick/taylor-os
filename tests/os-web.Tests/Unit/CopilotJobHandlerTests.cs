@@ -356,7 +356,6 @@ public sealed class CopilotJobHandlerTests
     {
         await using var services = MailJobHost.Create(services => services
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
-            .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(Owner))
             .AddSingleton<IMailContentSource>(new FakeMailContentSource(Owner).Add(Owner, Invoice))
             .AddSingleton<IMailClassificationStore>(new RecordingClassificationStore())
             .AddTayOsCopilot()
@@ -419,7 +418,6 @@ public sealed class CopilotJobHandlerTests
                 .AddSingleton<IMailContentSource>(mail)
                 .AddSingleton<IMailClassificationStore>(Saved)
                 .AddSingleton<TimeProvider>(Time)
-                .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(Owner))
                 .AddSingleton(Options.Create(new CopilotOptions { RunTimeout = runTimeout ?? TimeSpan.FromSeconds(30) })));
             Classify = new(services, MailJobKinds.ClassifyMessages);
             Summarize = new(services, MailJobKinds.SummarizeMessages);

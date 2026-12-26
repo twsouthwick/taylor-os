@@ -9,15 +9,15 @@ internal static class ExecutionScopes
     internal static void AddTaylorOsExecutionScopes(this IServiceCollection services)
     {
         services.TryAddSingleton<IOwnerScopeFactory, OwnerScopeFactory>();
-        services.TryAddSingleton<TayOsUsers, ScopedTayOsUsers>();
     }
 
-    private sealed class OwnerScopeFactory(IServiceScopeFactory scopes, TayOsUsers users) : IOwnerScopeFactory
+    private sealed class OwnerScopeFactory(IServiceScopeFactory scopes, TayOsUsers? users = null) : IOwnerScopeFactory
     {
         public ValueTask<AsyncServiceScope> CreateSystemScopeAsync() => scopes.CreateSystemScopeAsync();
 
         public ValueTask<IOpenTayOsUser> OpenUserAsync(Guid ownerId, CancellationToken ct) =>
-            users.OpenAsync(TayOsUser.FromDatabaseOwner(ownerId), ct);
+            (users ?? throw new InvalidOperationException("Opening a Taylor OS user requires the user features to be registered."))
+                .OpenAsync(TayOsUser.FromDatabaseOwner(ownerId), ct);
     }
 
     /// <summary>
@@ -28,5 +28,4 @@ internal static class ExecutionScopes
     /// <inheritdoc cref="CreateSystemScope"/>
     internal static ValueTask<AsyncServiceScope> CreateSystemScopeAsync(this IServiceScopeFactory scopes) =>
         ValueTask.FromResult(scopes.CreateAsyncScope());
-
 }

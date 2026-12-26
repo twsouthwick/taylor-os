@@ -43,10 +43,9 @@ public sealed class TayOsUserFeaturesTests
             .AddFeatureProvider<IUserFeatureContext, Provider>();
         using var host = builder.Build();
 
-        await using var scope = await host.Services.CreateUserScopeAsync(owner);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await host.Services.OpenUserAsync(owner);
+        var user = scope;
 
-        Assert.Same(user, scope.ServiceProvider.GetRequiredService<ITayOsUser>());
         Assert.Equal(owner, user.Id);
         Assert.False(user.Features.IsReadOnly);
         Assert.Equal(new TestFeature(owner, "override of provider"), user.Features.Get<TestFeature>());
@@ -61,31 +60,23 @@ public sealed class TayOsUserFeaturesTests
     }
 
     [Fact]
-    public async Task ResolvingTheUserBeforeTheChainRunsThrows()
+    public async Task TheUnboundScopeDoesNotRegisterAUser()
     {
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
         using var host = builder.Build();
         await using var scope = host.Services.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(TestUsers.Identity(Guid.NewGuid()));
-
-        var error = Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<ITayOsUser>());
-        Assert.Contains("hasn't been opened", error.Message);
+        Assert.Null(scope.ServiceProvider.GetService<ITayOsUser>());
         Assert.Empty(scope.ServiceProvider.GetRequiredService<LinkLog>().Ran);
     }
 
     [Fact]
-    public async Task UserIsBuiltOncePerScope()
+    public async Task OpeningAUserRunsTheChainOnce()
     {
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
         using var host = builder.Build();
-        await using var scope = await host.Services.CreateUserScopeAsync(Guid.NewGuid());
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
-
-        await scope.ServiceProvider.GetRequiredService<TayOsUserHost>().BuildAsync(default);
-
-        Assert.Same(user, scope.ServiceProvider.GetRequiredService<TayOsUserHost>().User);
+        await using var scope = await host.Services.OpenUserAsync(Guid.NewGuid());
         Assert.Equal([nameof(Provider)], scope.ServiceProvider.GetRequiredService<LinkLog>().Ran);
     }
 
@@ -99,10 +90,10 @@ public sealed class TayOsUserFeaturesTests
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
         using var host = builder.Build();
-        await using var a = await host.Services.CreateUserScopeAsync(alice);
-        await using var b = await host.Services.CreateUserScopeAsync(bob);
-        var aliceUser = a.ServiceProvider.GetRequiredService<ITayOsUser>();
-        var bobUser = b.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var a = await host.Services.OpenUserAsync(alice);
+        await using var b = await host.Services.OpenUserAsync(bob);
+        var aliceUser = a;
+        var bobUser = b;
 
         Assert.NotSame(aliceUser, bobUser);
         Assert.Equal(alice, aliceUser.Features.Get<TestFeature>()!.Owner);
@@ -189,9 +180,9 @@ public sealed class TayOsUserFeaturesTests
         using var host = builder.Build();
 
         DisposalLog resources;
-        await using (var scope = await host.Services.CreateUserScopeAsync(Guid.NewGuid()))
+        await using (var scope = await host.Services.OpenUserAsync(Guid.NewGuid()))
         {
-            resources = scope.ServiceProvider.GetRequiredService<ITayOsUser>().Features.Get<DisposalLog>()!;
+            resources = scope.Features.Get<DisposalLog>()!;
             Assert.Empty(resources.Disposed);
         }
 
@@ -208,8 +199,8 @@ public sealed class TayOsUserFeaturesTests
         builder.TayOs.AddFeatureProvider<IUserFeatureContext, SyntheticAccountLink>(order: 10);
         using var host = builder.Build();
 
-        await using var scope = await host.Services.CreateUserScopeAsync(Guid.NewGuid());
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await host.Services.OpenUserAsync(Guid.NewGuid());
+        var user = scope;
 
         Assert.Equal(["a", "aa", "b", "synthetic"], user.Accounts.Select(account => account.Alias));
         Assert.Same(user.Accounts[0], user.Account("a"));
@@ -229,9 +220,9 @@ public sealed class TayOsUserFeaturesTests
         AddAccountStore(builder, "home");
         using var host = builder.Build();
 
-        await using var scope = await host.Services.CreateUserScopeAsync(Guid.NewGuid());
+        await using var scope = await host.Services.OpenUserAsync(Guid.NewGuid());
 
-        Assert.Empty(scope.ServiceProvider.GetRequiredService<ITayOsUser>().Accounts);
+        Assert.Empty(scope.Accounts);
     }
 
     [Fact]
@@ -246,8 +237,8 @@ public sealed class TayOsUserFeaturesTests
         AddAccountBinder(builder);
         builder.TayOs.AddFeatureProvider<IUserFeatureContext, SyntheticAccountLink>(order: 10);
         using var host = builder.Build();
-        await using var scope = await host.Services.CreateUserScopeAsync(owner);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await host.Services.OpenUserAsync(owner);
+        var user = scope;
         var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
         var before = user.Account("a")!;
         var kept = user.Account("b");
@@ -292,8 +283,8 @@ public sealed class TayOsUserFeaturesTests
         var log = new DisposalLog();
         builder.Services.AddSingleton(log).AddScoped<IConnectedAccountBinder, ResourceBinder>();
         using var host = builder.Build();
-        await using var scope = await host.Services.CreateUserScopeAsync(owner);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await host.Services.OpenUserAsync(owner);
+        var user = scope;
         var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
         Assert.NotNull(user.Account("a"));
         Assert.Empty(log.Disposed);
@@ -318,8 +309,8 @@ public sealed class TayOsUserFeaturesTests
         AddAccountBinder(builder);
         using var host = builder.Build();
         var owner = Guid.NewGuid();
-        await using var scope = await host.Services.CreateUserScopeAsync(owner);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await host.Services.OpenUserAsync(owner);
+        var user = scope;
 
         Assert.Empty(user.Accounts);
         Assert.Null(user.Account("retired"));
@@ -346,8 +337,8 @@ public sealed class TayOsUserFeaturesTests
             _ => { publisher.Publish(owner, ChangeTopic.Account("a")); return new[] { grant }; },
             _ => new[] { grant with { DisplayName = "New name" } });
 
-        await using var scope = await host.Services.CreateUserScopeAsync(owner);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await host.Services.OpenUserAsync(owner);
+        var user = scope;
 
         Assert.True(user.Account("a")!.ChangeToken.HasChanged);
         Assert.Equal("New name", (await user.ReadAccountAsync("a", default))?.DisplayName);

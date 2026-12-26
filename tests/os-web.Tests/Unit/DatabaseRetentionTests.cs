@@ -75,7 +75,7 @@ public sealed class DatabaseRetentionTests
 
         static IRetentionPolicy Policy(IServiceProvider sp, IRetentionPolicy policy)
         {
-            Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
+            Assert.Null(sp.GetService<ITayOsUser>());
             return policy;
         }
     }
@@ -84,7 +84,7 @@ public sealed class DatabaseRetentionTests
     {
         var services = new ServiceCollection().AddScoped(sp =>
         {
-            Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
+            Assert.Null(sp.GetService<ITayOsUser>());
             return new DatabaseRetentionStore(_contexts, _time, Substitute.For<IJobLifecycleStore>());
         });
         configure?.Invoke(services);
