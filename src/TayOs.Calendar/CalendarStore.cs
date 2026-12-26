@@ -18,10 +18,13 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
 {
     internal Task<TayOsDbContextBase> OpenAsync(CancellationToken ct) => user.Data.CreateDbContextAsync(ct);
 
-    internal async Task<CalendarSettings[]> ReadAsync(CancellationToken ct)
+    internal async Task<CalendarSettings[]> ReadAsync(string[]? providerIds, CancellationToken ct)
     {
         await using var db = await OpenAsync(ct);
-        return await ReadSettingsAsync(db, WithCalendar(accounts, db), ct);
+        var readable = WithCalendar(accounts, db);
+        if (providerIds is not null)
+            readable = readable.Where(account => providerIds.Contains(account.Provider));
+        return await ReadSettingsAsync(db, readable, ct);
     }
 
     internal async Task<CalendarSettings?> ReadAsync(string alias, CancellationToken ct)

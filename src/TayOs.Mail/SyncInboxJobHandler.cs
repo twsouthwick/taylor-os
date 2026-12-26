@@ -9,6 +9,7 @@ namespace TayOs.Mail;
 /// </summary>
 internal sealed class SyncInboxJobHandler(
     MailEmbeddings embeddings,
+    MailPlatform platform,
     ILogger<SyncInboxJobHandler> logger,
     ITransientFailureDetector failures) : IJobHandler<DashboardJobPayload>
 {
@@ -78,7 +79,7 @@ internal sealed class SyncInboxJobHandler(
             }
 
             // Index the saved Inbox changes before folder sync, so a failing folder can't keep them unindexed.
-            if (embeddings.Settings is not null)
+            if (embeddings.Settings is not null && platform.AccountMetadata<MailThreadSource>(grant.Provider) is not null)
             {
                 await context.User.Jobs.QueueAsync(new TabWorkRequest($"embed:{alias}:{context.Job.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
                         ConnectionAlias: alias), ct);

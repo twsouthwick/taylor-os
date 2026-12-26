@@ -35,7 +35,7 @@ internal sealed class NewsGroupedDigestStore(IUserData contexts, IJobStateStore 
             await using var db = await contexts.CreateDbContextAsync(ct);
             var rows =
                 from entry in db.NewsEntries.AsNoTracking()
-                join feed in db.NewsSubscriptions on entry.SubscriptionId equals feed.Id
+                join feed in NewsLocalFeeds.WebSubscriptions(db) on entry.SubscriptionId equals feed.Id
                 let coverage = entry.PublishedAtUtc ?? entry.ArticlePublishedAtUtc ?? entry.FirstSeenAtUtc
                 where !feed.IsPaused && !feed.FeedSignInRequired && !excludedFeeds.Contains(feed.FeedUrl)
                     && !entry.FromPrivateFeed && entry.Url != null && coverage >= start && coverage <= end

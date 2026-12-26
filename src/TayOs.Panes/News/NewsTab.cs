@@ -50,7 +50,7 @@ public sealed class NewsTab : ControlPane
             return;
         }
 
-        Watch([ChangeTopic.News, ChangeTopic.FeedSources], ReloadAsync);
+        Watch([ChangeTopic.News, ChangeTopic.FeedSources, IUserProviders.Changed, IIntegrationProviderFeatures.Changed], ReloadAsync);
         await ReloadAsync();
     }
 

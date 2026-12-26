@@ -1,7 +1,7 @@
 @inherits PaneControlComponent<FeedDetailData>
 
 <PaneDetail Title="@Feed?.Title" EmptyText="Select a subscription to edit it or manage its access." ActionsLabel="Subscription actions"
-            Meta="@Meta" Actions="@(Feed is null || Model.Editing || Model.Removing ? null : Actions)">
+            Meta="@Meta" Actions="@(Feed is null || Feed.FeedUrl.Length == 0 || Model.Editing || Model.Removing ? null : Actions)">
     @if (Feed is { } feed)
     {
         @if (feed.RefreshError is not null)
@@ -13,7 +13,11 @@
         {
             <p class="news-list-source">Added by the OPML list "@Model.ListTitle". To stop following this feed, remove it from that list or unfollow the list.</p>
         }
-        @if (Model.Editing)
+        @if (feed.FeedUrl.Length == 0)
+        {
+            <p>This source is read-only. Manage it in Settings under Providers.</p>
+        }
+        else if (Model.Editing)
         {
             <FeedEditForm Feed="feed" Busy="Model.Busy" OnSave="Model.OnSaveEdit" OnCancel="Model.OnCancelEdit" />
         }

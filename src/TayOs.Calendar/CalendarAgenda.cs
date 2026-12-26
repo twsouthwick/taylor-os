@@ -5,16 +5,22 @@ using TayOs.Services;
 namespace TayOs.Calendar;
 
 internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache cache, TimeProvider clock,
-    ITayOsUser user, IOwnerChangePublisher changes) : ICalendarAgenda
+    ITayOsUser user, IOwnerChangePublisher changes, IEnumerable<AccountProviderDefinition> providers) : ICalendarAgenda
 {
     public async Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) =>
         (await user.JobStates.ReadLatestTerminalStatusesAsync(CalendarJobs.Sync, ct))
             .Where(job => job.Status != WorkItemStatus.Completed)
             .Select(job => job.ConnectionAlias).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
-    public async Task<CalendarAccount[]> ReadAsync(CancellationToken ct)
+    public Task<CalendarAccount[]> ReadAsync(CancellationToken ct) => ReadAsync(null, ct);
+
+    // Saved editions can outlive local capabilities. Require a registered provider-backed account.
+    internal Task<CalendarAccount[]> ReadForPaperAsync(CancellationToken ct) =>
+        ReadAsync(providers.Select(provider => provider.Kind.Id).ToArray(), ct);
+
+    private async Task<CalendarAccount[]> ReadAsync(string[]? providerIds, CancellationToken ct)
     {
-        var settings = await store.ReadAsync(ct);
+        var settings = await store.ReadAsync(providerIds, ct);
         var accounts = new CalendarAccount[settings.Length];
         for (var i = 0; i < settings.Length; i++)
         {

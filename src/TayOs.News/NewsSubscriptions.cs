@@ -6,12 +6,21 @@ namespace TayOs.News;
 internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceBinder binder, NewsOpmlListStore lists,
     ITayOsUser user) : INewsSubscriptionStore
 {
-    public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
+    public async Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default)
+    {
+        var local = await NewsLocalFeeds.ReadAsync(user, ct);
+        var saved = await store.ListAsync(ct, local.Select(source => source.Id).ToArray());
+        return [.. saved, .. local.Where(source => !saved.Any(feed => feed.Id == source.Id)).Select(NewsLocalFeeds.Unrefreshed)];
+    }
 
     public async Task<bool> HasSourcesAsync(CancellationToken ct = default) =>
-        await store.AnyAsync(ct) || await lists.AnyAsync(ct);
+        await store.AnyAsync(ct) || await lists.AnyAsync(ct) || (await NewsLocalFeeds.ReadAsync(user, ct)).Length != 0;
 
-    public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) => store.ReadDigestAsync(ct);
+    public async Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct)
+    {
+        var local = await NewsLocalFeeds.ReadAsync(user, ct);
+        return await store.ReadDigestAsync(ct, local.Select(source => source.Id).ToArray());
+    }
 
     public async Task<bool> AddAsync(string url, CancellationToken ct = default)
     {

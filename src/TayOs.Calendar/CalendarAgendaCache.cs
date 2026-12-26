@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using TayOs.Services;
 
 namespace TayOs.Calendar;
@@ -19,11 +21,27 @@ internal sealed class CalendarAgendaCache(Guid owner, ISharedCache cache)
 
     private const string Identifier = "outlook-calendar-window";
 
-    public ValueTask SaveAsync(string alias, long generation, CalendarSnapshot snapshot, CancellationToken ct) =>
-        cache.SetAsync(CacheFeature.Agenda, CacheScope.Connection(owner, alias, generation), Identifier, snapshot, TimeToLive, ct);
+    public ValueTask SaveAsync(string alias, long generation, CalendarSnapshot snapshot, CancellationToken ct)
+    {
+        var (scope, identifier) = CacheAddress(alias, generation);
+        return cache.SetAsync(CacheFeature.Agenda, scope, identifier, snapshot, TimeToLive, ct);
+    }
 
-    public ValueTask<CalendarSnapshot?> ReadAsync(string alias, long generation, CancellationToken ct) =>
-        cache.TryGetAsync<CalendarSnapshot>(CacheFeature.Agenda, CacheScope.Connection(owner, alias, generation), Identifier, ct);
+    public ValueTask<CalendarSnapshot?> ReadAsync(string alias, long generation, CancellationToken ct)
+    {
+        var (scope, identifier) = CacheAddress(alias, generation);
+        return cache.TryGetAsync<CalendarSnapshot>(CacheFeature.Agenda, scope, identifier, ct);
+    }
+
+    private (CacheScope Scope, string Identifier) CacheAddress(string alias, long generation)
+    {
+        if (alias.Length is > 0 and <= 64 && alias.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            return (CacheScope.Connection(owner, alias, generation), Identifier);
+
+        // Local aliases can contain separators. Keep existing keys for ordinary aliases and give encoded ones a separate identifier.
+        var partition = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(alias)));
+        return (CacheScope.Connection(owner, partition, generation), $"{Identifier}:{alias}");
+    }
 
     /// <summary>
     /// The request ID for a background refresh in the current refresh interval. The job queue deduplicates request
