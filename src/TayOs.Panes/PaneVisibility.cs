@@ -43,7 +43,7 @@ public sealed class UserFeatureRequirement
         new(async (user, failures, logger, ct) =>
         {
             var result = await _read(user, failures, logger, ct);
-            return result is false ? await other._read(user, failures, logger, ct) : result;
+            return result is true ? true : result | await other._read(user, failures, logger, ct);
         });
 
     public async Task<bool?> ReadAsync(ITayOsUser user, IPaneFailures failures, ILogger logger, CancellationToken ct)

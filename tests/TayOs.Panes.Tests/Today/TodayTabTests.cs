@@ -1061,6 +1061,20 @@ public sealed class TodayTabTests
         Assert.True(await ReadAsync());
     }
 
+    [Fact]
+    public async Task AnUnknownRequirementDoesNotPreventOrFromConfirmingAnotherSource()
+    {
+        var user = new FakeFeatureUser(new FakeOwnerChanges(OwnerId));
+        var unknown = UserFeatureRequirement.Any([static (_, _) => Task.FromException<bool>(new TimeoutException())]);
+        var either = unknown.Or(UserFeatureRequirement.Any<WeatherSource>());
+        Task<bool?> ReadAsync() => either.ReadAsync(user, new FakeFailures(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, default);
+
+        Assert.Null(await ReadAsync());
+        user.Features.Set(new WeatherSource());
+        Assert.True(await ReadAsync());
+    }
+
     private sealed class TestSourceRequirement(Func<bool> hasSource) : ITodaySourceRequirement
     {
         public Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) => Task.FromResult(hasSource());
