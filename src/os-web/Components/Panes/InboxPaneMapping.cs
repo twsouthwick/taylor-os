@@ -5,7 +5,10 @@ namespace TayOs.Components.Panes;
 
 internal static class InboxPaneMapping
 {
-    internal static PaneInboxMailbox ToPaneMailbox(InboxMailboxView mailbox, ConnectedAccountSettings accounts) =>
+    internal static PaneInboxMailbox[] ToPaneMailboxes(IEnumerable<InboxMailboxView> mailboxes, ConnectedAccountSettings accounts) =>
+        mailboxes.Where(mailbox => mailbox.CanReadMail).Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray();
+
+    private static PaneInboxMailbox ToPaneMailbox(InboxMailboxView mailbox, ConnectedAccountSettings accounts) =>
         new(mailbox.Alias, mailbox.DisplayName, accounts.Label(mailbox.Provider),
             mailbox.LastSuccessAtUtc, mailbox.LastError, mailbox.Status == InboxSyncStatus.NeverSynced,
             mailbox.Status is InboxSyncStatus.Failed or InboxSyncStatus.Reconnect or InboxSyncStatus.Cancelled, mailbox.CanMoveMail)

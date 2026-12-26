@@ -59,7 +59,7 @@ internal static class TodayPaneInputs
                     logger.LogWarning("Could not load optional Today briefing details ({FailureType}).", ex.GetType().Name);
                 }
             }
-            return new(result.Mailboxes.Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray(), page with { Messages = messages });
+            return new(ToPaneMailboxes(result.Mailboxes, accounts), page with { Messages = messages });
         }
 
         public async Task<Func<CancellationToken, Task<bool>>?> DismissAsync(PaneInboxMessage message,

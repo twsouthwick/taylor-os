@@ -58,7 +58,8 @@ internal static class ConnectedAccountOAuth
             var configuration = builder.Configuration;
             var values = new ConcurrentDictionary<string, string?>(StringComparer.Ordinal);
             Func<string, string?> read = name => values.GetOrAdd(name, key => configuration[key]);
-            services.AddSingleton(sp => new ConnectedAccountSettings(sp.GetServices<AccountProviderDefinition>(), read));
+            services.AddSingleton(sp => new ConnectedAccountSettings(sp.GetServices<AccountProviderDefinition>(), read,
+                sp.GetServices<IntegrationProvider>()));
             services.AddOptions<ConnectedAccountScopeOptions>();
             services.TryAddSingleton<ConnectedAccountScopes>();
             var auth = services.AddAuthentication();

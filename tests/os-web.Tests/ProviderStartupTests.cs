@@ -30,6 +30,7 @@ using TayOs.Components.Panes.Weather;
 using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Jobs;
+using TayOs.Mail;
 using TayOs.Provider.Google;
 using TayOs.Models;
 using TayOs.News;
@@ -499,6 +500,65 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.IsAssignableFrom<IIntegrationProviderFeatures>(user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
         static async Task<IntegrationFeatureChoice> ReadTasksChoiceAsync(IIntegrationProviderFeatures settings) =>
             Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId);
+    }
+
+    [PostgresFact]
+    public async Task DashboardAndInboxHandleLocalAccountsWithAndWithoutMailAccess()
+    {
+        const string providerId = "test-provider";
+        const string alias = "sample:test-provider";
+        await using var database = await fixture.CreateEmptyAsync();
+        var builder = NewBuilder(database.ConnectionString, new() { ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test" });
+        RegisterSyncProvider(builder.TayOs);
+        await using var app = DashboardHost.Build(builder);
+        await app.StartAsync();
+        var owner = await app.Services.GetRequiredService<AppUserStore>()
+            .ResolveAsync("https://issuer.example.test", "sample-dashboard-owner", null, default);
+        await using var user = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
+        await user.Providers.SetEnabledAsync(providerId, true, default);
+        var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(
+            user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+        await settings.SetEnabledAsync("tasks", true, default);
+        Assert.Equal(ConnectedAccountAccess.TasksRead, (await user.ReadAccountAsync(alias, default))?.Access);
+
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add(OwnerHeader, owner.ToString());
+        Assert.Contains("<title>Dashboard</title>", await client.GetStringAsync("/"), StringComparison.Ordinal);
+
+        var today = Assert.IsAssignableFrom<ITodayPaneInbox>(user.Features.Get<ITodayPaneInbox>());
+        var inbox = Assert.IsAssignableFrom<IMailPaneInbox>(user.Features.Get<IMailPaneInbox>());
+        var query = new PaneInboxQuery(null, null, false, PaneInboxSort.Newest, new Dictionary<PaneInboxGroup, int>());
+        Assert.Empty((await today.GetTodayAsync(default)).Mailboxes);
+        Assert.Empty((await inbox.GetOverviewAsync(query, default)).Mailboxes);
+
+        var provider = SyncProvider.ProviderKind;
+        await user.Providers.SetEnabledAsync(provider.Id, true, default);
+        var accounts = user.AccountConnections();
+        Assert.Equal("connected", await accounts.SaveAsync(provider.Id, null,
+            new("synthetic-subject", "Calendar only"), new("synthetic-access", "synthetic-refresh",
+                TimeProvider.System.GetUtcNow().AddHours(1), SyncProvider.ClientId), default, ConnectedAccountAccess.CalendarRead));
+        Assert.Single(await user.ReadAccountsAsync(default), account => account.Provider.Id == provider.Id);
+        Assert.Empty((await today.GetTodayAsync(default)).Mailboxes);
+        Assert.Empty((await inbox.GetOverviewAsync(query, default)).Mailboxes);
+
+        await settings.SetEnabledAsync("mail", true, default);
+        var todayMailbox = Assert.Single((await today.GetTodayAsync(default)).Mailboxes);
+        var inboxMailbox = Assert.Single((await inbox.GetOverviewAsync(query, default)).Mailboxes);
+        Assert.Equal((alias, "Test provider"), (todayMailbox.Alias, todayMailbox.ProviderLabel));
+        Assert.Equal((alias, "Test provider"), (inboxMailbox.Alias, inboxMailbox.ProviderLabel));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void InboxMappingSkipsMailboxesWithoutMailAndLabelsUnknownProviders()
+    {
+        var accounts = new ConnectedAccountSettings([], _ => null);
+        var mailbox = new InboxMailboxView("unknown:mail", "unknown-provider", "Unknown mailbox",
+            InboxSyncStatus.NeverSynced, null, null, null, false);
+        var noMail = new InboxMailboxView("unknown:tasks", "unknown-provider", "Tasks only",
+            InboxSyncStatus.NeverSynced, null, null, null, false) { CanReadMail = false };
+
+        Assert.Equal("unknown-provider", Assert.Single(InboxPaneMapping.ToPaneMailboxes([mailbox, noMail], accounts)).ProviderLabel);
     }
 
     [PostgresFact]

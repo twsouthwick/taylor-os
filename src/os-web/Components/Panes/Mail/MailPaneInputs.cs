@@ -83,7 +83,7 @@ internal static class MailPaneInputs
             {
                 InboxLimit = query.InboxLimit ?? InboxQuery.PageSize
             }, ct);
-            return new(result.Mailboxes.Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray(),
+            return new(ToPaneMailboxes(result.Mailboxes, accounts),
                 result.Groups.Select(page => ToPanePage(page, ToPaneGroup(page.Group))).ToArray(), result.NeedsYouTotal)
             {
                 Inbox = new(result.Inbox.Total, result.Inbox.Messages.Select(ToPaneMessage).ToArray())
@@ -177,7 +177,7 @@ internal static class MailPaneInputs
         IAgentOrchestratorService jobs) : IInboxBriefingInputs
     {
         public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct) =>
-            (await briefings.MailboxesAsync(ct)).Select(mailbox => ToPaneMailbox(mailbox, settings)).ToArray();
+            ToPaneMailboxes(await briefings.MailboxesAsync(ct), settings);
 
         public Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct) =>
             briefings.ReadAsync(alias, ct);
