@@ -46,7 +46,6 @@ public static class PostgresPersistence
             .UseTaylorOsPostgres(configuration.GetConnectionString("taylordb"))
             .UseModelPlugins(services.GetServices<IDbModelBuilderPlugin>()));
         services.RemoveAll<TayOsDbContext>(); // AddDbContextFactory also registers the context itself as scoped.
-        services.TryAddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresModuleServices();
         services.AddDatabaseDataProtection(configuration, isDevelopment);
         services.AddPostgresDatabaseMigrator();

@@ -206,8 +206,6 @@ public interface IOwnerScopeFactory
     /// <summary>Opens <paramref name="ownerId"/>'s user explicitly. The caller disposes it when the work completes.</summary>
     ValueTask<TayOs.Services.IOpenTayOsUser> OpenUserAsync(Guid ownerId, CancellationToken ct = default);
 
-    /// <summary>Opens a scope for <paramref name="ownerId"/> and builds its user through the user feature chain.</summary>
-    ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId, CancellationToken ct = default);
 }
 
 /// <summary>The current owner no longer exists, for example because they were removed while work was in flight.</summary>

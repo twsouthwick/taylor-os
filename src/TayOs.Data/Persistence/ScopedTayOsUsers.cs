@@ -6,33 +6,21 @@ using TayOs.Services;
 namespace TayOs.Data;
 
 /// <summary>
-/// Opens each user in its own service scope, bound to the owner so the user's links and the scoped services they resolve
-/// see the same owner. Disposing the user releases its feature hosts, then the scope.
+/// Opens each user in its own service scope. Disposing the user releases its feature hosts, then the scope.
 /// </summary>
 internal sealed class ScopedTayOsUsers(IServiceScopeFactory scopes) : TayOsUsers
 {
-    public override async ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default) =>
-        await OpenScopeAsync(scopes, owner, requireUser: true, ct);
-
-    /// <summary>
-    /// Opens <paramref name="owner"/>'s scope and builds its user. Without <paramref name="requireUser"/>, a host that
-    /// doesn't register user features gets a bound scope with no built user, as user scopes always have.
-    /// </summary>
-    internal static async ValueTask<OpenedUser> OpenScopeAsync(IServiceScopeFactory scopes, TayOsUser owner, bool requireUser,
-        CancellationToken ct)
+    public override async ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(owner);
         var scope = scopes.CreateAsyncScope();
         TayOsUserHost? host = null;
         try
         {
-            scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(owner);
             host = scope.ServiceProvider.GetService<TayOsUserHost>();
-            if (host is null && requireUser)
+            if (host is null)
                 throw new InvalidOperationException("Opening a Taylor OS user requires the user features to be registered.");
-            if (host is not null)
-                await host.BuildAsync(ct);
-            return new OpenedUser(scope, host?.User);
+            return new OpenedUser(scope, await host.BuildAsync(owner.Id, ct));
         }
         catch
         {
@@ -44,15 +32,13 @@ internal sealed class ScopedTayOsUsers(IServiceScopeFactory scopes) : TayOsUsers
         }
     }
 
-    internal sealed class OpenedUser(AsyncServiceScope scope, ITayOsUser? user) : IOpenTayOsUser, IServiceScope
+    internal sealed class OpenedUser(AsyncServiceScope scope, ITayOsUser user) : IOpenTayOsUser, IServiceScope
     {
         private int _disposed;
 
-        private ITayOsUser User => user ?? throw new InvalidOperationException("This scope has no built Taylor OS user.");
-
-        public Guid Id => User.Id;
-        public IFeatureCollection Features => User.Features;
-        public IChangeToken ChangeToken => User.ChangeToken;
+        public Guid Id => user.Id;
+        public IFeatureCollection Features => user.Features;
+        public IChangeToken ChangeToken => user.ChangeToken;
         public IServiceProvider ServiceProvider => scope.ServiceProvider;
 
         public async ValueTask DisposeAsync()
@@ -61,8 +47,7 @@ internal sealed class ScopedTayOsUsers(IServiceScopeFactory scopes) : TayOsUsers
                 return;
 
             // Release the feature hosts before the scope disposes the services their resources may still use.
-            if (user is not null)
-                await scope.ServiceProvider.GetRequiredService<FeatureHostLifetime>().DisposeAsync();
+            await scope.ServiceProvider.GetRequiredService<FeatureHostLifetime>().DisposeAsync();
             await scope.DisposeAsync();
         }
 
@@ -71,8 +56,7 @@ internal sealed class ScopedTayOsUsers(IServiceScopeFactory scopes) : TayOsUsers
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
 
-            if (user is not null)
-                ((IDisposable)scope.ServiceProvider.GetRequiredService<FeatureHostLifetime>()).Dispose();
+            ((IDisposable)scope.ServiceProvider.GetRequiredService<FeatureHostLifetime>()).Dispose();
             ((IDisposable)scope).Dispose();
         }
     }
