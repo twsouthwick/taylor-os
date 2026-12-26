@@ -26,6 +26,7 @@ using Npgsql;
 using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Weather;
 using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Jobs;
@@ -43,6 +44,8 @@ using TayOs.Tasks;
 using TayOs.Tests.Infrastructure;
 using TayOs.Today;
 using Xunit;
+using Weather = TayOs.Weather;
+using static TayOs.Weather.WeatherPlaceUserExtensions;
 
 namespace TayOs.Tests;
 
@@ -645,6 +648,121 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailRead, ["mail.read"], typeof(IInboxChangesFeature))
             .AddAccountScopes(kind.Id, ConnectedAccountAccess.CalendarRead, ["calendar.read"], typeof(ICalendarReadFeature))
             .AddFeatureProvider<IAccountFeatureContext, SyncProvider>();
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TestWeatherUsesNormalPlaceReadsAndHidesItsReadingsWhenEitherChoiceIsOff(bool liveWeatherEnabled)
+    {
+        const string providerId = "test-provider";
+        const string featureId = "weather";
+        var requests = 0;
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 25, 23, 30, 0, TimeSpan.Zero));
+        await using var database = await fixture.CreateEmptyAsync();
+        var builder = NewBuilder(database.ConnectionString, liveWeatherEnabled ? new()
+        {
+            ["Weather:AllowNonCommercialOpenMeteo"] = "true",
+            ["Weather:GeocodingUrl"] = "https://weather.example.test/",
+            ["Weather:ForecastUrl"] = "https://weather.example.test/",
+            ["Weather:RadarUrl"] = "https://weather.example.test/",
+            ["Weather:AlertsUrl"] = "https://weather.example.test/",
+        } : null);
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler(
+            () => new RejectOutboundWeather(() => Interlocked.Increment(ref requests))));
+        await using var app = DashboardHost.Build(builder);
+        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
+        var owners = app.Services.GetRequiredService<AppUserStore>();
+        var aliceId = await owners.ResolveAsync("https://issuer.example.test", "alice", null, default);
+        var bobId = await owners.ResolveAsync("https://issuer.example.test", "bob", null, default);
+        await using var scope = await app.Services.CreateUserScopeAsync(aliceId);
+        var alice = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var inputs = Assert.IsAssignableFrom<IWeatherPaneInputs>(alice.Features.Get<IWeatherPaneInputs>());
+        var settingsInputs = Assert.IsAssignableFrom<IWeatherSettingsInputs>(alice.Features.Get<IWeatherSettingsInputs>());
+        var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(
+            alice.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => settings.SetEnabledAsync(featureId, true, default));
+        await alice.Providers.SetEnabledAsync(providerId, true, default);
+        if (liveWeatherEnabled)
+        {
+            await alice.Providers.SetEnabledAsync("open-meteo", true, default);
+            await alice.Providers.SetEnabledAsync("noaa", true, default);
+        }
+        Assert.False(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
+        var real = new Weather.WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
+        Assert.Equal(Weather.SaveWeatherPlaceResult.Saved, await alice.SavedWeatherPlaces.SaveAsync(real, default));
+        Assert.True(await alice.SavedWeatherPlaces.SetDefaultAsync(real.Id, default));
+        Assert.True(await alice.SavedWeatherPlaces.SetUnitAsync(Weather.TemperatureUnit.Fahrenheit, default));
+        Assert.Equal(real.Id, Assert.Single(await inputs.ListAsync(default)).Location.Id);
+        var realHost = Assert.IsAssignableFrom<Weather.IWeatherPlace>(await alice.WeatherPlaces.GetAsync(real.Id, default));
+        var realForecast = Assert.IsAssignableFrom<Weather.IForecastFeature>(realHost.Features.Get<Weather.IForecastFeature>());
+
+        await settings.SetEnabledAsync(featureId, true, default);
+        var places = await inputs.ListAsync(default);
+        Assert.Collection(places, place => Assert.True(place.IsDefault), place => Assert.False(place.IsDefault));
+        var sample = places[1].Location;
+        Assert.Equal("Sample Weather Place", sample.City);
+        Assert.Equal(real.Id, Assert.Single(await settingsInputs.ListAsync(default)).Location.Id);
+        Assert.Equal(TemperatureUnit.Fahrenheit, await inputs.ReadUnitAsync(default));
+        Assert.Same(realForecast, (await alice.WeatherPlaces.GetAsync(real.Id, default))!.Features.Get<Weather.IForecastFeature>());
+        var host = Assert.IsAssignableFrom<Weather.IWeatherPlace>(await alice.WeatherPlaces.GetAsync(sample.Id, default));
+        var forecast = Assert.IsAssignableFrom<Weather.IForecastFeature>(host.Features.Get<Weather.IForecastFeature>());
+        var latest = Assert.IsAssignableFrom<Weather.ILatestWeatherFeature>(host.Features.Get<Weather.ILatestWeatherFeature>());
+        Assert.Null(host.Features.Get<Weather.IRadarFeature>());
+        Assert.Null(host.Features.Get<Weather.IAlertFeature>());
+        var report = await inputs.ReadWeatherAsync(sample, default);
+        Assert.Equal(clock.GetUtcNow(), report.RetrievedAt);
+        Assert.Equal(clock.GetUtcNow().AddMinutes(-30), report.Current!.ModelTime);
+        Assert.Equal(report.Current.ModelTime.AddHours(23), report.Forecast!.Hours.Last().Time);
+        Assert.Equal(new DateOnly(2026, 12, 25), report.Forecast.Days.First().Date);
+        Assert.Equal(new DateOnly(2026, 12, 31), report.Forecast.Days.Last().Date);
+        Assert.Equal(RadarCoverage.NotCovered, (await inputs.ReadRadarAsync(sample, default)).Coverage);
+        Assert.Equal(AlertCoverage.NotCovered, (await inputs.ReadAlertsAsync(sample, default)).Coverage);
+        Assert.Equal(report.RetrievedAt, (await inputs.ReadLatestAsync(sample, default)).Weather!.RetrievedAt);
+
+        await settings.SetEnabledAsync(featureId, false, default);
+        Assert.Equal(Weather.LatestWeather.None, latest.Read());
+        await Assert.ThrowsAsync<Weather.WeatherUnavailableException>(() => forecast.ReadWeatherAsync(default));
+        await AssertHiddenAsync();
+        await settings.SetEnabledAsync(featureId, true, default);
+        Assert.Equal(sample.Id, Assert.Single(await inputs.ListAsync(default), place => !place.IsDefault).Location.Id);
+
+        await alice.Providers.SetEnabledAsync(providerId, false, default);
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => forecast.ReadWeatherAsync(default));
+        await AssertHiddenAsync();
+        await alice.Providers.SetEnabledAsync(providerId, true, default);
+        Assert.True(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
+        Assert.Equal(sample.Id, Assert.Single(await inputs.ListAsync(default), place => !place.IsDefault).Location.Id);
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(clock.GetUtcNow(), (await inputs.ReadWeatherAsync(sample, default)).RetrievedAt);
+
+        await using var bob = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(bobId));
+        await bob.Providers.SetEnabledAsync(providerId, true, default);
+        Assert.Null(await bob.WeatherPlaces.GetAsync(sample.Id, default));
+        await using var production = BuildProduction(database.ConnectionString);
+        await using var productionUser = await production.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(aliceId));
+        Assert.Null(productionUser.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+        Assert.Null(await productionUser.WeatherPlaces.GetAsync(sample.Id, default));
+        Assert.Equal(real.Id, Assert.Single(await productionUser.WeatherPlaces.ListAsync(default)).Id);
+        Assert.Equal(0, requests);
+
+        async Task AssertHiddenAsync()
+        {
+            Assert.Null(await alice.WeatherPlaces.GetAsync(sample.Id, default));
+            Assert.Equal(PlaceReadings.None, await inputs.ReadLatestAsync(sample, default));
+            Assert.Equal(real.Id, Assert.Single(await inputs.ListAsync(default)).Location.Id);
+        }
+    }
+
+    private sealed class RejectOutboundWeather(Action onRequest) : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            onRequest();
+            throw new InvalidOperationException("Sample Weather must not send an HTTP request.");
+        }
     }
 
     [PostgresFact]

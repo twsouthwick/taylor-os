@@ -26,9 +26,20 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
         }
     }
 
-    public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
+    Task<IReadOnlyList<SavedWeatherPlace>> IWeatherSettingsInputs.ListAsync(CancellationToken ct) => ListSavedAsync(ct);
+
+    private async Task<IReadOnlyList<SavedWeatherPlace>> ListSavedAsync(CancellationToken ct) =>
         (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
             .ToList();
+
+    public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
+    {
+        var saved = await ListSavedAsync(ct);
+        var hosts = await owner.WeatherPlaces.ListAsync(ct);
+        var savedIds = saved.Select(place => place.Location.Id).ToHashSet();
+        return [.. saved, .. hosts.Where(host => !savedIds.Contains(host.Id)).Select(host =>
+            new SavedWeatherPlace(new(host.Id, host.Name, null, null, host.Latitude, host.Longitude), null, false))];
+    }
 
     public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
     {

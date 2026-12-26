@@ -1020,6 +1020,14 @@ without affecting the other features. Disabling the provider hides all samples w
 the feature settings. The provider and its data are unavailable outside Development, even if the
 database was previously used in Development.
 
+### Try Weather without a live forecast service
+
+In Development, enable **Test provider** and **Sample Weather** under **Settings → Providers**.
+Open **Weather** and choose **Sample Weather Place**. It shows synthetic current conditions and
+hourly and daily forecasts in your preferred units. No live provider configuration or calls are
+needed. Radar and alerts are not covered. The read-only sample is not a saved place or a default.
+Disabling Sample Weather or the Test provider hides it without changing your real places or preferences.
+
 ### Try News without an external feed
 
 In Development, enable **Test provider** and **Sample News** under **Settings → Providers**.

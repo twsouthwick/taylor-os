@@ -152,16 +152,32 @@ public sealed class WeatherPaneSourceTests
         changes.ReceivedWithAnyArgs(1).Publish(default, default!);
     }
 
+    [Fact]
+    public async Task AdditionalPlaceHostsAppearInWeatherButNotInSavedPlaceSettings()
+    {
+        var sample = Substitute.For<Module.IWeatherPlace>();
+        sample.Name.Returns("Fixture Place");
+        var (inputs, places, _, _, _) = Inputs(additionalPlace: sample);
+        var saved = new Module.WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
+        places.ListAsync(default).Returns([new(saved, "Home", true)]);
+
+        var home = new SavedWeatherPlace(Oregon, "Home", true);
+        Assert.Equal([home, new(new(0, "Fixture Place", null, null, 0, 0), null, false)], await inputs.ListAsync(default));
+        Assert.Equal([home], await ((IWeatherSettingsInputs)inputs).ListAsync(default));
+    }
+
     private static readonly Guid Owner = Guid.Parse("6d1c9a39-bc64-4a5f-9b4d-0b8b9ad3a1c2");
 
     private static (WeatherPaneSource, Module.IWeatherPlaces, Module.IWeatherPlaceSearch, Module.IWeatherPlace,
-        IOwnerChangePublisher) Inputs(Exception? loadFailure = null)
+        IOwnerChangePublisher) Inputs(Exception? loadFailure = null, Module.IWeatherPlace? additionalPlace = null)
     {
         var places = Substitute.For<Module.IWeatherPlaces>();
         var search = Substitute.For<Module.IWeatherPlaceSearch>();
         var place = Substitute.For<Module.IWeatherPlace>();
+        place.Id.Returns(Oregon.Id);
         place.Features.Returns(new FeatureCollection());
         var saved = Substitute.For<Module.IUserWeatherPlaces>();
+        saved.ListAsync(Arg.Any<CancellationToken>()).Returns(additionalPlace is null ? [place] : [place, additionalPlace]);
         saved.GetAsync(Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns((Module.IWeatherPlace?)null);
         saved.GetAsync(Oregon.Id, Arg.Any<CancellationToken>()).Returns(place);
         if (loadFailure is not null)

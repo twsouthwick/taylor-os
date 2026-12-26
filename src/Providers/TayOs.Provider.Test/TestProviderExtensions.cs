@@ -9,6 +9,7 @@ using TayOs.Mail;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tasks;
+using TayOs.Weather;
 
 namespace TayOs.Provider.Test;
 
@@ -32,6 +33,8 @@ public static class TestProviderExtensions
                 .AddFeatureProvider<IUserFeatureContext, TestSettingsLink>()
                 .AddFeatureProvider<IUserFeatureContext, TestNewsSources>(order: 1)
                 .AddFeatureProvider<IFeedFeatureContext, TestNewsLink>()
+                .AddFeatureProvider<IUserFeatureContext, TestWeatherUserLink>(order: 10)
+                .AddFeatureProvider<IWeatherPlaceFeatureContext, TestWeatherPlaceLink>(order: 10)
                 .AddFeatureProvider<IAccountFeatureContext, TestTasksLink>()
                 .AddFeatureProvider<IAccountFeatureContext, TestMailLink>()
                 .AddFeatureProvider<IAccountFeatureContext, TestCalendarLink>();
