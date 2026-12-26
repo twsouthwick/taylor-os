@@ -534,8 +534,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var bobId = await owners.ResolveAsync("https://issuer.example.test", "bob", null, default);
         await using var scope = await app.Services.CreateUserScopeAsync(aliceId);
         var alice = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
-        var inputs = scope.ServiceProvider.GetRequiredService<IWeatherPaneInputs>();
-        var settingsInputs = scope.ServiceProvider.GetRequiredService<IWeatherSettingsInputs>();
+        var inputs = Assert.IsAssignableFrom<IWeatherPaneInputs>(alice.Features.Get<IWeatherPaneInputs>());
+        var settingsInputs = Assert.IsAssignableFrom<IWeatherSettingsInputs>(alice.Features.Get<IWeatherSettingsInputs>());
         var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(
             alice.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
 
