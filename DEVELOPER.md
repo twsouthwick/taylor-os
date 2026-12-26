@@ -1005,17 +1005,20 @@ Server configuration makes an integration available; it does not grant permissio
 Each owner opts in under **Settings → Providers**. Existing connections, feeds, and places do not
 imply consent. GitHub Copilot and embeddings are separate choices.
 
-### Try Tasks without connecting an account
+### Try Tasks, Mail, and Calendar without connecting an account
 
 In Development (including local Aspire), open **Settings → Providers**, select **Enable Test provider**,
-then **Enable Sample Tasks**. In **Tasks**, select **Refresh** for **Test provider (sample account)**
-to load the read-only **Sample Tasks** list. It contains open and completed examples, including
-date-only and timed deadlines. No OAuth, credentials, additional resource, or AI call is needed.
+then enable **Sample Tasks**, **Sample Mail**, or **Sample Calendar** independently. In the corresponding
+pane, refresh **Test provider (sample account)**. Tasks includes open and completed examples with
+date-only and timed deadlines. Mail includes a populated Inbox with synthetic message details.
+Calendar includes upcoming timed and all-day events; its selected calendar also appears in the live
+Today agenda. These fixtures are read-only. Refreshes need no OAuth, credentials, additional resource,
+or AI call, and samples are not copied into saved Today Paper editions.
 
-Both settings start off and are saved per user. Disabling Sample Tasks hides the account and its
-Tasks; disabling the Test provider does the same without resetting the Sample Tasks setting.
-Sample tasks are not copied into saved Today Paper editions. The provider and its data are unavailable
-outside Development, even if the database was previously used in Development.
+The provider and each feature start off and are saved per user. Disabling a feature hides its data
+without affecting the other features. Disabling the provider hides all samples without resetting
+the feature settings. The provider and its data are unavailable outside Development, even if the
+database was previously used in Development.
 
 ### Registering integrations
 

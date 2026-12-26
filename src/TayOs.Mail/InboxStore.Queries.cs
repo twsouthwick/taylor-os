@@ -89,11 +89,17 @@ internal sealed partial class InboxStore
         return null;
     }
 
-    public async Task<InboxToday> GetTodayAsync(CancellationToken ct)
+    public Task<InboxToday> GetTodayAsync(CancellationToken ct) => ReadTodayAsync(forPaper: false, ct);
+
+    internal Task<InboxToday> ReadForPaperAsync(CancellationToken ct) => ReadTodayAsync(forPaper: true, ct);
+
+    private async Task<InboxToday> ReadTodayAsync(bool forPaper, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, platform, ct);
+        if (forPaper)
+            mailboxes = mailboxes.Where(mailbox => platform.AccountMetadata<MailThreadSource>(mailbox.Provider) is not null).ToArray();
         var aliases = mailboxes.Where(mailbox => mailbox.CanReadMail).Select(mailbox => mailbox.Alias).ToArray();
         var messages = db.InboxMessages.AsNoTracking().Where(message => aliases.Contains(message.MailboxAlias));
         var needsYou = await ReadGroupAsync(db, messages, InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
@@ -358,18 +364,19 @@ internal sealed partial class InboxStore
     /// Parses a <see cref="ContentId"/>. A malformed ID, or one for a mailbox other than <paramref name="connectionAlias"/>
     /// (when set), is rejected so a classification can't reach other content.
     /// </summary>
-    internal static bool TryParseContentId(string value, string? connectionAlias, out string alias, out int contentVersion, out string messageId)
+    private static bool TryParseContentId(string value, string alias, out int contentVersion, out string messageId)
     {
-        var parts = value.Split(':', 3);
-        (alias, contentVersion, messageId) = ("", 0, "");
-        if (parts.Length != 3 || !int.TryParse(parts[1], System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out contentVersion)
-            || (connectionAlias is not null && parts[0] != connectionAlias))
-        {
-            contentVersion = 0;
+        (contentVersion, messageId) = (0, "");
+        if (value.Length <= alias.Length || value[alias.Length] != ':' || !value.StartsWith(alias, StringComparison.Ordinal))
             return false;
-        }
-        (alias, messageId) = (parts[0], parts[2]);
+
+        var suffix = value.AsSpan(alias.Length + 1);
+        var separator = suffix.IndexOf(':');
+        if (separator <= 0 || separator == suffix.Length - 1 || !int.TryParse(suffix[..separator],
+                System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out contentVersion))
+            return false;
+
+        messageId = suffix[(separator + 1)..].ToString();
         return true;
     }
 

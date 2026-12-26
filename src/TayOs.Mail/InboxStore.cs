@@ -297,15 +297,18 @@ internal sealed partial class InboxStore(ITayOsUser user, TimeProvider time, Pro
         await using var db = await user.Data.CreateDbContextAsync(cancellationToken);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var aliases = connectionAlias is not null
+            ? [connectionAlias]
+            : await platform.Mailboxes(db).Select(account => account.Alias).ToArrayAsync(cancellationToken);
         foreach (var classification in classifications)
         {
-            if (!TryParseContentId(classification.MessageId, connectionAlias, out var alias, out var version, out var id))
-            {
+            var candidates = aliases.Select(alias => TryParseContentId(classification.MessageId, alias, out var version, out var messageId)
+                ? (Alias: alias, Version: version, MessageId: messageId) : default).Where(candidate => candidate.Alias is not null).Take(2).ToArray();
+            if (candidates is not [var (alias, version, id)])
                 continue;
-            }
 
             var rationale = cache.ForMailbox(ownerId, alias, "rationale", id).Protect(CleanRationale(classification.Reason));
-            await db.InboxMessages
+            await InboxQueries.ReadableMessages(db, platform)
                 .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id && m.ContentVersion == version
                     && m.Attention != MailCategory.NotForMe && m.Attention != MailCategory.NeedsMe)
                 .ExecuteUpdateAsync(s => s
