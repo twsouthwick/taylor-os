@@ -569,7 +569,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Contains("primary", Assert.Single(agenda, account => account.Id == real).Excluded);
         Assert.Contains(CalendarAgenda.Create(agenda.Select(account => account.Included), clock.GetUtcNow(), TimeZoneInfo.Utc)
             .Days[0].Events, entry => entry.Id == "sample-demo-day");
-        var paper = await aliceScope.ServiceProvider.GetRequiredService<ITodayPaperSource>().ReadAsync(TimeZoneInfo.Utc, null, ct);
+        var paper = await alice.ServiceProvider.GetRequiredService<ITodayPaperSource>().ReadAsync(alice, TimeZoneInfo.Utc, null, ct);
         Assert.Empty(paper.Agenda.Items);
         Assert.DoesNotContain(paper.Correspondence.Items, item => item.Facts.MailboxAlias == alias);
 
