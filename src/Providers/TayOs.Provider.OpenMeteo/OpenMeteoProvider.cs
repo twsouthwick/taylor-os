@@ -293,13 +293,17 @@ public static class OpenMeteoExtensions
 
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<WeatherRequestBudget>();
-            services.TryAddSingleton(new OpenMeteoAvailability(
-                bool.TryParse(builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"], out var enabled) && enabled));
+            var availability = new OpenMeteoAvailability(
+                bool.TryParse(builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"], out var enabled) && enabled);
+            services.TryAddSingleton(availability);
             services.TryAddSingleton<OpenMeteoProvider>();
             services.TryAddSingleton<IWeatherPlaceSearch>(provider => provider.GetRequiredService<OpenMeteoProvider>());
             WeatherHttp.AddClient(services, OpenMeteoProvider.GeocodingClient, "Weather:GeocodingUrl", 128 * 1024);
             WeatherHttp.AddClient(services, OpenMeteoProvider.ForecastClient, "Weather:ForecastUrl", 128 * 1024);
-            return builder.AddIntegrationProvider(OpenMeteoProvider.Registration)
+            var provider = availability.Enabled
+                ? OpenMeteoProvider.Registration with { SetupCapabilities = [typeof(IWeatherPlaceSearch)] }
+                : OpenMeteoProvider.Registration;
+            return builder.AddIntegrationProvider(provider)
                 .AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>();
         }
     }

@@ -11,7 +11,10 @@ namespace TayOs.Provider.Rss;
 /// <summary>Binds the RSS and Atom entries feature to feeds, and the list feature to OPML lists, that it can read.</summary>
 internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
 {
-    internal static IntegrationProvider Registration { get; } = new("rss", "RSS and OPML");
+    internal static IntegrationProvider Registration { get; } = new("rss", "RSS and OPML")
+    {
+        SetupCapabilities = [typeof(IFeedEntriesFeature)]
+    };
 
     public ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {

@@ -1,0 +1,43 @@
+@inherits PaneControlComponent<OnboardingProgress.Data>
+@using Microsoft.JSInterop
+
+<section class="onboarding-welcome" aria-labelledby="onboarding-welcome-title">
+    <h3 id="onboarding-welcome-title">Welcome to Taylor OS</h3>
+    <p>Make this workspace yours. Start with one source and add more whenever you're ready.</p>
+    <p class="onboarding-progress" role="status" tabindex="-1" @ref="_status">
+        @if (Model.Notice is { } notice)
+        {
+            <span>@notice</span>
+        }
+        @if (Model.SourceCount is { } count)
+        {
+            <span>@(count == 1 ? "1 source added" : $"{count} sources added")</span>
+        }
+    </p>
+    @if (Model.Ready is { } ready)
+    {
+        <PaneControlButton Button="ready" />
+    }
+</section>
+
+@code {
+    public sealed record Data(int? SourceCount, PaneButton? Ready, string? Notice, int NoticeVersion);
+
+    private ElementReference _status;
+    private int _focusedNotice;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusedNotice == Model.NoticeVersion)
+            return;
+        _focusedNotice = Model.NoticeVersion;
+        try
+        {
+            await _status.FocusAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser closed before focus could move.
+        }
+    }
+}

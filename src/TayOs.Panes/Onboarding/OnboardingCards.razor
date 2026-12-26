@@ -1,0 +1,39 @@
+@inherits PaneControlComponent<OnboardingCards.Data>
+@using TayOs.Services
+
+<div class="onboarding-cards">
+    @for (var index = 0; index < Model.Cards.Count; index++)
+    {
+        var card = Model.Cards[index];
+        var primary = Model.HighlightFirst && index == 0;
+        <PaneCard @key="card.Id" Title="@card.Title" HeadingId="@($"onboarding-{card.Id}")" Class="@(primary ? "onboarding-primary" : null)">
+            <p>@card.Description</p>
+            @if (card.OptInHelp is { } help)
+            {
+                <p class="onboarding-opt-in">@help</p>
+            }
+            <div class="onboarding-actions">
+                @if (card.Action is { } action)
+                {
+                    <PaneControlButton Button="@(primary && card.OptIns.Count == 0 ? action with { Kind = PaneActionKind.Primary } : action)" />
+                }
+                @foreach (var provider in card.OptIns)
+                {
+                    <PaneControlButton @key="provider.Id" Button="@(new($"Enable {provider.DisplayName}", Bind(provider))
+                    {
+                        Kind = primary && provider == card.OptIns[0] ? PaneActionKind.Primary : PaneActionKind.Secondary,
+                        Busy = Model.Saving
+                    })" />
+                }
+            </div>
+        </PaneCard>
+    }
+</div>
+
+@code {
+    public sealed record Data(IReadOnlyList<OnboardingCard> Cards, bool HighlightFirst, bool Saving,
+        EventCallback<IntegrationProvider> Enable);
+
+    private EventCallback Bind(IntegrationProvider provider) =>
+        EventCallback.Factory.Create(this, () => Model.Enable.InvokeAsync(provider));
+}

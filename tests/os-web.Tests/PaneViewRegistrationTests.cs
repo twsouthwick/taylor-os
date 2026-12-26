@@ -16,6 +16,7 @@ using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
@@ -52,7 +53,7 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+            [typeof(TodayPaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
                 typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(QueuePaneView), typeof(SettingsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
@@ -158,7 +159,7 @@ public sealed class PaneViewRegistrationTests
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var tabs = manager.Compose(new([], null, default, default));
 
-        List<(string, string)> expectedTabs = [("today", "Today")];
+        List<(string, string)> expectedTabs = [("today", "Today"), ("get-started", "Get started")];
         if (weather) expectedTabs.Add(("weather", "Weather"));
         if (calendar) expectedTabs.Add(("calendar", "Calendar"));
         if (tasks) expectedTabs.Add(("tasks", "Tasks"));
@@ -217,8 +218,8 @@ public sealed class PaneViewRegistrationTests
         await using var app = builder.Build();
         await using var scope = app.Services.CreateAsyncScope();
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
-        Assert.Equal(expectedWeather ? ["today", "weather", "copilot-sessions", "workstreams", "settings"]
-            : new[] { "today", "copilot-sessions", "workstreams", "settings" }, panes);
+        Assert.Equal(expectedWeather ? ["today", "get-started", "weather", "copilot-sessions", "workstreams", "settings"]
+            : new[] { "today", "get-started", "copilot-sessions", "workstreams", "settings" }, panes);
     }
 
     [Fact]
@@ -232,6 +233,7 @@ public sealed class PaneViewRegistrationTests
         (string Id, Type Controller)[] expected =
         [
             ("today", typeof(TodayTab)),
+            ("get-started", typeof(OnboardingTab)),
             ("weather", typeof(WeatherTab)),
             ("calendar", typeof(CalendarTab)),
             ("tasks", typeof(TasksTab)),

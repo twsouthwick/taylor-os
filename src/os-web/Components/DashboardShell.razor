@@ -114,7 +114,7 @@ else
                     <ul>
                         @if (unavailable.SetupHref is { } setup)
                         {
-                            <li><a href="@setup">Set up @unavailable.Title in Settings</a></li>
+                            <li><a href="@setup">@unavailable.SetupLabel</a></li>
                         }
                         @if (home is not null)
                         {

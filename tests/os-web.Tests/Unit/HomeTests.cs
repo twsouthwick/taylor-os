@@ -11,6 +11,7 @@ using TayOs.Components;
 using TayOs.Components.Layout;
 using TayOs.Components.Pages;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Data;
@@ -99,7 +100,11 @@ public sealed class HomeTests
             return configured;
         });
         RegisterServices(ui, orchestrator, clock,
-            [new OwnerPaneView("today", "Today", visibility: visibility), new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
+            [new OwnerPaneView("today", "Today", visibility: visibility), new OnboardingPaneView(),
+                new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
+        var providers = Substitute.For<IUserProviders>();
+        providers.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        user.Features.Set(providers);
         user.Features.Set<IUserChanges>(new OwnerUserChanges(owner, changes));
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
 
@@ -107,14 +112,18 @@ public sealed class HomeTests
         Assert.Empty(home.FindComponents<OwnerPane>());
 
         await home.InvokeAsync(read.SetResult);
-        home.WaitForAssertion(() => Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id));
+        home.WaitForAssertion(() => Assert.Equal("Welcome to Taylor OS",
+            home.Find("#onboarding-welcome-title").TextContent.Trim()));
         Assert.Empty(home.FindAll("#pane-list a[href='./today']"));
-        Assert.Equal("Settings", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Equal("Get started", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Equal("Settings", home.Find("#pane-list a[href='./settings']").TextContent.Trim());
 
         configured = true;
         changes.Publish(owner, ChangeTopic.Account("fixture"));
         home.WaitForAssertion(() => Assert.Single(home.FindAll("#pane-list a[href='./today']")));
-        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Single(home.FindComponents<OnboardingTab>());
+        Assert.Equal("Go to Today", home.Find(".onboarding-welcome a[href='./today']").TextContent.Trim());
+        Assert.Equal(navigation.BaseUri, navigation.Uri);
 
         await FollowAsync(ui, home, "#pane-list a[href='./settings']");
         await home.InvokeAsync(() => navigation.NavigateTo("./"));
@@ -139,17 +148,18 @@ public sealed class HomeTests
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
         var visibility = TodayVisibility(() => Task.FromException<bool>(new InvalidOperationException("Unreadable fixture")));
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
-            [new OwnerPaneView("today", "Today", visibility: visibility), new OwnerPaneView("settings", "Settings", PaneGroup.Manage)],
+            [new OwnerPaneView("today", "Today", visibility: visibility), new OwnerPaneView("get-started", "Get started"),
+                new OwnerPaneView("settings", "Settings", PaneGroup.Manage)],
             TestUsers.Features(owner));
 
         var home = ui.Render<Home>();
-        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
-        Assert.Equal("Settings", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Equal("get-started", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Equal("Get started", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
 
         await FollowAsync(ui, home, "#pane-list a[href='./today']");
         Assert.Equal("today", home.FindComponent<OwnerPane>().Instance.Id);
         await home.InvokeAsync(() => ui.Services.GetRequiredService<NavigationManager>().NavigateTo("./"));
-        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Equal("get-started", home.FindComponent<OwnerPane>().Instance.Id);
     }
 
     [Theory]
@@ -435,7 +445,7 @@ public sealed class HomeTests
         public string? TabGroup => tabGroup;
         public string RouteSegment => Id == "workstreams" ? "queue" : Id;
         public bool IsDefaultRoute => Id == "today";
-        public bool IsSetupLanding => Id == "settings";
+        public bool IsSetupLanding => Id == "get-started";
         public PaneVisibility Visibility => visibility ?? PaneVisibility.Always;
         public PaneDestination? SetupDestination => setup;
         public IReadOnlyList<PaneDetailRoute> DetailRoutes => Id == "workstreams" ? new TasksPaneView().DetailRoutes : [];

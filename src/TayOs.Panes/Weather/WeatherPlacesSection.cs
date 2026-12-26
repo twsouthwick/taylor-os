@@ -1,10 +1,13 @@
+using TayOs.Models;
+using TayOs.Services;
 using TayOs.Weather;
 
 namespace TayOs.Components.Panes.Weather;
 
-public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSettingsTab>
+public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSettingsTab>, IOnboardingSource
 {
     public const string SectionId = "weather";
+    private const string Href = "./" + SettingsPaneView.PaneId + "/" + SectionId;
 
     public override string Id => SectionId;
     public override string Title => "Weather places";
@@ -19,7 +22,20 @@ public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSett
     ];
 
     public override IEnumerable<PaneControl> SetupActions =>
-        [new PaneButtonControl("add-weather-place", PaneRegion.Main, new("Add a weather place", default) { Href = $"./settings/{SectionId}", SameTab = true })];
+        [new PaneButtonControl("add-weather-place", PaneRegion.Main, new("Add a weather place", default) { Href = Href, SameTab = true })];
+
+    IReadOnlyList<ChangeTopic> IOnboardingSource.ChangeTopics => [WeatherPaneView.SavedPlacesChanged];
+
+    public async Task<OnboardingContribution> ReadOnboardingAsync(ITayOsUser user, IReadOnlyList<IntegrationProviderChoice> providers,
+        string returnPath, CancellationToken ct)
+    {
+        var places = await user.WeatherPlaces.ListAsync(ct);
+        return new(places.Count, OnboardingCard.ForProviders("add-weather-place", "Save a weather place",
+            "See conditions and forecasts for a place you care about at a glance.",
+            new("Add a weather place", default) { Href = Href, SameTab = true },
+            providers.Where(choice => choice.Provider.SetupCapabilities.Contains(typeof(IWeatherPlaceSearch))),
+            "Enable a place search provider to find and save a location."));
+    }
 
     internal static PaneDestination Destination(long? id = null) =>
         SettingsPaneView.Destination(SectionId, id is { } place ? WeatherPaneView.FormatPlaceId(place) : null);

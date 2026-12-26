@@ -16,6 +16,7 @@ using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Models;
@@ -49,10 +50,10 @@ public sealed class AccountSetupBrowserTests
         var origin = new Uri(app.Urls.Single());
 
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accounts", Level = 2 })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
         await EnterSetupAsync(page, "Add account");
         await Expect(page.Locator(".account-card")).ToHaveCountAsync(0);
-        await CancelAsync(page, origin, "/settings/accounts#dashboard-heading");
+        await CancelAsync(page, origin, "/get-started#dashboard-heading");
 
         accounts.Accounts = [Saved("first", Other), Saved("second", Source)];
         await page.GotoAsync(new Uri(origin, "/settings/accounts").AbsoluteUri);
@@ -119,12 +120,22 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
         builder.Services.AddPaneNotifications()
-            .AddPaneView<TodayPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
+            .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>();
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CalendarAccount>());
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
+        var ownerChanges = Substitute.For<IUserChanges>();
+        ownerChanges.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
+        var providers = new AccountPaneProviders(new Dictionary<string, AccountProvider>
+        {
+            ["fixture-calendar"] = Source,
+            ["fixture-mail"] = Other,
+        });
+        var ownerProviders = Substitute.For<IUserProviders>();
+        ownerProviders.ListAsync(Arg.Any<CancellationToken>()).Returns(
+            [.. providers.ById.Select(pair => new IntegrationProviderChoice(new(pair.Key, pair.Value.Label), true))]);
         var jobs = Substitute.For<IAgentOrchestratorService>();
         var logs = Substitute.For<IJobLogReader>();
         builder.Services.AddFixtureUsers(() =>
@@ -132,12 +143,14 @@ public sealed class AccountSetupBrowserTests
             var user = new FixtureUser();
             user.Features.Set(calendars);
             user.Features.Set<IAccountsPaneSource>(accounts);
+            user.Features.Set(ownerChanges);
+            user.Features.Set(ownerProviders);
             user.Features.Set(jobs);
             user.Features.Set(logs);
             return user;
         });
         builder.Services.AddSingleton(changes)
-            .AddSingleton(new AccountPaneProviders(accounts.Providers.ToDictionary(provider => provider.ConnectAction, StringComparer.Ordinal)))
+            .AddSingleton(providers)
             .AddSingleton(new TodayPaneFeatures(false, false, false))
             .AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
