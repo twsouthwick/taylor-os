@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Calendar;
 using TayOs.Data;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tasks;
@@ -10,8 +12,12 @@ namespace TayOs.Provider.Test;
 internal sealed record TestFeature(string Id, string DisplayName)
 {
     internal static TestFeature Tasks { get; } = new("tasks", "Sample Tasks");
+    internal static TestFeature Mail { get; } = new("mail", "Sample Mail");
+    internal static TestFeature Calendar { get; } = new("calendar", "Sample Calendar");
     internal static TestFeature Weather { get; } = new("weather", "Sample Weather");
-    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks, Weather];
+    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks, Mail, Calendar, Weather];
+
+    internal bool UsesAccount => this == Tasks || this == Mail || this == Calendar;
 }
 
 internal sealed class TestFeatureChoice : IOwnedEntity
@@ -73,7 +79,7 @@ internal sealed class TestFeatureSettings(ITayOsUser user, IOwnerChangePublisher
         if (enabled)
         {
             db.Set<TestFeatureChoice>().Add(new TestFeatureChoice { OwnerId = user.Id, FeatureId = feature.Id });
-            if (feature == TestFeature.Tasks)
+            if (feature.UsesAccount)
                 await TestAccounts.EnsureConnectionAsync(db, user.Id, clock, ct);
         }
         else if (choice is not null)
@@ -83,10 +89,13 @@ internal sealed class TestFeatureSettings(ITayOsUser user, IOwnerChangePublisher
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(user.Id, IIntegrationProviderFeatures.Changed);
-        if (feature == TestFeature.Tasks)
-        {
+        if (feature.UsesAccount)
             changes.Publish(user.Id, ChangeTopic.Account(TestAccounts.Alias));
+        if (feature == TestFeature.Tasks)
             changes.Publish(user.Id, TaskChangeTopics.Sources(TestAccounts.Alias));
-        }
+        else if (feature == TestFeature.Mail)
+            changes.Publish(user.Id, MailChangeTopics.Inbox(TestAccounts.Alias));
+        else if (feature == TestFeature.Calendar)
+            changes.Publish(user.Id, CalendarTopics.Calendar(TestAccounts.Alias));
     }
 }

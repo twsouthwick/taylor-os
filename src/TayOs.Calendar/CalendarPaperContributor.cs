@@ -41,14 +41,14 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
     {
         var aliases = stories.Cast<PaperAppointment>().Select(item => item.Source.AccountAlias).ToHashSet(StringComparer.Ordinal);
         var denied = (await ReadMissingCalendarAccessAsync(ct)).Select(gap => gap.Alias);
-        return aliases.IsSubsetOf((await calendars.ReadAsync(ct)).Select(account => account.Id)) && !aliases.Overlaps(denied);
+        return aliases.IsSubsetOf((await ReadPaperAccountsAsync(ct)).Select(account => account.Id)) && !aliases.Overlaps(denied);
     }
 
     public async Task<PaperSection<PaperStory>> ReadAsync(PaperReadContext context, CancellationToken ct)
     {
         var (now, zone) = context;
 
-        var accounts = await calendars.ReadAsync(ct);
+        var accounts = await ReadPaperAccountsAsync(ct);
         var denied = await ReadMissingCalendarAccessAsync(ct);
         var notes = denied.Select(account => new PaperSourceNotice(Missing, $"Calendar access is missing for {account.DisplayName}.")).ToList();
         if (accounts.Length == 0 && notes.Count == 0)
@@ -88,6 +88,9 @@ internal sealed class CalendarPaperContributor(ICalendarAgenda calendars, IServi
 
         return new(day.Events.Select(entry => (PaperStory)new PaperAppointment(origins[entry], entry)).ToArray(), notes);
     }
+
+    private Task<CalendarAccount[]> ReadPaperAccountsAsync(CancellationToken ct) =>
+        calendars is CalendarAgenda agenda ? agenda.ReadForPaperAsync(ct) : calendars.ReadAsync(ct);
 
     /// <summary>The owner's accounts that could, but don't, grant calendar read access. Empty when the host can't tell.</summary>
     private async Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingCalendarAccessAsync(CancellationToken ct) => services.GetService<IConnectedAccountAccessGaps>() is { } gaps

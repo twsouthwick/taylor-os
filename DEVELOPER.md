@@ -1005,17 +1005,20 @@ Server configuration makes an integration available; it does not grant permissio
 Each owner opts in under **Settings → Providers**. Existing connections, feeds, and places do not
 imply consent. GitHub Copilot and embeddings are separate choices.
 
-### Try Tasks without connecting an account
+### Try Tasks, Mail, and Calendar without connecting an account
 
 In Development (including local Aspire), open **Settings → Providers**, select **Enable Test provider**,
-then **Enable Sample Tasks**. In **Tasks**, select **Refresh** for **Test provider (sample account)**
-to load the read-only **Sample Tasks** list. It contains open and completed examples, including
-date-only and timed deadlines. No OAuth, credentials, additional resource, or AI call is needed.
+then enable **Sample Tasks**, **Sample Mail**, or **Sample Calendar** independently. In the corresponding
+pane, refresh **Test provider (sample account)**. Tasks includes open and completed examples with
+date-only and timed deadlines. Mail includes a populated Inbox with synthetic message details.
+Calendar includes upcoming timed and all-day events; its selected calendar also appears in the live
+Today agenda. These fixtures are read-only. Refreshes need no OAuth, credentials, additional resource,
+or AI call, and samples are not copied into saved Today Paper editions.
 
-Both settings start off and are saved per user. Disabling Sample Tasks hides the account and its
-Tasks; disabling the Test provider does the same without resetting the Sample Tasks setting.
-Sample tasks are not copied into saved Today Paper editions. The provider and its data are unavailable
-outside Development, even if the database was previously used in Development.
+The provider and each feature start off and are saved per user. Disabling a feature hides its data
+without affecting the other features. Disabling the provider hides all samples without resetting
+the feature settings. The provider and its data are unavailable outside Development, even if the
+database was previously used in Development.
 
 ### Try Weather without a live forecast service
 
@@ -1350,6 +1353,25 @@ in News settings under **Find a site's feed** and enter `WSDOT` or `https://wsdo
 The helper resolves the official `https://wsdot.wa.gov/rss.xml` feed without looking up a page.
 Select the candidate to preview it, then confirm **Follow feed**. It uses the same feed policies
 as a directly entered RSS URL.
+
+The Hacker News, GitHub, Mastodon and Bluesky helpers map input to feed
+addresses without a lookup request, so they never call `pages`:
+
+| Helper | Accepts | Candidates |
+|---|---|---|
+| Hacker News | `front page`, `hn` or the `news.ycombinator.com` front page link | `https://news.ycombinator.com/rss` |
+| GitHub repository | `owner/repo` or a `github.com` repository link | `releases.atom`, `tags.atom` and `commits.atom` (the default branch) under `https://github.com/{owner}/{repo}` |
+| Mastodon | `@user@server` or a profile link (`/@user`, `/users/user`, `/@user@home.server`) | `https://{server}/@{user}.rss` on the home server |
+| Bluesky | a handle, a bare name (read as `name.bsky.social`), a `did:plc:` or `did:web:` DID, or a `bsky.app/profile/…` link | `https://bsky.app/profile/{handle}/rss` |
+
+Input that looks like a link must use HTTPS on the default port and carry no user name or password.
+Names are checked against each site's allowed characters, server names and handles must be public
+DNS names (not IP addresses, single labels or a last label that starts with a digit), and invalid input gets a message that says what to
+change. Limits: Hacker News publishes a feed only for its front page; GitHub's commits feed follows
+the default branch only; Mastodon servers can turn off profile RSS. These helpers get no robots.txt
+exemption (see below), so a site whose robots.txt disallows its feeds fails the preview, and a site that
+rate-limits or blocks anonymous reads shows the existing failure or paused state with the usual
+refresh spacing. There's no Reddit helper: Reddit stopped serving RSS feeds on November 13, 2026.
 
 #### Robots exemptions
 
