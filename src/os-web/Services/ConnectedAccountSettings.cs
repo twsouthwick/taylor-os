@@ -28,12 +28,15 @@ internal sealed class ConnectedAccountSettings
     public IReadOnlyList<AccountProviderDefinition> CredentialProviders { get; }
     public IReadOnlyList<string> Diagnostics { get; }
     private readonly Dictionary<string, AccountProviderKind> _kinds;
+    private readonly Dictionary<string, string> _integrationLabels;
 
-    public ConnectedAccountSettings(IEnumerable<AccountProviderDefinition> providers, Func<string, string?> read)
+    public ConnectedAccountSettings(IEnumerable<AccountProviderDefinition> providers, Func<string, string?> read,
+        IEnumerable<IntegrationProvider>? integrations = null)
     {
         var definitions = providers.ToArray();
         CredentialProviders = Array.AsReadOnly(definitions.Where(provider => provider.CredentialFields is not null).ToArray());
         _kinds = definitions.ToDictionary(provider => provider.Kind.Id, provider => provider.Kind, StringComparer.Ordinal);
+        _integrationLabels = (integrations ?? []).ToDictionary(provider => provider.Id, provider => provider.DisplayName, StringComparer.Ordinal);
         // A blank value (for example an optional Compose pass-through) means the setting isn't configured.
         var source = read;
         read = name => string.IsNullOrWhiteSpace(source(name)) ? null : source(name);
@@ -70,7 +73,7 @@ internal sealed class ConnectedAccountSettings
     public AccountProviderKind? Kind(string provider) => _kinds.GetValueOrDefault(provider);
 
     public string Label(string provider) =>
-        Kind(provider)?.Label ?? throw new ArgumentOutOfRangeException(nameof(provider));
+        Kind(provider)?.Label ?? _integrationLabels.GetValueOrDefault(provider) ?? provider;
 
     private static string? GetOrigin(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)
