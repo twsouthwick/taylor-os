@@ -18,6 +18,10 @@ public static class RssExtensions
                 .AddDbModelPlugin<RssFeedStateModel>()
                 .AddFeedSourceHelper<YouTubeSourceHelper>()
                 .AddFeedSourceHelper<WsdotSourceHelper>()
+                .AddFeedSourceHelper<HackerNewsSourceHelper>()
+                .AddFeedSourceHelper<GitHubSourceHelper>()
+                .AddFeedSourceHelper<MastodonSourceHelper>()
+                .AddFeedSourceHelper<BlueskySourceHelper>()
                 .AddFeedRobotsExemption(YouTubeSourceHelper.FeedBase);
         }
     }

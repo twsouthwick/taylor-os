@@ -2,8 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using TayOs.Accounts;
+using TayOs.Calendar;
 using TayOs.Data;
 using TayOs.Feeds;
+using TayOs.Mail;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tasks;
@@ -24,10 +26,15 @@ public static class TestProviderExtensions
             builder.AddIntegrationProvider(TestAccounts.Provider)
                 .AddDbModelPlugin<TestFeatureModel>()
                 .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.TasksRead, typeof(ITaskReadFeature))
+                .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.MailRead,
+                    typeof(IInboxChangesFeature), typeof(IMessageBodyFeature))
+                .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.CalendarRead, typeof(ICalendarReadFeature))
                 .AddFeatureProvider<IUserFeatureContext, TestSettingsLink>()
                 .AddFeatureProvider<IUserFeatureContext, TestNewsSources>(order: 1)
                 .AddFeatureProvider<IFeedFeatureContext, TestNewsLink>()
-                .AddFeatureProvider<IAccountFeatureContext, TestTasksLink>();
+                .AddFeatureProvider<IAccountFeatureContext, TestTasksLink>()
+                .AddFeatureProvider<IAccountFeatureContext, TestMailLink>()
+                .AddFeatureProvider<IAccountFeatureContext, TestCalendarLink>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ILocalAccountSource, TestAccounts>());
             services.AddSingleton(new ProviderAccountStateQuery(TestAccounts.Query) { RequiredProviderOptIn = TestAccounts.Kind.Id });
             return builder;

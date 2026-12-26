@@ -13,14 +13,24 @@ internal sealed class TestAccounts : ILocalAccountSource
     internal const string DisplayName = "Test provider (sample account)";
     private static readonly Guid Revision = new("e11a67ec-4de4-4602-9b22-f43b3b6202c8");
 
-    internal static IQueryable<ConnectedAccountState> Query(TayOsDbContextBase db) =>
-        db.Set<AccountConnection>().Where(connection => connection.Alias == Alias && connection.Provider == Kind.Id &&
-            db.Set<TestFeatureChoice>().Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Tasks.Id))
-        .Select(connection => new ConnectedAccountState
-        {
-            OwnerId = connection.OwnerId, Alias = connection.Alias, DisplayName = DisplayName, Provider = Kind.Id,
-            Revision = Revision, Access = ConnectedAccountAccess.TasksRead, CacheGeneration = 0
-        });
+    internal static IQueryable<ConnectedAccountState> Query(TayOsDbContextBase db)
+    {
+        var choices = db.Set<TestFeatureChoice>();
+        return from connection in db.Set<AccountConnection>()
+               where connection.Alias == Alias && connection.Provider == Kind.Id
+               let tasks = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Tasks.Id)
+               let mail = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Mail.Id)
+               let calendar = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Calendar.Id)
+               where tasks || mail || calendar
+               select new ConnectedAccountState
+               {
+                   OwnerId = connection.OwnerId, Alias = connection.Alias, DisplayName = DisplayName, Provider = Kind.Id,
+                   Revision = Revision, CacheGeneration = 0,
+                   Access = (tasks ? ConnectedAccountAccess.TasksRead : 0)
+                       | (mail ? ConnectedAccountAccess.MailRead : 0)
+                       | (calendar ? ConnectedAccountAccess.CalendarRead : 0)
+               };
+    }
 
     public async Task<IReadOnlyList<AccountGrant>> ReadAsync(ITayOsUser user, string? alias, CancellationToken ct)
     {
@@ -28,10 +38,19 @@ internal sealed class TestAccounts : ILocalAccountSource
             return [];
 
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await Query(db).AnyAsync(ct)
-            ? [new AccountGrant(Alias, Kind, Revision, ConnectedAccountAccess.TasksRead, DisplayName)
+        var access = await Query(db).Select(account => account.Access).SingleOrDefaultAsync(ct);
+        return access != ConnectedAccountAccess.None
+            ? [new AccountGrant(Alias, Kind, Revision, access, DisplayName)
                 { ProviderRow = new TestAccountBinding(user) }]
             : [];
+    }
+
+    internal static async Task RequireAvailableAsync(ITayOsUser user, TestFeature feature, CancellationToken ct)
+    {
+        await user.Providers.RequireEnabledAsync(Provider, ct);
+        await using var db = await user.Data.CreateDbContextAsync(ct);
+        if (!await db.Set<TestFeatureChoice>().AnyAsync(choice => choice.FeatureId == feature.Id, ct))
+            throw new AccountProviderException(AccountProviderFailure.NotFound);
     }
 
     internal static async Task EnsureConnectionAsync(TayOsDbContextBase db, Guid owner, TimeProvider clock, CancellationToken ct)
