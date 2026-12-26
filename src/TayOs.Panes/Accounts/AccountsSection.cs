@@ -55,7 +55,7 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
             .Select(account => (account.Alias, account.DisplayName,
                 Credentials: providers.ById[account.Provider.Id].CredentialFields is not null,
                 RequiresCredentials: account.Features.Get<AccountCredentialUpdateRequired>() is not null)).ToArray();
-        return new(accounts.Count, setup, jobs =>
+        return new(accounts.Count + recovery.Count, setup, jobs =>
             recovery.Concat(connected.Where(account => account.RequiresCredentials
                     || (!account.Credentials && AccountsTab.LatestJobRequiresReconnect(jobs, account.Alias)))
                 .Select(account => new OnboardingCard($"recover-{account.Alias}", account.DisplayName,

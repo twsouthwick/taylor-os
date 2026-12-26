@@ -68,17 +68,13 @@ public sealed class OnboardingTabTests
         await using var fixture = new Fixture(new IntegrationProviderChoice(AccountIntegration, false));
         fixture.User.Features.SetKeyed("offline", new AccountProviderUnavailable("offline", AccountIntegration.Id,
             "Saved account", ConnectedAccountAccess.MailRead) { DisabledProviderName = AccountIntegration.DisplayName });
-        var account = Substitute.For<IConnectedAccount>();
-        account.Alias.Returns("repair");
-        account.DisplayName.Returns("Account needing repair");
-        account.Provider.Returns(new AccountProviderKind(AccountIntegration.Id, AccountIntegration.DisplayName));
-        account.Features.Returns(new FeatureCollection());
-        fixture.User.Features.SetKeyed("repair", account);
+        fixture.User.Features.SetKeyed("repair", BoundAccount("repair", "Account needing repair"));
         var reconnect = new WorkItemProgress("sample-job", "fixture", "Sync", WorkItemStatus.Reconnect, 0, "",
             DateTimeOffset.UnixEpoch, [], []) { ConnectionAlias = "repair" };
 
         var pane = fixture.Render(new([reconnect], null, default, default));
 
+        Assert.Equal("2 sources added", pane.Find(".onboarding-progress").TextContent.Trim());
         var offline = pane.Find("section[aria-labelledby=onboarding-recover-offline]");
         Assert.Contains("Your saved account is still here", offline.TextContent);
         Assert.Equal("Enable Fixture connections", offline.QuerySelector("button")!.TextContent.Trim());
@@ -86,9 +82,28 @@ public sealed class OnboardingTabTests
         Assert.Equal("./settings/accounts#account-repair",
             pane.Find("section[aria-labelledby=onboarding-recover-repair] a").GetAttribute("href"));
 
+        await offline.QuerySelector("button")!.ClickAsync(new());
+        await pane.InvokeAsync(() =>
+        {
+            fixture.User.Features.SetKeyed("offline", BoundAccount("offline", "Saved account"));
+            fixture.Changes.Publish(fixture.User.Id, ChangeTopic.Account());
+        });
+        pane.WaitForAssertion(() => Assert.Empty(pane.FindAll("#onboarding-recover-offline")));
+        Assert.Contains("2 sources added", pane.Find(".onboarding-progress").TextContent);
+
         var completed = reconnect with { Status = WorkItemStatus.Completed, UpdatedAt = reconnect.UpdatedAt.AddMinutes(1) };
         pane.Render(parameters => parameters.Add(tab => tab.Context, new PaneViewContext([reconnect, completed], null, default, default)));
         Assert.Empty(pane.FindAll("#onboarding-recover-repair"));
+
+        static IConnectedAccount BoundAccount(string alias, string displayName)
+        {
+            var account = Substitute.For<IConnectedAccount>();
+            account.Alias.Returns(alias);
+            account.DisplayName.Returns(displayName);
+            account.Provider.Returns(new AccountProviderKind(AccountIntegration.Id, AccountIntegration.DisplayName));
+            account.Features.Returns(new FeatureCollection());
+            return account;
+        }
     }
 
     [Fact]
