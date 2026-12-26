@@ -9,7 +9,7 @@ internal static class NewsPaneInputs
 {
     internal static IServiceCollection AddNewsPaneInputs(this IServiceCollection services)
     {
-        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(INewsSubscriptionStore)))
+        if (!services.HasJob(NewsJobKinds.RefreshNews))
             return services;
         return services.AddSettingsSection<NewsSourcesSection>().AddPaneView<NewsPaneView>();
     }

@@ -2,6 +2,8 @@ namespace TayOs.Agents;
 
 public static class AgentsModule
 {
+    private sealed class Registration;
+
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
@@ -10,10 +12,12 @@ public static class AgentsModule
         /// </summary>
         public ITayOsBuilder AddAgents()
         {
-            if (tayOs.Builder.Services.Any(d => d.ServiceType == typeof(IAgentWorkflowEntryPoints)))
+            var services = tayOs.Builder.Services;
+            if (services.Any(d => d.ServiceType == typeof(Registration)))
             {
                 return tayOs;
             }
+            services.TryAddSingleton<Registration>();
             tayOs.AddDbModelPlugin<AgentsModel>();
             tayOs.AddAgentRuns().AddDailyBriefing();
             tayOs.AddUserPresence<OwnerAgentWork, OwnerAgentWorkLink>();

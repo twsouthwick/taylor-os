@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Net.Mail;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Http.Features;
 using TayOs.Cards;
 
 namespace TayOs.Mail;
@@ -350,7 +351,7 @@ internal sealed class CleanupAgentRunner(IChatClient agents, ICleanupAgentMail m
 /// preview is saved, Taylor OS verifies one-click unsubscribe for its deleted groups with read-only raw reads; the agent
 /// never sees or chooses an unsubscribe address. Only a separately confirmed ApplyCleanupPlan job moves mail.
 /// </summary>
-internal sealed class AgenticCleanupTurnJobHandler(IChatClient agents, TimeProvider time, MailEmbeddings embeddings)
+internal sealed class AgenticCleanupTurnJobHandler(TimeProvider time, MailEmbeddings embeddings)
     : IJobHandler<JobPayload<CleanupChatTurn>>
 {
     public async Task<JobOutcome> RunAsync(JobPayload<CleanupChatTurn> payload, JobContext context, CancellationToken ct)
@@ -358,7 +359,7 @@ internal sealed class AgenticCleanupTurnJobHandler(IChatClient agents, TimeProvi
         var mail = UserMail.Of(context.User);
         var (accounts, plans, instructions, unsubscribe) = (mail.Accounts, mail.CleanupPlanStore, mail.CleanupInstructionStore,
             mail.UnsubscribeChecks);
-        var runner = new CleanupAgentRunner(agents, mail.CleanupAgent, time);
+        var runner = new CleanupAgentRunner(context.User.Features.GetRequiredFeature<IChatClient>(), mail.CleanupAgent, time);
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Agentic cleanup requires a connection.");
         var chat = payload.Input;
         var grant = await accounts.GetGrantAsync(alias, ct)

@@ -132,6 +132,30 @@ public sealed class WeatherTabTests
         Assert.Equal([Oregon.Id, Leeds.Id], inputs.Reads);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RemovingAPlaceThroughProviderSettingsClearsItsVisibleReadings(bool providerChanged)
+    {
+        var sample = new WeatherLocation(0, "Sample Weather Place", null, null, 0, 0);
+        var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(sample, null, false));
+        inputs.Latest[sample.Id] = PlaceReadings.None with { Weather = WeatherFakes.Report() };
+        await using var context = CreateContext(inputs);
+        var routed = new RoutedWeather(context, WeatherPaneView.Place(sample.Id));
+        var tab = routed.Tab;
+        Assert.Equal(sample.City, SelectedTab(tab));
+        Assert.Contains(sample.City, tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
+
+        await inputs.RemoveAsync(sample.Id, default);
+        await ReloadAsync(tab, context, providerChanged ? IUserProviders.Changed : IIntegrationProviderFeatures.Changed);
+
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Equal(["Overview", "Home"], TabNames(tab));
+            Assert.DoesNotContain(sample.City, tab.Markup);
+        });
+    }
+
     [Fact]
     public async Task OverviewStartsWithoutADefaultAndCentersOneSavedPlaceUsingItsRecordedTemperature()
     {

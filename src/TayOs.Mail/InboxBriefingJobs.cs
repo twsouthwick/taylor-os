@@ -1,8 +1,9 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 
 namespace TayOs.Mail;
 
-internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, TimeProvider clock) : IJobHandler<DashboardJobPayload>
+internal sealed class DigestInboxBriefingJobHandler(TimeProvider clock) : IJobHandler<DashboardJobPayload>
 {
     private const int Limit = 40;
     private static readonly AgentRequest Request = new("tayos-inbox-briefing", """
@@ -41,6 +42,7 @@ internal sealed class DigestInboxBriefingJobHandler(IChatClient agents, TimeProv
         IReadOnlyList<BriefingGroup> summaries = [];
         if (input.Length > 0)
         {
+            var agents = context.User.Features.GetRequiredFeature<IChatClient>();
             var (_, reply) = await AiJobFailures.RunAsync(() => AiRuns.RunAsync(agents, Request, _ => Task.FromResult(input), items => BuildPrompt(items, groups), ct), ct);
             (messages, summaries) = Validate(reply, input, groups);
         }

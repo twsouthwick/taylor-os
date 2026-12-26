@@ -47,7 +47,8 @@ public delegate Task<JobOutcome> AgentWorkflowStep(string instructions, JobConte
 public interface IAgentWorkflowRuns
 {
     /// <summary>Admits an entry-point request for <paramref name="workflow"/>. The decision's payload is what the job receives.</summary>
-    Task<JobAdmissionDecision> AdmitAsync(AgentWorkflow workflow, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct);
+    Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, AgentWorkflow workflow, TabWorkRequest request,
+        TayOsDbContextBase db, CancellationToken ct);
 
     /// <summary>Runs an admitted job using its saved approval snapshot.</summary>
     Task<JobOutcome> RunAsync(AgentWorkflow workflow, Guid snapshotId, JobContext context, AgentWorkflowStep step,

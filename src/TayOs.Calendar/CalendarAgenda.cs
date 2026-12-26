@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -7,11 +5,10 @@ using TayOs.Services;
 namespace TayOs.Calendar;
 
 internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache cache, TimeProvider clock,
-    ITayOsUser user, IOwnerChangePublisher changes, IJobStateStore jobs,
-    IEnumerable<AccountProviderDefinition> providers) : ICalendarAgenda
+    ITayOsUser user, IOwnerChangePublisher changes, IEnumerable<AccountProviderDefinition> providers) : ICalendarAgenda
 {
     public async Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) =>
-        (await jobs.ReadLatestTerminalStatusesAsync(CalendarJobs.Sync, ct))
+        (await user.JobStates.ReadLatestTerminalStatusesAsync(CalendarJobs.Sync, ct))
             .Where(job => job.Status != WorkItemStatus.Completed)
             .Select(job => job.ConnectionAlias).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
@@ -68,18 +65,5 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
         }
         changes.Publish(user.Id, CalendarTopics.Calendar(alias));
         return true;
-    }
-}
-
-internal static class CalendarAgendaRegistration
-{
-    extension(ITayOsBuilder builder)
-    {
-        internal ITayOsBuilder AddCalendarAgenda()
-        {
-            // Existing pane and Paper consumers still take the agenda from their scope.
-            builder.Builder.Services.TryAddScoped(provider => provider.GetRequiredService<ITayOsUser>().CalendarAgenda);
-            return builder;
-        }
     }
 }

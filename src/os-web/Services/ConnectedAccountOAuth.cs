@@ -62,7 +62,6 @@ internal static class ConnectedAccountOAuth
                 sp.GetServices<IntegrationProvider>()));
             services.AddOptions<ConnectedAccountScopeOptions>();
             services.TryAddSingleton<ConnectedAccountScopes>();
-            services.AddAccountConnections();
             var auth = services.AddAuthentication();
             builder.TayOs
                 .ConfigureProviderHttpClients(client => ProviderHttpPolicy.ConfigureReadClient(services.AddHttpClient(client.Name)))

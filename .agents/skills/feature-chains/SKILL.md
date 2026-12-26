@@ -131,7 +131,7 @@ not any changes the outer decorator makes to it.
 When a pane or reader only needs to know whether the owner has a module's data (jobs, agent work,
 Copilot sessions), derive `UserPresenceLink<TMarker>` in the module and register it with
 `tayOs.AddUserPresence<TMarker, TLink>()`. Put the sealed marker type in Core. Name the owner
-topics that change the answer and query only the owner's rows through `IUserDbContextFactory`.
+topics that change the answer and query only the owner's rows through `context.Host.Data`.
 Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>()`. Test with
 `tests/os-web.Tests/Unit/UserPresenceLinkTests.cs` and an owner-isolation check against PostgreSQL.
 
@@ -166,9 +166,9 @@ Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>
    Create the host's collection with the scope's `FeatureHostLifetime.CreateFeatures()`.
    Construct the context and await `IFeatureChain<TContext>` in the owning
    scope before publishing the host. Do not do async binding in a DI factory. The user chain runs
-   in `TayOsUsers.OpenAsync` (and `CreateUserScopeAsync` on top of it), the HTTP request middleware
-   and the circuit handler, after owner-bound `user.Data` and `user.Changes` are seeded; resolving
-   `ITayOsUser` before then throws. Preserve owner isolation       and rebuild invalidated entries in long-lived scopes. Keyed replacement and removal release
+   in `TayOsUsers.OpenAsync`, after owner-bound `user.Data` and `user.Changes` are seeded.
+   Pass the opened user explicitly; never resolve it or its data or changes from DI.
+   Preserve owner isolation and rebuild invalidated entries in long-lived scopes. Keyed replacement and removal release
    the old host's resources; use the async keyed APIs. Remaining resources are released in
    reverse registration order per host at scope disposal.
 3. Add owner-scope, cancellation and change-token tests in `tests/TayOs.<Area>.Tests/` with

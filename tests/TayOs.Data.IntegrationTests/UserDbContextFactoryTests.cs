@@ -21,13 +21,10 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
         var (alice, bob) = await CreateOwnersAsync(services);
-        await using var aliceScope = services.CreateAsyncScope();
-        await using var bobScope = services.CreateAsyncScope();
-        var aliceFactory = aliceScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>();
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => aliceFactory.CreateDbContextAsync());
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
+        var aliceFactory = aliceScope.Data;
         Assert.Null(aliceScope.ServiceProvider.GetService<TayOsDbContext>());
-        Bind(aliceScope.ServiceProvider, alice);
-        Bind(bobScope.ServiceProvider, bob);
 
         var id = Guid.NewGuid().ToString("N");
         await using var first = await aliceFactory.CreatePlatformDbContextAsync();
@@ -36,7 +33,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         await first.SaveChangesAsync();
         Assert.Equal(alice, connection.OwnerId);
 
-        await using var other = await bobScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
+        await using var other = await bobScope.Data.CreatePlatformDbContextAsync();
         Assert.Empty(await other.AccountConnections.ToListAsync());
         other.AccountConnections.Add(new AccountConnection { Alias = id, DisplayName = "Bob's account", CreatedAtUtc = DateTimeOffset.UnixEpoch });
         other.SaveChanges();
@@ -56,11 +53,9 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
         var (alice, bob) = await CreateOwnersAsync(services);
-        await using var aliceScope = services.CreateAsyncScope();
-        await using var bobScope = services.CreateAsyncScope();
-        Bind(aliceScope.ServiceProvider, alice);
-        Bind(bobScope.ServiceProvider, bob);
-        var bobFactory = bobScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>();
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
+        var bobFactory = bobScope.Data;
 
         var job = new Job
         {
@@ -74,7 +69,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
             await bobDb.SaveChangesAsync();
         }
 
-        await using var aliceDb = await aliceScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
+        await using var aliceDb = await aliceScope.Data.CreatePlatformDbContextAsync();
         var detached = new Job { Id = job.Id, OwnerId = alice };
         if (delete)
         {
@@ -102,8 +97,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         var owner = await users.ResolveAsync("https://login.example.test", "alice", null, default);
 
         Assert.Equal(owner, await users.ResolveAsync("https://login.example.test", "alice", null, default));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(
-            () => system.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync());
+        Assert.Null(system.ServiceProvider.GetService<IUserDbContextFactory>());
 
         var keys = new DatabaseXmlRepository(scopes);
         var element = new XElement("key", new XAttribute("id", "synthetic"));
@@ -111,9 +105,8 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         keys.StoreElement(new XElement("key", new XAttribute("id", "duplicate")), "test-key");
         Assert.True(XNode.DeepEquals(element, Assert.Single(keys.GetAllElements())));
 
-        await using var user = services.CreateAsyncScope();
-        Bind(user.ServiceProvider, owner);
-        await using var db = await user.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
+        await using var user = await services.OpenUserAsync(owner);
+        await using var db = await user.Data.CreatePlatformDbContextAsync();
         Assert.Empty(await db.DataProtectionKeys.ToListAsync());
     }
 
@@ -164,9 +157,6 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         return (await users.ResolveAsync("https://login.example.test", "alice", null, default),
             await users.ResolveAsync("https://login.example.test", "bob", null, default));
     }
-
-    private static void Bind(IServiceProvider services, Guid owner) =>
-        services.GetRequiredService<CurrentUserScope>().Bind(Identity(owner));
 
     private static TayOsUser Identity(Guid owner) => TayOsUser.FromAuthenticatedPrincipal(
         new ClaimsPrincipal(new ClaimsIdentity([new Claim(TayOsUser.OwnerClaimType, owner.ToString())], "test")))!;

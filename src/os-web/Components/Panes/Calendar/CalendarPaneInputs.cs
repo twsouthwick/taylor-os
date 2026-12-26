@@ -6,7 +6,7 @@ internal static class CalendarPaneInputs
 {
     internal static IServiceCollection AddCalendarPaneInputs(this IServiceCollection services)
     {
-        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(ICalendarAgenda)))
+        if (!services.HasJob(CalendarJobKinds.SyncCalendar))
             return services;
         return services.AddPaneView<CalendarPaneView>();
     }

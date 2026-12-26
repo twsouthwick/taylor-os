@@ -151,7 +151,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
             (mailboxView.Status, mailboxView.LastError, mailboxView.LastSuccessAtUtc));
         Assert.Equal(generation + 1, await GenerationAsync(test, alias));
         Assert.Equal(["a"], await MessageIdsAsync(test));
-        Assert.Equal(MessageConnectionState.NeedsReconnect, Assert.Single((await test.Alice.GetRequiredService<IMessageThreadSource>()
+        Assert.Equal(MessageConnectionState.NeedsReconnect, Assert.Single((await test.Alice.Mail.Threads
             .ListRecentThreadsAsync(new MessageThreadQuery(), default)).Connections).State);
     }
 
@@ -191,9 +191,9 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync(queued));
 
         // A calendar-only grant binds no Inbox feature.
-        var user = test.Alice.GetRequiredService<ITayOsUser>();
+        var user = test.Alice;
         await user.Providers.SetEnabledAsync(ConnectedAccountProviders.Graph, true, default);
-        var accounts = test.Alice.GetRequiredService<AccountConnections>();
+        var accounts = test.Alice.AccountConnections();
         Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             access: ConnectedAccountAccess.CalendarRead));
@@ -425,7 +425,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
 
     internal static async Task ReconnectAsync(InboxDatabaseTest test, string alias, string subject, string accessToken, DateTimeOffset expires)
     {
-        var accounts = test.Alice.GetRequiredService<AccountConnections>();
+        var accounts = test.Alice.AccountConnections();
         var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default);
         Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Google, target,
             new ProviderAccount(subject, $"{subject}@example.test"), new DelegatedTokens(accessToken, "synthetic-refresh", expires, GoogleClientId),
@@ -433,7 +433,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
     }
 
     internal static async Task<long> GenerationAsync(InboxDatabaseTest test, string alias, string provider = ConnectedAccountProviders.Google) =>
-        (await test.Alice.GetRequiredService<ITayOsUser>().AccountStore(provider).GetCacheScopeAsync(alias, default))!.Value.Generation;
+        (await test.Alice.AccountStore(provider).GetCacheScopeAsync(alias, default))!.Value.Generation;
 
     private static async Task<InboxMailboxView> MailboxAsync(InboxDatabaseTest test) =>
         Assert.Single((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Mailboxes);

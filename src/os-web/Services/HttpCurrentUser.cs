@@ -20,16 +20,7 @@ public static class HttpCurrentUser
         }
 
         var services = context.RequestServices;
-        services.GetRequiredService<CurrentUserScope>().Bind(owner);
-        if (services.GetService<TayOsUserHost>() is not { } host)
-        {
-            await next(context);
-            return;
-        }
-
         await using var user = await services.GetRequiredService<TayOsUsers>().OpenAsync(owner, context.RequestAborted);
-        // Services that still resolve the user from the request scope see the same user until they move onto it.
-        host.Adopt(user);
         context.Features.Set<ITayOsUser>(user);
         try
         {

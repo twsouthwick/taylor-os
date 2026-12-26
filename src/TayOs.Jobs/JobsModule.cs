@@ -26,9 +26,9 @@ public static class JobsModule
                     && options.LeaseDuration >= options.PollInterval * 3 && options.RetryDelay > TimeSpan.Zero,
                     "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
                 .ValidateOnStart();
-            // The worker resolves each job's user in its owner scope, so a host without one must not start claiming jobs.
+            // A host that can't open a job's owner must not start claiming jobs.
             services.AddOptions<JobUserRegistration>()
-                .Validate<IServiceProviderIsService>((_, registered) => registered.IsService(typeof(ITayOsUser)),
+                .Validate<IServiceProviderIsService>((_, registered) => registered.IsService(typeof(TayOsUsers)),
                     "Jobs run as their owner's ITayOsUser. Register the user features before starting the job worker.")
                 .ValidateOnStart();
             services.TryAddSingleton(TimeProvider.System);

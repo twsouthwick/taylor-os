@@ -86,8 +86,6 @@ internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revisi
 internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunStore store, AgentRunToolBindings tools,
     AgentWorkflows workflows)
 {
-    internal static readonly JobKind Kind = new("RunAgent");
-
     public async Task<Guid> StartAsync(string requestId, AgentDefinitionSnapshot definition, AgentRunTrigger trigger,
         bool allowHostedInference, CancellationToken ct, AgentRunAuthorization? authorization = null)
         => Guid.Parse((await QueueAsync(requestId, definition, trigger, allowHostedInference, ct, authorization)).Id);
@@ -110,7 +108,7 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
         var workflow = trigger == AgentRunTrigger.EntryPoint ? workflows.Find(definition) : null;
         return await jobs.QueueAsync(new TabWorkRequest(requestId, workflow?.Source ?? "agents",
             workflow?.ActionTitle ?? "Run agent",
-            Detail: JsonSerializer.Serialize(input), Kind: workflow?.Kind ?? Kind), ct);
+            Detail: JsonSerializer.Serialize(input), Kind: workflow?.Kind ?? AgentJobKinds.Run), ct);
     }
 
     // A scheduler must save this approval with the owner's schedule, not mint a new approval when a slot fires.
@@ -126,10 +124,10 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
             : null;
 }
 
-internal sealed class AgentRunAdmission(Func<ITayOsUser> readUser, BuiltInAgentCatalog definitions,
-    IJobStateStore jobs, AgentWorkflows workflows) : IJobAdmissionPolicy, IJobRetryPolicy
+internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobStateStore jobs, AgentWorkflows workflows)
+    : IJobAdmissionPolicy, IJobRetryPolicy
 {
-    public JobKind Kind => AgentRunService.Kind;
+    public JobKind Kind => AgentJobKinds.Run;
 
     public async Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct)
     {
@@ -142,12 +140,11 @@ internal sealed class AgentRunAdmission(Func<ITayOsUser> readUser, BuiltInAgentC
     }
 
     public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
-        AdmitAsync(request, Read(request), Kind, db, ct);
+        AdmitAsync(user, request, Read(request), Kind, db, ct);
 
-    internal async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, AgentRunInput input, JobKind kind,
+    internal async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, AgentRunInput input, JobKind kind,
         TayOsDbContextBase db, CancellationToken ct)
     {
-        var user = readUser();
         if (user.Id != db.RequiredOwnerId)
         {
             throw AgentRunToolBindings.AccessChanged();
@@ -287,19 +284,15 @@ internal static class AgentRunRegistration
                     options.RunTimeout = configuration.GetValue("Copilot:RunTimeout", options.RunTimeout))
                 .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
                 .Validate<BuiltInAgentCatalog>((_, _) => true).ValidateOnStart();
-            services.TryAddScoped<AgentRunAdmission>(CreateAdmission);
-            services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>(CreateAdmission));
+            services.TryAddScoped<AgentRunAdmission>();
+            services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>(
+                provider => provider.GetRequiredService<AgentRunAdmission>()));
             services.TryAddSingleton<AgentWorkflows>();
             services.TryAddScoped<IAgentWorkflowRuns, AgentWorkflowRuns>();
             return builder.AddUserAgents().AddAgentSourceAccess().AddBuiltInAgentCatalog()
                 .AddAgentSchedules()
-                .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
+                .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentJobKinds.Run, replaySafe: true, lane: "agent-runs",
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
         }
     }
-
-    // The queue supplies an owner transaction, not a user. Defer the compatibility lookup until admission.
-    private static AgentRunAdmission CreateAdmission(IServiceProvider services) => new(
-        services.GetRequiredService<ITayOsUser>, services.GetRequiredService<BuiltInAgentCatalog>(),
-        services.GetRequiredService<IJobStateStore>(), services.GetRequiredService<AgentWorkflows>());
 }

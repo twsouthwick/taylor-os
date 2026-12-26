@@ -58,8 +58,9 @@ else
 @code {
     [CascadingParameter] private ITayOsUser? User { get; set; }
 
-    private IUserChanges Changes => User?.Changes
-        ?? throw new InvalidOperationException("The Today Paper requires a signed-in owner.");
+    private ITayOsUser Owner => User ?? throw new InvalidOperationException("The Today Paper requires a signed-in owner.");
+
+    private IUserChanges Changes => Owner.Changes;
 
     private readonly CancellationTokenSource _lifetime = new();
     private TodayPaperEdition? _edition;
@@ -87,7 +88,7 @@ else
         {
             var (zone, notice) = await ReadTimeZoneAsync(ct);
             ct.ThrowIfCancellationRequested();
-            var edition = await Source.ReadAsync(zone, notice, ct);
+            var edition = await Source.ReadAsync(Owner, zone, notice, ct);
             if (!ct.IsCancellationRequested)
             {
                 _edition = edition;
@@ -157,8 +158,8 @@ else
         {
             // A page left open past midnight prepares the new day's edition, so its curation can be shown.
             if (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), edition.Zone).DateTime) != edition.Date)
-                _edition = await Source.ReadAsync(edition.Zone, edition.ZoneNotice, _lifetime.Token);
-            await Curations.QueueAsync(edition.Zone, _lifetime.Token);
+                _edition = await Source.ReadAsync(Owner, edition.Zone, edition.ZoneNotice, _lifetime.Token);
+            await Curations.QueueAsync(Owner, edition.Zone, _lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -188,8 +189,8 @@ else
         {
             // A page left open past local midnight moves to the new day, so that day's curated edition can be shown.
             if (_edition is { } edition && TodayPaperDailySchedule.LocalDate(Clock.GetUtcNow(), edition.Zone) != edition.Date)
-                _edition = await Source.ReadAsync(edition.Zone, edition.ZoneNotice, ct);
-            _state = await Curations.ReadAsync(ct);
+                _edition = await Source.ReadAsync(Owner, edition.Zone, edition.ZoneNotice, ct);
+            _state = await Curations.ReadAsync(Owner, ct);
             _readError = null;
         }
         catch (Exception ex) when (IsUnavailable(ex) && !ct.IsCancellationRequested)
@@ -231,7 +232,7 @@ else
             }), this);
         try
         {
-            _schedule = await Schedule.ReadAsync(ct);
+            _schedule = await Schedule.ReadAsync(Owner, ct);
             _scheduleLoaded = true;
             _scheduleError = null;
         }
@@ -253,7 +254,7 @@ else
         _scheduleError = null;
         try
         {
-            _schedule = await Schedule.SaveAsync(_dailyEnabled, _dailyTime, _dailyZone, _lifetime.Token);
+            _schedule = await Schedule.SaveAsync(Owner, _dailyEnabled, _dailyTime, _dailyZone, _lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {

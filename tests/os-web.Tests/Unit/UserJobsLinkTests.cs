@@ -44,23 +44,6 @@ public sealed class UserJobsLinkTests
         Assert.Equal(0, policies);
     }
 
-    [Fact]
-    public async Task TheScopedWorkItemsReadTheScopesUserOnlyWhenCalled()
-    {
-        var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(null);
-        builder.Services.AddTayOsUserHost();
-        builder.Services.AddTaylorOsExecutionScopes();
-        builder.TayOs.AddJobs();
-        await using var services = builder.Services.BuildServiceProvider();
-        await using var scope = services.CreateAsyncScope();
-
-        var jobs = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        var logs = scope.ServiceProvider.GetRequiredService<IJobLogReader>();
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.GetAllAsync());
-        await Assert.ThrowsAsync<InvalidOperationException>(() => logs.ReadAsync(Guid.NewGuid().ToString(), default));
-    }
-
     private sealed record User(Guid Id, IFeatureCollection Features) : ITayOsUser
     {
         public IChangeToken ChangeToken => new CancellationChangeToken(CancellationToken.None);

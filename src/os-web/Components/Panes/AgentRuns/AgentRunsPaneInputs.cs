@@ -5,7 +5,7 @@ namespace TayOs.Components.Panes.AgentRuns;
 internal static class AgentRunsPaneInputs
 {
     internal static IServiceCollection AddAgentRunsPaneInputs(this IServiceCollection services) =>
-        services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IAgentRunHistory))
+        services.HasJob(AgentJobKinds.Run)
             ? services.AddPaneView<AgentRunsPaneView>()
             : services;
 }

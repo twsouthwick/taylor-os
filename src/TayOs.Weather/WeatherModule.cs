@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using TayOs.Plugins;
 using TayOs.Services;
 
@@ -19,8 +20,8 @@ public static class WeatherModule
         {
             builder.Builder.Services.TryAddSingleton(new WeatherOptions
             {
-                Enabled = builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] is { } configured
-                    && bool.Parse(configured)
+                Enabled = (builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] is { } configured
+                    && bool.Parse(configured)) || builder.Builder.Environment.IsDevelopment()
             });
             return builder.AddWeatherModel().AddWeatherReadings()
                 .AddFeatureProvider<IUserFeatureContext, WeatherPlaceUserLink>();

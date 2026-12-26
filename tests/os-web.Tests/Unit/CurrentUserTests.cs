@@ -35,9 +35,7 @@ public sealed class CurrentUserTests
             opened = request.GetTayOsUser();
             Assert.Equal(owner, opened.Id);
             Assert.Same(opened, request.Features.Get<ITayOsUser>());
-            Assert.Equal(owner, request.RequestServices.GetRequiredService<ICurrentUser>().User.Id);
-            // Services that haven't moved onto the handed user see the same user.
-            Assert.Same(opened, request.RequestServices.GetRequiredService<ITayOsUser>());
+            Assert.Null(request.RequestServices.GetService<ITayOsUser>());
             Assert.Equal(0, builds.Disposed);
             return Task.CompletedTask;
         });
@@ -50,8 +48,7 @@ public sealed class CurrentUserTests
         await HttpCurrentUser.BindAsync(context, request =>
         {
             Assert.Throws<UnauthorizedAccessException>(() => request.GetTayOsUser());
-            Assert.Throws<UnauthorizedAccessException>(() => request.RequestServices.GetRequiredService<ICurrentUser>().User);
-            Assert.Throws<InvalidOperationException>(() => request.RequestServices.GetRequiredService<ITayOsUser>());
+            Assert.Null(request.RequestServices.GetService<ITayOsUser>());
             return Task.CompletedTask;
         });
         Assert.Equal(1, builds.Value);
@@ -76,19 +73,14 @@ public sealed class CurrentUserTests
     {
         var owner = Guid.NewGuid();
         using var services = UserFeatureServices();
-        using var circuitScope = services.CreateScope();
-        var scope = circuitScope.ServiceProvider.GetRequiredService<CurrentUserScope>();
         var authentication = new TestAuthentication(Principal(owner));
-        using var circuit = new CircuitCurrentUser(authentication, scope);
+        using var circuit = new CircuitCurrentUser(authentication);
         await circuit.OnCircuitOpenedAsync(null!, default);
-        var user = scope.User;
-        Assert.Equal(owner, user.Id);
         // Opening the circuit verifies the owner without building a user; the user boundary opens it.
         Assert.Equal(0, services.GetRequiredService<Builds>().Value);
 
         var verified = new TaskCompletionSource<AuthenticationState>();
         authentication.Set(verified.Task);
-        Assert.Throws<UnauthorizedAccessException>(() => scope.User);
         var calls = 0;
         var dispatch = circuit.CreateInboundActivityHandler(_ => { calls++; return Task.CompletedTask; });
         var pending = dispatch(null!);
@@ -97,12 +89,10 @@ public sealed class CurrentUserTests
         verified.SetResult(new(Principal(owner)));
         await pending;
         await circuit.OnConnectionUpAsync(null!, default);
-        Assert.Same(user, scope.User);
         Assert.Equal(1, calls);
 
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(Guid.NewGuid()))));
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(owner))));
-        Assert.Throws<UnauthorizedAccessException>(() => scope.User);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => dispatch(null!));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => circuit.OnConnectionUpAsync(null!, default));
         Assert.Equal(1, calls);

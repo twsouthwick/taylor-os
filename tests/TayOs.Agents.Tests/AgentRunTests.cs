@@ -31,14 +31,14 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var access = new ToolAccess(alice, feed);
         var agent = new FakeAgent();
         await using var services = BuildServices(factory, agent, access);
-        await using var aliceScope = await services.CreateUserScopeAsync(alice);
-        await using var bobScope = await services.CreateUserScopeAsync(bob);
-        var aliceUser = aliceScope.ServiceProvider.GetRequiredService<ITayOsUser>();
-        var bobUser = bobScope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
+        var aliceUser = aliceScope;
+        var bobUser = bobScope;
         var runs = UserAgents.Of(aliceUser).Runs;
         var otherRuns = UserAgents.Of(bobUser).Runs;
-        var jobs = aliceScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        var otherJobs = bobScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var jobs = aliceScope.Jobs;
+        var otherJobs = bobScope.Jobs;
         var definition = new AgentDefinitionSnapshot("test.agent", "v1", "Private configuration.", [new("test.feed", feed)]);
         var id = await runs.StartAsync("first", definition, AgentRunTrigger.Manual, true, default);
         Assert.Equal(id, await runs.StartAsync("first", definition with { Revision = "v2", Tools = [] },
@@ -106,9 +106,9 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             }
         };
         await using var services = BuildServices(factory, agent, access, allowHostedInference: scenario != "disabled");
-        await using var scope = await services.CreateUserScopeAsync(owner);
-        var runs = UserAgents.Of(scope.ServiceProvider.GetRequiredService<ITayOsUser>()).Runs;
-        var jobs = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        await using var scope = await services.OpenUserAsync(owner);
+        var runs = UserAgents.Of(scope).Runs;
+        var jobs = scope.Jobs;
         var id = await runs.StartAsync("scenario", new("test.agent", "v1", "Summarize the selected feed.",
             [new("test.feed", feed)]), AgentRunTrigger.EntryPoint, true, default);
         agent.Respond = async _ =>
@@ -159,12 +159,11 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var builtIn = new BuiltInAgentDefinition("test.read", "1", "Read feed", "Synthetic agent.", "Original instructions.",
             [new(TestAgentTools.Feed, true), new(TestAgentTools.Mail, false)]);
         await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(builtIn));
-        await using var aliceScope = await services.CreateUserScopeAsync(alice);
-        await using var bobScope = await services.CreateUserScopeAsync(bob);
-        var owner = aliceScope.ServiceProvider;
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
         var other = bobScope.ServiceProvider;
-        var aliceUser = owner.GetRequiredService<ITayOsUser>();
-        var bobUser = other.GetRequiredService<ITayOsUser>();
+        var aliceUser = aliceScope;
+        var bobUser = bobScope;
         var agents = aliceUser.Agents.PrivateAgents;
         var otherAgents = bobUser.Agents.PrivateAgents;
         var aliceAgents = UserAgents.Of(aliceUser);
@@ -215,8 +214,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
                 service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, TestAgentTools.Mail)));
         }))
         {
-            await using var missingScope = await withoutOptionalTool.CreateUserScopeAsync(alice);
-            var missingTool = await missingScope.ServiceProvider.GetRequiredService<ITayOsUser>().Agents.PrivateAgents.LoadAsync(default);
+            await using var missingScope = await withoutOptionalTool.OpenUserAsync(alice);
+            var missingTool = await missingScope.Agents.PrivateAgents.LoadAsync(default);
             Assert.DoesNotContain(missingTool.Tools, tool => tool.Id == TestAgentTools.Mail);
             Assert.Empty(Assert.Single(missingTool.Agents).UnavailableTools);
         }
@@ -251,7 +250,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal("agent_target_access", (await queue.GetAsync(revoked, default))!.Error);
         Assert.Equal(2, agent.Requests.Count);
         access.Revision = approved.Sources[0].Revision.Grant;
-        Assert.Null(await owner.GetRequiredService<IAgentOrchestratorService>().RetryAsync(revoked.ToString(), default));
+        Assert.Null(await aliceUser.Jobs.RetryAsync(revoked.ToString(), default));
         Assert.False(await worker.ClaimAndRunAsync(default));
 
         static (string?, string?) Summary(AgentRunSummary run) => (run.Definition, run.Revision);
@@ -292,9 +291,9 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             builder.TayOs.AddAgentWorkflow(workflow).AddJob<JsonElement, TestWorkflowHandler>(workflow.Kind, replaySafe: true,
                 connection: JobConnection.None);
         });
-        await using var scope = await services.CreateUserScopeAsync(owner);
+        await using var scope = await services.OpenUserAsync(owner);
         var definition = scope.ServiceProvider.GetRequiredService<BuiltInAgentCatalog>().Snapshot("test.workflow", "1", []);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        var user = scope;
         var queued = await UserAgents.Of(user).Runs.QueueAsync("workflow-run", definition,
             AgentRunTrigger.EntryPoint, allowHostedInference: true, default);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
@@ -328,7 +327,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         public JobKind Kind => workflow.Kind;
 
         public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
-            runs.AdmitAsync(workflow, request, db, ct);
+            runs.AdmitAsync(user, workflow, request, db, ct);
     }
 
     private sealed class TestWorkflowHandler(AgentWorkflow workflow, IAgentWorkflowRuns runs, AgentWorkflowStep step)
@@ -350,12 +349,12 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var access = new ToolAccess(alice, feed);
         var agent = new FakeAgent();
         await using var services = BuildServices(factory, agent, access);
-        await using var aliceScope = await services.CreateUserScopeAsync(alice);
-        await using var bobScope = await services.CreateUserScopeAsync(bob);
-        var aliceUser = aliceScope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
+        var aliceUser = aliceScope;
         var runs = UserAgents.Of(aliceUser).Runs;
         var history = aliceUser.Agents.History;
-        var otherHistory = bobScope.ServiceProvider.GetRequiredService<ITayOsUser>().Agents.History;
+        var otherHistory = bobScope.Agents.History;
         var definition = new AgentDefinitionSnapshot("briefing", "v1", "Summarize selected sources.", [new("test.feed", feed)]);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         agent.Respond = async request =>
@@ -448,10 +447,10 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var agent = new FakeAgent();
         await using var services = BuildServices(factory, agent, new(alice, new AgentFeedTarget(Guid.NewGuid())));
-        await using var aliceScope = await services.CreateUserScopeAsync(alice);
-        await using var bobScope = await services.CreateUserScopeAsync(bob);
-        var aliceUser = aliceScope.ServiceProvider.GetRequiredService<ITayOsUser>();
-        var bobUser = bobScope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
+        var aliceUser = aliceScope;
+        var bobUser = bobScope;
         var runs = UserAgents.Of(aliceUser).Runs;
         var history = aliceUser.Agents.History;
         var bobHistory = bobUser.Agents.History;
@@ -504,7 +503,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton(new ProtectedCache(protection));
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IAgentFactory>(agent);
         builder.TayOs.AddUserCopilot().AllowFakeProviders();
         services.AddTayOsUserHost();

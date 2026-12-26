@@ -126,7 +126,6 @@ public sealed class HostRegistrationTests
         using var scope = services.CreateScope();
 
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INewsSubscriptionStore>());
     }
 
     [Fact]
@@ -145,14 +144,15 @@ public sealed class HostRegistrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task JobsRequireTheUserTheirHandlersRunAs(bool registered)
+    public async Task JobsRequireAnExplicitUserOpener(bool registered)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.TayOs.AddJobs();
+        builder.Services.AddTaylorOsExecutionScopes();
         builder.Services.RemoveAll<IHostedService>();
         if (registered)
         {
-            builder.Services.AddScoped(_ => TestUsers.Features(Guid.NewGuid()));
+            builder.Services.AddLogging().AddTayOsUserHost();
         }
         using var host = builder.Build();
 

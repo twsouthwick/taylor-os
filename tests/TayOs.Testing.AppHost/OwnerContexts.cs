@@ -15,8 +15,8 @@ internal sealed class OwnerContexts(IDbContextFactory<TayOsDbContext> factory)
 {
     public IDbContextFactory<TayOsDbContext> Factory => factory;
 
-    /// <summary>The current-user factory a scope bound to <paramref name="owner"/> would resolve.</summary>
-    public IUserDbContextFactory For(Guid owner) => new UserDbContextFactory(CurrentUserScope.ForTest(owner), factory);
+    /// <summary>The data feature for <paramref name="owner"/>.</summary>
+    public IUserData For(Guid owner) => new OwnerUserData(owner, factory);
 
     /// <summary>
     /// A user for <paramref name="owner"/> with only the owner-bound data feature <c>TayOsUsers</c> seeds, for stores a
@@ -25,7 +25,7 @@ internal sealed class OwnerContexts(IDbContextFactory<TayOsDbContext> factory)
     public ITayOsUser User(Guid owner)
     {
         var features = new FeatureCollection();
-        features.Set<IUserData>(new OwnerUserData(owner, factory));
+        features.Set(For(owner));
         return new DataUser(owner, features);
     }
 

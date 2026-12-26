@@ -43,7 +43,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
             return new(summary, Result(current, summary.Revision ?? "Unavailable"), null);
         }
 
-        var previous = current.Kind != AgentRunService.Kind
+        var previous = current.Kind != AgentJobKinds.Run
             ? await FindLastSuccessfulWorkflowAsync(runs, current.Kind, ct)
             : input is null ? null : await FindLastSuccessfulAsync(runs, input.Definition.Id, ct);
         return new(summary, null, previous);
@@ -57,7 +57,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
 
     private async Task<AgentRunResult?> FindLastSuccessfulAsync(IQueryable<JobState> runs, string definitionId, CancellationToken ct)
     {
-        var successes = runs.Where(job => job.Kind == AgentRunService.Kind && job.Status == WorkItemStatus.Completed)
+        var successes = runs.Where(job => job.Kind == AgentJobKinds.Run && job.Status == WorkItemStatus.Completed)
             .OrderByDescending(job => job.CompletedAt).ThenByDescending(job => job.Sequence);
         // The ordered IDs invalidate both hits and misses on completion or pruning, without rereading snapshots or results.
         var candidates = await successes.Select(job => job.Id).ToArrayAsync(ct);
@@ -105,7 +105,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
     private static string WorkflowRevision(AgentRunInput? input) => input?.Definition.Revision ?? "Unavailable";
 
     private AgentRunSummary Summarize(JobState job, AgentRunInput? input) =>
-        Summarize(job, input, job.Kind == AgentRunService.Kind ? null : workflows.ForKind(job.Kind));
+        Summarize(job, input, job.Kind == AgentJobKinds.Run ? null : workflows.ForKind(job.Kind));
 
     private static AgentRunSummary Summarize(JobState job, AgentRunInput? input, AgentWorkflow? workflow) => new(job.Id,
         input?.Definition.PrivateTitle ?? input?.Definition.BuiltInTitle ?? input?.Definition.Id
@@ -128,7 +128,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
         {
             if (jobStates.TryReadResult(job, out var result))
             {
-                if (job.Kind != AgentRunService.Kind && workflows.ForKind(job.Kind)?.ResultProjector is { } project)
+                if (job.Kind != AgentJobKinds.Run && workflows.ForKind(job.Kind)?.ResultProjector is { } project)
                 {
                     if (result is not null && project(result, job.Message) is { } projected)
                     {

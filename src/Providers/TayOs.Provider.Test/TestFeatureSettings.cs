@@ -15,7 +15,8 @@ internal sealed record TestFeature(string Id, string DisplayName)
     internal static TestFeature Mail { get; } = new("mail", "Sample Mail");
     internal static TestFeature Calendar { get; } = new("calendar", "Sample Calendar");
     internal static TestFeature News { get; } = new("news", "Sample News");
-    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks, Mail, Calendar, News];
+    internal static TestFeature Weather { get; } = new("weather", "Sample Weather");
+    internal static IReadOnlyList<TestFeature> All { get; } = [Tasks, Mail, Calendar, News, Weather];
 
     internal bool UsesAccount => this == Tasks || this == Mail || this == Calendar;
 

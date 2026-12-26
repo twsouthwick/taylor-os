@@ -37,15 +37,10 @@ internal static class UserCopilotRegistration
 {
     extension(ITayOsBuilder tayOs)
     {
-        /// <summary>
-        /// Adds the AI owner link and the forwarder for consumers that still take the chat client from DI.
-        /// </summary>
-        internal ITayOsBuilder AddUserCopilot()
-        {
-            tayOs.Builder.Services.AddCopilotChatClient();
-            return tayOs.AddIntegrationProvider(CopilotChatClient.Provider)
+        /// <summary>Adds the AI owner link and the providers it exposes on the user.</summary>
+        internal ITayOsBuilder AddUserCopilot() =>
+            tayOs.AddIntegrationProvider(CopilotChatClient.Provider)
                 .AddIntegrationProvider(UserEmbeddingGenerator.Provider)
                 .AddFeatureProvider<IUserFeatureContext, UserCopilotLink>();
-        }
     }
 }

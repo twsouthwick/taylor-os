@@ -39,11 +39,12 @@ public sealed class TodayPaperTests
         return ui;
     }
 
-    private static void SignIn(BunitContext ui, IOwnerChanges changes)
+    private static ITayOsUser SignIn(BunitContext ui, IOwnerChanges changes)
     {
         var owner = Guid.NewGuid();
-        ui.CascadeUser(owner, changes);
+        var user = ui.CascadeUser(owner, changes);
         ui.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        return user;
     }
 
     [Fact]
@@ -58,10 +59,10 @@ public sealed class TodayPaperTests
             [new("article", "https://ledger.example.com/library", "Civic Ledger", true)], false);
 
         var source = Substitute.For<ITodayPaperSource>();
-        source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(
+        source.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(
             new TodayPaperEdition(Now, Pacific, null, new([eventRow], []), new([mail, subjectOnly], []), new([news], []), mail));
         var curations = Substitute.For<ITodayPaperCurations>();
-        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null));
+        curations.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null));
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
         await using var ui = CreatePaperContext();
@@ -69,7 +70,7 @@ public sealed class TodayPaperTests
         ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.AddSingleton(source).AddSingleton(curations).AddSingleton(Substitute.For<ITodayPaperSchedule>()).AddSingleton(changes)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
-        SignIn(ui, changes);
+        var user = SignIn(ui, changes);
         ui.JSInterop.SetupModule(TodayModule).Setup<string>("getTimeZone").SetResult(Pacific.Id);
 
         var page = ui.Render<TodayPaperPage>();
@@ -98,9 +99,9 @@ public sealed class TodayPaperTests
         await page.FindAll(".paper-layouts button")[0].ClickAsync(new());
         Assert.Equal("Review the proofs", page.Find(".paper-lead h2").TextContent);
         Assert.Equal(["true", "false"], page.FindAll(".paper-layouts button").Select(button => button.GetAttribute("aria-pressed")));
-        await source.Received(1).ReadAsync(Arg.Is<TimeZoneInfo>(zone => zone.Id == Pacific.Id), null, Arg.Any<CancellationToken>());
+        await source.Received(1).ReadAsync(user, Arg.Is<TimeZoneInfo>(zone => zone.Id == Pacific.Id), null, Arg.Any<CancellationToken>());
         Assert.Contains("Nothing runs until you ask", page.Find(".paper-curation-status").TextContent);
-        await curations.DidNotReceiveWithAnyArgs().QueueAsync(default!, default);
+        await curations.DidNotReceiveWithAnyArgs().QueueAsync(default!, default!, default);
     }
 
     [Fact]
@@ -130,7 +131,8 @@ public sealed class TodayPaperTests
         host.TayOs.AddToday().AddTodayPaperContributor<TestPaperContributor>();
         await using var services = host.Services.BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
-        var edition = await scope.ServiceProvider.GetRequiredService<ITodayPaperSource>().ReadAsync(Pacific, null, default);
+        var edition = await scope.ServiceProvider.GetRequiredService<ITodayPaperSource>()
+            .ReadAsync(Substitute.For<ITayOsUser>(), Pacific, null, default);
 
         var section = Assert.Single(edition.Sections);
         Assert.Equal("test-library", section.Descriptor.Id);
@@ -185,9 +187,9 @@ public sealed class TodayPaperTests
             Curation = new(Now, "Proofs are due before the handoff.", PaperLayout.DeskEdition)
         };
         var source = Substitute.For<ITodayPaperSource>();
-        source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(baseline);
+        source.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(baseline);
         var curations = Substitute.For<ITodayPaperCurations>();
-        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(
+        curations.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(
             new TodayPaperCurationState(snapshot, new(WorkItemStatus.Completed, "Done", Now)),
             new TodayPaperCurationState(snapshot, new(WorkItemStatus.Failed, "Copilot is unavailable.", Now)));
         var changes = Substitute.For<IOwnerChanges>();
@@ -206,16 +208,16 @@ public sealed class TodayPaperTests
         Assert.Equal("<script>alert(1)</script>\nSee you at nine.", page.Find(".paper-full-text").TextContent);
         Assert.Empty(page.FindAll(".paper-full-text script"));
         Assert.Contains("Copilot didn't choose any feed stories", page.Markup);
-        await source.Received(1).ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
+        await source.Received(1).ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
 
         await page.FindAll(".paper-layouts button")[0].ClickAsync(new());
         await page.Find(".paper-curation button").ClickAsync(new());
-        await curations.Received(1).QueueAsync(Arg.Is<TimeZoneInfo>(zone => zone.Id == Pacific.Id), Arg.Any<CancellationToken>());
+        await curations.Received(1).QueueAsync(Arg.Any<ITayOsUser>(), Arg.Is<TimeZoneInfo>(zone => zone.Id == Pacific.Id), Arg.Any<CancellationToken>());
         page.WaitForAssertion(() => Assert.Contains("Copilot couldn't curate this edition: Copilot is unavailable. Showing the last curated edition.",
             page.Find(".paper-curation-status").TextContent));
         Assert.Equal(["true", "false"], page.FindAll(".paper-layouts button").Select(button => button.GetAttribute("aria-pressed")));
         Assert.Equal("Proofs are due before the handoff.", page.Find(".paper-standfirst").TextContent);
-        await source.Received(1).ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
+        await source.Received(1).ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -229,9 +231,9 @@ public sealed class TodayPaperTests
             Curation = new(today.PreparedAt, "Proofs are due today.", PaperLayout.FrontPage)
         };
         var source = Substitute.For<ITodayPaperSource>();
-        source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(yesterday, today);
+        source.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(yesterday, today);
         var curations = Substitute.For<ITodayPaperCurations>();
-        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(
+        curations.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(
             _ => throw new PersistenceAccessException(new IOException()),
             _ => Task.FromResult(new TodayPaperCurationState(snapshot, new(WorkItemStatus.Completed, "Done", today.PreparedAt))));
         var changes = Substitute.For<IOwnerChanges>();
@@ -253,20 +255,20 @@ public sealed class TodayPaperTests
 
         page.WaitForAssertion(() => Assert.Equal("Curated by Copilot.", page.Find(".paper-curation-status").TextContent));
         Assert.Equal("Proofs are due today.", page.Find(".paper-standfirst").TextContent);
-        await source.Received(2).ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
+        await source.Received(2).ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task AnEnabledDailyScheduleReplacesTheOnDemandCopyAndSavingKeepsTheChosenTimeAndZone()
     {
         var source = Substitute.For<ITodayPaperSource>();
-        source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(CurationEdition(out _, out _));
+        source.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(CurationEdition(out _, out _));
         var curations = Substitute.For<ITodayPaperCurations>();
-        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null));
+        curations.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null));
         var schedule = Substitute.For<ITodayPaperSchedule>();
-        schedule.ReadAsync(Arg.Any<CancellationToken>()).Returns((TodayPaperScheduleSettings?)null);
+        schedule.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns((TodayPaperScheduleSettings?)null);
         var next = new DateTimeOffset(2026, 12, 22, 14, 30, 0, TimeSpan.Zero);
-        schedule.SaveAsync(true, new TimeOnly(6, 30), Pacific.Id, Arg.Any<CancellationToken>())
+        schedule.SaveAsync(Arg.Any<ITayOsUser>(), true, new TimeOnly(6, 30), Pacific.Id, Arg.Any<CancellationToken>())
             .Returns(new TodayPaperScheduleSettings(true, new(6, 30), Pacific.Id, next, null));
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(ChangeTopic.Jobs).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
@@ -287,7 +289,7 @@ public sealed class TodayPaperTests
         await page.Find(".paper-schedule input[type=time]").ChangeAsync(new() { Value = "06:30" });
         await page.Find(".paper-schedule button").ClickAsync(new());
 
-        await schedule.Received(1).SaveAsync(true, new TimeOnly(6, 30), Pacific.Id, Arg.Any<CancellationToken>());
+        await schedule.Received(1).SaveAsync(Arg.Any<ITayOsUser>(), true, new TimeOnly(6, 30), Pacific.Id, Arg.Any<CancellationToken>());
         var status = page.Find(".paper-schedule-status").TextContent;
         Assert.Contains($"every day at {new TimeOnly(6, 30):t} ({Pacific.Id})", status);
         Assert.Contains($"Next: {TimeZoneInfo.ConvertTime(next, Pacific):ddd, MMM d}", status);
@@ -306,14 +308,14 @@ public sealed class TodayPaperTests
             Curation = new(today.PreparedAt, "Proofs are due today.", PaperLayout.FrontPage)
         };
         var source = Substitute.For<ITodayPaperSource>();
-        source.ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(yesterday, today);
+        source.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>()).Returns(yesterday, today);
         var curations = Substitute.For<ITodayPaperCurations>();
-        curations.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null),
+        curations.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(new TodayPaperCurationState(null, null),
             new TodayPaperCurationState(snapshot, new(WorkItemStatus.Completed, "Done", today.PreparedAt)));
         var due = Now.AddMinutes(-1);
         var tomorrow = Now.AddDays(1);
         var schedule = Substitute.For<ITodayPaperSchedule>();
-        schedule.ReadAsync(Arg.Any<CancellationToken>()).Returns(
+        schedule.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(
             new TodayPaperScheduleSettings(true, new(6, 0), Pacific.Id, due, null),
             new TodayPaperScheduleSettings(true, new(6, 0), Pacific.Id, tomorrow, null));
         using var jobsChanged = new CancellationTokenSource();
@@ -346,7 +348,7 @@ public sealed class TodayPaperTests
         await page.InvokeAsync(jobsChanged.Cancel);
         page.WaitForAssertion(() => Assert.Equal("Proofs are due today.", page.Find(".paper-standfirst").TextContent));
         Assert.Equal("Curated by Copilot.", page.Find(".paper-curation-status").TextContent);
-        await source.Received(2).ReadAsync(Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
+        await source.Received(2).ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<TimeZoneInfo>(), null, Arg.Any<CancellationToken>());
     }
 
     [Fact]

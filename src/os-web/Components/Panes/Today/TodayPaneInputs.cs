@@ -10,11 +10,9 @@ internal static class TodayPaneInputs
 {
     internal static IServiceCollection AddTodayPaneInputs(this IServiceCollection services)
     {
-        var mail = HasInput<IMailInbox>();
-        services.TryAddSingleton(new TodayPaneFeatures(mail, HasInput<ICalendarAgenda>(), HasInput<INewsSubscriptionStore>()));
+        services.TryAddSingleton(new TodayPaneFeatures(services.HasJob(MailJobKinds.SyncInbox),
+            services.HasJob(CalendarJobKinds.SyncCalendar), services.HasJob(NewsJobKinds.RefreshNews)));
         return services;
-
-        bool HasInput<T>() => services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(T));
     }
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>

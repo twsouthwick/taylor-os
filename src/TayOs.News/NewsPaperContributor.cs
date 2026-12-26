@@ -6,8 +6,7 @@ using static TayOs.Today.PaperSourceState;
 
 namespace TayOs.News;
 
-internal sealed class NewsPaperContributor(INewsGroupedDigestReader reader, INewsPreferenceSettings preferences, IJobStateStore jobs,
-    ITransientFailureDetector transient, ILogger<NewsPaperContributor> logger) : ITodayPaperContributor
+internal sealed class NewsPaperContributor(ITransientFailureDetector transient, ILogger<NewsPaperContributor> logger) : ITodayPaperContributor
 {
     public PaperSectionDescriptor Section => new("news", "News", 30, PaperSectionPresentation.Reports,
         Display: new("Worth reading", "From your feeds", "News", "No saved stories match your News preferences.",
@@ -28,11 +27,12 @@ internal sealed class NewsPaperContributor(INewsGroupedDigestReader reader, INew
     public async Task<PaperSection<PaperStory>> ReadAsync(PaperReadContext context, CancellationToken ct)
     {
         var now = context.Now;
-        var news = context.User?.Features.Get<IUserNews>();
+        var user = context.User ?? throw new InvalidOperationException("Reading News for the paper requires its user.");
+        var news = user.News;
 
-        var digest = await (news?.GroupedDigest ?? reader).ReadLatestAsync(ct);
+        var digest = await news.GroupedDigest.ReadLatestAsync(ct);
         var notes = new List<PaperSourceNotice>();
-        var terminal = await ReadJobStatusesAsync(context.User?.Features.Get<IJobStateStore>() ?? jobs,
+        var terminal = await ReadJobStatusesAsync(user.JobStates,
             NewsJobKinds.DigestNews, "News digest", notes, ct);
         if (LatestUnsuccessful(terminal))
             notes.Add(new(Failed, "The latest News digest did not complete."));
@@ -41,7 +41,7 @@ internal sealed class NewsPaperContributor(INewsGroupedDigestReader reader, INew
         if (now - digest.WindowEndUtc >= TimeSpan.FromHours(24))
             notes.Add(new(Stale, "The saved News digest window ended at least a day ago."));
 
-        var ranking = NewsPreferences.Rank(digest, await (news?.Preferences ?? preferences).ListAsync(ct));
+        var ranking = NewsPreferences.Rank(digest, await news.Preferences.ListAsync(ct));
         var stories = ranking.Developments.Select(item => item.Development)
             .Select(item => new PaperReport(item.Statements.Where(statement => !string.IsNullOrWhiteSpace(statement.Text))
                 .Select(statement => new PaperStatement(statement.Text, statement.ArticleIds)).ToArray(),
