@@ -26,6 +26,7 @@ using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
+using static TayOs.Weather.WeatherPlaceUserExtensions;
 
 namespace TayOs.Tests;
 
@@ -245,6 +246,7 @@ public sealed class TodaySetupBrowserTests
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
+        builder.TayOs.AddTodayAccountSource<IInboxChangesFeature>().AddTodaySourceRequirement<FixtureWeatherSource>();
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<WeatherPaneView>().AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
@@ -340,7 +342,12 @@ public sealed class TodaySetupBrowserTests
             var user = Infrastructure.TestUsers.Features(Guid.Parse(FixtureAuthentication.Owner));
             user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _placeChanges).Token));
             foreach (var account in Accounts.Accounts)
-                user.Features.AddKeyed(account.Alias, Substitute.For<IConnectedAccount>());
+            {
+                var bound = Substitute.For<IConnectedAccount>();
+                bound.Features.Returns(new FeatureCollection());
+                bound.Features.Set(Substitute.For<IInboxChangesFeature>());
+                user.Features.AddKeyed(account.Alias, bound);
+            }
             foreach (var feed in Feeds)
                 user.Features.AddKeyed(feed.Id.ToString(), Substitute.For<IFeedSource>());
             var places = Substitute.For<TayOs.Weather.IUserWeatherPlaces>();
@@ -364,6 +371,12 @@ public sealed class TodaySetupBrowserTests
             user.Features.Set(places);
             return user;
         }
+    }
+
+    private sealed class FixtureWeatherSource : ITodaySourceRequirement
+    {
+        public async Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) =>
+            (await user.WeatherPlaces.ListAsync(ct)).Count > 0;
     }
 
     private sealed class Gate

@@ -148,8 +148,12 @@ else
     [Parameter]
     public bool ShowActivePane { get; set; } = true;
 
+    [Parameter]
+    public bool? DefaultPaneConfirmed { get; set; } = true;
+
     private object? _activePaneKey;
     private string? _location;
+    private bool _landingPending;
     private (string Location, PaneDestination Destination)? _pendingDestination;
     private PaneDestination _destination = new(string.Empty);
     private ElementReference _heading;
@@ -216,20 +220,16 @@ else
         var previousTab = SelectedTabId;
         var location = Navigation.Uri;
         var locationChanged = _location != location;
-        if (_activePaneKey != ActivePaneKey || locationChanged)
+        if (_activePaneKey != ActivePaneKey || locationChanged || _landingPending)
         {
-            _destination = _pendingDestination is { } pending && pending.Location == location
+            var destination = _pendingDestination is { } pending && pending.Location == location
                 && _activePaneKey == ActivePaneKey ? pending.Destination
-                : PaneRoutes.Match(Navigation.ToBaseRelativePath(location)) ?? new(string.Empty);
+                : PaneRoutes.Match(Navigation.ToBaseRelativePath(location), DefaultPaneConfirmed);
+            _landingPending = destination is null && DefaultPaneConfirmed is null;
+            _destination = destination ?? new(string.Empty);
             _pendingDestination = null;
             _activePaneKey = ActivePaneKey;
             _location = location;
-        }
-
-        if (CurrentTab is null
-            && PaneRoutes.RootFallback(Navigation.ToBaseRelativePath(location), Tabs.Select(tab => tab.Id)) is { } fallback)
-        {
-            _destination = fallback;
         }
 
         if (locationChanged)

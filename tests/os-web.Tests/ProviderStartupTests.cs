@@ -26,6 +26,7 @@ using Npgsql;
 using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
 using TayOs.Data;
 using TayOs.Feeds;
@@ -409,20 +410,30 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var bobId = await owners.ResolveAsync("https://issuer.example.test", "bob", null, default);
         await using var alice = await OpenAsync(app, aliceId);
         await using var bob = await OpenAsync(app, bobId);
+        using var dashboard = app.Services.CreateScope();
+        var requirement = dashboard.ServiceProvider.GetServices<IPaneView>().OfType<TodayPaneView>().Single().Visibility.Requirement!;
+        var failures = dashboard.ServiceProvider.GetRequiredService<IPaneFailures>();
+        Task<bool?> TodayAvailableAsync() => requirement.ReadAsync(alice, failures,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, default);
         var settings = FeatureSettings(alice);
         Assert.False(Assert.Single(await alice.Providers.ListAsync(default), choice => choice.Provider.Id == providerId).Enabled);
         Assert.Null(await alice.ReadAccountAsync(alias, default));
+        Assert.False(await TodayAvailableAsync());
         await Assert.ThrowsAsync<ProviderDisabledException>(() => settings.SetEnabledAsync(featureId, true, default));
 
         await alice.Providers.SetEnabledAsync(providerId, true, default);
         Assert.False((await ReadTasksChoiceAsync(settings)).Enabled);
+        Assert.False(await TodayAvailableAsync());
         await alice.Providers.SetEnabledAsync(providerId, false, default);
         await alice.Providers.SetEnabledAsync(providerId, true, default);
         Assert.False((await ReadTasksChoiceAsync(settings)).Enabled);
         Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(alice));
 
+        var beforeEnable = alice.ChangeToken;
         await settings.SetEnabledAsync(featureId, true, default);
+        Assert.True(beforeEnable.HasChanged);
+        Assert.True(await TodayAvailableAsync());
         var account = Assert.Single(await alice.ReadAccountsAsync(default));
         Assert.Equal(alias, account.Alias);
         Assert.Null(account.Features.Get<ITaskWriteFeature>());
@@ -449,6 +460,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Contains(items, item => item.IsCompleted);
 
         var queued = await QueueAsync(alice);
+        var beforeDisable = alice.ChangeToken;
         if (disableProvider)
         {
             await alice.Providers.SetEnabledAsync(providerId, false, default);
@@ -460,6 +472,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             var denied = await Assert.ThrowsAsync<AccountProviderException>(() => read.ListTasksAsync(list.Key, default));
             Assert.Equal(AccountProviderFailure.NotFound, denied.Failure);
         }
+        Assert.True(beforeDisable.HasChanged);
+        Assert.False(await TodayAvailableAsync());
         Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
         Assert.Null(await alice.ReadAccountAsync(alias, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(alice));

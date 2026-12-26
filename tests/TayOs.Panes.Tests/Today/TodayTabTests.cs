@@ -1044,21 +1044,26 @@ public sealed class TodayTabTests
     }
 
     [Fact]
-    public async Task TodayIsVisibleOnlyOnceARegisteredSectionIsConfigured()
+    public async Task TodayIsUnknownOnlyWhenNoRequirementCanConfirmASource()
     {
         var user = new FakeFeatureUser(new FakeOwnerChanges(OwnerId));
-        var weather = new FakeSetupSection<WeatherSource>("weather", null);
-        var view = new TodayPaneView([new FakeSetupSection<AccountSource>("accounts", null), weather]);
+        var failed = false;
+        var view = new TodayPaneView([
+            new TestSourceRequirement(() => failed ? throw new TimeoutException() : false),
+            new TestSourceRequirement(() => user.Features.Get<WeatherSource>() is not null)]);
         Task<bool?> ReadAsync() => view.Visibility.Requirement!.ReadAsync(user, new FakeFailures(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, default);
 
         Assert.False(await ReadAsync());
+        failed = true;
+        Assert.Null(await ReadAsync());
         user.Features.Set(new WeatherSource());
         Assert.True(await ReadAsync());
+    }
 
-        user.Features.Set<WeatherSource>(null);
-        weather.Failure = new TimeoutException();
-        Assert.Null(await ReadAsync());
+    private sealed class TestSourceRequirement(Func<bool> hasSource) : ITodaySourceRequirement
+    {
+        public Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) => Task.FromResult(hasSource());
     }
 
     private sealed class FakeSetupSection<T>(string id, PaneButton? choice) : ISettingsSection where T : class

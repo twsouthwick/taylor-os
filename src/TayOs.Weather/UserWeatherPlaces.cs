@@ -8,6 +8,12 @@ using TayOs.Services.Weather;
 
 namespace TayOs.Weather;
 
+internal sealed class WeatherTodaySource : ITodaySourceRequirement
+{
+    public async Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) =>
+        (await user.WeatherPlaces.ListAsync(ct)).Count > 0;
+}
+
 /// <summary>
 /// Weather's owner link. Adds the user's place and unit store, daily forecast and saved place hosts, which load on first
 /// read rather than when the user opens.

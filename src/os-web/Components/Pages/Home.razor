@@ -26,8 +26,8 @@
     {
         <p role="status">@error</p>
     }
-    <DashboardShell Tabs="@Tabs" WorkItems="@_jobs.WorkItems"
-                    ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_jobs.Owner is not null && !_visibilityPending)" />
+    <DashboardShell Tabs="@Tabs" WorkItems="@_jobs.WorkItems" DefaultPaneConfirmed="@_paneVisibility?.DefaultPaneConfirmed"
+                    ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_paneVisibility is not null)" />
 }
 
 @code {
@@ -56,9 +56,7 @@
     private PaneDestination? _destination;
     private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _readJobLog;
     private IDisposable? _featureWatch;
-    private IReadOnlySet<string>? _hiddenPanes;
-    // Holds the active pane back until the owner's first visibility read, so a hidden default never renders.
-    private bool _visibilityPending;
+    private PaneVisibilitySnapshot? _paneVisibility;
     private int _visibilityVersion;
 
     private IReadOnlyList<DashboardTab> Tabs
@@ -83,7 +81,7 @@
                     or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite
                     or ConnectedAccountAccess.TasksWrite
                     ? (ConnectedAccountAccess)access : null
-            }, _hiddenPanes);
+            }, _paneVisibility?.HiddenPanes);
         }
     }
 
@@ -117,8 +115,7 @@
         _readJobLog = _jobs.Owner is { } owner ? (id, ct) => ReadJobLogAsync(owner, id, ct) : null;
         _featureWatch?.Dispose();
         _featureWatch = null;
-        _hiddenPanes = null;
-        _visibilityPending = false;
+        _paneVisibility = null;
         return true;
     }
 
@@ -128,7 +125,6 @@
             return Task.CompletedTask;
 
         var user = owner.User;
-        _visibilityPending = true;
         _featureWatch = ChangeToken.OnChange(() => user.ChangeToken, () => _ = InvokeAsync(async () =>
         {
             try
@@ -152,17 +148,12 @@
         var version = ++_visibilityVersion;
         try
         {
-            var hiddenPanes = await PaneViews.ReadHiddenPanesAsync(user, PaneFailures, Logger, owner.Token);
+            var visibility = await PaneViews.ReadVisibilityAsync(user, PaneFailures, Logger, owner.Token);
             if (!owner.Token.IsCancellationRequested && _visibilityVersion == version)
-                _hiddenPanes = hiddenPanes;
+                _paneVisibility = visibility;
         }
         catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
         {
-        }
-        finally
-        {
-            if (!owner.Token.IsCancellationRequested && _visibilityVersion == version)
-                _visibilityPending = false;
         }
     }
 

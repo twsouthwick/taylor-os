@@ -13,6 +13,7 @@ public static class TasksModule
         public ITayOsBuilder AddTasks()
         {
             builder.AddDbModelPlugin<TaskModel>()
+                .AddTodayAccountSource<ITaskReadFeature>()
                 .AddTodayPaperContributor<TasksPaperContributor>()
                 .AddJob<DashboardJobPayload, TaskRefresh>(TaskJobKinds.Refresh, replaySafe: true,
                     coalescing: JobCoalescing.SameKindAndConnection, connection: JobConnection.Required,

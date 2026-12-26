@@ -139,6 +139,7 @@ public static class NewsModule
             tayOs.AddNewsModel();
             tayOs.AddNewsFeedSources();
             tayOs.AddNewsAgentTools();
+            tayOs.AddTodaySourceRequirement<NewsTodaySource>();
             tayOs.AddTodayPaperContributor<NewsPaperContributor>();
             services.TryAddSingleton(TimeProvider.System);
             services.AddNewsFetching();

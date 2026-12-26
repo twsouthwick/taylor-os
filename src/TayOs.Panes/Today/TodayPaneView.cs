@@ -1,8 +1,8 @@
-using Microsoft.Extensions.DependencyInjection;
+using TayOs.Services;
 
 namespace TayOs.Components.Panes.Today;
 
-public sealed class TodayPaneView : ControlPaneView<TodayTab>, IPaneView
+public sealed class TodayPaneView(IEnumerable<ITodaySourceRequirement> sources) : ControlPaneView<TodayTab>, IPaneView
 {
     public const string PaneId = "today";
 
@@ -10,16 +10,10 @@ public sealed class TodayPaneView : ControlPaneView<TodayTab>, IPaneView
     {
     }
 
-    // Today only has something to show once the owner has configured a source that a registered Settings section supplies.
-    [ActivatorUtilitiesConstructor]
-    public TodayPaneView(IEnumerable<ISettingsSection> sections)
-    {
-        Visibility = SettingsSections.AnyConfigured(sections) is { } configured ? new(configured) : PaneVisibility.Always;
-    }
-
     public override string Id => PaneId;
     public override string Title => "Today";
     public override string Icon => "◷";
     public bool IsDefaultRoute => true;
-    public PaneVisibility Visibility { get; }
+    public PaneVisibility Visibility { get; } = new(UserFeatureRequirement.Any(sources
+        .Select<ITodaySourceRequirement, Func<ITayOsUser, CancellationToken, Task<bool>>>(static source => source.HasSourceAsync)));
 }

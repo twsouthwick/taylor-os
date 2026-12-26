@@ -105,12 +105,20 @@ public sealed class PaneRoutes
         }
     }
 
-    public PaneDestination? Match(string relativeUri)
+    public PaneDestination? Match(string relativeUri) => Match(relativeUri, defaultPaneConfirmed: true);
+
+    /// <summary>Matches the path after checking default-pane availability. Null means that check is pending.</summary>
+    public PaneDestination? Match(string relativeUri, bool? defaultPaneConfirmed)
     {
         var end = relativeUri.AsSpan().IndexOfAny('?', '#');
         var path = end >= 0 ? relativeUri[..end] : relativeUri;
         if (path.Length == 0)
-            return _default is null ? null : new(_default.Id);
+            return defaultPaneConfirmed switch
+            {
+                true when _default is not null => new(_default.Id),
+                false => _setup?.LandingDestination,
+                _ => null,
+            };
 
         var segments = path.Split('/');
         if (segments.Any(segment => !IsSafeSegment(segment)) || !_bySegment.TryGetValue(segments[0], out var pane))
@@ -124,19 +132,6 @@ public sealed class PaneRoutes
                 return bound;
 
         return null;
-    }
-
-    /// <summary>
-    /// The root path's destination when its default pane is hidden: the setup landing, if it is among the
-    /// <paramref name="available"/> panes.
-    /// </summary>
-    public PaneDestination? RootFallback(string relativeUri, IEnumerable<string> available)
-    {
-        var end = relativeUri.AsSpan().IndexOfAny('?', '#');
-        if ((end >= 0 ? end : relativeUri.Length) != 0 || _setup is null)
-            return null;
-        var panes = available.ToHashSet(StringComparer.Ordinal);
-        return _default is not null && !panes.Contains(_default.Id) && panes.Contains(_setup.Id) ? _setup.LandingDestination : null;
     }
 
     /// <summary>The default pane's ID, such as for a link back to it.</summary>
