@@ -505,11 +505,14 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         const string providerId = "test-provider";
         const string alias = "sample:test-provider";
         await using var database = await fixture.CreateEmptyAsync();
-        await using var app = DashboardHost.Build(NewBuilder(database.ConnectionString));
+        var builder = NewBuilder(database.ConnectionString, new() { ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test" });
+        RegisterSyncProvider(builder.TayOs);
+        await using var app = DashboardHost.Build(builder);
         await app.StartAsync();
         var owner = await app.Services.GetRequiredService<AppUserStore>()
             .ResolveAsync("https://issuer.example.test", "sample-dashboard-owner", null, default);
-        await using var user = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
+        await using var scope = await app.Services.CreateUserScopeAsync(owner);
+        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
         await user.Providers.SetEnabledAsync(providerId, true, default);
         var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(
             user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
@@ -526,9 +529,21 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Empty((await today.GetTodayAsync(default)).Mailboxes);
         Assert.Empty((await inbox.GetOverviewAsync(query, default)).Mailboxes);
 
+        var provider = SyncProvider.ProviderKind;
+        await user.Providers.SetEnabledAsync(provider.Id, true, default);
+        var accounts = scope.ServiceProvider.GetRequiredService<AccountConnections>();
+        Assert.Equal("connected", await accounts.SaveAsync(provider.Id, null,
+            new("synthetic-subject", "Calendar only"), new("synthetic-access", "synthetic-refresh",
+                TimeProvider.System.GetUtcNow().AddHours(1), SyncProvider.ClientId), default, ConnectedAccountAccess.CalendarRead));
+        var calendarOnly = Assert.Single(await user.ReadAccountsAsync(default), account => account.Provider.Id == provider.Id);
+        var todayGap = Assert.Single((await today.GetTodayAsync(default)).Mailboxes);
+        var inboxGap = Assert.Single((await inbox.GetOverviewAsync(query, default)).Mailboxes);
+        Assert.Equal((calendarOnly.Alias, false), (todayGap.Alias, todayGap.CanReadMail));
+        Assert.Equal((calendarOnly.Alias, false), (inboxGap.Alias, inboxGap.CanReadMail));
+
         await settings.SetEnabledAsync("mail", true, default);
-        var todayMailbox = Assert.Single((await today.GetTodayAsync(default)).Mailboxes);
-        var inboxMailbox = Assert.Single((await inbox.GetOverviewAsync(query, default)).Mailboxes);
+        var todayMailbox = Assert.Single((await today.GetTodayAsync(default)).Mailboxes, mailbox => mailbox.CanReadMail);
+        var inboxMailbox = Assert.Single((await inbox.GetOverviewAsync(query, default)).Mailboxes, mailbox => mailbox.CanReadMail);
         Assert.Equal((alias, "Test provider"), (todayMailbox.Alias, todayMailbox.ProviderLabel));
         Assert.Equal((alias, "Test provider"), (inboxMailbox.Alias, inboxMailbox.ProviderLabel));
     }

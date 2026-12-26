@@ -30,7 +30,8 @@ internal static class MailPaneInputs
             if (user.Features.Get<IUserMail>() is { } mail)
             {
                 var settings = services.GetRequiredService<ConnectedAccountSettings>();
-                user.Features.Set<IMailPaneInbox>(new MailPaneInbox(mail.Inbox, settings, mail.Similarity));
+                user.Features.Set<IMailPaneInbox>(new MailPaneInbox(mail.Inbox, settings,
+                    ActivatorUtilities.CreateInstance<ConnectedAccountAccessGaps>(services, user), mail.Similarity));
                 user.Features.Set<IMailPaneCleanup>(new MailPaneCleanup(mail.CleanupPlans, mail.CleanupInstructions));
                 user.Features.Set<IMailboxSelection>(new MailboxSelectionInput(mail.Selection, new MailboxToolsFactory(mail.Operations)));
                 user.Features.Set<IInboxBriefingInputs>(new InboxBriefingPaneInputs(mail.Briefings, mail.Content,
@@ -54,7 +55,8 @@ internal static class MailPaneInputs
         private MailboxSelection Describe(string alias) => new(alias, factory.Create(alias).MailboxStatus());
     }
 
-    private sealed class MailPaneInbox(IMailInbox store, ConnectedAccountSettings accounts, IMessageSimilarity? similarity = null)
+    private sealed class MailPaneInbox(IMailInbox store, ConnectedAccountSettings accounts, IConnectedAccountAccessGaps gaps,
+        IMessageSimilarity? similarity)
         : IMailPaneInbox
     {
         private const int SimilarLimit = 10;
@@ -83,7 +85,7 @@ internal static class MailPaneInputs
             {
                 InboxLimit = query.InboxLimit ?? InboxQuery.PageSize
             }, ct);
-            return new(ToPaneMailboxes(result.Mailboxes, accounts),
+            return new(await ToPaneMailboxesAsync(result.Mailboxes, accounts, gaps, ct),
                 result.Groups.Select(page => ToPanePage(page, ToPaneGroup(page.Group))).ToArray(), result.NeedsYouTotal)
             {
                 Inbox = new(result.Inbox.Total, result.Inbox.Messages.Select(ToPaneMessage).ToArray())

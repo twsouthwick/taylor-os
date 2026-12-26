@@ -27,12 +27,13 @@ internal static class TodayPaneInputs
     }
 
     private sealed class TodayPaneInbox(IMailInbox store, IInboxBriefings briefings, ILogger<TodayPaneInbox> logger,
-        ConnectedAccountSettings accounts, ITransientFailureDetector transientFailures) : ITodayPaneInbox
+        ConnectedAccountSettings accounts, ITransientFailureDetector transientFailures, IConnectedAccountAccessGaps gaps) : ITodayPaneInbox
     {
         internal static void Attach(ITayOsUser user, IServiceProvider services)
         {
             if (user.Features.Get<IUserMail>() is { } mail)
-                user.Features.Set<ITodayPaneInbox>(ActivatorUtilities.CreateInstance<TodayPaneInbox>(services, mail.Inbox, mail.Briefings));
+                user.Features.Set<ITodayPaneInbox>(ActivatorUtilities.CreateInstance<TodayPaneInbox>(services, mail.Inbox, mail.Briefings,
+                    ActivatorUtilities.CreateInstance<ConnectedAccountAccessGaps>(services, user)));
         }
 
         public async Task<PaneInboxToday> GetTodayAsync(CancellationToken ct)
@@ -61,7 +62,7 @@ internal static class TodayPaneInputs
                     logger.LogWarning("Could not load optional Today briefing details ({FailureType}).", ex.GetType().Name);
                 }
             }
-            return new(ToPaneMailboxes(result.Mailboxes, accounts), page with { Messages = messages });
+            return new(await ToPaneMailboxesAsync(result.Mailboxes, accounts, gaps, ct), page with { Messages = messages });
         }
 
         public async Task<Func<CancellationToken, Task<bool>>?> DismissAsync(PaneInboxMessage message,
