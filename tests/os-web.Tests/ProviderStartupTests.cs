@@ -193,10 +193,12 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Empty(services.GetRequiredService<ConnectedAccountSettings>().Diagnostics);
         string[] expectedAccountProviders = provider is ConnectedAccountProviders.Google or ConnectedAccountProviders.Graph
             ? [provider] : [];
+        var opened = services.GetRequiredService<ITayOsUser>();
+        var accounts = Assert.IsAssignableFrom<IAccountsPaneSource>(opened.Features.Get<IAccountsPaneSource>());
         Assert.Equal(expectedAccountProviders.Select(id => $"/auth/accounts/{id}/connect"),
-            services.GetRequiredService<IAccountsPaneSource>().EnabledProviders.Select(account => account.ConnectAction));
+            accounts.EnabledProviders.Select(account => account.ConnectAction));
         Assert.Equal(provider == "rss", services.GetServices<IDbFeedStateCleanup>().Any());
-        Assert.Empty(services.GetRequiredService<ITayOsUser>().Feeds);
+        Assert.Empty(opened.Feeds);
         // News starts and reads the owner's sources whether or not a feed provider is installed.
         Assert.Empty(await services.GetRequiredService<INewsSubscriptionStore>().ListAsync(ct));
         Assert.Empty(await services.GetRequiredKeyedService<AgentToolScopeProvider>(typeof(AgentFeedResource)).ListAsync(ct));

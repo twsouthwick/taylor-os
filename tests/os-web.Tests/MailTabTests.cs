@@ -31,13 +31,11 @@ public sealed class MailTabTests(PostgresFixture postgres)
 
         await using var context = new BunitContext();
         context.Services.AddSingleton(TestAccountProviders.Settings());
-        context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
-        AddMail(context, test);
-        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs().AddMailPaneInputs();
-        context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
+        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs();
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
+        await AddMailAsync(context, test, orchestrator);
         var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext() with { OwnerId = ownerId }));
 
         // Find and click on the renderer's dispatcher so a concurrent re-render cannot replace the handler.
@@ -82,13 +80,11 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await using var context = new BunitContext();
         context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         context.Services.AddSingleton(TestAccountProviders.Settings());
-        context.Services.AddSingleton(test.Orchestrator);
-        AddMail(context, test);
-        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs().AddMailPaneInputs();
-        context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
+        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs();
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
+        await AddMailAsync(context, test, test.Orchestrator);
         var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext() with { OwnerId = test.OwnerId }));
 
         // The message list shows one folder at a time; the rail counts every folder.
@@ -140,15 +136,13 @@ public sealed class MailTabTests(PostgresFixture postgres)
 
         await using var context = new BunitContext();
         context.Services.AddSingleton(TestAccountProviders.Settings());
-        context.Services.AddSingleton(test.Orchestrator);
         var poll = new FakeTimeProvider();
         var changes = new CurrentUserChanges(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance), TestUsers.User(test.OwnerId));
-        AddMail(context, test, changes);
-        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs().AddMailPaneInputs();
+        context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs();
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
-        context.Services.AddSingleton<IOwnerChanges>(changes);
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
+        await AddMailAsync(context, test, test.Orchestrator, changes);
         test.Faults.Arm(sql => sql.Contains("inbox_sync_states", StringComparison.Ordinal));
         var paneContext = EmptyPaneContext() with { OwnerId = test.OwnerId };
         var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, paneContext));
@@ -168,20 +162,14 @@ public sealed class MailTabTests(PostgresFixture postgres)
 
     // The signed-in owner's mail module services, as the dashboard's pane inputs resolve them, and the user the dashboard
     // cascades, watching changes through the given clock when one is passed.
-    private static void AddMail(BunitContext context, InboxDatabaseTest test, IOwnerChanges? changes = null)
+    private static async Task AddMailAsync(BunitContext context, InboxDatabaseTest test, IAgentOrchestratorService jobs,
+        IOwnerChanges? changes = null)
     {
-        context.Services.AddSingleton(new MailboxToolsFactory(test.Alice.GetRequiredService<IMailboxOperationStore>()));
-        context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
-        if (changes is null)
-            context.Services.AddCascadingValue(_ => test.Alice.GetRequiredService<ITayOsUser>());
-        else
-            context.CascadeUser(test.OwnerId, changes);
-        context.Services.AddSingleton(test.Alice.GetRequiredService<IMailboxSelectionStore>());
-        foreach (var service in new[] { typeof(IMailInbox), typeof(IMessageSimilarity), typeof(ICleanupPlans), typeof(ICleanupInstructions),
-            typeof(IInboxBriefings), typeof(IInboxTriage), typeof(IMailContentSource), typeof(IMessageDigests), typeof(IMailFolderBrowsing) })
-        {
-            context.Services.AddSingleton(service, test.Alice.GetRequiredService(service));
-        }
+        var opened = test.Alice.GetRequiredService<ITayOsUser>();
+        var user = context.CascadeUser(test.OwnerId, changes ?? opened.Changes);
+        user.Features.Set(opened.Mail);
+        user.Features.Set(jobs);
+        await new MailPaneInputs.Link().BindAsync(user, context.Services);
     }
 
     private sealed class BlockingOrchestrator : IAgentOrchestratorService

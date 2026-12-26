@@ -119,16 +119,27 @@ public sealed class CopilotSessionExportTests
         Assert.Empty(store.SessionReads);
     }
 
+    [Fact]
+    public async Task AnAuthorizedRequestWithoutAnOpenedUserIsRejected()
+    {
+        var store = new FakeStore();
+        var session = store.Add(Alice, CopilotSessionStatus.Completed);
+        await using var app = await StartAsync(store, openUser: false);
+        using var client = await SignInAsync(app, Alice);
+
+        using var response = await client.GetAsync(CopilotSessionExport.Url(session));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(store.SessionReads);
+    }
+
     private const string OwnerPolicy = "synthetic-owner";
     private const string OwnerClaim = "synthetic_owner";
 
-    private static async Task<WebApplication> StartAsync(FakeStore store)
+    private static async Task<WebApplication> StartAsync(FakeStore store, bool openUser = true)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
-        builder.Services.AddScoped<RequestUser>();
-        builder.Services.AddScoped<ICopilotSessionReader>(sp => sp.GetRequiredService<RequestUser>().User?.CopilotSessions
-            ?? throw new InvalidOperationException("No user was opened for the request."));
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
             options.Events.OnRedirectToLogin = context =>
             {
@@ -142,9 +153,9 @@ public sealed class CopilotSessionExportTests
         // Stands in for the host opening the signed-in owner's user, with the session reader the AI link adds.
         app.Use(async (context, next) =>
         {
-            if (Guid.TryParse(context.User.FindFirst(OwnerClaim)?.Value, out var owner))
+            if (openUser && Guid.TryParse(context.User.FindFirst(OwnerClaim)?.Value, out var owner))
             {
-                context.RequestServices.GetRequiredService<RequestUser>().User = store.Open(owner);
+                context.Features.Set<ITayOsUser>(store.Open(owner));
             }
             await next(context);
         });
@@ -234,11 +245,6 @@ public sealed class CopilotSessionExportTests
             public Task<IReadOnlyList<CopilotSessionView>> ListAsync(int limit, CancellationToken ct) =>
                 throw new NotSupportedException();
         }
-    }
-
-    private sealed class RequestUser
-    {
-        public ITayOsUser? User { get; set; }
     }
 
     private sealed record User(Guid Id, IFeatureCollection Features) : ITayOsUser

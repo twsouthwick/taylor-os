@@ -2,16 +2,12 @@
 @page "/{*PanePath:nonfile}"
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
 @using Microsoft.AspNetCore.Components
-@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Primitives
 @using TayOs.Accounts
 @using TayOs.Components.Panes
 @using TayOs.Models
 @using TayOs.Services
 @implements IAsyncDisposable
-@inject IAgentOrchestratorService Orchestrator
-@inject IOwnerChanges OwnerChanges
-@inject IJobLogReader JobLogs
 @inject ILogger<Home> Logger
 @inject PaneViewManager PaneViews
 @inject PaneRoutes PaneRoutes
@@ -39,9 +35,6 @@
     public string? PanePath { get; set; }
 
     [CascadingParameter]
-    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
-
-    [CascadingParameter]
     private ITayOsUser? User { get; set; }
 
     [SupplyParameterFromQuery(Name = "accounts")]
@@ -61,7 +54,6 @@
 
     private DashboardJobWatcher _jobs = default!;
     private PaneDestination? _destination;
-    private Task<AuthenticationState>? _authentication;
     private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _readJobLog;
     private IDisposable? _featureWatch;
     private IReadOnlySet<string>? _hiddenPanes;
@@ -95,7 +87,7 @@
         }
     }
 
-    protected override void OnInitialized() => _jobs = new(Orchestrator, OwnerChanges, Logger, TransientFailures);
+    protected override void OnInitialized() => _jobs = new(Logger, TransientFailures);
 
     protected override async Task OnParametersSetAsync()
     {
@@ -106,30 +98,7 @@
             return;
         }
 
-        var authentication = AuthenticationStateTask;
-        if (ReferenceEquals(_authentication, authentication))
-        {
-            return;
-        }
-
-        _authentication = authentication;
-        if (!authentication.IsCompletedSuccessfully)
-        {
-            ChangeOwner(null);
-        }
-
-        Guid? ownerId;
-        try
-        {
-            ownerId = OwnerIdentity.GetOwnerId((await authentication).User);
-        }
-        catch (Exception exception) when (!ReferenceEquals(_authentication, authentication))
-        {
-            Logger.LogDebug(exception, "Discarding a failed authentication task that is no longer current.");
-            return;
-        }
-
-        if (ReferenceEquals(_authentication, authentication) && ChangeOwner(ownerId))
+        if (ChangeOwner(User))
         {
             await Task.WhenAll(_jobs.LoadInitialAsync(), WatchPaneVisibilityAsync());
         }
@@ -138,9 +107,9 @@
     protected override void OnAfterRender(bool firstRender) =>
         _jobs.StartWatching(() => InvokeAsync(StateHasChanged), DispatchExceptionAsync);
 
-    private bool ChangeOwner(Guid? ownerId)
+    private bool ChangeOwner(ITayOsUser? user)
     {
-        if (!_jobs.SetOwner(ownerId))
+        if (!_jobs.SetOwner(user))
         {
             return false;
         }
@@ -155,9 +124,10 @@
 
     private Task WatchPaneVisibilityAsync()
     {
-        if (_jobs.Owner is not { } owner || User is not { } user || user.Id != owner.Id)
+        if (_jobs.Owner is not { } owner)
             return Task.CompletedTask;
 
+        var user = owner.User;
         _visibilityPending = true;
         _featureWatch = ChangeToken.OnChange(() => user.ChangeToken, () => _ = InvokeAsync(async () =>
         {
@@ -196,8 +166,8 @@
         }
     }
 
-    private Task CancelAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async ct =>
-        await Orchestrator.CancelAsync(item.Id, ct)
+    private Task CancelAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async (jobs, ct) =>
+        await jobs.CancelAsync(item.Id, ct)
             ? JobActionSuccess("Cancellation requested.", item.Id)
             : new("This job is no longer cancellable.", NotificationSeverity.Error));
 
@@ -207,7 +177,7 @@
         try
         {
             read.Token.ThrowIfCancellationRequested();
-            var job = await Orchestrator.GetByIdAsync(id, read.Token);
+            var job = await owner.User.Jobs.GetByIdAsync(id, read.Token);
             return read.IsCancellationRequested ? null : job;
         }
         catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
@@ -231,7 +201,7 @@
         using var read = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
         try
         {
-            var entries = await JobLogs.ReadAsync(id, read.Token);
+            var entries = await owner.User.JobLogs.ReadAsync(id, read.Token);
             return read.IsCancellationRequested ? null : entries;
         }
         catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
@@ -245,15 +215,16 @@
         }
     }
 
-    private Task RetryAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async ct =>
-        await Orchestrator.RetryAsync(item.Id, ct) is { } retry
+    private Task RetryAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async (jobs, ct) =>
+        await jobs.RetryAsync(item.Id, ct) is { } retry
             ? JobActionSuccess("Retry is recorded in Queue.", retry.Id)
             : new("This job cannot be retried.", NotificationSeverity.Error));
 
     private static PaneNotification JobActionSuccess(string message, string jobId) =>
         new(message, NotificationSeverity.Success, new("View in Queue", PaneDestination.WorkstreamJob(jobId)));
 
-    private async Task RunJobActionAsync(DashboardJobWatcher.OwnerScope? owner, Func<CancellationToken, Task<PaneNotification>> action)
+    private async Task RunJobActionAsync(DashboardJobWatcher.OwnerScope? owner,
+        Func<IAgentOrchestratorService, CancellationToken, Task<PaneNotification>> action)
     {
         if (owner is null || owner.Token.IsCancellationRequested)
         {
@@ -262,7 +233,7 @@
 
         try
         {
-            var notification = await action(owner.Token);
+            var notification = await action(owner.User.Jobs, owner.Token);
             if (!owner.Token.IsCancellationRequested)
             {
                 await Notifications.ShowAsync(notification);
@@ -285,7 +256,6 @@
 
     public ValueTask DisposeAsync()
     {
-        _authentication = null;
         _featureWatch?.Dispose();
         return _jobs?.DisposeAsync() ?? ValueTask.CompletedTask;
     }

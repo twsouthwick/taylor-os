@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.Logging;
 using TayOs.Models;
@@ -14,7 +13,7 @@ internal sealed class NewsSourcesSettingsState(
     INewsSubscriptionStore subscriptions,
     INewsCredentialSettings credentials,
     INewsPublisherSettings publishers,
-    IAgentOrchestratorService orchestrator,
+    IAgentOrchestratorService? orchestrator,
     IPaneFailures failures,
     ILogger logger,
     INewsSourceHelpers? sourceHelpers = null) : IDisposable
@@ -78,17 +77,15 @@ internal sealed class NewsSourcesSettingsState(
     public string? ListTitle(NewsSubscriptionView feed) => feed.OpmlListId is { } id
         ? OpmlLists.FirstOrDefault(list => list.Id == id)?.Title ?? "a followed OPML list" : null;
 
-    public async Task InitializeAsync(ClaimsPrincipal user, IReadOnlyList<WorkItemProgress> workItems)
+    public async Task InitializeAsync(Guid owner, IReadOnlyList<WorkItemProgress> workItems)
     {
         _workItems = workItems;
-        Owner = OwnerIdentity.GetOwnerId(user);
-        if (Owner is null)
-        {
-            Error = "Sign in to manage subscriptions.";
-            return;
-        }
+        Owner = owner;
         await RunAsync(ReloadAsync);
     }
+
+    private IAgentOrchestratorService Jobs => orchestrator
+        ?? throw new InvalidOperationException("The News user's job feature is unavailable.");
 
     /// <summary>Reloads after a refresh job changes state, keeping the current notice.</summary>
     public async Task SyncJobsAsync(IReadOnlyList<WorkItemProgress> workItems)
@@ -116,7 +113,7 @@ internal sealed class NewsSourcesSettingsState(
 
     public Task RefreshAsync() => RunAsync(async (_, ct) =>
     {
-        var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
+        var job = await Jobs.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
             NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
         Status = job.IsTerminal ? job.Message : "Feed refresh requested. See Queue for details.";
     });
@@ -189,7 +186,7 @@ internal sealed class NewsSourcesSettingsState(
         {
             if (!ct.IsCancellationRequested)
                 SetupResult = $"List followed from {SourceName(url)}.";
-            var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
+            var job = await Jobs.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
                 NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
             Status = job.IsTerminal
                 ? "Following the list. Its feeds will be added on the next refresh."

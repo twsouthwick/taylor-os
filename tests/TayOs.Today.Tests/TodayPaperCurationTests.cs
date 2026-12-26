@@ -409,6 +409,43 @@ public sealed class TodayPaperCurationTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PaperDoesNotArchiveNonArchiveableTaskTitlesOrCounts(bool includeRealTasks)
+    {
+        TaskDue overdue = new DateDue(new(2026, 12, 20));
+        var sample = TaskSnapshot("sample-account", TaskSourceStatus.Fresh,
+            ("Sample 1", overdue, false),
+            ("Sample 2", overdue, false),
+            ("Sample 3", overdue, false),
+            ("Sample 4", overdue, false),
+            ("Sample 5", overdue, false)) with { CanArchive = false };
+        var real = TaskSnapshot(TaskSourceStatus.Fresh,
+            ("Real task due today", new DateDue(new(2026, 12, 21)), false));
+        await using var services = TaskServices(includeRealTasks ? [sample, real] : [sample]);
+        var edition = await Source(services).ReadAsync(Pacific, null, default);
+        var owner = Assert.Single(services.GetServices<ITodayPaperContributor>());
+        var curation = new CurationHost(edition, "", [], extra: owner);
+
+        if (includeRealTasks)
+        {
+            var saved = TodayPaperSnapshot.ReadEdition((await curation.RunAsync()).Result)!;
+            var tasks = Assert.Single(saved.Sections).Content;
+            Assert.Equal(0, tasks.MoreCount);
+            Assert.Equal("Real task due today", Assert.IsType<PaperArticle>(Assert.Single(tasks.Items)).Title);
+        }
+        else
+        {
+            var tasks = Assert.Single(edition.Sections).Content;
+            Assert.Equal(0, tasks.MoreCount);
+            Assert.Empty(tasks.Items);
+            var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
+            Assert.Equal("today_paper_empty", failure.ErrorCode);
+        }
+        Assert.Empty(curation.Chat.Sent);
+    }
+
+    [Theory]
     [InlineData(null, PaperSourceState.Disabled)]
     [InlineData(TaskSourceStatus.Unavailable, PaperSourceState.Failed)]
     [InlineData(TaskSourceStatus.Reconnect, PaperSourceState.Failed)]
@@ -441,9 +478,13 @@ public sealed class TodayPaperCurationTests
     }
 
     private static TaskSourceSnapshot TaskSnapshot(TaskSourceStatus status,
+        params (string Title, TaskDue? Due, bool Completed)[] items) =>
+        TaskSnapshot("test-account", status, items);
+
+    private static TaskSourceSnapshot TaskSnapshot(string accountAlias, TaskSourceStatus status,
         params (string Title, TaskDue? Due, bool Completed)[] items)
     {
-        var list = new TaskListKey("test-account", "test-list");
+        var list = new TaskListKey(accountAlias, "test-list");
         return new(new(Guid.NewGuid(), list.AccountAlias, Guid.NewGuid()), "Private account", false, status,
             status is TaskSourceStatus.Fresh or TaskSourceStatus.Stale ? Now : null,
             [new(new(list, "Private list"), items.Select((item, i) =>

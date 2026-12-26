@@ -40,9 +40,11 @@ public sealed class TodayTabTests
         var calendars = new FakeCalendars(Account(("work", "Work", [])));
         var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
         await using var context = CreateContext(calendars, inbox, orchestrator, features: features);
-        context.Services.AddSingleton<IInboxBriefingInputs>(_ => mail ? new FakeBriefing() : throw new InvalidOperationException("Mail is disabled."));
         if (mail)
+        {
+            context.Services.AddSingleton<IInboxBriefingInputs>(new FakeBriefing());
             context.Services.AddPaneView<MailPaneView>();
+        }
         var tab = Render(context);
 
         Assert.Empty(tab.FindAll("[role=toolbar] a[href='today/paper']"));
@@ -188,10 +190,10 @@ public sealed class TodayTabTests
                 tab.FindAll("#today-setup-heading ~ * a, .today-setup a").Select(link => (link.TextContent, link.GetAttribute("data-action"))));
         }
 
-        await using var nothing = CreateContext();
+        await using var nothing = CreateContext(cascadeUser: false);
         var changes = new FakeOwnerChanges(OwnerId);
         nothing.Services.AddSingleton<IOwnerChanges>(changes)
-            .AddCascadingValue<ITayOsUser>(_ => new FakeFeatureUser(changes))
+            .AddCascadingValue<ITayOsUser>(services => new FakeFeatureUser(changes).AddPaneFeatures(services))
             .AddSingleton<ISettingsSection>(new FakeSetupSection<AccountSource>("accounts", null))
             .AddPaneView<SettingsPaneView>();
         var empty = Render(nothing, OwnerContext());
@@ -394,8 +396,8 @@ public sealed class TodayTabTests
     [Fact]
     public async Task ReloadsModuleCardsWhenTheCurrentOwnerChanges()
     {
-        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
-        var currentUser = new TestCurrentUser(OwnerId, context.Services);
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false), cascadeUser: false);
+        var currentUser = new TestCurrentUser(OwnerId, new FakeOwnerChanges(OwnerId));
         var contributor = new FakeTodayCardContributor("module-owner", TodayCardPlacement.Side, 0, [],
             _ => Task.FromResult<Card?>(Card.Create().Text($"Owner {currentUser.Id}").Build()));
         context.Services.AddSingleton<ITodayCardContributor>(contributor);
@@ -646,9 +648,8 @@ public sealed class TodayTabTests
             new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, []))), orchestrator);
         var services = context.Services;
         await using var state = new TodayPaneState(services.GetRequiredService<ICalendarPaneSource>(), services.GetRequiredService<ITodayPaneInbox>(),
-            orchestrator, services.GetRequiredService<IPaneFailures>(), services.GetRequiredService<TimeProvider>(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Task.FromResult(new AuthenticationState(new ClaimsPrincipal(
-                new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, OwnerId.ToString())], "test")))));
+            services.GetRequiredService<IPaneFailures>(), services.GetRequiredService<TimeProvider>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, new TestCurrentUser(OwnerId, services));
         await state.LoadAsync([], () => Task.CompletedTask);
         IReadOnlyList<WorkItemProgress> jobs =
             [Job("cal", CalendarJobKinds.SyncCalendar, "outlook-1", WorkItemStatus.Running), Job("old", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Failed)];
@@ -869,22 +870,23 @@ public sealed class TodayTabTests
     }
 
     private static BunitContext CreateContext(FakeCalendars? calendars = null, FakeInbox? inbox = null,
-        FakeOrchestrator? orchestrator = null, string zone = "UTC", TodayPaneFeatures? features = null)
+        FakeOrchestrator? orchestrator = null, string zone = "UTC", TodayPaneFeatures? features = null, bool cascadeUser = true)
     {
         features ??= BothSources;
         var context = new BunitContext();
         context.Services.AddSingleton(features);
-        context.Services.AddSingleton<ICalendarPaneSource>(_ => features.Calendar ? calendars ?? new FakeCalendars([])
-            : throw new InvalidOperationException("Calendar is disabled."));
-        context.Services.AddSingleton<ITodayPaneInbox>(_ => features.Mail
-            ? inbox ?? new FakeInbox(new PaneInboxToday([], new(PaneInboxGroup.NeedsYou, 0, [])))
-            : throw new InvalidOperationException("Mail is disabled."));
+        if (features.Calendar)
+            context.Services.AddSingleton<ICalendarPaneSource>(calendars ?? new FakeCalendars([]));
+        if (features.Mail)
+            context.Services.AddSingleton<ITodayPaneInbox>(inbox ?? new FakeInbox(new PaneInboxToday([], new(PaneInboxGroup.NeedsYou, 0, []))));
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddSingleton<TimeProvider>(new FixedTime());
         context.Services.AddLogging();
         context.Services.AddPaneView<TodayPaneView>();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
+        if (cascadeUser)
+            context.AddCurrentUser(OwnerId);
         context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult(zone);
         PaneCardTests.SetupPreferences(context);
         return context;
@@ -897,12 +899,12 @@ public sealed class TodayTabTests
     private static (BunitContext, FakeOwnerChanges, FakeFeatureUser, FakeSetupSection<WeatherSource>, FakeSetupSection<FeedSource>) SetupContext(
         bool accounts, bool provider = true, FakeInbox? inbox = null)
     {
-        var context = CreateContext(new FakeCalendars([]), inbox);
+        var context = CreateContext(new FakeCalendars([]), inbox, cascadeUser: false);
         var changes = new FakeOwnerChanges(OwnerId);
         var user = new FakeFeatureUser(changes);
         if (accounts)
             user.Features.AddKeyed("work", new AccountSource());
-        context.Services.AddSingleton<IOwnerChanges>(changes).AddCascadingValue<ITayOsUser>(_ => user);
+        context.Services.AddSingleton<IOwnerChanges>(changes).AddCascadingValue<ITayOsUser>(services => user.AddPaneFeatures(services));
         var account = new FakeSetupSection<AccountSource>("accounts", provider
             ? new("Connect an account", default) { Href = "./settings/accounts/add?returnTo=", SameTab = true, Kind = PaneActionKind.Primary }
             : null);

@@ -185,11 +185,12 @@ public sealed class WeatherPaneSourceTests
         var failures = Substitute.For<IPaneFailures>();
         failures.IsSavedDataUnavailable(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is InvalidOperationException);
         var owner = Substitute.For<ITayOsUser>();
+        owner.Id.Returns(Owner);
         owner.Features.Returns(new FeatureCollection());
         owner.Features.Set(saved);
         owner.Features.Set(places);
         var changes = Substitute.For<IOwnerChangePublisher>();
-        return (new(search, owner, new TestCurrentUser(Owner), changes, new FakeTimeProvider(Now), failures), places, search, place,
+        return (new(search, owner, changes, new FakeTimeProvider(Now), failures), places, search, place,
             changes);
     }
 }

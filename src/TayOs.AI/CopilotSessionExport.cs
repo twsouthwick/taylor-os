@@ -26,8 +26,12 @@ public static class CopilotSessionExport
     public static IEndpointConventionBuilder MapCopilotSessionExport(this IEndpointRouteBuilder app, string authorizationPolicy) =>
         app.MapGet($"{RoutePrefix}/{{sessionId:guid}}/export", ExportAsync).RequireAuthorization(authorizationPolicy);
 
-    private static async Task<IResult> ExportAsync(Guid sessionId, HttpContext context, ICopilotSessionReader store)
+    private static async Task<IResult> ExportAsync(Guid sessionId, HttpContext context)
     {
+        if (context.Features.Get<ITayOsUser>() is not { } user)
+            return Results.Unauthorized();
+
+        var store = user.CopilotSessions;
         if (await store.GetAsync(sessionId, context.RequestAborted) is not { } session)
         {
             return Results.NotFound();

@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using TayOs.Tests;
+using TayOs.Tests.Fakes;
 
 namespace TayOs.Tests.Infrastructure;
 
@@ -55,20 +56,14 @@ internal sealed class PassThroughSharedCache : ISharedCache
         ValueTask.CompletedTask;
 }
 
-/// <summary>Registers the News pane's production inputs from the module, with the host's failure classification.</summary>
+/// <summary>Hands the News pane an opened user and the host's failure classification.</summary>
 internal static class NewsPaneTestServices
 {
     internal static void UseNewsUser(this BunitContext context, ITayOsUser user)
     {
+        user.Features.Set<TayOs.Components.Panes.News.INewsDigestRuns>(new UnexpectedNewsDigestStart());
         context.Services.AddCascadingValue(_ => user);
         context.Services.TryAddSingleton<TayOs.Components.Panes.IPaneFailures, TestPaneFailures>();
-        context.Services.TryAddSingleton(_ => user.News.Subscriptions);
-        context.Services.TryAddSingleton(_ => user.News.CredentialSettings);
-        context.Services.TryAddSingleton(_ => user.News.Publishers);
-        context.Services.TryAddSingleton(_ => user.News.SourceHelpers);
-        context.Services.TryAddSingleton(_ => user.News.GroupedDigest);
-        context.Services.TryAddSingleton(_ => user.News.Preferences);
-        context.Services.TryAddSingleton(_ => user.Jobs);
     }
 
     private sealed class TestPaneFailures : TayOs.Components.Panes.IPaneFailures

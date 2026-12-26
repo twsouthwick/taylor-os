@@ -11,8 +11,8 @@ namespace TayOs.Components.Panes.Tasks;
 
 public sealed class TasksTab : ControlPane
 {
-    [Inject] private ITasksPaneInputs Inputs { get; set; } = default!;
-    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
+    private ITasksPaneInputs Inputs => RequireUserFeature<ITasksPaneInputs>();
+    private IAgentOrchestratorService Orchestrator => RequireUserFeature<IAgentOrchestratorService>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private PaneRoutes Routes { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;

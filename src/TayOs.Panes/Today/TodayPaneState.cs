@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Logging;
 using TayOs.Models;
 using TayOs.Services;
@@ -9,9 +8,12 @@ namespace TayOs.Components.Panes.Today;
 /// Loads the owner's saved calendars and Inbox for Today, queues due background calendar refreshes and runs the
 /// pane's actions. Inbox dispositions change only Taylor OS state.
 /// </summary>
-public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInbox? inbox, IAgentOrchestratorService orchestrator,
-    IPaneFailures failures, TimeProvider clock, ILogger logger, Task<AuthenticationState> authentication) : IAsyncDisposable
+public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInbox? inbox,
+    IPaneFailures failures, TimeProvider clock, ILogger logger, ITayOsUser? user) : IAsyncDisposable
 {
+    private IAgentOrchestratorService Jobs => user?.Jobs
+        ?? throw new InvalidOperationException("Sign in to run Today actions.");
+
     private readonly CancellationTokenSource _lifetime = new();
     private readonly HashSet<string> _autoRefreshed = [];
     private int _calendarLoadVersion;
@@ -59,16 +61,12 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
     public async Task LoadAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
     {
         if (calendars is null && inbox is null) return;
-        await OwnerIdentity.RequireOwnerAsync(authentication);
         await Task.WhenAll(LoadCalendarsCoreAsync(jobs, jobsChanged), LoadInboxAsync());
     }
 
     /// <summary>Reloads the saved calendars after they change, queueing any refresh that's now due.</summary>
-    public async Task LoadCalendarsAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
-    {
-        await OwnerIdentity.RequireOwnerAsync(authentication);
-        await LoadCalendarsCoreAsync(jobs, jobsChanged);
-    }
+    public Task LoadCalendarsAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged) =>
+        LoadCalendarsCoreAsync(jobs, jobsChanged);
 
     /// <summary>The seven-day agenda of included calendars, once the time zone is known.</summary>
     public CalendarAgenda? CreateAgenda(DateTimeOffset now) => Accounts is { Length: > 0 } accounts && Time.Zone is { } zone
@@ -133,9 +131,9 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
         !Working && RefreshSources is { Count: > 0 } sources && SourceRefresh.ActiveCount(jobs, sources) == 0;
 
     /// <summary>Queues the existing calendar and Inbox syncs for every source without one already queued or running.</summary>
-    public Task RefreshAllAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged) => RunAsync(async (owner, ct) =>
+    public Task RefreshAllAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged) => RunAsync(async ct =>
     {
-        var result = await SourceRefresh.QueueAsync(orchestrator, failures, "Today", RefreshSources, jobs, ct);
+        var result = await SourceRefresh.QueueAsync(Jobs, failures, "Today", RefreshSources, jobs, ct);
         foreach (var (source, error) in result.Failed)
         {
             logger.LogWarning(error, "Could not queue a {Kind} refresh.", source.Kind);
@@ -161,9 +159,9 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
                 _ => "Refreshing…",
             };
 
-    public Task QueueRefreshAsync(JobKind kind, string account, string title, Func<Task> jobsChanged) => RunAsync(async (owner, ct) =>
+    public Task QueueRefreshAsync(JobKind kind, string account, string title, Func<Task> jobsChanged) => RunAsync(async ct =>
     {
-        var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
+        var job = await Jobs.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
             title, Kind: kind, ConnectionAlias: account), ct);
         await jobsChanged();
         return $"{job.Title}: {job.StatusLabel}.";
@@ -304,7 +302,7 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
             }
             try
             {
-                await orchestrator.QueueAsync(new TabWorkRequest(key, "Today",
+                await Jobs.QueueAsync(new TabWorkRequest(key, "Today",
                     $"Refresh calendars: {account.Name}", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
                 queued = true;
             }
@@ -324,13 +322,13 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
         }
     }
 
-    private async Task RunAsync(Func<Guid, CancellationToken, Task<string>> action)
+    private async Task RunAsync(Func<CancellationToken, Task<string>> action)
     {
         if (Working) return;
         Working = true;
         try
         {
-            Notice = await action(await OwnerIdentity.RequireOwnerAsync(authentication), _lifetime.Token);
+            Notice = await action(_lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {

@@ -225,9 +225,19 @@ internal sealed class CardImageCache : IDisposable
     internal sealed record CachedImage(Guid Owner, byte[] Bytes, string ContentType);
 
     /// <summary>The signed-in owner's view of the cache.</summary>
-    internal sealed class OwnerImages(CardImageCache cache, ICurrentUser user) : ICardImageStore
+    private sealed class OwnerImages(CardImageCache cache, Guid owner) : ICardImageStore
     {
-        public ValueTask<string?> LoadAsync(Uri source, CancellationToken ct) => cache.LoadAsync(user.User.Id, source, ct);
+        public ValueTask<string?> LoadAsync(Uri source, CancellationToken ct) => cache.LoadAsync(owner, source, ct);
+    }
+
+    internal sealed class Link : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            if (context.Services.GetService<CardImageCache>() is { } cache)
+                context.Host.Features.Set<ICardImageStore>(new OwnerImages(cache, context.Host.Id));
+            return next();
+        }
     }
 
     private sealed class CacheClock(TimeProvider clock) : ISystemClock

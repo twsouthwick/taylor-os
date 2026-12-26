@@ -245,6 +245,7 @@ public sealed class AdaptiveCardTests
         var store = new FakeImageStore();
         ui.Services.AddSingleton(new CardImagePolicy(["images.test", "other.test"], new Uri("https://proxy.test/img")));
         ui.Services.AddSingleton<ICardImageStore>(store);
+        ui.AddCurrentUser(Guid.NewGuid());
         var rendered = RenderPane(ui,
             Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed", ImageSize.Small)
                 .Image(new Uri("https://other.test/b.png"), "Proxied")
@@ -276,6 +277,7 @@ public sealed class AdaptiveCardTests
         var store = new FakeImageStore();
         ui.Services.AddSingleton(new CardImagePolicy(["images.test"]));
         ui.Services.AddSingleton<ICardImageStore>(store);
+        ui.AddCurrentUser(Guid.NewGuid());
         var rendered = RenderPane(ui, Card.Create().Image(new Uri("https://images.test/fresh.png"), "Radar").Build());
 
         Assert.Equal("/cards/images/fresh-1", rendered.Find("img").GetAttribute("src"));
@@ -320,8 +322,7 @@ public sealed class AdaptiveCardTests
     {
         var handler = new RecordingHandler(wait);
         ui.AddCurrentUser(owner);
-        ui.Services.AddScoped<ICurrentUser>(_ => new TestScopeOwner(owner));
-        ui.Services.AddScoped<ICardActionHandler>(services => new ScopedHandler(handler, services.GetRequiredService<ICurrentUser>()));
+        ui.Services.AddScoped<ICardActionHandler>(_ => new ScopedHandler(handler));
         return handler;
     }
 
@@ -355,14 +356,14 @@ public sealed class AdaptiveCardTests
         public bool Wait => wait;
     }
 
-    private sealed class ScopedHandler(RecordingHandler recording, ICurrentUser user) : ICardActionHandler
+    private sealed class ScopedHandler(RecordingHandler recording) : ICardActionHandler
     {
         public string Verb => "test.archive";
 
-        public async Task<CardActionResult> RunAsync(CardActionRequest request, CancellationToken cancellationToken)
+        public async Task<CardActionResult> RunAsync(ITayOsUser user, CardActionRequest request, CancellationToken cancellationToken)
         {
             recording.Requests.Add(request);
-            recording.Users.Add(user.User.Id);
+            recording.Users.Add(user.Id);
             recording.Started.TrySetResult(cancellationToken);
             if (recording.Wait)
                 await Task.Delay(Timeout.Infinite, cancellationToken);
