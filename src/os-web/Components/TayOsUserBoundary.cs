@@ -98,7 +98,6 @@ public sealed class TayOsUserBoundary : ComponentBase, IAsyncDisposable
 
                 _owned = user;
                 // Services that still resolve the user from the circuit scope see the same user until they move onto it.
-                Services.GetService<TayOsUserHost>()?.Adopt(user);
                 _user = user;
             }
 

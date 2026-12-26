@@ -1,9 +1,10 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 
 namespace TayOs.Mail;
 
-internal sealed class InboxTriageJob(InboxTriageInference inference, TimeProvider clock, ITransientFailureDetector failures) : IJobHandler<JobPayload<Guid>>
+internal sealed class InboxTriageJob(TimeProvider clock, ITransientFailureDetector failures) : IJobHandler<JobPayload<Guid>>
 {
     private const int BatchSize = 8;
     private static readonly TimeSpan ThreadDeadline = TimeSpan.FromMinutes(3);
@@ -15,6 +16,7 @@ internal sealed class InboxTriageJob(InboxTriageInference inference, TimeProvide
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Inbox triage requires a connection.");
         var consent = payload.Input;
         var owner = context.User.Id;
+        var inference = new InboxTriageInference(context.User.Features.GetRequiredFeature<IChatClient>());
         var lease = context.Job.Lease;
         var mail = UserMail.Of(context.User);
         var (store, accounts) = (mail.TriageStore, mail.Accounts);

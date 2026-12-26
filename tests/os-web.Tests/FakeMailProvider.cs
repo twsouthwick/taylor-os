@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using TayOs.Data;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -20,8 +21,12 @@ namespace TayOs.Tests;
 internal sealed record ProviderAccountKey(Guid OwnerId, string ProviderAccountId)
 {
     /// <summary>The bound account's key, for the user whose scope bound it.</summary>
-    public static ProviderAccountKey For(IAccountFeatureContext context) =>
-        new(context.Services.GetRequiredService<ICurrentUser>().User.Id, ((AccountFeatureContext)context).Grant.ProviderAccountId);
+    public static ProviderAccountKey For(IAccountFeatureContext context)
+    {
+        var grant = ((AccountFeatureContext)context).Grant;
+        var row = Assert.IsAssignableFrom<ProviderAccountRow>(grant.ProviderRow);
+        return new(row.OwnerId, grant.ProviderAccountId);
+    }
 }
 
 // From and Body are untrusted synthetic text, read only by owner-scoped jobs such as Copilot mail work (#79).

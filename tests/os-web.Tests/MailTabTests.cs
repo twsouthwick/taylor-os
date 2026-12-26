@@ -25,7 +25,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var ownerId = test.OwnerId;
-        var selections = test.Alice.GetRequiredService<IMailboxSelectionStore>();
+        var selections = test.Alice.Mail.Selection;
         await selections.SaveAsync(new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
         var orchestrator = new BlockingOrchestrator();
 
@@ -137,7 +137,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await using var context = new BunitContext();
         context.Services.AddSingleton(TestAccountProviders.Settings());
         var poll = new FakeTimeProvider();
-        var changes = new CurrentUserChanges(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance), TestUsers.User(test.OwnerId));
+        var changes = new OwnerUserChanges(test.OwnerId, new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance));
         context.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>().AddSharedPaneInputs();
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -165,7 +165,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
     private static async Task AddMailAsync(BunitContext context, InboxDatabaseTest test, IAgentOrchestratorService jobs,
         IOwnerChanges? changes = null)
     {
-        var opened = test.Alice.GetRequiredService<ITayOsUser>();
+        var opened = test.Alice;
         var user = context.CascadeUser(test.OwnerId, changes ?? opened.Changes);
         user.Features.Set(opened.Mail);
         user.Features.Set(jobs);

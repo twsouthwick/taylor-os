@@ -56,7 +56,7 @@ internal sealed class NewsDigestAdmission(IAgentWorkflowRuns? runs = null) : IJo
 
     public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
         request.Detail is null ? throw NewsDigestAgent.Workflow.EntryPointRequired()
-        : (runs ?? throw NewsDigestAgent.AgentRunsUnavailable()).AdmitAsync(NewsDigestAgent.Workflow, request, db, ct);
+        : (runs ?? throw NewsDigestAgent.AgentRunsUnavailable()).AdmitAsync(user, NewsDigestAgent.Workflow, request, db, ct);
 }
 
 internal sealed class NewsDigestDispatch(DigestNewsJobHandler digest, IAgentWorkflowRuns? runs = null) : IJobHandler<JsonElement>

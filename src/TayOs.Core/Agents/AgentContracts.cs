@@ -3,6 +3,11 @@ using TayOs.Models;
 
 namespace TayOs.Services.Agents;
 
+public static class AgentJobKinds
+{
+    public static readonly JobKind Run = new("RunAgent");
+}
+
 /// <summary>The stores and catalog that the Agents module binds to an opened user.</summary>
 public interface IUserAgents
 {

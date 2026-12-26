@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 
 namespace TayOs.News;
 
@@ -6,7 +7,7 @@ namespace TayOs.News;
 /// Groups the owner's eligible saved articles through <see cref="IChatClient"/>. Article text is untrusted input, and every
 /// statement and citation in the reply is validated before the digest is saved.
 /// </summary>
-internal sealed class DigestNewsJobHandler(IChatClient chat, InternalFeeds internalFeeds,
+internal sealed class DigestNewsJobHandler(InternalFeeds internalFeeds,
     TimeProvider time, ITransientFailureDetector failures)
 {
     private const string AgentName = "tayos-news-digest";
@@ -46,6 +47,7 @@ internal sealed class DigestNewsJobHandler(IChatClient chat, InternalFeeds inter
         CancellationToken ct)
     {
         var ownerId = context.User.Id;
+        var chat = context.User.Features.GetRequiredFeature<IChatClient>();
         var end = time.GetUtcNow();
         var start = end - Window;
         await authorize(ct);

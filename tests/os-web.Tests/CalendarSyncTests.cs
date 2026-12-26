@@ -51,7 +51,6 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddSingleton(changes);
         services.AddOwnerChanges();
         services.AddSingleton(factory);
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddTaylorOsExecutionScopes();
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(signals);

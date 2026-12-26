@@ -13,7 +13,6 @@ internal static class TodayTestServices
         services.AddSingleton<ISharedCache, PassThroughSharedCache>();
         services.AddSingleton(factory);
         services.AddSingleton<OwnerContexts>();
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
         services.TryAddSingleton(TimeProvider.System);

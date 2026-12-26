@@ -26,8 +26,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "same-provider-subject");
         await test.SeedAsync(test.OwnerId, aliceAlias, Message("shared-id", "Alice's message"));
         await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("shared-id", "Bob's message"), Message("bob-only", "Bob only"));
-        var aliceContent = test.Alice.GetRequiredService<IMailContentSource>();
-        var bobContent = test.Bob.GetRequiredService<IMailContentSource>();
+        var aliceContent = test.Alice.Mail.Content;
+        var bobContent = test.Bob.Mail.Content;
 
         var alice = await test.Inbox.GetOverviewAsync(new InboxQuery(), default);
         Assert.Equal(aliceAlias, Assert.Single(alice.Mailboxes).Alias);
@@ -37,15 +37,15 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         Assert.Null(await aliceContent.ReadMessageAsync(bobAlias, "bob-only", default));
         Assert.Null(await test.Inbox.GetMessageAsync(bobAlias, "shared-id", default));
         Assert.Equal("Alice's message", (await test.Inbox.GetMessageAsync(aliceAlias, "shared-id", default))?.Subject);
-        Assert.Equal("Bob's message", (await test.Bob.GetRequiredService<IMailInbox>().GetMessageAsync(bobAlias, "shared-id", default))?.Subject);
+        Assert.Equal("Bob's message", (await test.Bob.Mail.Inbox.GetMessageAsync(bobAlias, "shared-id", default))?.Subject);
         Assert.Null(await aliceContent.ReadThreadAsync(bobAlias, "bob-only", 10, default));
         Assert.Equal(["Alice's message"], (await aliceContent.ReadMessagesAsync(null, 10, default)).Select(m => m.Subject));
 
         // Alice's scope can't save classifications for Bob's messages, even with their exact IDs.
         var bobMessages = await bobContent.ReadMessagesAsync(bobAlias, 10, default);
-        await test.Alice.GetRequiredService<IMailClassificationStore>().SaveAsync(null,
+        await test.Alice.Mail.Classifications.SaveAsync(null,
             bobMessages.Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "x", MailSuggestion.Delete)).ToList(), default);
-        Assert.All((await test.Bob.GetRequiredService<IMailInbox>().GetOverviewAsync(new InboxQuery(), default)).Messages, m =>
+        Assert.All((await test.Bob.Mail.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages, m =>
         {
             Assert.Null(m.Attention);
             Assert.Null(m.HandledAtUtc);
@@ -69,11 +69,11 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await test.SeedAsync(test.OwnerId, calendarOnly, Message("b", "Hide after narrowing") with { ReceivedAt = receivedAt });
         Assert.Equal(2, (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Count);
         Assert.NotNull(await test.Inbox.GetMessageAsync(calendarOnly, "b", default));
-        var threadSource = test.Alice.GetRequiredService<IMessageThreadSource>();
+        var threadSource = test.Alice.Mail.Threads;
         var before = await threadSource.ListRecentThreadsAsync(new(), default);
         var hiddenThread = Assert.Single(before.Threads, thread => thread.Connection.Alias == calendarOnly);
 
-        var store = test.Alice.GetRequiredService<AccountConnections>();
+        var store = test.Alice.AccountConnections();
         var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountProviders.Google, calendarOnly, default));
         Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountProviders.Google, target,
             new ProviderAccount("narrow", "Calendar only"),
@@ -84,7 +84,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         Assert.Equal(mailbox, Assert.Single(today.Mailboxes, account => account.CanReadMail).Alias);
         Assert.Equal("Calendar only", Assert.Single(today.Mailboxes, account => !account.CanReadMail).DisplayName);
         Assert.Equal("Keep visible", Assert.Single((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages).Subject);
-        var content = test.Alice.GetRequiredService<IMailContentSource>();
+        var content = test.Alice.Mail.Content;
         Assert.Empty(await content.ReadMessagesAsync(calendarOnly, 10, default));
         Assert.Null(await content.ReadMessageAsync(calendarOnly, "b", default));
         Assert.Null(await test.Inbox.GetMessageAsync(calendarOnly, "b", default));
@@ -106,7 +106,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await using var test = await CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
         var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob-gmail");
-        var bobInbox = test.Bob.GetRequiredService<IMailInbox>();
+        var bobInbox = test.Bob.Mail.Inbox;
         var message = Message("same", "Please verify");
         await test.SeedAsync(test.OwnerId, alias, message);
         await test.SeedAsync(test.OtherOwnerId, otherAlias, message);
@@ -233,7 +233,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await test.SeedAsync(test.OwnerId, alias, At("t1", "Plan", 1, "conv"), At("t2", "Re: Plan", 2, "conv"),
             At("t3", "Re: Plan", 3, "conv"), At("solo", "Solo", 4, null), At("other", "Other", 5, "other-conv"));
         await test.SeedAsync(test.OtherOwnerId, bobAlias, At("b1", "Bob's reply", 6, "conv"));
-        var content = test.Alice.GetRequiredService<IMailContentSource>();
+        var content = test.Alice.Mail.Content;
 
         var thread = Assert.IsAssignableFrom<IReadOnlyList<MailContent>>(await content.ReadThreadAsync(alias, "t1", 2, default));
         Assert.Equal(["Re: Plan", "Re: Plan"], thread.Select(m => m.Subject));
@@ -273,8 +273,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         {
             await db.Database.ExecuteSqlAsync($"""DELETE FROM google.accounts WHERE "OwnerId" = {test.OwnerId} AND "Alias" = {orphan}""");
         }
-        var source = test.Alice.GetRequiredService<IMessageThreadSource>();
-        var bobSource = test.Bob.GetRequiredService<IMessageThreadSource>();
+        var source = test.Alice.Mail.Threads;
+        var bobSource = test.Bob.Mail.Threads;
 
         var list = await source.ListRecentThreadsAsync(new MessageThreadQuery(), default);
 
@@ -314,7 +314,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
             ReceivedAt = now.AddHours(i - 30), ConversationId = "conv", Preview = $"#{i:00} " + new string('b', 5000)
         })]);
 
-        var thread = Assert.Single((await test.Alice.GetRequiredService<IMessageThreadSource>()
+        var thread = Assert.Single((await test.Alice.Mail.Threads
             .ListRecentThreadsAsync(new MessageThreadQuery(), default)).Threads);
 
         Assert.Equal(MessageThreadLimits.MaxMessages, thread.Messages.Count);
@@ -331,7 +331,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await using var test = await CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
-        var accounts = test.Alice.GetRequiredService<AccountConnections>();
+        var accounts = test.Alice.AccountConnections();
 
         // A failure read with the replaced grant is discarded.
         test.Provider.BeforeInboxRead = async (_, _) =>
@@ -361,8 +361,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await Task.WhenAll(Enumerable.Range(0, 20)
             .Select(async _ =>
             {
-                await using var scope = await test.Services.CreateUserScopeAsync(test.OwnerId);
-                await scope.ServiceProvider.GetRequiredService<ITayOsUser>().AccountStore(ConnectedAccountProviders.Google)
+                await using var scope = await test.Services.OpenUserAsync(test.OwnerId);
+                await scope.AccountStore(ConnectedAccountProviders.Google)
                     .BumpCacheGenerationAsync(alias, default);
             })
             .Append(InboxSyncScenarioTests.ReconnectAsync(test, alias, "alice", "synthetic-access-alice", DateTimeOffset.UtcNow.AddHours(1))));
@@ -384,8 +384,8 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Old note"), Message("b", "Contract to sign"), Message("c", "Sale today only"));
         Assert.True(await test.Inbox.SetHandledAsync(alias, "a", true, default));
-        var content = test.Alice.GetRequiredService<IMailContentSource>();
-        var classifications = test.Alice.GetRequiredService<IMailClassificationStore>();
+        var content = test.Alice.Mail.Content;
+        var classifications = test.Alice.Mail.Classifications;
 
         // Newest unhandled first; handled messages are never read for classification.
         var read = await content.ReadMessagesAsync(alias, 10, default);
@@ -426,12 +426,12 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await using var test = await CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
-        var messages = await test.Alice.GetRequiredService<IMailContentSource>().ReadMessagesAsync(alias, 2, default);
+        var messages = await test.Alice.Mail.Content.ReadMessagesAsync(alias, 2, default);
         Assert.Equal(2, messages.Count);
         var writes = 0;
         test.Faults.Arm(sql => sql.Contains("UPDATE mail.inbox_messages", StringComparison.Ordinal) && ++writes == 2);
 
-        var error = await Record.ExceptionAsync(() => test.Alice.GetRequiredService<IMailClassificationStore>().SaveAsync(alias, messages
+        var error = await Record.ExceptionAsync(() => test.Alice.Mail.Classifications.SaveAsync(alias, messages
             .Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "Synthetic reason.")).ToArray(), default));
 
         Assert.NotNull(error);
@@ -446,7 +446,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
         await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.Reply, MailSuggestion.Keep), ("b", MailCategory.Reply, MailSuggestion.Keep));
-        var content = test.Alice.GetRequiredService<IMailContentSource>();
+        var content = test.Alice.Mail.Content;
         await using var db = test.Factory.CreateDbContext();
         // Simulates values the current key ring can no longer decrypt.
         await db.Database.ExecuteSqlAsync($"""UPDATE mail.inbox_messages SET "ClassificationRationale" = 'not-ciphertext' WHERE "ProviderMessageId" = 'a'""");

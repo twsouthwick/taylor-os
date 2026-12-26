@@ -9,7 +9,7 @@ internal sealed class OwnerChanges(TimeProvider time, ILogger<OwnerChanges> logg
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private readonly Dictionary<(Guid Owner, ChangeTopic Topic), Pending> _pending = new();
 
-    /// <summary>Watches one owner's topic. User code watches through <see cref="IOwnerChanges"/>, which takes the current user.</summary>
+    /// <summary>Watches one owner's topic. User code watches through <c>user.Changes</c>.</summary>
     internal IChangeToken Watch(Guid ownerId, ChangeTopic topic)
     {
         var key = (ownerId, topic);
@@ -85,12 +85,6 @@ internal sealed class OwnerChanges(TimeProvider time, ILogger<OwnerChanges> logg
     }
 }
 
-/// <summary>Watches the current user's changes.</summary>
-internal sealed class CurrentUserChanges(OwnerChanges changes, ICurrentUser currentUser) : IOwnerChanges
-{
-    public IChangeToken Watch(ChangeTopic topic) => changes.Watch(currentUser.User.Id, topic);
-}
-
 /// <summary>Watches one opened user's changes, regardless of the scope that reads it.</summary>
 internal sealed class OwnerUserChanges(Guid ownerId, OwnerChanges changes) : IUserChanges
 {
@@ -102,7 +96,6 @@ internal static class OwnerChangeRegistration
     public static IServiceCollection AddOwnerChanges(this IServiceCollection services)
     {
         services.TryAddSingleton<OwnerChanges>();
-        services.TryAddScoped<IOwnerChanges, CurrentUserChanges>();
         services.TryAddSingleton<IOwnerChangePublisher>(sp => sp.GetRequiredService<OwnerChanges>());
         return services;
     }

@@ -1,5 +1,6 @@
 using System.Net.Mail;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 using TayOs.Cards;
 
 namespace TayOs.Mail;
@@ -279,11 +280,12 @@ internal sealed class MailAgentRunner(IChatClient agents, IMailContentSource mai
     private sealed record RecommendationEntry(string? Action, string? Rationale);
 }
 
-internal sealed class ClassifyMessagesJobHandler(IChatClient agents) : IJobHandler<DashboardJobPayload>
+internal sealed class ClassifyMessagesJobHandler : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
         var mail = context.User.Mail;
+        var agents = context.User.Features.GetRequiredFeature<IChatClient>();
         var (runner, store) = (new MailAgentRunner(agents, mail.Content), mail.Classifications);
         var classifications = await AiJobFailures.RunAsync(
             () => runner.ClassifyAsync(context.Job.ConnectionAlias, cancellationToken), cancellationToken);
@@ -319,10 +321,11 @@ internal sealed class ClassifyMessagesJobHandler(IChatClient agents) : IJobHandl
     };
 }
 
-internal sealed class SummarizeMessagesJobHandler(IChatClient agents) : IJobHandler<DashboardJobPayload>
+internal sealed class SummarizeMessagesJobHandler : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken cancellationToken)
     {
+        var agents = context.User.Features.GetRequiredFeature<IChatClient>();
         var runner = new MailAgentRunner(agents, context.User.Mail.Content);
         var summary = await AiJobFailures.RunAsync(
             () => runner.SummarizeAsync(context.Job.ConnectionAlias, payload.MessageId, payload.Thread,

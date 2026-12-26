@@ -4,12 +4,13 @@ using static TayOs.Today.PaperSourceState;
 
 namespace TayOs.Today;
 
-internal sealed class TodayPaperSource(IServiceProvider services, IEnumerable<ITodayPaperContributor> contributors,
+internal sealed class TodayPaperSource(IEnumerable<ITodayPaperContributor> contributors,
     TodayPaperFailures failures, TimeProvider clock, ILogger<TodayPaperSource> logger) : ITodayPaperSource
 {
-    public async Task<TodayPaperEdition> ReadAsync(TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
+    public async Task<TodayPaperEdition> ReadAsync(ITayOsUser user, TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
     {
-        var context = new PaperReadContext(clock.GetUtcNow(), zone) { User = services.GetService<ITayOsUser>() };
+        ArgumentNullException.ThrowIfNull(user);
+        var context = new PaperReadContext(clock.GetUtcNow(), zone) { User = user };
         var ordered = contributors.Select(owner => (Owner: owner, Section: owner.Section))
             .OrderBy(item => item.Section.Order).ThenBy(item => item.Section.Id, StringComparer.Ordinal).ToArray();
         if (ordered.Any(item => string.IsNullOrWhiteSpace(item.Section.Id))
@@ -18,7 +19,7 @@ internal sealed class TodayPaperSource(IServiceProvider services, IEnumerable<IT
 
         var allSections = Task.WhenAll(ordered.Select(async item => new PaperEditionSection(item.Section,
             await ReadSectionAsync(item.Section.Label, () => item.Owner.ReadAsync(context, ct)))));
-        var weather = ReadWeatherAsync(context.Date, ct);
+        var weather = ReadWeatherAsync(context, ct);
         await Task.WhenAll(allSections, weather);
         var sections = await allSections;
         var lead = sections.Zip(ordered)
@@ -27,14 +28,14 @@ internal sealed class TodayPaperSource(IServiceProvider services, IEnumerable<IT
         return TodayPaperEdition.FromSections(context.Now, zone, zoneNotice, sections, lead) with { Weather = await weather };
     }
 
-    private async Task<PaperSection<DailyWeather>> ReadWeatherAsync(DateOnly date, CancellationToken ct)
+    private async Task<PaperSection<DailyWeather>> ReadWeatherAsync(PaperReadContext context, CancellationToken ct)
     {
-        if (services.GetService<ITayOsUser>()?.Features.Get<IDailyWeather>() is not { } daily)
+        if (context.User?.Features.Get<IDailyWeather>() is not { } daily)
             return Section<DailyWeather>(Disabled, "Weather is disabled.");
 
         try
         {
-            return await daily.ReadAsync(date, ct) is { } forecast
+            return await daily.ReadAsync(context.Date, ct) is { } forecast
                 ? new([forecast], [])
                 : Section<DailyWeather>(Missing, "No default weather place is saved.");
         }

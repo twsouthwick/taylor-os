@@ -42,8 +42,8 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
             builder.TayOs.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(NewsJobKinds.DigestNews,
                 replaySafe: true, lane: ":news", coalescing: JobCoalescing.SameKind, connection: JobConnection.None)))
         {
-            await using var scope = await legacy.CreateUserScopeAsync(owner);
-            await scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new("legacy", "news",
+            await using var scope = await legacy.OpenUserAsync(owner);
+            await scope.Jobs.QueueAsync(new("legacy", "news",
                 "Refresh News digest", Kind: NewsJobKinds.DigestNews));
         }
 
@@ -57,9 +57,9 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
             builder.TayOs.AddNews().AddAgents().AddFeatureProvider<IUserFeatureContext, NewsPaneInputs.Link>();
             builder.Services.AddNewsPaneInputs();
         });
-        await using var ownerScope = await services.CreateUserScopeAsync(owner);
-        var pane = ownerScope.ServiceProvider.GetRequiredService<ITayOsUser>().Features.Get<INewsDigestRuns>()!;
-        var history = ownerScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
+        await using var ownerScope = await services.OpenUserAsync(owner);
+        var pane = ownerScope.Features.Get<INewsDigestRuns>()!;
+        var history = ownerScope.Agents.History;
 
         var obsoleteRun = Assert.Single((await history.ListAsync(null, default)).Runs);
         agent.Respond = _ => Task.FromResult("""
@@ -108,10 +108,10 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
             Assert.Null(detail.Result);
             Assert.Equal(successful.Result.Text, detail.LastSuccessful!.Text);
         }
-        var digest = await ownerScope.ServiceProvider.GetRequiredService<INewsGroupedDigestReader>().ReadLatestAsync(default);
+        var digest = await ownerScope.News.GroupedDigest.ReadLatestAsync(default);
         Assert.Equal(url, Assert.Single(Assert.Single(digest!.Developments).Sources).Url);
-        await using var otherScope = await services.CreateUserScopeAsync(other);
-        var otherHistory = otherScope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
+        await using var otherScope = await services.OpenUserAsync(other);
+        var otherHistory = otherScope.Agents.History;
         Assert.Empty((await otherHistory.ListAsync(null, default)).Runs);
         Assert.False(await otherHistory.CancelAsync(Guid.Parse(run.Id), default));
     }
@@ -129,7 +129,6 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(factory);
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddScoped(_ => Substitute.For<IConnectedAccountRevisions>());
         services.AddSingleton<IAgentFactory>(agent);
         builder.TayOs.AddUserCopilot().AllowFakeProviders();

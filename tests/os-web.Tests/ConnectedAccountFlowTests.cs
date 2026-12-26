@@ -27,7 +27,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
     {
         var reads = new AccountReads();
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services => services.AddSingleton<IInterceptor>(reads));
-        var providers = test.Alice.GetServices<AccountProviderDefinition>().ToArray();
+        var providers = test.Alice.ServiceProvider.GetServices<AccountProviderDefinition>().ToArray();
         Assert.Equal(2, providers.Length);
         foreach (var provider in providers)
         {
@@ -39,17 +39,17 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         }
 
         var beforeScope = reads.Count;
-        await using var scope = await test.Services.CreateUserScopeAsync(test.OwnerId);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var scope = await test.Services.OpenUserAsync(test.OwnerId);
+        var user = scope;
         Assert.Equal(10, user.Accounts.Count);
         Assert.All(user.Accounts, account => Assert.StartsWith("alice-", account.DisplayName));
         Assert.Equal(2, reads.Count - beforeScope);
 
         var priorReads = reads.Count;
-        var binder = test.Alice.GetRequiredService<IConnectedAccountBinder>();
+        var binder = test.Alice.ServiceProvider.GetRequiredService<IConnectedAccountBinder>();
         foreach (var provider in providers)
         {
-            var store = test.Alice.GetRequiredService<ITayOsUser>().AccountStore(provider.Kind.Id);
+            var store = test.Alice.AccountStore(provider.Kind.Id);
             var grants = await store.LoadAllAsync(default);
             Assert.Equal(5, grants.Length);
             foreach (var grant in grants)

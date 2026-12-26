@@ -7,10 +7,10 @@ namespace TayOs.Services;
 
 /// <summary>
 /// Verifies the circuit's signed-in owner: every authentication change must keep the first owner, and no circuit event
-/// runs until the latest change is verified. It binds that owner to the circuit scope but doesn't build the user;
+/// runs until the latest change is verified. It doesn't build the user;
 /// <c>TayOsUserBoundary</c> opens the user and cascades it to components.
 /// </summary>
-internal sealed class CircuitCurrentUser(AuthenticationStateProvider authentication, CurrentUserScope scope)
+internal sealed class CircuitCurrentUser(AuthenticationStateProvider authentication)
     : CircuitHandler, IDisposable
 {
     private readonly Lock _gate = new();
@@ -22,7 +22,6 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
         {
             authentication.AuthenticationStateChanged += AuthenticationChanged;
             Volatile.Write(ref _current, RequireOwnerAsync(authentication.GetAuthenticationStateAsync()));
-            scope.Bind(GetUser);
             return GetLatest().WaitAsync(cancellationToken);
         }
     }
@@ -83,7 +82,7 @@ internal static class CircuitCurrentUserExtensions
 {
     extension(IServiceCollection services)
     {
-        /// <summary>Verifies each Blazor circuit's signed-in owner and binds it to the circuit scope.</summary>
+        /// <summary>Verifies each Blazor circuit's signed-in owner.</summary>
         public IServiceCollection AddCircuitCurrentUser()
         {
             if (services.Any(d => d.ServiceType == typeof(CircuitHandler) && d.ImplementationType == typeof(CircuitCurrentUser)))

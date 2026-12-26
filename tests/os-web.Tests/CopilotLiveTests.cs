@@ -93,7 +93,6 @@ public sealed class CopilotLiveTests
         .AddSingleton<IAgentFactory>(factory)
         .AddSingleton<IMailContentSource>(new FakeMailContentSource(Owner).Add(Owner, Messages))
         .AddSingleton(store)
-        .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(Owner))
         .AddSingleton(Options()));
 
     private static IOptions<CopilotOptions> Options() => Microsoft.Extensions.Options.Options.Create(new CopilotOptions

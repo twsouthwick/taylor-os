@@ -7,7 +7,7 @@ internal static class MessagesPaneInputs
 {
     internal static IServiceCollection AddMessagesPaneInputs(this IServiceCollection services)
     {
-        if (!services.Any(service => !service.IsKeyedService && service.ServiceType == typeof(IMessageThreadSource)))
+        if (!services.HasJob(MailJobKinds.DigestMessages))
             return services;
         return services.AddPaneView<MessagesPaneView>();
     }

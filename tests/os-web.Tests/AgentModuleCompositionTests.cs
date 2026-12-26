@@ -94,7 +94,6 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         services.AddLogging();
         services.AddSingleton(factory);
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
-        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
         services.AddSingleton(grants);
@@ -112,8 +111,8 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         services.AddSingleton(agenda);
 
         await using var host = services.BuildServiceProvider();
-        await using var scope = await host.CreateUserScopeAsync(owner);
-        var catalog = scope.ServiceProvider.GetRequiredService<IBuiltInAgents>();
+        await using var scope = await host.OpenUserAsync(owner);
+        var catalog = scope.Agents.BuiltIn;
         var page = await catalog.LoadAsync(default);
         Assert.DoesNotContain(agenda.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(ICalendarAgenda.ReadIncludedCalendarAsync));
         var briefing = page.Agents.Single(agent => agent.Id == "tayos.daily-briefing");
@@ -158,7 +157,7 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         Assert.Null((await catalog.StartAsync(briefing.Id, "unavailable", selections, true, default)).RunId);
         Assert.Null((await catalog.StartAsync(briefing.Id, briefing.Version, selections, false, default)).RunId);
 
-        var history = scope.ServiceProvider.GetRequiredService<IAgentRunHistory>();
+        var history = scope.Agents.History;
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(host);
         var briefResult = await RunAsync(briefing.Id, selections);
         Assert.Equal(installed.Select(source => source.Link), briefResult.Sources.Select(source => source.SafeLink()?.AbsoluteUri));
@@ -203,12 +202,14 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         }
     }
 
-    private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda) : IFeatureProvider<IUserFeatureContext>
+    private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda, IChatClient chat)
+        : IFeatureProvider<IUserFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
             foreach (var account in accounts)
                 context.Host.Features.AddKeyed(account.Alias, account);
+            context.Host.Features.Set(chat);
             if (context.Host.Features.Get<ICalendarAgenda>() is not null)
                 context.Host.Features.Set(agenda);
             return next();

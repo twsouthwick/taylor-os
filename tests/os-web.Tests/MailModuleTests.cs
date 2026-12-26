@@ -19,7 +19,7 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var operations = test.Alice.GetRequiredService<IMailboxOperationStore>();
+        var operations = test.Alice.Mail.Operations;
 
         Assert.Equal("At least one messageId is required.", Read(await operations.PrepareBatchMoveAsync(alias, "Inbox", [], "archive"), "message"));
         Assert.Equal("destinationFolderId is required.", Read(await operations.PrepareBatchMoveAsync(alias, "Inbox", ["m1"], " "), "message"));
@@ -36,8 +36,8 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (aliceMail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var (bobMail, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob");
-        var aliceOps = test.Alice.GetRequiredService<IMailboxOperationStore>();
-        var bobOps = test.Bob.GetRequiredService<IMailboxOperationStore>();
+        var aliceOps = test.Alice.Mail.Operations;
+        var bobOps = test.Bob.Mail.Operations;
 
         var prepared = Read(await aliceOps.PrepareReviewAsync(aliceMail, "Inbox", 2), "operationId");
         Assert.Equal("mailbox-not-found", Read(await bobOps.PrepareReviewAsync(aliceMail, "Inbox", 2), "status"));
@@ -49,12 +49,12 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         Assert.Equal("not-found", Read(await aliceOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: false), "status"));
 
         var now = DateTimeOffset.UtcNow;
-        await test.Alice.GetRequiredService<IMailboxSelectionStore>().SaveAsync(
+        await test.Alice.Mail.Selection.SaveAsync(
             new MailboxSelectionState { SelectedAlias = aliceMail, Provider = ConnectedAccountProviders.Google, UpdatedAtUtc = now }, default);
-        await test.Bob.GetRequiredService<IMailboxSelectionStore>().SaveAsync(
+        await test.Bob.Mail.Selection.SaveAsync(
             new MailboxSelectionState { SelectedAlias = bobMail, Provider = ConnectedAccountProviders.Google, UpdatedAtUtc = now }, default);
-        Assert.Equal(aliceMail, (await test.Alice.GetRequiredService<IMailboxSelectionStore>().LoadAsync(default)).SelectedAlias);
-        Assert.Equal(bobMail, (await test.Bob.GetRequiredService<IMailboxSelectionStore>().LoadAsync(default)).SelectedAlias);
+        Assert.Equal(aliceMail, (await test.Alice.Mail.Selection.LoadAsync(default)).SelectedAlias);
+        Assert.Equal(bobMail, (await test.Bob.Mail.Selection.LoadAsync(default)).SelectedAlias);
     }
 
     [PostgresFact]
@@ -64,22 +64,22 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob", cleanup: true);
         Assert.NotNull(await MoveFeatureAsync(test, alias));
-        var operations = test.Alice.GetRequiredService<IMailboxOperationStore>();
+        var operations = test.Alice.Mail.Operations;
         var prepared = Read(await operations.PrepareReviewAsync(alias, "Inbox", 1), "operationId");
 
-        var accounts = test.Alice.GetRequiredService<AccountConnections>();
+        var accounts = test.Alice.AccountConnections();
         var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default);
         var profile = new ProviderAccount("alice", "alice@example.test");
         var tokens = new DelegatedTokens("synthetic-access-alice", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1),
             InboxDatabaseTest.GoogleClientId);
-        Assert.Equal("connection-changed", await test.Bob.GetRequiredService<AccountConnections>()
+        Assert.Equal("connection-changed", await test.Bob.AccountConnections()
             .SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default, ConnectedAccountAccess.MailRead));
         Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default,
             ConnectedAccountAccess.MailRead));
         Assert.Equal(ConnectedAccountAccess.MailRead, (await accounts.GetGrantAsync(alias, default))!.Access);
         Assert.Null(await MoveFeatureAsync(test, alias));
         Assert.Equal("not-found", Read(await operations.ConfirmReviewAsync(prepared, alias, dryRun: true), "status"));
-        Assert.NotNull((await test.Bob.GetRequiredService<ITayOsUser>().ReadAccountAsync(otherAlias, default))?.Cleanup);
+        Assert.NotNull((await test.Bob.ReadAccountAsync(otherAlias, default))?.Cleanup);
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
@@ -97,7 +97,7 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Confirm(Guid.NewGuid())));
         await test.RunAsync(Guid.Parse(preview.Id));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            test.Bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(Confirm(Guid.Parse(preview.Id))));
+            test.Bob.Jobs.QueueAsync(Confirm(Guid.Parse(preview.Id))));
         // A completed preview alone isn't enough: the owner confirms the digest of its saved plan.
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Confirm(Guid.Parse(preview.Id))));
         Assert.DoesNotContain(await test.Orchestrator.GetAllAsync(), job => job.Kind == MailJobKinds.ApplyCleanupPlan);
@@ -114,14 +114,14 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         Assert.Equal("2 messages indexed", await EmbedAsync(test, test.OwnerId));
         await test.SeedAsync(test.OtherOwnerId, otherAlias, InboxDatabaseTest.Message("a", "Invoice"));
         Assert.Equal("1 messages indexed", await EmbedAsync(test, test.OtherOwnerId));
-        var similarity = test.Alice.GetRequiredService<IMessageSimilarity>();
+        var similarity = test.Alice.Mail.Similarity;
 
         Assert.True(similarity.Enabled);
         var similar = Assert.Single(await similarity.FindSimilarMessagesAsync(alias, "a", 10, default));
         Assert.Equal(("b", "Invoice copy"), (similar.MessageId, similar.Subject));
         Assert.InRange(similar.Similarity, 0, 1);
         Assert.Empty(await similarity.FindSimilarMessagesAsync(otherAlias, "a", 10, default));
-        Assert.Empty(await test.Bob.GetRequiredService<IMessageSimilarity>().FindSimilarMessagesAsync(alias, "a", 10, default));
+        Assert.Empty(await test.Bob.Mail.Similarity.FindSimilarMessagesAsync(alias, "a", 10, default));
 
         // Until changed content is embedded again, its old vector neither searches nor matches.
         test.Provider.Deliver(mailbox, InboxDatabaseTest.Message("a", "Revised invoice"));
@@ -140,14 +140,14 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     /// <summary>Runs the semantic index job that the owner's last sync queued, and returns its summary.</summary>
     private static async Task<string> EmbedAsync(InboxDatabaseTest test, Guid owner)
     {
-        var jobs = await test.For(owner).GetRequiredService<IAgentOrchestratorService>().GetAllAsync();
+        var jobs = await test.For(owner).Jobs.GetAllAsync();
         var queued = Assert.Single(jobs, job => job.Kind == MailJobKinds.EmbedMessages && job.Status == WorkItemStatus.Queued);
         var outcome = await test.RunAsync(Guid.Parse(queued.Id));
         return Assert.Single(outcome.Result.Summaries).Value;
     }
 
     private static async Task<IMailMoveFeature?> MoveFeatureAsync(InboxDatabaseTest test, string alias) =>
-        (await test.Alice.GetRequiredService<ITayOsUser>().ReadAccountAsync(alias, default))?.Features.Get<IMailMoveFeature>();
+        (await test.Alice.ReadAccountAsync(alias, default))?.Features.Get<IMailMoveFeature>();
 
     private static string Read(string json, string property) =>
         JsonDocument.Parse(json).RootElement.GetProperty(property).GetString()!;

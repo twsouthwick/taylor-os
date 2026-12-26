@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 using TayOs.Papers;
 
 namespace TayOs.Today;
 
 internal sealed record TodayPaperCurationPayload(string ZoneId);
 
-internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IChatClient chat, IEnumerable<ITodayPaperContributor> contributors,
+internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEnumerable<ITodayPaperContributor> contributors,
     TimeProvider clock) : IJobHandler<TodayPaperCurationPayload>
 {
     internal const int MaxFullText = 2;
@@ -39,7 +40,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
     public async Task<JobOutcome> RunAsync(TodayPaperCurationPayload payload, JobContext context, CancellationToken ct)
     {
         var zone = TodayPaperTime.FindZone(payload.ZoneId);
-        var edition = await source.ReadAsync(zone ?? TimeZoneInfo.Utc,
+        var edition = await source.ReadAsync(context.User, zone ?? TimeZoneInfo.Utc,
             zone is null ? "The device time zone was not recognized. Times are shown in UTC." : null, ct);
         var owners = contributors.ToDictionary(owner => owner.Section.Id, StringComparer.Ordinal);
         var candidates = Candidates(edition, owners);
@@ -72,6 +73,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
             }
         };
         await RecheckSourcesAsync(candidateAccess, ct);
+        var chat = context.User.Features.GetRequiredFeature<IChatClient>();
         var reply = await AiJobReplies.RunAsync(() => chat.GetResponseAsync(
             [new ChatMessage(ChatRole.User, BuildPrompt(edition, candidates))], options, ct), ct);
         var selection = Validate(reply.Text, candidates.ToDictionary(pair => pair.Key, pair => pair.Value.Value, StringComparer.Ordinal));
@@ -211,11 +213,11 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, ICh
     private sealed record ProposedStory(string? Id, int? Priority, bool? FullText);
 }
 
-internal sealed class TodayPaperCurations(IJobStateStore jobs, IAgentOrchestratorService orchestrator,
-    ILogger<TodayPaperCurations> logger) : ITodayPaperCurations
+internal sealed class TodayPaperCurations(ILogger<TodayPaperCurations> logger) : ITodayPaperCurations
 {
-    public async Task<TodayPaperCurationState> ReadAsync(CancellationToken ct)
+    public async Task<TodayPaperCurationState> ReadAsync(ITayOsUser user, CancellationToken ct)
     {
+        var jobs = user.JobStates;
         var kind = TodayPaperJobKinds.CurateTodayPaper;
         var latest = await jobs.ReadLatestAsync(kind, null, ct);
         var completed = latest?.Status == WorkItemStatus.Completed ? latest
@@ -236,15 +238,15 @@ internal sealed class TodayPaperCurations(IJobStateStore jobs, IAgentOrchestrato
         return new(edition, latest is null ? null : new(latest.Status, latest.Message, latest.UpdatedAt));
     }
 
-    public Task QueueAsync(TimeZoneInfo zone, CancellationToken ct) =>
-        orchestrator.QueueAsync(new($"today-paper:{Guid.NewGuid():N}", "today", "Curate The Today Paper",
+    public Task QueueAsync(ITayOsUser user, TimeZoneInfo zone, CancellationToken ct) =>
+        user.Jobs.QueueAsync(new($"today-paper:{Guid.NewGuid():N}", "today", "Curate The Today Paper",
             "Copilot chooses the lead and what to read in full from your saved sources.", zone.Id,
             TodayPaperJobKinds.CurateTodayPaper), ct);
 
     // The request ID is the job's per-owner idempotency key, so restarts, repeated ticks and other instances can't add a
     // second scheduled run for the same day. An active manual run is acknowledged instead by the kind's coalescing.
-    public Task QueueDailyAsync(TimeZoneInfo zone, DateOnly editionDate, CancellationToken ct) =>
-        orchestrator.QueueAsync(new(TodayPaperDailySchedule.RequestId(editionDate), "today", "Curate The Today Paper",
+    public Task QueueDailyAsync(ITayOsUser user, TimeZoneInfo zone, DateOnly editionDate, CancellationToken ct) =>
+        user.Jobs.QueueAsync(new(TodayPaperDailySchedule.RequestId(editionDate), "today", "Curate The Today Paper",
             "Your daily edition, curated by Copilot from your saved sources.", zone.Id,
             TodayPaperJobKinds.CurateTodayPaper), ct);
 }
@@ -255,7 +257,7 @@ internal static class TodayPaperCurationRegistration
     {
         internal ITayOsBuilder AddTodayPaperCuration()
         {
-            builder.Builder.Services.TryAddScoped<ITodayPaperCurations, TodayPaperCurations>();
+            builder.Builder.Services.TryAddSingleton<ITodayPaperCurations, TodayPaperCurations>();
             return builder.AddJob<TodayPaperCurationPayload, TodayPaperCurationJobHandler>(TodayPaperJobKinds.CurateTodayPaper,
                 replaySafe: true, lane: ":today-paper", coalescing: JobCoalescing.SameKind, connection: JobConnection.None,
                 createPayload: request => new(TodayPaperTime.FindZone(request.Detail ?? "")?.Id ?? TimeZoneInfo.Utc.Id));

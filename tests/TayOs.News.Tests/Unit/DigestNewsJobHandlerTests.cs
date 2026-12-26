@@ -184,8 +184,10 @@ public sealed class DigestNewsJobHandlerTests
     private static async Task<NewsGroupedDigest> RunAsync(FakeStore store, FakeChat chat)
     {
         using var internalFeeds = new InternalFeeds(new());
-        var handler = new DigestNewsJobHandler(chat, internalFeeds, new FakeTimeProvider(Now), new TransientDatabaseFailureDetector());
-        var output = await handler.RunAsync(store, DigestNewsJobHandler.Instructions, Context(), _ => Task.CompletedTask, default);
+        var handler = new DigestNewsJobHandler(internalFeeds, new FakeTimeProvider(Now), new TransientDatabaseFailureDetector());
+        var context = Context();
+        context.User.Features.Set<IChatClient>(chat);
+        var output = await handler.RunAsync(store, DigestNewsJobHandler.Instructions, context, _ => Task.CompletedTask, default);
         return Assert.IsType<NewsGroupedDigest>(output.Result.GetSection<NewsGroupedDigest>("news.digest"));
     }
 
