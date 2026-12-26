@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Services;
 
 namespace TayOs.Plugins;
 
@@ -13,9 +14,10 @@ public sealed record AgentAccountResource(string Alias) : AgentToolResource;
 public sealed record AgentCalendarResource(string AccountAlias, string CalendarId) : AgentToolResource;
 public sealed record AgentFeedResource(Guid FeedId) : AgentToolResource;
 
-/// <summary>One resource authorized by the host, never deserialized from model arguments.</summary>
-public sealed record AgentToolContext<TResource>(Guid OwnerId, TResource Resource) where TResource : AgentToolResource
+/// <summary>The handed user and exact resource authorized by the host, never deserialized from model arguments.</summary>
+public sealed record AgentToolContext<TResource>(ITayOsUser User, TResource Resource) where TResource : AgentToolResource
 {
+    public Guid OwnerId => User.Id;
     public TimeZoneInfo? TimeZone { get; init; }
 }
 public sealed record AgentToolResourceGrant<TResource>(TResource Resource, Guid Revision) where TResource : AgentToolResource
@@ -27,7 +29,7 @@ public sealed record AgentToolResourceGrant<TResource>(TResource Resource, Guid 
 /// <summary>Trusted, read-only plugin code.</summary>
 public interface IAgentToolHandler<TResource, in TArguments, TResult> where TResource : AgentToolResource
 {
-    /// <summary>Read only the exact resource in <paramref name="context"/>.</summary>
+    /// <summary>Read only the exact resource in <paramref name="context"/>, using its User for user-bound features and stores.</summary>
     Task<TResult> ReadAsync(AgentToolContext<TResource> context, TArguments arguments, CancellationToken ct);
 }
 
@@ -66,10 +68,10 @@ public abstract class AgentToolRegistration
     public JsonElement ArgumentSchema { get; }
     public JsonElement ResultSchema { get; }
     public abstract bool HasBriefingReader { get; }
-    public abstract Task<JsonElement> ReadAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
+    public abstract Task<JsonElement> ReadAsync(IServiceProvider services, ITayOsUser user, AgentToolResource resource,
         JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null);
 
-    public abstract Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, Guid ownerId,
+    public abstract Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, ITayOsUser user,
         AgentToolResource resource, CancellationToken ct, TimeZoneInfo? timeZone = null);
 
     private static JsonElement Schema(Type type) => JsonSerializer.SerializeToElement(
@@ -136,15 +138,15 @@ public static class AgentToolExtensions
     {
         public override bool HasBriefingReader => readBriefing is not null;
 
-        public override Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
+        public override Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, ITayOsUser user, AgentToolResource resource,
             CancellationToken ct, TimeZoneInfo? timeZone = null) => readBriefing is not null
-            ? readBriefing(services.GetRequiredService<THandler>(), Context(ownerId, resource, timeZone), ct)
+            ? readBriefing(services.GetRequiredService<THandler>(), Context(user, resource, timeZone), ct)
             : throw new AgentToolContractException("The tool does not provide briefing excerpts.");
 
-        public override async Task<JsonElement> ReadAsync(IServiceProvider services, Guid ownerId, AgentToolResource resource,
+        public override async Task<JsonElement> ReadAsync(IServiceProvider services, ITayOsUser user, AgentToolResource resource,
             JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null)
         {
-            var context = Context(ownerId, resource, timeZone);
+            var context = Context(user, resource, timeZone);
             TArguments? input;
             try
             {
@@ -167,8 +169,8 @@ public static class AgentToolExtensions
             return JsonSerializer.SerializeToElement(result, Json);
         }
 
-        private static AgentToolContext<TResource> Context(Guid ownerId, AgentToolResource resource, TimeZoneInfo? timeZone) =>
-            resource is TResource exact && ownerId != Guid.Empty ? new(ownerId, exact) { TimeZone = timeZone }
+        private static AgentToolContext<TResource> Context(ITayOsUser user, AgentToolResource resource, TimeZoneInfo? timeZone) =>
+            resource is TResource exact && user.Id != Guid.Empty ? new(user, exact) { TimeZone = timeZone }
                 : throw new AgentToolContractException("The tool requires a different source scope.");
     }
 }

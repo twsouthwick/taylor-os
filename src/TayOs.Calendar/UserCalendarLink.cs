@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
+using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Calendar;
@@ -18,6 +19,7 @@ internal sealed class UserCalendarLink : IFeatureProvider<IUserFeatureContext>
         user.Features.Set<ICalendarAgenda>(ActivatorUtilities.CreateInstance<CalendarAgenda>(services, store, cache, user));
         // The legacy revision service resolves the scoped user, which isn't published until the chain returns.
         user.Features.Set<ICalendarAgentScope>(new CalendarAgentScope(user, services.GetRequiredService<IConnectedAccountRevisions>));
+        user.SetAgentToolScope<AgentCalendarResource>(() => new CalendarAgentToolScope(user.Id, user.CalendarAgentScope));
         return next();
     }
 }
