@@ -40,6 +40,10 @@ public sealed partial class ProviderBoundaryTests
             UserBoundRegistrations(ServiceDescriptor.Scoped<TakesUserData, TakesUserData>()));
         Assert.Equal([$"{typeof(TakesLazyUser).FullName}(Func`1)"],
             UserBoundRegistrations(ServiceDescriptor.KeyedSingleton<object, TakesLazyUser>("key")));
+        Assert.Equal([$"{typeof(TakesUserData).FullName}(IUserData)"],
+            UserBoundRegistrations(ServiceDescriptor.Scoped<TakesUserData>(sp => new(sp.GetRequiredService<IUserData>()))));
+        Assert.Equal([$"{typeof(TakesUserData).FullName}(IUserData)"],
+            UserBoundRegistrations(ServiceDescriptor.KeyedScoped<TakesUserData>("key", (sp, _) => new(sp.GetRequiredService<IUserData>()))));
         Assert.Empty(UserBoundRegistrations(ServiceDescriptor.Singleton<TakesUsers, TakesUsers>()));
     }
 
@@ -65,6 +69,10 @@ public sealed partial class ProviderBoundaryTests
             yield return $"{descriptor.Lifetime} {descriptor.ServiceType.FullName}";
 
         var implementation = descriptor.IsKeyedService ? descriptor.KeyedImplementationType : descriptor.ImplementationType;
+        var factory = descriptor.IsKeyedService ? (object?)descriptor.KeyedImplementationFactory : descriptor.ImplementationFactory;
+        // A factory can construct a concrete service type that DI would otherwise activate.
+        if (implementation is null && factory is not null && descriptor.ServiceType is { IsInterface: false, IsAbstract: false })
+            implementation = descriptor.ServiceType;
         if (implementation is null)
             yield break;
         foreach (var parameter in implementation.GetConstructors().SelectMany(constructor => constructor.GetParameters()))
