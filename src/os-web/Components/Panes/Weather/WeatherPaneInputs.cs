@@ -15,7 +15,6 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
 {
     private Module.IWeatherPlaces places => owner.SavedWeatherPlaces;
 
-<<<<<<< ours
     internal static void Attach(ITayOsUser user, IServiceProvider services)
     {
         if (services.GetService<Module.WeatherOptions>() is { Enabled: true }
@@ -27,12 +26,9 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
         }
     }
 
-    public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct) =>
-=======
     Task<IReadOnlyList<SavedWeatherPlace>> IWeatherSettingsInputs.ListAsync(CancellationToken ct) => ListSavedAsync(ct);
 
     private async Task<IReadOnlyList<SavedWeatherPlace>> ListSavedAsync(CancellationToken ct) =>
->>>>>>> theirs
         (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
             .ToList();
 
