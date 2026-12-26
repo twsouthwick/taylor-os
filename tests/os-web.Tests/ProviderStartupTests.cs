@@ -514,8 +514,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await app.StartAsync();
         var owner = await app.Services.GetRequiredService<AppUserStore>()
             .ResolveAsync("https://issuer.example.test", "sample-dashboard-owner", null, default);
-        await using var scope = await app.Services.CreateUserScopeAsync(owner);
-        var user = scope.ServiceProvider.GetRequiredService<ITayOsUser>();
+        await using var user = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
         await user.Providers.SetEnabledAsync(providerId, true, default);
         var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(
             user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
@@ -534,7 +533,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         var provider = SyncProvider.ProviderKind;
         await user.Providers.SetEnabledAsync(provider.Id, true, default);
-        var accounts = scope.ServiceProvider.GetRequiredService<AccountConnections>();
+        var accounts = user.AccountConnections();
         Assert.Equal("connected", await accounts.SaveAsync(provider.Id, null,
             new("synthetic-subject", "Calendar only"), new("synthetic-access", "synthetic-refresh",
                 TimeProvider.System.GetUtcNow().AddHours(1), SyncProvider.ClientId), default, ConnectedAccountAccess.CalendarRead));
