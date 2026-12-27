@@ -1,5 +1,7 @@
+using AngleSharp.Dom;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Providers;
@@ -14,8 +16,7 @@ public sealed class ProvidersTabTests
     [Fact]
     public async Task ChangesOnlyTheSelectedProviderOnTheCascadedUser()
     {
-        await using var ui = new BunitContext();
-        ui.Services.AddLogging().AddSingleton(Substitute.For<IPaneFailures>());
+        await using var ui = CreateUi(Environments.Production);
         var owner = Guid.NewGuid();
         var choices = Substitute.For<IUserProviders>();
         ui.Services.AddCascadingValue<ITayOsUser>(services =>
@@ -24,8 +25,9 @@ public sealed class ProvidersTabTests
             user.Features.Set(choices);
             return user;
         });
-        var copilot = new IntegrationProvider("copilot", "GitHub Copilot");
+        var copilot = new IntegrationProvider("copilot", "GitHub Copilot") { Description = "Help with agent runs." };
         var embeddings = new IntegrationProvider("embeddings", "Embeddings");
+        ui.Services.AddSingleton<IProviderGroup>(new Group("AI", provider => provider == copilot, "./settings/ai"));
         var enabled = false;
         choices.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
             Task.FromResult<IReadOnlyList<IntegrationProviderChoice>>([new(copilot, enabled), new(embeddings, false)]));
@@ -36,27 +38,64 @@ public sealed class ProvidersTabTests
         });
 
         var tab = ui.Render<ProvidersTab>();
-        var enable = tab.FindAll("button").Single(button => button.TextContent.Trim() == "Enable GitHub Copilot");
-        enable.Click();
+        var enable = Switch(tab, copilot.DisplayName);
+        Assert.Equal("false", enable.GetAttribute("aria-checked"));
+        Assert.Contains(copilot.Description, enable.ParentElement!.TextContent);
+        Assert.Contains("Off", enable.ParentElement.TextContent);
+        Assert.Empty(tab.FindAll("a"));
+        enable.Change(true);
 
         tab.WaitForAssertion(() =>
         {
-            Assert.Contains(tab.FindAll("button"), button => button.TextContent.Trim() == "Disable GitHub Copilot");
-            Assert.Contains(tab.FindAll("button"), button => button.TextContent.Trim() == "Enable Embeddings");
+            Assert.Equal("true", Switch(tab, copilot.DisplayName).GetAttribute("aria-checked"));
+            Assert.Equal("false", Switch(tab, embeddings.DisplayName).GetAttribute("aria-checked"));
+            Assert.Contains("On", Switch(tab, copilot.DisplayName).ParentElement!.TextContent);
+            Assert.Equal("./settings/ai", tab.Find("section[aria-label='AI'] > a").GetAttribute("href"));
+            Assert.Contains("GitHub Copilot is on.", tab.Find("[role='status']:has(a)").TextContent);
+            Assert.Equal("./settings/ai", tab.Find("[role='status'] a").GetAttribute("href"));
         });
         await choices.Received(1).SetEnabledAsync(copilot.Id, true, Arg.Any<CancellationToken>());
         await choices.DidNotReceive().SetEnabledAsync(embeddings.Id, Arg.Any<bool>(), Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Development")]
+    public async Task GroupsByRegistrationOrderWithSeparateFallbackAndDevelopmentGroups(string environment)
+    {
+        await using var ui = CreateUi(environment);
+        ui.Services.AddSingleton<IProviderGroup>(new Group("First", provider => provider.Id is "first" or "sample"))
+            .AddSingleton<IProviderGroup>(new Group("Second", provider => provider.Id is "second" or "first",
+                "./settings/second"));
+        var choices = Substitute.For<IUserProviders>();
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([
+            new(new("second", "Second provider"), true),
+            new(new("other", "Unclaimed provider"), true),
+            new(new("first", "First provider"), false),
+            new(new("sample", "Sample") { DevelopmentOnly = true }, false)
+        ]);
+        ui.Services.AddSingleton<IProviderGroup>(new Group("Empty", _ => false));
+        RegisterUser(ui, choices);
+
+        var tab = ui.Render<ProvidersTab>();
+        string[] expected = environment == Environments.Development
+            ? ["First", "Second", "Other providers", "Development samples"]
+            : ["First", "Second", "Other providers"];
+        Assert.Equal(expected, tab.FindAll(".provider-group h3").Select(heading => heading.TextContent));
+        Assert.Single(tab.FindAll("[aria-label='First provider'][role='switch']"));
+        Assert.Equal("./settings/second", tab.Find("section[aria-label='Second'] a").GetAttribute("href"));
+        Assert.NotNull(tab.Find("section[aria-label='Other providers'] [aria-label='Unclaimed provider']"));
+        Assert.Equal(environment == Environments.Development ? 1 : 0, tab.FindAll("[aria-label='Sample'][role='switch']").Count);
+    }
+
     [Fact]
     public async Task ShowsContributedFeaturesOnlyWhileTheirProviderIsEnabled()
     {
-        await using var ui = new BunitContext();
-        ui.Services.AddLogging().AddSingleton(Substitute.For<IPaneFailures>());
+        await using var ui = CreateUi(Environments.Development);
         var owner = Guid.NewGuid();
         var choices = Substitute.For<IUserProviders>();
         var settings = Substitute.For<IIntegrationProviderFeatures>();
-        var provider = new IntegrationProvider("example", "Example provider");
+        var provider = new IntegrationProvider("example", "Example provider") { DevelopmentOnly = true };
         ui.Services.AddCascadingValue<ITayOsUser>(services =>
         {
             var user = new TestCurrentUser(owner, services);
@@ -82,17 +121,48 @@ public sealed class ProvidersTabTests
         });
 
         var tab = ui.Render<ProvidersTab>();
-        Assert.DoesNotContain("Example feature", tab.Markup);
-        Click("Enable Example provider");
-        tab.WaitForAssertion(() => Assert.Contains("Enable Example feature", tab.Markup));
-        Click("Enable Example feature");
-        tab.WaitForAssertion(() => Assert.Contains("Disable Example feature", tab.Markup));
-        Click("Disable Example provider");
-        tab.WaitForAssertion(() => Assert.DoesNotContain("Example feature", tab.Markup));
-        Click("Enable Example provider");
-        tab.WaitForAssertion(() => Assert.Contains("Disable Example feature", tab.Markup));
+        Assert.Empty(tab.FindAll(".provider-features"));
+        Switch(tab, provider.DisplayName).Change(true);
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Same(Switch(tab, provider.DisplayName).Closest("li"),
+                Switch(tab, "Example feature").Closest(".provider-features")!.ParentElement);
+            Assert.Equal("false", Switch(tab, "Example feature").GetAttribute("aria-checked"));
+        });
+        Switch(tab, "Example feature").Change(true);
+        tab.WaitForAssertion(() => Assert.Equal("true", Switch(tab, "Example feature").GetAttribute("aria-checked")));
+        Switch(tab, provider.DisplayName).Change(false);
+        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll(".provider-features")));
+        Switch(tab, provider.DisplayName).Change(true);
+        tab.WaitForAssertion(() => Assert.Equal("true", Switch(tab, "Example feature").GetAttribute("aria-checked")));
         await settings.Received(1).SetEnabledAsync("feature", true, Arg.Any<CancellationToken>());
+    }
 
-        void Click(string text) => tab.FindAll("button").Single(button => button.TextContent.Trim() == text).Click();
+    private static IElement Switch(IRenderedComponent<ProvidersTab> tab, string name) =>
+        tab.Find($"input[type='checkbox'][role='switch'][aria-label='{name}']");
+
+    private static BunitContext CreateUi(string environment)
+    {
+        var ui = new BunitContext();
+        var host = Substitute.For<IHostEnvironment>();
+        host.EnvironmentName.Returns(environment);
+        ui.Services.AddLogging().AddSingleton(Substitute.For<IPaneFailures>()).AddSingleton(host);
+        return ui;
+    }
+
+    private static void RegisterUser(BunitContext ui, IUserProviders choices) =>
+        ui.Services.AddCascadingValue<ITayOsUser>(services =>
+        {
+            var user = new TestCurrentUser(Guid.NewGuid(), services);
+            user.Features.Set(choices);
+            return user;
+        });
+
+    private sealed record Group(string Title, Func<IntegrationProvider, bool> Predicate, string? Link = null) : IProviderGroup
+    {
+        public string Id => Title;
+        public string Description => $"{Title} description";
+        public bool Claims(IntegrationProvider provider) => Predicate(provider);
+        public PaneButton? NextStep => Link is null ? null : new($"Set up {Title}", default) { Href = Link, SameTab = true };
     }
 }

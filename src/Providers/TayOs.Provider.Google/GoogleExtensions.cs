@@ -26,7 +26,11 @@ public static class GoogleExtensions
                 .RemoveAllLoggers();
             return tayOs.AddDbModelPlugin<GoogleAccountModel>()
                 .AddAccountProvider<GoogleAccountProvider, GoogleAccountRow>(GoogleAccountProvider.ProviderKind,
-                    GoogleAccountProvider.ReadConfiguration, GoogleAccountProvider.Metadata)
+                    GoogleAccountProvider.ReadConfiguration, "Gmail, Google Calendar, and Google Tasks.",
+                    [typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
+                        typeof(IMessageBodyFeature), typeof(IRawMessageFeature), typeof(IMessageLinkFeature), typeof(IMailMoveFeature),
+                        typeof(ICalendarReadFeature), typeof(ITaskReadFeature), typeof(ITaskWriteFeature)],
+                    GoogleAccountProvider.Metadata)
                 .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailRead,
                     [GoogleAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
                     typeof(IMessageBodyFeature),                     typeof(IRawMessageFeature), typeof(IMessageLinkFeature))

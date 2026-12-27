@@ -1,14 +1,25 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
+using TayOs.Calendar;
 using TayOs.Data;
+using TayOs.Feeds;
+using TayOs.Mail;
 using TayOs.Services;
+using TayOs.Tasks;
+using TayOs.Weather;
 
 namespace TayOs.Provider.Test;
 
 internal sealed class TestAccounts : ILocalAccountSource
 {
     internal static AccountProviderKind Kind { get; } = new("test-provider", "Test provider");
-    internal static IntegrationProvider Provider { get; } = new(Kind.Id, Kind.Label);
+    internal static IntegrationProvider Provider { get; } = new(Kind.Id, Kind.Label)
+    {
+        Description = "Sample tasks, mail, calendar, news, and weather without real accounts.",
+        Capabilities = [typeof(ITaskReadFeature), typeof(IInboxChangesFeature), typeof(IMessageBodyFeature),
+            typeof(ICalendarReadFeature), typeof(IFeedEntriesFeature), typeof(IForecastFeature)],
+        DevelopmentOnly = true
+    };
     internal const string Alias = "sample:test-provider";
     internal const string DisplayName = "Test provider (sample account)";
     private static readonly Guid Revision = new("e11a67ec-4de4-4602-9b22-f43b3b6202c8");

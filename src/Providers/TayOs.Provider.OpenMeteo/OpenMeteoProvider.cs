@@ -14,7 +14,11 @@ namespace TayOs.Provider.OpenMeteo;
 internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherRequestBudget budget, TimeProvider clock,
     ILogger<OpenMeteoProvider> logger, OpenMeteoAvailability availability) : IWeatherPlaceSearch
 {
-    internal static IntegrationProvider Registration { get; } = new("open-meteo", "Open-Meteo");
+    internal static IntegrationProvider Registration { get; } = new("open-meteo", "Open-Meteo")
+    {
+        Description = "Forecasts and place search.",
+        Capabilities = [typeof(IForecastFeature), typeof(IWeatherPlaceSearch)]
+    };
 
     internal const string GeocodingClient = "weather-geocoding";
     internal const string ForecastClient = "weather-forecast";
@@ -302,7 +306,7 @@ public static class OpenMeteoExtensions
             WeatherHttp.AddClient(services, OpenMeteoProvider.ForecastClient, "Weather:ForecastUrl", 128 * 1024);
             var provider = availability.Enabled
                 ? OpenMeteoProvider.Registration with { SetupCapabilities = [typeof(IWeatherPlaceSearch)] }
-                : OpenMeteoProvider.Registration;
+                : OpenMeteoProvider.Registration with { Description = "Forecasts and place search are unavailable on this server." };
             return builder.AddIntegrationProvider(provider)
                 .AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>();
         }

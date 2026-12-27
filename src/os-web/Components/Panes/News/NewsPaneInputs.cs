@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Services.News;
@@ -11,6 +12,7 @@ internal static class NewsPaneInputs
     {
         if (!services.HasJob(NewsJobKinds.RefreshNews))
             return services;
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, NewsSourcesSection.ProviderGroup>());
         return services.AddSettingsSection<NewsSourcesSection>().AddPaneView<NewsPaneView>();
     }
 

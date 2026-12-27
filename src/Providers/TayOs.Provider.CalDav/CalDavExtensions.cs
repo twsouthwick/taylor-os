@@ -20,7 +20,8 @@ public static class CalDavExtensions
             tayOs.Builder.Services.TryAddSingleton<CalDavCache>();
             return tayOs.AddDbModelPlugin<CalDavAccountModel>()
                 .AddCredentialAccountProvider<CalDavAccountProvider, CalDavAccountRow>(CalDavAccountProvider.ProviderKind,
-                    CalDavAccountProvider.Fields)
+                    CalDavAccountProvider.Fields, description: "Read-only calendars and tasks from a CalDAV account.",
+                    capabilities: [typeof(ICalendarReadFeature), typeof(ITaskReadFeature)])
                 .AddCredentialAccountAccess(CalDavAccountProvider.ProviderKind.Id, ConnectedAccountAccess.CalendarRead,
                     typeof(ICalendarReadFeature))
                 .AddCredentialAccountAccess(CalDavAccountProvider.ProviderKind.Id, ConnectedAccountAccess.TasksRead,

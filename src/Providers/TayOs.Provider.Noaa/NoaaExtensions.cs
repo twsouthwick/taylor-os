@@ -8,7 +8,11 @@ namespace TayOs.Provider.Noaa;
 
 public static class NoaaExtensions
 {
-    internal static IntegrationProvider Registration { get; } = new("noaa", "NOAA / National Weather Service");
+    internal static IntegrationProvider Registration { get; } = new("noaa", "NOAA / National Weather Service")
+    {
+        Description = "Alerts and radar for US places.",
+        Capabilities = [typeof(IAlertFeature), typeof(IRadarFeature)]
+    };
 
     extension(ITayOsBuilder builder)
     {

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
 using TayOs.Services;
@@ -17,6 +18,8 @@ public sealed class ProvidersTab : ControlPane
 {
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<ProvidersTab> Logger { get; set; } = default!;
+    [Inject] private IEnumerable<IProviderGroup> Groups { get; set; } = default!;
+    [Inject] private IHostEnvironment Environment { get; set; } = default!;
 
     private IReadOnlyList<IntegrationProviderChoice> _choices = [];
     private IReadOnlyDictionary<string, IReadOnlyList<IntegrationFeatureChoice>> _features =
@@ -24,6 +27,7 @@ public sealed class ProvidersTab : ControlPane
     private bool _loading = true;
     private bool _saving;
     private string? _error;
+    private string? _justEnabled;
     private int _loadVersion;
 
     protected override Task OnInitializedAsync()
@@ -47,22 +51,46 @@ public sealed class ProvidersTab : ControlPane
         if (_choices.Count == 0 && _error is null)
             yield return new PaneStateControl("no-providers", PaneRegion.Main, PaneStateKind.Empty, "No providers are registered.");
 
-        foreach (var choice in _choices)
+        var groups = Groups.ToArray();
+        var claimed = _choices.Where(choice => !choice.Provider.DevelopmentOnly)
+            .ToLookup(choice => groups.FirstOrDefault(group => group.Claims(choice.Provider)));
+        foreach (var group in groups)
         {
-            yield return new PaneButtonControl($"provider-{choice.Provider.Id}", PaneRegion.Main,
-                new($"{(choice.Enabled ? "Disable" : "Enable")} {choice.Provider.DisplayName}",
-                    Handle(() => SaveAsync((user, ct) => user.Providers.SetEnabledAsync(choice.Provider.Id, !choice.Enabled, ct))))
-                { Disabled = _saving });
-            if (!choice.Enabled || !_features.TryGetValue(choice.Provider.Id, out var features))
-                continue;
-            foreach (var feature in features)
-            {
-                yield return new PaneButtonControl($"provider-{choice.Provider.Id}-feature-{feature.Id}", PaneRegion.Main,
-                    new($"{(feature.Enabled ? "Disable" : "Enable")} {feature.DisplayName}",
-                        Handle(() => SaveAsync((user, ct) => Settings(user, choice.Provider.Id)
-                            .SetEnabledAsync(feature.Id, !feature.Enabled, ct)))) { Disabled = _saving });
-            }
+            if (GroupControl($"provider-goal-{group.Id}", group.Title, group.Description, claimed[group], group.NextStep) is { } control)
+                yield return control;
         }
+        if (GroupControl("provider-other", "Other providers", null, claimed[null]) is { } other)
+            yield return other;
+        if (Environment.IsDevelopment() &&
+            GroupControl("provider-development", "Development samples", "Try sample data without connecting real accounts.",
+                _choices.Where(choice => choice.Provider.DevelopmentOnly)) is { } samples)
+            yield return samples;
+    }
+
+    private PaneControl? GroupControl(string id, string title, string? description,
+        IEnumerable<IntegrationProviderChoice> choices, PaneButton? nextStep = null)
+    {
+        var rows = new List<ProviderGroupRow>();
+        string? confirmation = null;
+        var anyEnabled = false;
+        foreach (var choice in choices)
+        {
+            var provider = choice.Provider;
+            anyEnabled |= choice.Enabled;
+            if (choice.Enabled && _justEnabled == provider.Id)
+                confirmation = $"{provider.DisplayName} is on.";
+            var toggle = new ProviderToggle(provider.Id, provider.DisplayName, choice.Enabled,
+                Handle(() => SaveAsync((user, ct) => user.Providers.SetEnabledAsync(provider.Id, !choice.Enabled, ct),
+                    enabledProvider: choice.Enabled ? null : provider.Id)));
+            ProviderToggle[] features = choice.Enabled && _features.TryGetValue(provider.Id, out var settings)
+                ? [.. settings.Select(feature => new ProviderToggle(feature.Id, feature.DisplayName, feature.Enabled,
+                    Handle(() => SaveAsync((user, ct) => Settings(user, provider.Id)
+                        .SetEnabledAsync(feature.Id, !feature.Enabled, ct)))))]
+                : [];
+            rows.Add(new(toggle, provider.Description, features));
+        }
+        return rows.Count == 0 ? null : PaneControl.For<ProviderGroupControl, ProviderGroupModel>(id, PaneRegion.Main,
+            new(title, description, rows, _saving, anyEnabled ? nextStep : null, confirmation));
     }
 
     private async Task LoadAsync()
@@ -72,7 +100,8 @@ public sealed class ProvidersTab : ControlPane
         {
             if (User is not { } user)
                 return;
-            var choices = await user.Providers.ListAsync(Lifetime);
+            var choices = (await user.Providers.ListAsync(Lifetime))
+                .Where(choice => !choice.Provider.DevelopmentOnly || Environment.IsDevelopment()).ToArray();
             var features = new Dictionary<string, IReadOnlyList<IntegrationFeatureChoice>>(StringComparer.Ordinal);
             foreach (var choice in choices)
             {
@@ -114,14 +143,16 @@ public sealed class ProvidersTab : ControlPane
         user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId)
         ?? throw new InvalidOperationException("This provider no longer supplies feature settings.");
 
-    private async Task SaveAsync(Func<ITayOsUser, CancellationToken, Task> save)
+    private async Task SaveAsync(Func<ITayOsUser, CancellationToken, Task> save, string? enabledProvider = null)
     {
         if (_saving || User is not { } user)
             return;
         _saving = true;
+        _justEnabled = null;
         try
         {
             await save(user, Lifetime);
+            _justEnabled = enabledProvider;
             await LoadAsync();
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Weather;
 using Module = TayOs.Weather;
@@ -227,6 +228,7 @@ internal static class WeatherPaneInputs
 {
     internal static IServiceCollection AddWeatherPaneInputs(this IServiceCollection services)
     {
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IProviderGroup, WeatherPlacesSection.ProviderGroup>());
         var options = services.LastOrDefault(service => !service.IsKeyedService && service.ServiceType == typeof(Module.WeatherOptions));
         if (options?.ImplementationInstance is not Module.WeatherOptions { Enabled: true })
             return services;

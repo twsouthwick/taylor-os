@@ -1,8 +1,10 @@
 @namespace TayOs.Components.Panes.Settings
+@using Microsoft.JSInterop
 @inherits PaneControlComponent<IReadOnlyList<ISettingsSection>>
 @inject PaneRoutes Routes
+@inject IJSRuntime JS
 
-<nav class="settings-sections" aria-label="Settings sections">
+<nav class="settings-sections" aria-label="Settings sections" @ref="_menu">
     @foreach (var section in Model)
     {
         <a @key="section.Id" href="@Routes.Href(SettingsPaneView.Destination(section.Id))"
@@ -11,3 +13,25 @@
         </a>
     }
 </nav>
+
+@code {
+    private ElementReference _menu;
+    private string? _revealedSection;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Navigation?.Current.Section is not { } current || current == _revealedSection)
+            return;
+
+        _revealedSection = current;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/settings.js");
+            await module.InvokeVoidAsync("revealCurrentSection", _menu);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser closed before the selected section could be revealed.
+        }
+    }
+}
