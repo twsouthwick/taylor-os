@@ -3,10 +3,17 @@ using TayOs.Models;
 
 namespace TayOs.Components.Panes.Weather;
 
-public sealed record WeatherSearchControl(string Query, bool Busy, EventCallback<string> QueryChanged, EventCallback Submit);
+public sealed record WeatherSearchControl(string Query, bool Busy, int FocusVersion, EventCallback<string> QueryChanged, EventCallback Submit);
 
-public sealed record WeatherEditorControl(long PlaceId, string PlaceName, string Label, bool Busy, bool IsDefault, EventCallback<string> LabelChanged,
-    EventCallback Rename, EventCallback SetDefault, EventCallback Remove);
+public sealed record WeatherSearchSetupControl(string ProviderName, PaneButton Enable, PaneButton Providers);
+
+public sealed record WeatherSearchResult(long Id, string City, string Detail, bool Saved);
+
+public sealed record WeatherSearchResultsControl(IReadOnlyList<WeatherSearchResult> Results, long? SelectedId,
+    bool Busy, EventCallback<long> Select, PaneButton? Save);
+
+public sealed record WeatherEditorControl(long PlaceId, string PlaceName, string Label, bool Busy, EventCallback<string> LabelChanged,
+    EventCallback Rename, EventCallback Remove);
 
 /// <summary>One saved place's tab. <paramref name="Name"/> is shown and may be truncated; <paramref name="FullName"/> is always available.</summary>
 public sealed record WeatherPlaceTab(long Id, string Name, string FullName, bool IsDefault, int ActiveAlerts, AlertSeverity? AlertSeverity);

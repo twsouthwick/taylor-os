@@ -49,7 +49,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
         {
             return [.. (await search.SearchAsync(owner, query, ct)).Select(location => ToPane(location))];
         }
-        catch (Exception ex) when (ex is Module.WeatherUnavailableException or ProviderDisabledException)
+        catch (Module.WeatherUnavailableException)
         {
             throw new WeatherUnavailableException();
         }
@@ -156,7 +156,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
     public async Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)
     {
         var result = (SaveWeatherPlaceResult)await places.SaveAsync(ToModule(location), ct);
-        if (result == SaveWeatherPlaceResult.Saved)
+        if (result is SaveWeatherPlaceResult.Saved or SaveWeatherPlaceResult.SavedAsDefault)
             changes.Publish(owner.Id, WeatherPaneView.SavedPlacesChanged);
         return result;
     }

@@ -83,6 +83,15 @@ public sealed class WeatherPaneSourceTests
     }
 
     [Fact]
+    public async Task SearchDistinguishesProviderOptOutFromAnOutage()
+    {
+        var (inputs, _, search, _, _) = Inputs();
+        var disabled = new ProviderDisabledException("Example weather provider");
+        search.SearchAsync(default!, default!, default).ReturnsForAnyArgs<IReadOnlyList<Module.WeatherLocation>>(_ => throw disabled);
+        Assert.Same(disabled, await Assert.ThrowsAsync<ProviderDisabledException>(() => inputs.SearchAsync("Portland", default)));
+    }
+
+    [Fact]
     public async Task APlaceWithoutRadarOrAlertsIsNotCoveredAndWithoutAForecastIsUnavailable()
     {
         var (inputs, _, _, _, _) = Inputs();
@@ -140,10 +149,10 @@ public sealed class WeatherPaneSourceTests
     {
         var (inputs, places, _, _, changes) = Inputs();
         var saved = new Module.WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
-        places.SaveAsync(saved, default).Returns(Module.SaveWeatherPlaceResult.Saved, Module.SaveWeatherPlaceResult.AlreadySaved);
+        places.SaveAsync(saved, default).Returns(Module.SaveWeatherPlaceResult.SavedAsDefault, Module.SaveWeatherPlaceResult.AlreadySaved);
         places.ListAsync(default).Returns([new(saved, "Home", true)]);
 
-        Assert.Equal(SaveWeatherPlaceResult.Saved, await inputs.SaveAsync(Oregon, default));
+        Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, await inputs.SaveAsync(Oregon, default));
         Assert.Equal(SaveWeatherPlaceResult.AlreadySaved, await inputs.SaveAsync(Oregon, default));
         Assert.False(await inputs.RemoveAsync(2, default));
         Assert.Equal([new SavedWeatherPlace(Oregon, "Home", true)], await inputs.ListAsync(default));

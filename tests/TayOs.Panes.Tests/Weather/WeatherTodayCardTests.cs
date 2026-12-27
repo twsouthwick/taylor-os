@@ -124,9 +124,27 @@ public sealed class WeatherTodayCardTests
         var card = Render(context);
 
         Assert.Contains("No default place is set", card.Find("[data-state=weather-today-no-default]").TextContent);
+        Assert.Equal("Choose a default place", card.Find("a[href='./settings/weather']").TextContent.Trim());
         Assert.Empty(inputs.Reads);
         Assert.Empty(card.FindAll(".weather-today__place"));
         Assert.Empty(card.FindAll(".weather-hourly"));
+    }
+
+    [Fact]
+    public async Task ShowsPendingForecastWithoutReadingLiveAndOffersRefreshWhenTheJobEndsWithoutReadings()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true));
+        await using var context = CreateContext(inputs);
+        var job = new WorkItemProgress("refresh", "Weather", "Refresh weather", WorkItemStatus.Queued, 0, "",
+            WeatherFakes.Now, [], [], WeatherPaneView.RefreshKind);
+        var view = new PaneViewContext([job], null, default, default, OwnerId: OwnerId);
+        var card = context.Render<WeatherTodayCard>(p => p.Add(component => component.Context, view));
+
+        Assert.Contains("Loading forecast", card.Find("[data-state=weather-today-forecast-loading]").TextContent);
+        Assert.Empty(inputs.Reads);
+        card.Render(p => p.Add(component => component.Context, view with { WorkItems = [job with { Status = WorkItemStatus.Completed }] }));
+        Assert.Equal("Forecast not loaded yet", card.Find("[data-state=weather-today-forecast-not-loaded]").TextContent);
+        Assert.Equal("Refresh", card.Find("button").TextContent.Trim());
     }
 
     [Fact]
@@ -278,7 +296,7 @@ public sealed class WeatherTodayCardTests
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
             .AddSingleton<TimeProvider>(clock ?? new(WeatherFakes.Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId))
-            .AddSingleton(new PaneRoutes([new WeatherPaneView()]));
+            .AddSingleton(new PaneRoutes([new WeatherPaneView(), new SettingsPaneView([new WeatherPlacesSection()])]));
         context.AddCurrentUser();
         return context;
     }

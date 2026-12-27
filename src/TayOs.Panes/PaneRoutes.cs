@@ -121,7 +121,10 @@ public sealed class PaneDetailRoute
 }
 
 /// <summary>A hidden pane's label and where the owner can set it up.</summary>
-public sealed record PaneUnavailable(string Title, string? SetupHref, string? SetupLabel);
+public sealed record PaneUnavailable(string Title, string? SetupHref, string? SetupLabel)
+{
+    public string? Icon { get; init; }
+}
 
 /// <summary>Matches and generates app-relative URLs from the registered panes.</summary>
 public sealed class PaneRoutes
@@ -189,8 +192,8 @@ public sealed class PaneRoutes
     public PaneUnavailable? Unavailable(string paneId) =>
         _byId.TryGetValue(paneId, out var pane)
             ? pane.SetupDestination is { } setup
-                ? new(pane.Title, Href(setup), $"Set up {pane.Title} in Settings")
-                : new(pane.Title, _setup is null ? null : Href(_setup.LandingDestination), _setup?.Title)
+                ? new(pane.Title, Href(setup), $"Set up {pane.Title} in Settings") { Icon = pane.Icon }
+                : new(pane.Title, _setup is null ? null : Href(_setup.LandingDestination), _setup?.Title) { Icon = pane.Icon }
             : null;
 
     public AccountSetupIntent? FindAccountSetupIntent(string? key) =>

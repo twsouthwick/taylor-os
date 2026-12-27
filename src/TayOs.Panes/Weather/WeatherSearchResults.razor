@@ -1,0 +1,20 @@
+@inherits PaneControlComponent<WeatherSearchResultsControl>
+
+<PaneCard Title="Choose a search result" HeadingId="weather-results-title">
+    <ul class="weather-results" aria-labelledby="weather-results-title">
+        @foreach (var result in Model.Results)
+        {
+            <li @key="result.Id">
+                <button type="button" class="weather-result" aria-pressed="@(Model.SelectedId == result.Id ? "true" : "false")"
+                        disabled="@(result.Saved || Model.Busy)" @onclick="() => Model.Select.InvokeAsync(result.Id)">
+                    <strong title="@result.City">@result.City</strong>
+                    <span title="@result.Detail">@result.Detail@(result.Saved ? " (saved)" : null)</span>
+                </button>
+            </li>
+        }
+    </ul>
+    @if (Model.Save is { } save)
+    {
+        <PaneControlButton Button="save" />
+    }
+</PaneCard>

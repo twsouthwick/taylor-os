@@ -26,30 +26,40 @@ public sealed class WeatherTabTests
     private static readonly TimeSpan RadarFrameInterval = TimeSpan.FromMilliseconds(700);
     private static readonly TimeSpan RadarLatestHold = TimeSpan.FromSeconds(2);
     private static readonly string LastViewedKey = $"tayos.weather.place.{OwnerId:N}";
+    private static readonly IntegrationProvider SearchProvider = new("weather-search", "Fixture search")
+    {
+        SetupCapabilities = [typeof(TayOs.Weather.IWeatherPlaceSearch)],
+    };
 
     [Fact]
-    public async Task SearchShowsBothMatchesAndSavesOnlyTheExplicitChoice()
+    public async Task SearchShowsDistinctOrderedMatchesAndSavesOnlyTheSelectedResult()
     {
-        var inputs = new WeatherInputsFake();
+        var alternate = Maine with { Id = 9, Latitude = 44.123, Longitude = -69.459 };
+        var inputs = new WeatherInputsFake
+        {
+            SearchOverride = () => Task.FromResult<IReadOnlyList<WeatherLocation>>([Oregon, Maine, alternate]),
+        };
         await using var context = CreateContext(inputs);
         var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
 
-        Assert.Contains("No saved places yet", tab.Find("[data-state=weather-saved-empty]").TextContent);
-        Assert.Empty(tab.FindAll(".weather-tabs"));
-        Assert.Empty(tab.FindAll("button[aria-label^='Refresh weather']"));
+        Assert.Equal(["weather-search-title", "weather-units-title"],
+            tab.FindAll(".pane-controls__main [id$='-title']").Select(heading => heading.Id));
 
         await tab.Find("#weather-query").InputAsync("Portland");
         await tab.Find("[aria-labelledby=weather-search-title] form, form").SubmitAsync();
 
         Assert.Equal("Portland", inputs.Query);
-        Assert.Equal(["Portland, Oregon, United States", "Portland, Maine, United States"],
-            tab.FindAll("[aria-labelledby=weather-results-title] li strong").Select(result => result.TextContent.Trim()));
+        Assert.Equal(["Portland", "Portland", "Portland"], tab.FindAll(".weather-result strong").Select(result => result.TextContent));
+        Assert.Equal(["Oregon, United States", "Maine, United States (43.66, -70.26)", "Maine, United States (44.12, -69.46)"],
+            tab.FindAll(".weather-result span").Select(result => result.TextContent.Trim()));
         Assert.Empty(inputs.Places);
-        Assert.Empty(inputs.Reads);
         Assert.Single(tab.FindAll("a[href='https://www.geonames.org/']"));
         Assert.Single(tab.FindAll("a[href='https://creativecommons.org/licenses/by/4.0/']"));
 
-        await tab.Find("button[aria-label='Save Portland, Maine, United States']").ClickAsync(new());
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() == "Save Portland");
+        await tab.FindAll(".weather-result")[1].ClickAsync(new());
+        Assert.Equal("true", tab.FindAll(".weather-result")[1].GetAttribute("aria-pressed"));
+        await Assert.Single(tab.FindAll("button"), button => button.TextContent.Trim() == "Save Portland").ClickAsync(new());
 
         Assert.Equal(Maine, Assert.Single(inputs.Places).Location);
         Assert.Empty(inputs.Reads);
@@ -58,10 +68,13 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
-    public async Task SettingsSavesFirstAndAdditionalPlacesWithoutOpeningOrRefreshingTheReader()
+    public async Task FirstSaveSetsDefaultAndQueuesRefreshWhileAnActiveRefreshCoversTheNextSave()
     {
         var inputs = new WeatherInputsFake { Unit = TemperatureUnit.Fahrenheit };
-        await using var context = CreateContext(inputs);
+        var jobs = Substitute.For<IAgentOrchestratorService>();
+        var active = Job("refresh", WorkItemStatus.Queued);
+        jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>()).Returns(active);
+        await using var context = CreateContext(inputs, orchestrator: jobs);
         var routed = new RoutedSettings(context, SettingsPaneView.Destination("weather"));
         var tab = routed.Tab;
         Assert.Empty(tab.FindAll(".weather-tabs"));
@@ -74,21 +87,127 @@ public sealed class WeatherTabTests
 
         await tab.Find("#weather-query").InputAsync("Portland");
         await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
-        await tab.Find("button[aria-label='Save Portland, Oregon, United States']").ClickAsync(new());
-        Assert.Contains("Saved Portland, Oregon, United States", tab.Find("[data-state=weather-place-saved]").TextContent);
-        Assert.Equal($"./weather/places/{Oregon.Id}", tab.Find("a[href^='./weather/places/']").GetAttribute("href"));
+        await tab.FindAll(".weather-result")[0].ClickAsync(new());
+        await Button(tab, "Save Portland");
+        Assert.Contains("Saved Portland. It's your default place.", tab.Find("[data-state=weather-place-saved]").TextContent);
+        var open = tab.Find($"a[href='./weather/places/{Oregon.Id}']");
+        Assert.Equal("Open Weather", open.TextContent.Trim());
         Assert.Empty(inputs.Reads);
         Assert.Empty(routed.Navigations);
-        Assert.False(Assert.Single(inputs.Places).IsDefault);
+        Assert.True(Assert.Single(inputs.Places).IsDefault);
+        Assert.Equal(["weather-saved-title", "weather-search-title"], tab.FindAll(".pane-controls__main [id$='-title']").Take(2).Select(heading => heading.Id));
 
-        await inputs.SetDefaultAsync(Oregon.Id, default);
+        var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        await Button(tab, "Add another place");
+        Assert.Single(focus.Invocations);
+        Assert.Empty(tab.FindAll(".weather-result"));
+        Assert.Equal("", tab.Find("#weather-query").GetAttribute("value"));
 
+        routed.SetJobs(active);
+        await tab.Find("#weather-query").InputAsync("Portland");
         await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
-        await tab.Find("button[aria-label='Save Portland, Maine, United States']").ClickAsync(new());
-        Assert.Contains("Saved Portland, Maine, United States", tab.Find("[data-state=weather-place-saved]").TextContent);
+        await tab.FindAll(".weather-result")[1].ClickAsync(new());
+        await Button(tab, "Save Portland");
+        Assert.DoesNotContain("default", tab.Find("[data-state=weather-place-saved]").TextContent);
         Assert.Equal(Oregon.Id, Assert.Single(inputs.Places, place => place.IsDefault).Location.Id);
+        await jobs.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(request => request.Kind == WeatherPaneView.RefreshKind), Arg.Any<CancellationToken>());
         Assert.Equal(TemperatureUnit.Fahrenheit, inputs.Unit);
         Assert.Empty(inputs.Reads);
+    }
+
+    [Fact]
+    public async Task SetupOffersRegisteredSearchProviderAndRestoresItWhenSearchRacesAnOptOut()
+    {
+        var enabled = false;
+        var providers = Substitute.For<IUserProviders>();
+        providers.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => new IntegrationProviderChoice[] { new(SearchProvider, enabled) });
+        providers.When(store => store.SetEnabledAsync(SearchProvider.Id, true, Arg.Any<CancellationToken>())).Do(_ => enabled = true);
+        var inputs = new WeatherInputsFake
+        {
+            SearchOverride = () =>
+            {
+                enabled = false;
+                throw new ProviderDisabledException(SearchProvider.DisplayName);
+            }
+        };
+        await using var context = CreateContext(inputs, providers: providers);
+        var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        Assert.Empty(tab.FindAll("#weather-query"));
+        Assert.Equal("Turn on Fixture search to search for places", tab.Find("#weather-search-setup-title").TextContent.Trim());
+        Assert.Equal("See all providers", tab.Find("a[href='./settings/providers']").TextContent.Trim());
+
+        await Button(tab, "Turn on Fixture search");
+        Assert.Single(focus.Invocations);
+        await tab.Find("#weather-query").InputAsync("Portland");
+        await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
+
+        Assert.Empty(tab.FindAll("#weather-query, [data-state=weather-search-error]"));
+        Assert.NotNull(tab.Find("#weather-search-setup-title"));
+    }
+
+    [Fact]
+    public async Task NoRegisteredSearchProviderShowsANeutralNotice()
+    {
+        var providers = Substitute.For<IUserProviders>();
+        providers.ListAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<IntegrationProviderChoice>());
+        await using var context = CreateContext(new(), providers: providers);
+        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        Assert.Equal("Place search isn't available on this server.", tab.Find("[data-state=weather-search-unregistered]").TextContent.Trim());
+        Assert.Empty(tab.FindAll("#weather-query, #weather-search-setup-title"));
+    }
+
+    [Fact]
+    public async Task FailedSearchAndEmptySearchShowDifferentNoticesWithoutHidingSearch()
+    {
+        var inputs = new WeatherInputsFake
+        {
+            SearchOverride = () => Task.FromException<IReadOnlyList<WeatherLocation>>(new WeatherUnavailableException()),
+        };
+        await using var context = CreateContext(inputs);
+        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        await tab.Find("#weather-query").InputAsync("Portland");
+        await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
+        Assert.Contains("temporarily unavailable", tab.Find(".pane-controls__top [data-state=weather-search-error]").TextContent);
+
+        inputs.SearchOverride = () => Task.FromResult<IReadOnlyList<WeatherLocation>>([]);
+        await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
+        Assert.NotNull(tab.Find(".pane-controls__top [data-state=weather-no-results]"));
+        Assert.Empty(tab.FindAll("[data-state=weather-search-error]"));
+    }
+
+    [Fact]
+    public async Task RefreshQueueFailureDoesNotUndoSave()
+    {
+        var inputs = new WeatherInputsFake();
+        var jobs = Substitute.For<IAgentOrchestratorService>();
+        jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<WorkItemProgress>(new InvalidOperationException()));
+        await using var context = CreateContext(inputs, orchestrator: jobs);
+        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        await tab.Find("#weather-query").InputAsync("Portland");
+        await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
+        await tab.FindAll(".weather-result")[0].ClickAsync(new());
+        await Button(tab, "Save Portland");
+        Assert.True(Assert.Single(inputs.Places).IsDefault);
+        Assert.Contains("Use Refresh in Weather", tab.Find("[data-state=weather-place-saved]").TextContent);
+    }
+
+    [Fact]
+    public async Task PendingForecastNeverRendersAnUnavailableTemperature()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true));
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<WeatherTab>(p => p.Add(component => component.Context,
+            new([Job("refresh", WorkItemStatus.Queued)], null, default, default, OwnerId: OwnerId)));
+        Assert.Contains("Loading forecast", tab.Find("[data-state=weather-loading]").TextContent);
+        Assert.DoesNotContain("Temperature unavailable", tab.Markup);
+        Assert.Empty(inputs.Reads);
+        Assert.Equal("Manage places", tab.Find("a[href='./settings/weather']").TextContent.Trim());
+
+        inputs.Latest[Oregon.Id] = PlaceReadings.None with { Weather = WeatherFakes.Report() };
+        SetJobs(tab, Job("refresh", WorkItemStatus.Completed));
+        Assert.NotNull(tab.Find("#weather-conditions-title"));
+        Assert.Empty(tab.FindAll("[data-state=weather-loading]"));
     }
 
     [Fact]
@@ -225,11 +344,11 @@ public sealed class WeatherTabTests
         {
             Assert.InRange(MapPercent(pin, "left"), 15, 85);
             Assert.InRange(MapPercent(pin, "top"), 15, 85);
-            Assert.EndsWith("Temperature unavailable", pin.GetAttribute("aria-label"));
+            Assert.EndsWith("Forecast not loaded yet", pin.GetAttribute("aria-label"));
         });
         Assert.True(MapPercent(pins[0], "left") < MapPercent(pins[1], "left"));
         Assert.True(MapPercent(pins[1], "top") < MapPercent(pins[2], "top"));
-        Assert.All(tab.FindAll(".weather-overview__place"), place => Assert.Contains("Temperature unavailable", place.TextContent));
+        Assert.All(tab.FindAll(".weather-overview__place"), place => Assert.Contains("Forecast not loaded yet", place.TextContent));
         Assert.Empty(inputs.Reads);
     }
 
@@ -386,7 +505,7 @@ public sealed class WeatherTabTests
         Assert.False(Assert.Single(inputs.Places).IsDefault);
 
         routed.Go(SettingsPaneView.Destination("weather", Maine.Id.ToString()));
-        await Button(tab, "Set as default");
+        await tab.Find("button[aria-label='Set Portland, Maine, United States as default']").ClickAsync(new());
         Assert.True(Assert.Single(inputs.Places).IsDefault);
         Assert.Contains("Default", tab.Find("[aria-labelledby=weather-saved-title]").TextContent);
         Assert.Empty(inputs.Reads);
@@ -397,12 +516,12 @@ public sealed class WeatherTabTests
     {
         var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, "Work", false));
         await using var context = CreateContext(inputs);
-        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather", Maine.Id.ToString())).Tab;
+        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
         string[] ManageLinks() => tab.FindAll("[aria-labelledby=weather-saved-title] a")
             .Select(link => link.GetAttribute("aria-label")!).ToArray();
 
         Assert.Equal(["Manage Home", "Manage Work"], ManageLinks());
-        await Button(tab, "Set as default");
+        await tab.Find("button[aria-label='Set Work as default']").ClickAsync(new());
         Assert.Equal(["Manage Work", "Manage Home"], ManageLinks());
         Assert.Equal(Maine.Id, Assert.Single(inputs.Places, place => place.IsDefault).Location.Id);
     }
@@ -589,7 +708,7 @@ public sealed class WeatherTabTests
 
         var credits = Assert.Single(tab.FindAll("[aria-labelledby=weather-credits-title]"));
         Assert.Equal(["Weather data by Example Weather", "CC0"], credits.QuerySelectorAll("a").Select(link => link.TextContent));
-        Assert.Equal([credit.SourceUrl, credit.LicenceUrl], tab.FindAll("a").Select(link => link.GetAttribute("href")));
+        Assert.Equal([credit.SourceUrl, credit.LicenceUrl], credits.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
     }
 
     [Fact]
@@ -1266,16 +1385,31 @@ public sealed class WeatherTabTests
     private sealed class RoutedSettings
     {
         private readonly IRenderedComponent<CascadingValue<PaneNavigation>> _root;
-        private readonly PaneViewContext _context = new([], null, default, default, OwnerId: OwnerId);
+        private PaneViewContext _context;
+        private PaneDestination _destination;
 
-        public RoutedSettings(BunitContext context, PaneDestination start) =>
+        public RoutedSettings(BunitContext context, PaneDestination start)
+        {
+            _context = new([], null, default, default, OwnerId: OwnerId);
+            _destination = start;
             _root = context.Render<CascadingValue<PaneNavigation>>(parameters => Set(parameters, start));
+        }
 
         public List<PaneDestination> Navigations { get; } = [];
 
         public IRenderedComponent<WeatherPlacesSettingsTab> Tab => _root.FindComponent<WeatherPlacesSettingsTab>();
 
-        public void Go(PaneDestination destination) => _root.Render(parameters => Set(parameters, destination));
+        public void Go(PaneDestination destination)
+        {
+            _destination = destination;
+            _root.Render(parameters => Set(parameters, destination));
+        }
+
+        public void SetJobs(params WorkItemProgress[] jobs)
+        {
+            _context = _context with { WorkItems = jobs };
+            Go(_destination);
+        }
 
         private void Set(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, PaneDestination destination) =>
             parameters.Add(cascade => cascade.Value, new PaneNavigation(destination,
@@ -1285,11 +1419,17 @@ public sealed class WeatherTabTests
     }
 
     private static BunitContext CreateContext(WeatherInputsFake inputs, FakeTimeProvider? clock = null,
-        IAgentOrchestratorService? orchestrator = null)
+        IAgentOrchestratorService? orchestrator = null, IUserProviders? providers = null)
     {
         var context = new BunitContext();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
+        if (providers is null)
+        {
+            providers = Substitute.For<IUserProviders>();
+            providers.ListAsync(Arg.Any<CancellationToken>()).Returns(new IntegrationProviderChoice[] { new(SearchProvider, true) });
+        }
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs).AddSingleton<IWeatherSettingsInputs>(inputs)
+            .AddSingleton(providers)
             .AddSingleton<TimeProvider>(clock ?? new(Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton(orchestrator ?? Substitute.For<IAgentOrchestratorService>())
             .AddSingleton(new PaneRoutes([new WeatherPaneView(),

@@ -1,5 +1,7 @@
 @using System.Globalization
 @using Microsoft.Extensions.Logging
+@using TayOs.Models
+@using TayOs.Services
 @inherits PaneControlComponent
 @inject TimeProvider Clock
 @inject IPaneFailures Failures
@@ -24,7 +26,8 @@
     else if (_place is not { } place)
     {
         <p data-state="weather-today-no-default">
-            No default place is set. Choose one in Weather.
+            No default place is set.
+            <a href="@PaneRoutes.Href(WeatherPlacesSection.Destination())">Choose a default place</a>
         </p>
     }
     else
@@ -45,7 +48,20 @@
                 }
             </ul>
         }
-        @if (_report is null && _weatherUnavailable)
+        @if (_report is null && RefreshActive)
+        {
+            <p data-state="weather-today-forecast-loading" role="status">Loading forecast…</p>
+        }
+        else if (_report is null && !_weatherUnavailable)
+        {
+            <p data-state="weather-today-forecast-not-loaded">Forecast not loaded yet</p>
+            <PaneControlButton Button="@(new("Refresh", new EventCallback(this, RefreshAsync)) { Kind = PaneActionKind.Refresh, Busy = _queuing })" />
+            @if (_refreshFailed)
+            {
+                <p role="alert">Couldn't start a weather refresh. Try again.</p>
+            }
+        }
+        else if (_report is null)
         {
             <p data-state="weather-today-unavailable">Weather is temporarily unavailable.</p>
         }
@@ -110,6 +126,11 @@
     private Summary? _report;
     private AlertReport? _alerts;
     private TemperatureUnit _unit;
+    private WorkItemProgress? _queuedRefresh;
+    private bool _queuing, _refreshFailed;
+
+    private bool RefreshActive => WeatherPaneView.ActiveRefresh(Context.WorkItems) is not null
+        || _queuedRefresh is { IsTerminal: false };
 
     private sealed record Summary(DateTimeOffset RetrievedAt, CurrentWeather? Current, WeatherForecast? Forecast)
     {
@@ -136,6 +157,35 @@
     {
         Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged, WeatherPaneView.ReadingsChanged], LoadAsync);
         return LoadAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_queuedRefresh is { } queued && Context.WorkItems.Any(job => job.Id == queued.Id))
+            _queuedRefresh = null;
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_queuing || RefreshActive) return;
+        var ct = _lifetime.Token;
+        _queuing = true;
+        _refreshFailed = false;
+        try
+        {
+            _queuedRefresh = await WeatherPaneView.QueueRefreshAsync(RequireUserFeature<IAgentOrchestratorService>(), ct);
+            OnParametersSet();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
+        {
+            Logger.LogWarning("Cannot queue a weather refresh ({FailureType}).", ex.GetType().Name);
+            if (!ct.IsCancellationRequested) _refreshFailed = true;
+        }
+        finally
+        {
+            _queuing = false;
+        }
     }
 
     protected override void OnAfterRender(bool firstRender)
@@ -187,7 +237,7 @@
                     (report, weatherUnavailable) = (_report, _weatherUnavailable || latest.WeatherFailed && _report is null);
                 else if (latest.WeatherFailed)
                     weatherUnavailable = true;
-                else
+                else if (!RefreshActive)
                 {
                     try
                     {

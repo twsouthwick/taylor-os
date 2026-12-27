@@ -34,13 +34,15 @@ internal sealed class WeatherPlaceStore(ITayOsUser user, IOwnerChangePublisher c
             if (await db.WeatherPlaces.CountAsync(ct) >= IWeatherPlaces.MaxPlaces)
                 return SaveWeatherPlaceResult.LimitReached;
 
+            var isDefault = !await db.WeatherPlaces.AnyAsync(place => place.IsDefault, ct);
             db.WeatherPlaces.Add(new()
             {
                 Id = location.Id, City = location.City, Region = location.Region, Country = location.Country,
                 Latitude = location.Latitude, Longitude = location.Longitude,
+                IsDefault = isDefault,
             });
-            return SaveWeatherPlaceResult.Saved;
-        }, result => result == SaveWeatherPlaceResult.Saved, ct);
+            return isDefault ? SaveWeatherPlaceResult.SavedAsDefault : SaveWeatherPlaceResult.Saved;
+        }, result => result is SaveWeatherPlaceResult.Saved or SaveWeatherPlaceResult.SavedAsDefault, ct);
     }
 
     public Task<bool> RenameAsync(long id, string label, CancellationToken ct)
