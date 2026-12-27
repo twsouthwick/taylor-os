@@ -178,6 +178,25 @@ public sealed class PostgresAgentOrchestratorTests : IDisposable
         Assert.Equal([("module", "Module digest"), ("TestModule.Digest", "TestModule.Digest")], listed.Select(job => (job.Source, job.Title)));
     }
 
+    [Fact]
+    public async Task OnlyJobsTheirOwnerCoalescesShareARepeatScope()
+    {
+        JobKind refresh = new("Test.Refresh"), sync = new("Test.Sync");
+        var orchestrator = new AgentOrchestrator(TestUsers.Features(_owner), _queue, _jobData,
+        [
+            JobRegistration.For<DashboardJobPayload>(MailJobKinds.ApplyCleanupPlan, replaySafe: true),
+            JobRegistration.For<DashboardJobPayload>(refresh, replaySafe: true) with { Coalescing = JobCoalescing.SameKind },
+            JobRegistration.For<DashboardJobPayload>(sync, replaySafe: true) with { Coalescing = JobCoalescing.SameKindAndConnection },
+        ]);
+        SetListedJobs(Job("Cleanup") with { Kind = MailJobKinds.ApplyCleanupPlan },
+            Job("Refresh") with { Kind = refresh, ConnectionAlias = "work" },
+            Job("Sync") with { Kind = sync, ConnectionAlias = "work" });
+
+        var listed = await orchestrator.GetAllAsync();
+
+        Assert.Equal([null, "Test.Refresh", "Test.Sync/work"], listed.Select(job => job.RepeatScope));
+    }
+
     private JobSnapshot WithResult(JobSnapshot job, string summary) => job with
     {
         Result = _jobData.SealResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(

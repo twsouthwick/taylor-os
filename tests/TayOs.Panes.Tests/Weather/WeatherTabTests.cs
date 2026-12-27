@@ -1036,6 +1036,30 @@ public sealed class WeatherTabTests
         tab.WaitForAssertion(() => Assert.NotNull(tab.Find(".weather-alerts-none")));
         Assert.Empty(tab.FindAll("[data-state=weather-alerts-disabled]"));
         Assert.NotEmpty(tab.FindAll("[aria-labelledby=weather-radar-title]"));
+
+        // Turning it off again rechecks even though alerts are cached, and a refresh's disabled reading replaces them.
+        inputs.AlertsOverride = (_, _) => Task.FromException<AlertReport>(new ProviderDisabledException("NOAA / National Weather Service"));
+        await ReloadAsync(tab, context, IUserProviders.Changed);
+        tab.WaitForAssertion(() => Assert.NotNull(tab.Find("[data-state=weather-alerts-disabled]")));
+        Assert.Empty(tab.FindAll(".weather-alerts-none"));
+    }
+
+    [Fact]
+    public async Task ARefreshThatFindsAlertsTurnedOffReplacesCachedAlerts()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true))
+        {
+            Alerts = WeatherFakes.Alerts(WeatherFakes.Alert("a", AlertSeverity.Severe, Now.AddHours(1))),
+        };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+        Assert.Single(tab.FindAll("li.weather-alerts__alert"));
+
+        inputs.Latest[Oregon.Id] = PlaceReadings.None with { AlertsDisabled = "NOAA / National Weather Service" };
+        SetJobs(tab, Job("refresh", WorkItemStatus.Completed));
+
+        Assert.NotNull(tab.Find("[data-state=weather-alerts-disabled]"));
+        Assert.Empty(tab.FindAll("li.weather-alerts__alert, [data-state=weather-alerts-unavailable]"));
     }
 
     [Fact]

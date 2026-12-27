@@ -54,6 +54,9 @@ public sealed class WeatherTab : ControlPane
         public RadarReport? Radar;
         public bool RadarFailed;
         public string? RadarDisabled;
+
+        // Provider choices changed, so read alerts and radar again even when a report or failure is cached.
+        public bool Recheck;
         public CancellationTokenSource? RadarRequest;
 
         public void Cancel()
@@ -68,8 +71,8 @@ public sealed class WeatherTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged,
-            IUserProviders.Changed, IIntegrationProviderFeatures.Changed], LoadSavedAsync);
+        Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged], LoadSavedAsync);
+        Watch([IUserProviders.Changed, IIntegrationProviderFeatures.Changed], ProvidersChangedAsync);
         Watch(WeatherPaneView.ReadingsChanged, LoadReadingsAsync);
         _refreshFingerprint = RefreshFingerprint();
         ApplyRoute();
@@ -379,11 +382,7 @@ public sealed class WeatherTab : ControlPane
                 _weather.Remove(removed);
             }
             foreach (var place in places)
-            {
-                // Provider choices may have changed, so check a turned-off provider again on the next read.
-                if (!_weather.TryAdd(place.Location.Id, new()))
-                    (_weather[place.Location.Id].AlertsDisabled, _weather[place.Location.Id].RadarDisabled) = (null, null);
-            }
+                _weather.TryAdd(place.Location.Id, new());
 
             // Without a default place, Weather opens on the Overview rather than a remembered place.
             // A place link takes precedence over the remembered and default places.
@@ -403,6 +402,13 @@ public sealed class WeatherTab : ControlPane
             Logger.LogWarning("Cannot load saved weather places ({FailureType}).", ex.GetType().Name);
             if (!Lifetime.IsCancellationRequested && version == _loadVersion) _loadFailed = true;
         }
+    }
+
+    private Task ProvidersChangedAsync()
+    {
+        foreach (var weather in _weather.Values)
+            weather.Recheck = true;
+        return LoadSavedAsync();
     }
 
     /// <summary>Applies each place's latest readings, then reads the selected place directly for whatever it still lacks.</summary>
@@ -436,14 +442,30 @@ public sealed class WeatherTab : ControlPane
         }
         else if (latest.WeatherFailed && weather.WeatherRequest is null)
             weather.WeatherFailed = true;
-        if (latest.Alerts is { } alerts && !ReferenceEquals(alerts, weather.Alerts))
+        if (latest.AlertsDisabled is { } alertsProvider)
+        {
+            if (weather.AlertsDisabled != alertsProvider)
+            {
+                weather.AlertsRequest = Supersede(weather.AlertsRequest);
+                (weather.Alerts, weather.AlertsFailed, weather.AlertsDisabled) = (null, false, alertsProvider);
+            }
+        }
+        else if (latest.Alerts is { } alerts && !ReferenceEquals(alerts, weather.Alerts))
         {
             weather.AlertsRequest = Supersede(weather.AlertsRequest);
             (weather.Alerts, weather.AlertsFailed, weather.AlertsDisabled) = (alerts, latest.AlertsFailed, null);
         }
         else if (latest.AlertsFailed && weather.AlertsRequest is null)
             weather.AlertsFailed = true;
-        if (latest.Radar is { } radar && !ReferenceEquals(radar, weather.Radar))
+        if (latest.RadarDisabled is { } radarProvider)
+        {
+            if (weather.RadarDisabled != radarProvider)
+            {
+                weather.RadarRequest = Supersede(weather.RadarRequest);
+                (weather.Radar, weather.RadarFailed, weather.RadarDisabled) = (null, false, radarProvider);
+            }
+        }
+        else if (latest.Radar is { } radar && !ReferenceEquals(radar, weather.Radar))
         {
             weather.RadarRequest = Supersede(weather.RadarRequest);
             (weather.Radar, weather.RadarFailed, weather.RadarDisabled) = (radar, latest.RadarFailed, null);
@@ -521,9 +543,11 @@ public sealed class WeatherTab : ControlPane
         if (!_restored || !_weather.TryGetValue(place.Location.Id, out var weather)) return;
         if (weather.Report is null && weather.WeatherRequest is null && !weather.WeatherFailed)
             _ = ReadInBackgroundAsync(() => ReadWeatherAsync(place, weather));
-        if (weather.Alerts is null && weather.AlertsRequest is null && !weather.AlertsFailed && weather.AlertsDisabled is null)
+        var recheck = weather.Recheck;
+        weather.Recheck = false;
+        if (recheck || weather.Alerts is null && weather.AlertsRequest is null && !weather.AlertsFailed && weather.AlertsDisabled is null)
             _ = ReadInBackgroundAsync(() => ReadAlertsAsync(place, weather));
-        if (weather.Radar is null && weather.RadarRequest is null && !weather.RadarFailed && weather.RadarDisabled is null)
+        if (recheck || weather.Radar is null && weather.RadarRequest is null && !weather.RadarFailed && weather.RadarDisabled is null)
             _ = ReadInBackgroundAsync(() => ReadRadarAsync(place, weather));
     }
 

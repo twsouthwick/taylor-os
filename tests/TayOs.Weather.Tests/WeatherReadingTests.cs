@@ -108,8 +108,20 @@ public sealed class WeatherReadingTests
             outcome.Message);
         var latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
         Assert.NotNull(latest.Weather);
-        Assert.False(latest.AlertsFailed);
-        Assert.False(latest.RadarFailed);
+        Assert.Equal((false, "NOAA"), (latest.AlertsFailed, latest.AlertsDisabled));
+        Assert.Equal((false, "NOAA"), (latest.RadarFailed, latest.RadarDisabled));
+
+        // Turning the provider back on replaces the disabled state with the new readings.
+        providers.DisableNoaa = false;
+        await RunAsync(user, new TestJobContext(user));
+        latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        Assert.Equal((true, (string?)null), (latest.Alerts is not null, latest.AlertsDisabled));
+
+        // Turning it off again drops the earlier alerts so they can't mask the choice.
+        providers.DisableNoaa = true;
+        await RunAsync(user, new TestJobContext(user));
+        latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        Assert.Equal((null, "NOAA"), (latest.Alerts, latest.AlertsDisabled));
 
         // A failing enabled provider is still a failure alongside the skipped one.
         providers.FailForecast = true;

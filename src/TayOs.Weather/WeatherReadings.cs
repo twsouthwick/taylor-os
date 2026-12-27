@@ -73,7 +73,8 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
         public LatestWeather Read() => store.Read(owner, place);
 
         public async Task<T> RecordAsync<T, TFailure>(Func<Task<T>> read, Func<LatestWeather, T, LatestWeather> succeeded,
-            Func<LatestWeather, LatestWeather> failed) where TFailure : Exception
+            Func<LatestWeather, LatestWeather> failed, Func<LatestWeather, string, LatestWeather>? disabled = null)
+            where TFailure : Exception
         {
             T report;
             try
@@ -83,6 +84,11 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
             catch (TFailure)
             {
                 store.Update(owner, place, failed);
+                throw;
+            }
+            catch (ProviderDisabledException ex) when (disabled is not null)
+            {
+                store.Update(owner, place, latest => disabled(latest, ex.ProviderName));
                 throw;
             }
             store.Update(owner, place, latest => succeeded(latest, report));
@@ -104,16 +110,18 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
     {
         public Task<AlertReport> ReadAlertsAsync(CancellationToken ct) =>
             reading.RecordAsync<AlertReport, AlertsUnavailableException>(() => inner.ReadAlertsAsync(ct),
-                (latest, report) => latest with { Alerts = report, AlertsFailed = false },
-                latest => latest with { AlertsFailed = true });
+                (latest, report) => latest with { Alerts = report, AlertsFailed = false, AlertsDisabled = null },
+                latest => latest with { AlertsFailed = true },
+                (latest, provider) => latest with { Alerts = null, AlertsFailed = false, AlertsDisabled = provider });
     }
 
     private sealed class Radar(IRadarFeature inner, Reading reading) : IRadarFeature
     {
         public Task<RadarReport> ReadRadarAsync(CancellationToken ct) =>
             reading.RecordAsync<RadarReport, RadarUnavailableException>(() => inner.ReadRadarAsync(ct),
-                (latest, report) => latest with { Radar = report, RadarFailed = false },
-                latest => latest with { RadarFailed = true });
+                (latest, report) => latest with { Radar = report, RadarFailed = false, RadarDisabled = null },
+                latest => latest with { RadarFailed = true },
+                (latest, provider) => latest with { Radar = null, RadarFailed = false, RadarDisabled = provider });
     }
 }
 

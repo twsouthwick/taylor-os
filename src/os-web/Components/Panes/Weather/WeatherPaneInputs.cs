@@ -133,7 +133,11 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
             latest.AlertsFailed,
             features.Get<Module.IRadarFeature>() is null ? RadarReport.NotCovered(now)
                 : latest.Radar is { } radar ? _radarReadings.GetValue(radar, ToPane) : null,
-            latest.RadarFailed);
+            latest.RadarFailed)
+        {
+            AlertsDisabled = features.Get<Module.IAlertFeature>() is null ? null : latest.AlertsDisabled,
+            RadarDisabled = features.Get<Module.IRadarFeature>() is null ? null : latest.RadarDisabled,
+        };
     }
 
     private readonly ConditionalWeakTable<Module.WeatherReport, WeatherReport> _weatherReadings = new();

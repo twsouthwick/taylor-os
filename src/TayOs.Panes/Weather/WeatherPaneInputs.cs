@@ -34,11 +34,14 @@ public interface IWeatherSettingsInputs
 
 /// <summary>
 /// A saved place's latest readings. A failed flag means the last read failed and the report, if any, is from before it.
-/// Null reports haven't been read yet.
+/// Null reports haven't been read yet. A disabled provider name means the last read found that provider turned off.
 /// </summary>
 public sealed record PlaceReadings(WeatherReport? Weather, bool WeatherFailed, AlertReport? Alerts, bool AlertsFailed,
     RadarReport? Radar, bool RadarFailed)
 {
+    public string? AlertsDisabled { get; init; }
+    public string? RadarDisabled { get; init; }
+
     public static PlaceReadings None { get; } = new(null, false, null, false, null, false);
 }
 
