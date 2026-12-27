@@ -44,3 +44,17 @@ internal sealed class ProviderOptInConfiguration : IEntityTypeConfiguration<Prov
             .OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class DashboardPreferenceConfiguration : IEntityTypeConfiguration<DashboardPreference>
+{
+    public void Configure(EntityTypeBuilder<DashboardPreference> entity)
+    {
+        entity.ToTable("dashboard_preferences");
+        entity.HasKey(preference => preference.OwnerId);
+        entity.Property(preference => preference.DesignStyle).HasMaxLength(TayOs.Services.DesignStyleCatalog.MaxIdLength).AsOrdinal();
+        entity.HasOne<OwnerRecord>()
+            .WithOne()
+            .HasForeignKey<DashboardPreference>(preference => preference.OwnerId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

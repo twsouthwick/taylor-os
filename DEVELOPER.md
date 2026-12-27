@@ -951,6 +951,7 @@ The web app uses standard CSS custom properties in two stylesheets, loaded from 
 - `src/os-web/wwwroot/designs.css` holds the design style (`data-design` on `<html>`): shape,
   elevation, typography, density, strokes, focus and interaction states. Taylor is defined on
   `:root` and `:root[data-design="taylor"]`, so it's the fallback when there is no attribute.
+  Each other style overrides the tokens in its own `:root[data-design="..."]` rule.
 
 Shared form controls live in `app.css`; Blazor's isolated styles handle component layout and
 consume the same tokens. Any style works with any palette, so design tokens reference palette
@@ -958,13 +959,14 @@ colors rather than defining their own.
 
 | Group | Tokens |
 |---|---|
-| Shape | `--radius-xsmall`, `--radius-small`, `--radius`, `--radius-large`, `--radius-pill` |
+| Shape | `--radius-xsmall`, `--radius-small`, `--radius`, `--radius-large`, `--radius-pill`; component shapes `--radius-button`, `--radius-field` (text fields and selects) and `--radius-card` |
+| Surfaces | `--surface-card`, derived from palette colors |
 | Elevation | `--elevation-1` (raised controls), `--elevation-2` (dialogs), `--elevation-3` (popovers and toasts), `--elevation-bar` and `--elevation-sheet` (bottom-docked surfaces) |
 | Typography | `--font-body`, `--font-heading`, `--font-mono`, `--heading-weight` (H1), `--subheading-weight` (H2–H5) |
 | Density | `--control-height-small`, `--control-height`, `--control-height-large`, `--control-padding`, `--touch-target`, `--space-1`…`--space-6`, `--workspace-width`, `--gutter`, `--panel-padding` |
 | Strokes and focus | `--control-border-width`, `--focus-ring`, `--focus-ring-width`, `--focus-ring-offset` |
 | Selection | `--selected-indicator-width` (inset bar on the current row), `--selected-ring-width` (inset ring on the selected item) |
-| States | `--state-hover` and `--state-pressed` (neutral controls), `--state-hover-accent` (accent-tinted controls) |
+| States | `--state-hover` and `--state-pressed` (neutral controls), `--state-hover-accent` (accent-tinted controls), `--state-hover-filled`, `--state-hover-filled-text` and `--state-hover-filled-button` (filled primary links and pane actions, their text, and native filled buttons) |
 
 **Panes use tokens only.** Pane and shell styles take radii, shadows, font stacks, control
 heights, focus rings and hover backgrounds from these tokens, never literal values; `0`, `none`,
@@ -972,6 +974,18 @@ heights, focus rings and hover backgrounds from these tokens, never literal valu
 style or palette. `DesignTokenStyleTests` fails when a stylesheet adds a literal `border-radius`,
 `box-shadow` or `font-family`. The printable Today Paper, the weather radar map and calendar
 swatch colors keep their own styling and are excluded.
+
+The color theme is browser-local (`theme.js`, `taylor-os.theme`). The design style is an owner
+preference saved to the account. `wwwroot/designs.json` is the static, data-only catalog of styles:
+each entry's stable `id` and `displayName`, in picker order, with the default first. The host embeds it
+(it isn't served) and registers it as `DesignStyleCatalog`. `user.Design` (`IUserDesign`) reads the
+owner's effective style and saves a new one through `user.Data`, rejecting IDs the catalog doesn't list;
+the platform stores it in `dashboard_preferences` and publishes `IUserDesign.Changed` after the
+commit. `App.razor` renders the signed-in owner's style as `data-design` before first paint; a missing
+or unrecognized value renders the default, and signed-out pages render none. `DesignStyleSync` in the
+layout applies later changes to an open dashboard. Browser storage is never read for the design.
+To add a style, add a `:root[data-design="..."]` rule to `designs.css` that sets only tokens and an
+entry to `designs.json`; no C# or pane changes are needed.
 
 Keep literal palette colors out of pane styles. To add a theme, add a `:root[data-theme="..."]`
 rule in `themes.css` and a matching picker entry in `theme.js`. Set `color-scheme` for native
@@ -1015,7 +1029,7 @@ generates it. For a non-isolated run, find `Parameters:authelia-password` with
 To replace the default account, configure `Authelia:Users` entries with `Username`,
 `DisplayName`, and `Email`. These local accounts share the `authelia-password` parameter.
 The sign-in name in the dashboard masthead opens personal Settings, where you can change
-the browser-local theme or sign out. The dashboard's Manage panes stay in the dashboard.
+the browser-local theme and your account's design style, or sign out. The dashboard's Manage panes stay in the dashboard.
 The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 

@@ -1,0 +1,215 @@
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+using Microsoft.Playwright;
+using NSubstitute;
+using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Appearance;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+using static Microsoft.Playwright.Assertions;
+
+namespace TayOs.Tests;
+
+/// <summary>
+/// The owner's design style follows their account: it's saved through the user's design store, rendered on
+/// <c>&lt;html&gt;</c> before first paint and never read from or written to browser storage.
+/// </summary>
+[Trait("Category", "Integration")]
+[Trait("Browser", "Chromium")]
+public sealed class DesignStyleBrowserTests
+{
+    private static readonly Guid Alice = Guid.NewGuid();
+    private static readonly Guid Bob = Guid.NewGuid();
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task MaterialFollowsTheOwnerAcrossReloadsNavigationAndBrowsers(int width)
+    {
+        var designs = new FakeDesignStyles();
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        var appearance = new Uri(origin, "/settings/appearance").AbsoluteUri;
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var viewport = new ViewportSize { Width = width, Height = 850 };
+
+        var page = await OpenAsync(browser, origin, Alice, viewport);
+        Assert.Contains("data-design=\"taylor\"", await (await page.GotoAsync(appearance))!.TextAsync());
+        await ReadyAsync(page);
+        var design = page.GetByLabel("Design");
+        await Expect(design).ToHaveValueAsync("taylor");
+
+        await design.SelectOptionAsync("material");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "material");
+        Assert.Equal("material", designs.Saved(Alice));
+        Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('taylor-os.design')"));
+        // Material's tokens restyle shared controls: text fields and selects take its extra-small shape.
+        await Expect(design).ToHaveCSSAsync("border-top-left-radius", "4px");
+
+        // Interactive navigation keeps the style the server rendered.
+        await page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })
+            .GetByRole(AriaRole.Link, new() { Name = "Other" }).ClickAsync();
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/other").AbsoluteUri);
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "material");
+
+        Assert.Contains("data-design=\"material\"", await (await page.ReloadAsync())!.TextAsync());
+        await ReadyAsync(page);
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "material");
+
+        // Another browser with no local state gets the owner's style in its first response.
+        var elsewhere = await OpenAsync(browser, origin, Alice, viewport);
+        Assert.Contains("data-design=\"material\"", await (await elsewhere.GotoAsync(appearance))!.TextAsync());
+        await ReadyAsync(elsewhere);
+        await Expect(elsewhere.GetByLabel("Design")).ToHaveValueAsync("material");
+
+        // A different owner gets their own style, even with an experimental browser key from earlier work.
+        var other = await OpenAsync(browser, origin, Bob, viewport, preseed: "localStorage.setItem('taylor-os.design', 'material')");
+        Assert.Contains("data-design=\"taylor\"", await (await other.GotoAsync(appearance))!.TextAsync());
+        await ReadyAsync(other);
+        await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
+        await Expect(other.GetByLabel("Design")).ToHaveValueAsync("taylor");
+        Assert.Null(designs.Saved(Bob));
+    }
+
+    [BrowserTheory]
+    [InlineData(1280)]
+    public async Task FailedSaveKeepsTheSavedStyleAndSaysSo(int width)
+    {
+        var designs = new FakeDesignStyles { FailNextSave = new TimeoutException() };
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
+        await ReadyAsync(page);
+
+        var design = page.GetByLabel("Design");
+        await design.SelectOptionAsync("material");
+
+        await Expect(page.GetByText("Your design style could not be saved. The previous style is still selected.")).ToBeVisibleAsync();
+        await Expect(design).ToHaveValueAsync("taylor");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
+        Assert.Null(designs.Saved(Alice));
+    }
+
+    // The first circuit in a cold test host can take longer to connect than Playwright's default wait.
+    private static Task ReadyAsync(IPage page) =>
+        Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync(new() { Timeout = 30_000 });
+
+    private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
+    {
+        var context = await browser.NewContextAsync(new() { ViewportSize = viewport });
+        await context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = owner.ToString("D"), Url = origin.AbsoluteUri }]);
+        if (preseed is not null)
+            await context.AddInitScriptAsync(preseed);
+        return await context.NewPageAsync();
+    }
+
+    private static async Task<WebApplication> StartAsync(FakeDesignStyles designs)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = typeof(App).Assembly.GetName().Name,
+            EnvironmentName = "Development",
+        });
+        builder.WebHost.UseUrls("http://127.0.0.1:0").UseStaticWebAssets();
+        builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+        builder.Services.AddCascadingAuthenticationState();
+        builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
+        builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
+        builder.Services.AddAntiforgery();
+        builder.Services.AddPaneNotifications().AddPaneView<SettingsPaneView>()
+            .AddSettingsSection<AppearanceSection>().AddSettingsSection<OtherSection>();
+        var changes = Substitute.For<IOwnerChanges>();
+        changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
+        var failures = Substitute.For<IPaneFailures>();
+        failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
+        builder.Services.AddSingleton(changes).AddSingleton(failures).AddSingleton(TimeProvider.System)
+            .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
+            .AddSingleton<TayOsUsers>(new Users(designs));
+
+        var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.Use(async (context, next) =>
+        {
+            if (OwnerIdentity.GetTayOsUser(context.User) is { } owner)
+                context.Features.Set<ITayOsUser>(await context.RequestServices.GetRequiredService<TayOsUsers>().OpenAsync(owner));
+            await next(context);
+        });
+        app.UseAntiforgery();
+        app.MapStaticAssets();
+        app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+        try
+        {
+            await app.StartAsync();
+            return app;
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
+    }
+
+    private sealed class Users(FakeDesignStyles designs) : TayOsUsers
+    {
+        public override ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
+        {
+            var user = TestUsers.Features(owner.Id);
+            user.Features.Set(designs.For(owner.Id));
+            user.Features.Set(designs.Changes(owner.Id));
+            user.Features.Set(Substitute.For<IAgentOrchestratorService>());
+            user.Features.Set(Substitute.For<IJobLogReader>());
+            return ValueTask.FromResult<IOpenTayOsUser>(new Opened(user));
+        }
+    }
+
+    private sealed class Opened(ITayOsUser user) : IOpenTayOsUser
+    {
+        public Guid Id => user.Id;
+        public IFeatureCollection Features => user.Features;
+        public IChangeToken ChangeToken => user.ChangeToken;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class OtherSection : SettingsSectionView<OtherTab>
+    {
+        public override string Id => "other";
+        public override string Title => "Other";
+        public override string Icon => "";
+        public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
+    }
+
+    private sealed class OtherTab : ControlPane
+    {
+        protected override IEnumerable<PaneControl> DescribeControls() => [new PaneTextControl("other", PaneRegion.Main, "Other settings")];
+    }
+
+    private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Cookie = "fixture-owner";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
+            Task.FromResult(Request.Cookies[Cookie] is { } owner
+                ? AuthenticateResult.Success(new AuthenticationTicket(
+                    new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner)], Scheme.Name)), Scheme.Name))
+                : AuthenticateResult.NoResult());
+    }
+}

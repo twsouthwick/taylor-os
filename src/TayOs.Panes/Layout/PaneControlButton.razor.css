@@ -9,7 +9,7 @@ button[data-warning="true"]:not(:disabled), a[data-warning="true"]:not([aria-dis
     min-height: var(--control-height);
     padding: 0.4rem 0.7rem;
     border: 1px solid var(--control-border);
-    border-radius: var(--radius-small);
+    border-radius: var(--radius-button);
     background: var(--surface);
     color: var(--text);
     font-size: 0.875rem;
@@ -38,8 +38,8 @@ a.pane-action[data-action="primary"], button.pane-action[data-action="primary"] 
 }
 
 a.pane-action[data-action="primary"][href]:hover, button.pane-action[data-action="primary"]:enabled:hover {
-    background: var(--state-hover-accent);
-    color: var(--accent);
+    background: var(--state-hover-filled);
+    color: var(--state-hover-filled-text);
 }
 
 .pane-action[data-action="refresh"] {

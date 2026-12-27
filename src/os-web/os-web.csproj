@@ -27,6 +27,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The design style catalog is server data next to designs.css, not a served asset. -->
+    <Content Remove="wwwroot/designs.json" />
+    <EmbeddedResource Include="wwwroot/designs.json" LogicalName="TayOs.designs.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="os-web.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>

@@ -61,6 +61,9 @@ must not need PostgreSQL or Aspire:
   carry the same traits and find Chromium the same way. They lay out bUnit-rendered markup at
   375, 768, 1280 and 1920 CSS px with the app's style sheets, served by `PaneLayoutPage`, and
   check layout and overflow. Build `TayOs.Panes` first so its scoped styles exist.
+- `DesignStyleBrowserTests` carries the same traits and finds Chromium the same way. It starts the real `App` with
+  fixture owners and an in-memory design store, and checks that each owner's saved design style is in the first
+  response, survives reloads and navigation, and never comes from browser storage.
 
 Unit tests in a class that also has PostgreSQL tests carry the `Unit` trait on the method.
 Prefer a separate unit class when the tests don't need the fixture, as in

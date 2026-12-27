@@ -14,6 +14,13 @@
         return selected;
     }
 
+    // The server renders the owner's saved design style; the dashboard calls this after the owner changes it.
+    window.taylorOs = Object.assign(window.taylorOs ?? {}, {
+        applyDesign(design) {
+            document.documentElement.dataset.design = design;
+        },
+    });
+
     let savedTheme;
     try {
         savedTheme = localStorage.getItem(key);

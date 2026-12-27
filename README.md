@@ -82,7 +82,11 @@ zone use the calendar's default zone when supplied, and otherwise UTC.
 Taylor OS starts with **Sage** (warm white and soft green). Use the theme picker in Settings to
 choose **System** (follows your device), **Paper** (light blue and white), **Midnight** (dark navy), or
 **Violet** (warm cream and taupe with dusty mauve accents).
-Taylor OS remembers the choice in your browser.
+Taylor OS remembers the theme in your browser.
+
+The **Design** picker next to it changes the dashboard's shapes, type and controls. **Taylor** is the
+default; **Material** is inspired by Material Design 3. Any design works with any theme. Your design is
+saved to your account, so it follows you to every browser and device where you sign in.
 
 ## What you need
 

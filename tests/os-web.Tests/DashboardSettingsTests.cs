@@ -3,6 +3,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Layout;
 using TayOs.Components.Panes;
@@ -59,6 +60,127 @@ public sealed class DashboardSettingsTests
     }
 
     [Fact]
+    public void AppearanceListsDesignStylesNextToThemeAndSavesTheOwnersChoice()
+    {
+        using var ui = CreateDashboardContext();
+        var designs = new FakeDesignStyles();
+        var owner = Guid.NewGuid();
+        var settings = RenderAppearance(ui, DesignUser(designs, owner));
+
+        var select = settings.Find(".appearance-pickers .design-picker select");
+        Assert.Single(settings.FindAll(".appearance-pickers theme-picker"));
+        Assert.Equal("Design", settings.Find(".design-picker span").TextContent);
+        Assert.Equal(["Taylor", "Material"], select.QuerySelectorAll("option").Select(option => option.TextContent));
+        Assert.Equal(["taylor", "material"], select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")));
+        Assert.Equal("taylor", select.QuerySelector("option[selected]")?.GetAttribute("value"));
+
+        select.Change("material");
+
+        Assert.Equal("material", designs.Saved(owner));
+        Assert.Equal("material", settings.Find(".design-picker option[selected]").GetAttribute("value"));
+        Assert.Empty(settings.FindAll("[data-control-id='design-style-error']"));
+        Assert.DoesNotContain("could not be saved", settings.Markup);
+    }
+
+    [Theory]
+    [InlineData("material", true, "Your design style could not be saved. The previous style is still selected.")]
+    [InlineData("retired", false, "That design style isn't available.")]
+    public void FailedOrRejectedDesignSaveKeepsTheSavedStyleAndSaysSo(string chosen, bool transient, string message)
+    {
+        using var ui = CreateDashboardContext();
+        var designs = new FakeDesignStyles();
+        var owner = Guid.NewGuid();
+        designs.Save(owner, "taylor");
+        if (transient)
+            designs.FailNextSave = new TimeoutException();
+        var settings = RenderAppearance(ui, DesignUser(designs, owner));
+
+        settings.Find(".design-picker select").Change(chosen);
+
+        Assert.Equal("taylor", designs.Saved(owner));
+        Assert.Equal("taylor", settings.Find(".design-picker option[selected]").GetAttribute("value"));
+        Assert.Contains(message, settings.Markup);
+
+        // A poll deadline reloads the picker but leaves the notice until the next save attempt.
+        designs.Poll(owner);
+        settings.WaitForAssertion(() => Assert.Contains(message, settings.Markup));
+        settings.Find(".design-picker select").Change("material");
+        Assert.DoesNotContain(message, settings.Markup);
+        Assert.Equal("material", designs.Saved(owner));
+    }
+
+    [Fact]
+    public void DesignPickerIsDisabledWhileASaveIsPending()
+    {
+        using var ui = CreateDashboardContext();
+        var designs = new FakeDesignStyles();
+        var hold = new TaskCompletionSource();
+        designs.HoldSaves = hold.Task;
+        var owner = Guid.NewGuid();
+        var settings = RenderAppearance(ui, DesignUser(designs, owner));
+
+        settings.Find(".design-picker select").Change("material");
+        Assert.True(settings.Find(".design-picker select").HasAttribute("disabled"));
+        Assert.Null(designs.Saved(owner));
+
+        hold.SetResult();
+        settings.WaitForAssertion(() => Assert.False(settings.Find(".design-picker select").HasAttribute("disabled")));
+        Assert.Equal("material", designs.Saved(owner));
+        Assert.Equal("material", settings.Find(".design-picker option[selected]").GetAttribute("value"));
+    }
+
+    [Fact]
+    public void DesignPickerFollowsTheOwnersChangesFromOtherSessions()
+    {
+        using var ui = CreateDashboardContext();
+        var designs = new FakeDesignStyles();
+        var owner = Guid.NewGuid();
+        var settings = RenderAppearance(ui, DesignUser(designs, owner));
+
+        designs.Save(Guid.NewGuid(), "material");
+        Assert.Equal("taylor", settings.Find(".design-picker option[selected]").GetAttribute("value"));
+
+        designs.Save(owner, "material");
+        settings.WaitForAssertion(() => Assert.Equal("material", settings.Find(".design-picker option[selected]").GetAttribute("value")));
+    }
+
+    [Fact]
+    public void OpenDashboardAppliesTheOwnersSavedDesignAfterItChanges()
+    {
+        using var ui = new BunitContext();
+        ui.Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+        var apply = ui.JSInterop.SetupVoid("taylorOs.applyDesign", _ => true);
+        apply.SetVoidResult();
+        var designs = new FakeDesignStyles();
+        var owner = Guid.NewGuid();
+        var sync = ui.Render<CascadingValue<ITayOsUser>>(parameters => parameters
+            .Add(cascade => cascade.Value, DesignUser(designs, owner))
+            .AddChildContent<DesignStyleSync>());
+
+        designs.Save(Guid.NewGuid(), "material");
+        Assert.Empty(apply.Invocations);
+
+        designs.Save(owner, "material");
+        sync.WaitForAssertion(() => Assert.Equal(["material"], apply.Invocations.Select(call => call.Arguments.Single())));
+
+        // A poll deadline without a change doesn't restyle the document again.
+        designs.Poll(owner);
+        designs.Save(owner, "taylor");
+        sync.WaitForAssertion(() => Assert.Equal(["material", "taylor"], apply.Invocations.Select(call => call.Arguments.Single())));
+    }
+
+    [Fact]
+    public void DesignCatalogStartsWithTaylorAndEveryStyleIsDefinedInTheStylesheet()
+    {
+        var catalog = DesignStyles.Load();
+        var stylesheet = File.ReadAllText(Path.Combine(PaneLayoutPage.Repository, "src", "os-web", "wwwroot", "designs.css"));
+
+        Assert.Equal("taylor", catalog.Default.Id);
+        Assert.Contains("material", catalog.Styles.Select(style => style.Id));
+        Assert.All(catalog.Styles, style => Assert.Contains($":root[data-design=\"{style.Id}\"]", stylesheet));
+    }
+
+    [Fact]
     public void SettingsRendersFakeSectionsInRegistrationOrderAndBindsDetails()
     {
         using var ui = new BunitContext();
@@ -86,9 +208,26 @@ public sealed class DashboardSettingsTests
     private static BunitContext CreateDashboardContext()
     {
         var ui = new BunitContext();
+        var failures = Substitute.For<IPaneFailures>();
+        failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
+        ui.Services.AddSingleton(failures);
         ui.Services.AddSettingsSection<AppearanceSection>().AddPaneView<TodayPaneView>().AddPaneView<SettingsPaneView>();
         return ui;
     }
+
+    private static ITayOsUser DesignUser(FakeDesignStyles designs, Guid owner)
+    {
+        var user = TestUsers.Features(owner);
+        user.Features.Set(designs.For(owner));
+        user.Features.Set(designs.Changes(owner));
+        return user;
+    }
+
+    private static IRenderedComponent<CascadingValue<ITayOsUser>> RenderAppearance(BunitContext ui, ITayOsUser user) =>
+        ui.Render<CascadingValue<ITayOsUser>>(parameters => parameters
+            .Add(cascade => cascade.Value, user)
+            .AddChildContent<AppearanceSettingsTab>(tab => tab
+                .Add(pane => pane.Title, "Appearance").Add(pane => pane.Context, new([], null, default, default))));
 
     private sealed class FirstSection : SettingsSectionView<FixtureSettingsTab>
     {
