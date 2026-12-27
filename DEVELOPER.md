@@ -1022,7 +1022,7 @@ database was previously used in Development.
 
 In Development, enable **Test provider** and **Sample Weather** under **Settings → Providers**.
 Open **Weather** and choose **Sample Weather Place**. It shows synthetic current conditions and
-hourly and daily forecasts in your preferred units. No live provider configuration or calls are
+hourly and daily forecasts in your preferred units, located in Seattle with times in Pacific time. No live provider configuration or calls are
 needed. Radar and alerts are not covered. The read-only sample is not a saved place or a default.
 Disabling Sample Weather or the Test provider hides it without changing your real places or preferences.
 

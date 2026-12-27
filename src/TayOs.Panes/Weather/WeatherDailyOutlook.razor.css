@@ -6,14 +6,17 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* Phones: the name and sky, then the range, then the precipitation chance with the secondary details. */
+/* Phones: the name, sky and precipitation chance, then the range below them. */
 .weather-daily__day {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(5.75rem, 1fr) auto auto;
+    grid-template-areas:
+        "name sky precipitation"
+        "temperatures temperatures temperatures";
     align-items: center;
-    gap: 0.3rem 1rem;
+    gap: 0.2rem 0.6rem;
     position: relative;
-    padding: 0.55rem 0.5rem;
+    padding: 0.45rem 0.5rem;
     border-bottom: 1px solid var(--line);
 }
 
@@ -22,58 +25,17 @@
     background: var(--accent-soft);
 }
 
-.weather-daily__name {
-    flex: none;
-    width: 5.75rem;
-}
-
-.weather-daily__sky {
-    flex: 1 1 0;
-}
-
-.weather-daily__temperatures {
-    order: 1;
-    flex-basis: 100%;
-}
-
-.weather-daily__precipitation,
-.weather-daily__details > div {
-    order: 2;
-    font-size: 0.85rem;
-}
-
-.weather-daily__details {
-    display: contents;
-}
-
 @container (min-width: 34rem) {
     .weather-daily__day {
-        display: grid;
         grid-template-columns: 6.5rem minmax(0, 1fr) 4.75rem minmax(13rem, 1.6fr);
-        grid-template-areas:
-            "name sky precipitation temperatures"
-            ". details details details";
-        gap: 0.3rem 0.6rem;
-    }
-
-    .weather-daily__name {
-        width: auto;
-    }
-
-    .weather-daily__precipitation {
-        justify-content: flex-end;
-        font-size: inherit;
-    }
-
-    .weather-daily__details {
-        display: flex;
+        grid-template-areas: "name sky precipitation temperatures";
     }
 }
 
 .weather-daily__name {
     grid-area: name;
     font-weight: 600;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
 }
 
 .weather-daily__sky {
@@ -86,9 +48,31 @@
     color: var(--accent);
 }
 
+/* Phones show the condition's icon; its name is still read, and shown on wider screens. */
+.weather-daily__sky ::deep .weather-condition > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@container (min-width: 34rem) {
+    .weather-daily__sky ::deep .weather-condition > span {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        clip-path: none;
+        white-space: normal;
+    }
+}
+
 .weather-daily__precipitation {
     grid-area: precipitation;
     display: inline-flex;
+    justify-content: flex-end;
     align-items: center;
     gap: 0.2rem;
     white-space: nowrap;
@@ -145,27 +129,72 @@
     background: linear-gradient(to right, var(--weather-low), var(--weather-high));
 }
 
-.weather-daily__details {
-    grid-area: details;
-    flex-wrap: wrap;
-    gap: 0.1rem 1rem;
-    margin: 0;
+.weather-daily__more {
+    margin: 0 0 0.75rem;
     font-size: 0.85rem;
 }
 
-.weather-daily__details > div {
-    white-space: nowrap;
+.weather-daily__more > summary {
+    cursor: pointer;
+    min-block-size: 2.75rem;
+    display: flex;
+    align-items: center;
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.weather-daily__more > summary::before {
+    content: "▸";
+    margin-inline-end: 0.4rem;
+}
+
+.weather-daily__more[open] > summary::before {
+    content: "▾";
+}
+
+.weather-daily__more > summary::-webkit-details-marker {
+    display: none;
+}
+
+.weather-daily__shared {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.1rem 1rem;
+    margin: 0 0 0.5rem;
     color: var(--text-muted);
 }
 
-.weather-daily__details dt,
-.weather-daily__details dd {
+.weather-daily__shared dt,
+.weather-daily__shared dd {
     display: inline;
     margin: 0;
 }
 
-.weather-daily__details dd {
+.weather-daily__shared dd {
     color: var(--text);
+}
+
+.weather-daily__table {
+    overflow-x: auto;
+}
+
+.weather-daily__details {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.weather-daily__details th,
+.weather-daily__details td {
+    padding: 0.25rem 0.4rem;
+    border-bottom: 1px solid var(--line);
+    text-align: start;
+    white-space: nowrap;
+}
+
+.weather-daily__details thead th {
+    color: var(--text-muted);
+    font-weight: 600;
 }
 
 .visually-hidden {

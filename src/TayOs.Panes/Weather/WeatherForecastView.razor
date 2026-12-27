@@ -3,7 +3,10 @@
 
 <PaneCard Title="Forecast" HeadingId="weather-forecast-title">
     <p class="weather-forecast__source">
-        <span>Times in @Zone.Id.</span>
+        @if (WeatherFormat.ZoneLabel(Zone, Model.DeviceZone, Model.Now ?? Model.RetrievedAt, Model.Place) is { } label)
+        {
+            <span class="weather-forecast__zone">@label</span>
+        }
         <span>
             Retrieved <time datetime="@Model.RetrievedAt.ToString("O", CultureInfo.InvariantCulture)">@WeatherFormat.Time(Model.RetrievedAt, Zone, "ddd d MMM HH:mm")</time>
         </span>

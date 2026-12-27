@@ -42,6 +42,12 @@ public sealed record WeatherForecastControl(WeatherForecast Forecast, DateTimeOf
     /// neither.
     /// </summary>
     public DateTimeOffset? Now { get; init; }
+
+    /// <summary>The place's name, used for the zone label when its zone has no readable name.</summary>
+    public string Place { get; init; } = "";
+
+    /// <summary>The browser's time zone. The zone label is hidden while it has the place's offset; null always shows it.</summary>
+    public TimeZoneInfo? DeviceZone { get; init; }
 }
 
 public sealed record WeatherCreditsControl(IReadOnlyList<WeatherCredit> Forecasts, bool Alerts, bool Radar, bool PlaceSearch);
