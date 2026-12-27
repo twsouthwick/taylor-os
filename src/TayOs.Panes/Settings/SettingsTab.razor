@@ -1,9 +1,14 @@
 @namespace TayOs.Components.Panes.Settings
 @inherits PaneComponent
 @inject PaneRoutes Routes
+@inject IEnumerable<IProviderGroup> Groups
 
 @{
+    var providers = Sections.FirstOrDefault(section => section.Id == SettingsPaneView.ProvidersSection);
+    var groups = providers is null ? [] : Groups.ToArray();
     var selected = Sections.FirstOrDefault(section => section.Id == Navigation?.Current.Section);
+    var parent = selected is null ? null : SettingsSections.NestedIn(selected, groups);
+    var current = parent is null ? selected : providers;
 }
 
 <div class="settings-layout @(selected is null ? null : "settings-layout--section")">
@@ -13,7 +18,7 @@
             <h2>Settings</h2>
         }
         <ul role="list">
-            @foreach (var section in Sections)
+            @foreach (var section in Sections.Where(section => SettingsSections.NestedIn(section, groups) is null))
             {
                 var titleId = $"settings-section-title-{section.Id}";
                 var summary = section.Summary;
@@ -21,7 +26,7 @@
                 <li @key="section.Id">
                     <a href="@Routes.Href(SettingsPaneView.Destination(section.Id))"
                        aria-labelledby="@titleId" aria-describedby="@summaryId"
-                       aria-current="@(section.Id == selected?.Id ? "page" : null)">
+                       aria-current="@(section.Id != current?.Id ? null : parent is null ? "page" : "true")">
                         <span class="settings-section-icon" aria-hidden="true">@section.Icon</span>
                         <span class="settings-section-copy">
                             <span id="@titleId" class="settings-section-title">@section.Title</span>
@@ -38,7 +43,22 @@
     @if (selected is not null)
     {
         <div class="settings-page" @key="selected.Id">
-            <a class="settings-back" href="@Routes.LandingHref(SettingsPaneView.PaneId)"><span aria-hidden="true">‹</span> Settings</a>
+            @if (parent is not null && providers is not null)
+            {
+                var groupHref = SettingsPaneView.ProviderGroupHref(parent.Id);
+                <a class="settings-back" href="@groupHref"><span aria-hidden="true">‹</span> @providers.Title</a>
+                <nav class="settings-breadcrumb" aria-label="Breadcrumb">
+                    <ol role="list">
+                        <li><a href="@Routes.LandingHref(SettingsPaneView.PaneId)">Settings</a></li>
+                        <li><span aria-hidden="true">›</span> <a href="@groupHref">@providers.Title</a></li>
+                        <li><span aria-hidden="true">›</span> <span aria-current="page">@selected.Title</span></li>
+                    </ol>
+                </nav>
+            }
+            else
+            {
+                <a class="settings-back" href="@Routes.LandingHref(SettingsPaneView.PaneId)"><span aria-hidden="true">‹</span> Settings</a>
+            }
             @selected.Content(Context)
         </div>
     }

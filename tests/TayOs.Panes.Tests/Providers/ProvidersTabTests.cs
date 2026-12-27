@@ -138,6 +138,32 @@ public sealed class ProvidersTabTests
         await settings.Received(1).SetEnabledAsync("feature", true, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task GroupCardsLinkTheirNestedSectionsWhetherOrNotTheirProvidersAreOn()
+    {
+        await using var ui = CreateUi(Environments.Production);
+        ui.Services.AddSingleton<IProviderGroup>(new Group("Places", provider => provider.Id == "search"))
+            .AddSingleton<IProviderGroup>(new Group("Feeds", _ => false))
+            .AddSingleton<ISettingsSection>(new Section("places", "Saved places", "Places"))
+            .AddSingleton<ISettingsSection>(new Section("feeds", "Followed feeds", "Feeds"))
+            .AddSingleton<ISettingsSection>(new Section("top", "Top level", null));
+        var choices = Substitute.For<IUserProviders>();
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([new(new("search", "Place search"), false)]);
+        RegisterUser(ui, choices);
+
+        var tab = ui.Render<ProvidersTab>();
+        var places = tab.Find("section#provider-goal-Places[aria-label='Places']");
+        Assert.Equal("false", Switch(tab, "Place search").GetAttribute("aria-checked"));
+        var link = Assert.Single(places.QuerySelectorAll(".provider-group__sections a"));
+        Assert.Equal("./settings/places", link.GetAttribute("href"));
+        Assert.Equal("Saved places", tab.Find($"#{link.GetAttribute("aria-labelledby")}").TextContent);
+        Assert.Equal("Saved places summary", tab.Find($"#{link.GetAttribute("aria-describedby")}").TextContent);
+        var feeds = tab.Find("section#provider-goal-Feeds");
+        Assert.Empty(feeds.QuerySelectorAll("[role='switch']"));
+        Assert.Equal("./settings/feeds", Assert.Single(feeds.QuerySelectorAll("a")).GetAttribute("href"));
+        Assert.Empty(tab.FindAll("a[href='./settings/top']"));
+    }
+
     private static IElement Switch(IRenderedComponent<ProvidersTab> tab, string name) =>
         tab.Find($"input[type='checkbox'][role='switch'][aria-label='{name}']");
 
@@ -157,6 +183,17 @@ public sealed class ProvidersTabTests
             user.Features.Set(choices);
             return user;
         });
+
+    private sealed class Section(string id, string title, string? group) : ISettingsSection
+    {
+        public string Id => id;
+        public string Title => title;
+        public string Icon => "•";
+        public string Summary => $"{title} summary";
+        public string? ProviderGroup => group;
+        public Microsoft.AspNetCore.Components.RenderFragment<PaneViewContext> Content => _ => _ => { };
+        public UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
+    }
 
     private sealed record Group(string Title, Func<IntegrationProvider, bool> Predicate, string? Link = null) : IProviderGroup
     {

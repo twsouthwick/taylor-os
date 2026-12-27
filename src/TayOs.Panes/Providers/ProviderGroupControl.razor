@@ -2,29 +2,55 @@
 @using TayOs.Components.Panes.Layout
 @inherits PaneControlComponent<ProviderGroupModel>
 
-<section class="provider-group" aria-label="@Model.Title">
+<section class="provider-group" id="@Model.Anchor" aria-label="@Model.Title">
     <h3>@Model.Title</h3>
     @if (Model.Description is { } description)
     {
         <p class="provider-group__description">@description</p>
     }
-    <ul class="provider-list" role="list">
-        @foreach (var row in Model.Rows)
-        {
-            <li @key="row.Toggle.Id">
-                <ProviderSwitch Toggle="row.Toggle" Description="@row.Description" Saving="Model.Saving" />
-                @if (row.Features.Count > 0)
-                {
-                    <ul class="provider-features" role="list">
-                        @foreach (var feature in row.Features)
-                        {
-                            <li @key="feature.Id"><ProviderSwitch Toggle="feature" Saving="Model.Saving" /></li>
-                        }
-                    </ul>
-                }
-            </li>
-        }
-    </ul>
+    @if (Model.Rows.Count > 0)
+    {
+        <ul class="provider-list" role="list">
+            @foreach (var row in Model.Rows)
+            {
+                <li @key="row.Toggle.Id">
+                    <ProviderSwitch Toggle="row.Toggle" Description="@row.Description" Saving="Model.Saving" />
+                    @if (row.Features.Count > 0)
+                    {
+                        <ul class="provider-features" role="list">
+                            @foreach (var feature in row.Features)
+                            {
+                                <li @key="feature.Id"><ProviderSwitch Toggle="feature" Saving="Model.Saving" /></li>
+                            }
+                        </ul>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.Links.Count > 0)
+    {
+        <ul class="provider-group__sections" role="list">
+            @foreach (var link in Model.Links)
+            {
+                var titleId = $"provider-section-title-{link.Id}";
+                var summaryId = string.IsNullOrWhiteSpace(link.Summary) ? null : $"provider-section-summary-{link.Id}";
+                <li @key="link.Id">
+                    <a href="@link.Href" aria-labelledby="@titleId" aria-describedby="@summaryId">
+                        <span class="provider-group__section-icon" aria-hidden="true">@link.Icon</span>
+                        <span class="provider-group__section-copy">
+                            <span id="@titleId" class="provider-group__section-title">@link.Title</span>
+                            @if (summaryId is not null)
+                            {
+                                <span id="@summaryId" class="provider-group__section-summary">@link.Summary</span>
+                            }
+                        </span>
+                        <span class="provider-group__section-chevron" aria-hidden="true">›</span>
+                    </a>
+                </li>
+            }
+        </ul>
+    }
     @if (Model.NextStep is { } nextStep)
     {
         <PaneControlButton Button="nextStep" />

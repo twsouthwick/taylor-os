@@ -9,7 +9,7 @@ public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSett
     public const string SectionId = "weather";
     private const string Href = "./" + SettingsPaneView.PaneId + "/" + SectionId;
 
-    public sealed class ProviderGroup(IEnumerable<ISettingsSection> sections) : IProviderGroup
+    public sealed class Group(IEnumerable<ISettingsSection> sections) : IProviderGroup
     {
         public string Id => SectionId;
         public string Title => "Weather";
@@ -24,6 +24,7 @@ public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSett
 
     public override string Id => SectionId;
     public override string Title => "Weather places";
+    public override string ProviderGroup => SectionId;
     public override string Summary => "Manage saved places and weather units";
     public override string Icon => "☀";
     public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Any<IWeatherPlace>(WeatherPaneView.RefreshPlacesAsync);

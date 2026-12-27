@@ -9,7 +9,7 @@ public sealed class NewsSourcesSection : SettingsSectionView<NewsSourcesSettings
     internal const string SectionId = "news";
     internal const string Href = "./" + SettingsPaneView.PaneId + "/" + SectionId;
 
-    public sealed class ProviderGroup : IProviderGroup
+    public sealed class Group : IProviderGroup
     {
         public string Id => SectionId;
         public string Title => "News";
@@ -23,6 +23,7 @@ public sealed class NewsSourcesSection : SettingsSectionView<NewsSourcesSettings
 
     public override string Id => SectionId;
     public override string Title => "News sources";
+    public override string ProviderGroup => SectionId;
     public override string Summary => "Manage followed feeds and publisher sign-ins";
     public override string Icon => "▤";
     public override UserFeatureRequirement ConfiguredWhen { get; } =

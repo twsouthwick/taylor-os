@@ -8,7 +8,7 @@ public sealed record AccountPaneProviders(IReadOnlyDictionary<string, AccountPro
 
 public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSectionView<AccountsTab>, IOnboardingSource
 {
-    public sealed class ProviderGroup(AccountPaneProviders providers) : IProviderGroup
+    public sealed class Group(AccountPaneProviders providers) : IProviderGroup
     {
         public string Id => AccountSetupLinks.Section;
         public string Title => "Accounts";

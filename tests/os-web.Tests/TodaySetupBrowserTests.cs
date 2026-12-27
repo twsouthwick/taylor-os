@@ -111,9 +111,35 @@ public sealed class TodaySetupBrowserTests
             await AssertPhoneNavigationAsync();
         }
 
-        var addPlace = page.GetByRole(AriaRole.Region, new() { Name = "Weather", Exact = true })
-            .GetByRole(AriaRole.Link, new() { Name = "Add a place" });
+        var weatherGroup = page.GetByRole(AriaRole.Region, new() { Name = "Weather", Exact = true });
+        var addPlace = weatherGroup.GetByRole(AriaRole.Link, new() { Name = "Add a place" });
         await addPlace.PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
+
+        // Weather places and News sources live in their provider groups, not on the Settings index.
+        await page.SetViewportSizeAsync(width, 850);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Weather places", Level = 2 })).ToBeVisibleAsync();
+        await Expect(sections.GetByRole(AriaRole.Link, new() { Name = "Weather places" })).ToHaveCountAsync(0);
+        await Expect(sections.GetByRole(AriaRole.Link, new() { Name = "News sources" })).ToHaveCountAsync(0);
+        var weatherGroupHref = new Uri(origin, "/settings/providers#provider-goal-weather").AbsoluteUri;
+        if (width <= 896)
+        {
+            await Expect(page.GetByRole(AriaRole.Navigation, new() { Name = "Breadcrumb" })).ToBeHiddenAsync();
+            await page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Providers", Exact = true }).PressAsync("Enter");
+        }
+        else
+        {
+            await Expect(current).ToHaveAttributeAsync("aria-current", "true");
+            var breadcrumb = page.GetByRole(AriaRole.Navigation, new() { Name = "Breadcrumb" });
+            await Expect(breadcrumb).ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"^\s*Settings\s*›\s*Providers\s*›\s*Weather places\s*$"));
+            await breadcrumb.GetByRole(AriaRole.Link, new() { Name = "Providers" }).PressAsync("Enter");
+        }
+        await Expect(page).ToHaveURLAsync(weatherGroupHref);
+        await Expect(page.GetByRole(AriaRole.Region, new() { Name = "News", Exact = true })
+            .GetByRole(AriaRole.Link, new() { Name = "News sources" })).ToHaveAttributeAsync("href", "./settings/news");
+        var places = weatherGroup.GetByRole(AriaRole.Link, new() { Name = "Weather places" });
+        Assert.True((await places.BoundingBoxAsync())!.Height >= 44);
+        await places.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
 
         async Task AssertPhoneNavigationAsync()
@@ -377,9 +403,9 @@ public sealed class TodaySetupBrowserTests
         if (fixture.ShowProviderSettings)
         {
             builder.Services.AddSettingsSection<ProvidersSection>()
-                .AddSingleton<IProviderGroup, AccountsSection.ProviderGroup>()
-                .AddScoped<IProviderGroup, WeatherPlacesSection.ProviderGroup>()
-                .AddSingleton<IProviderGroup, NewsSourcesSection.ProviderGroup>();
+                .AddSingleton<IProviderGroup, AccountsSection.Group>()
+                .AddScoped<IProviderGroup, WeatherPlacesSection.Group>()
+                .AddSingleton<IProviderGroup, NewsSourcesSection.Group>();
         }
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
