@@ -300,17 +300,15 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
             case SaveWeatherPlaceResult.SavedAsDefault:
                 _selectedResult = null;
                 _added = (location, result == SaveWeatherPlaceResult.SavedAsDefault, false);
-                if (WeatherPaneView.ActiveRefresh(Context.WorkItems) is null)
+                try
                 {
-                    try
-                    {
-                        await WeatherPaneView.QueueRefreshAsync(RequireUserFeature<IAgentOrchestratorService>(), Lifetime);
-                    }
-                    catch (Exception ex) when (ex is InvalidOperationException || IsStoreFailure(ex))
-                    {
-                        Logger.LogWarning("Cannot queue a refresh after saving a weather place ({FailureType}).", ex.GetType().Name);
-                        if (!Lifetime.IsCancellationRequested) _added = (location, result == SaveWeatherPlaceResult.SavedAsDefault, true);
-                    }
+                    // The durable queue checks for active refreshes under the owner lock; the displayed jobs can lag.
+                    await WeatherPaneView.QueueRefreshAsync(RequireUserFeature<IAgentOrchestratorService>(), Lifetime);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException || IsStoreFailure(ex))
+                {
+                    Logger.LogWarning("Cannot queue a refresh after saving a weather place ({FailureType}).", ex.GetType().Name);
+                    if (!Lifetime.IsCancellationRequested) _added = (location, result == SaveWeatherPlaceResult.SavedAsDefault, true);
                 }
                 break;
             case SaveWeatherPlaceResult.AlreadySaved:

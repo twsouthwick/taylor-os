@@ -130,8 +130,10 @@ public sealed class WeatherTodayCardTests
         Assert.Empty(card.FindAll(".weather-hourly"));
     }
 
-    [Fact]
-    public async Task ShowsPendingForecastWithoutReadingLiveAndOffersRefreshWhenTheJobEndsWithoutReadings()
+    [Theory]
+    [InlineData(WorkItemStatus.Completed)]
+    [InlineData(WorkItemStatus.Failed)]
+    public async Task ARefreshOnAnotherReplicaLoadsAnEmptyLocalCacheOnlyAfterSuccess(WorkItemStatus status)
     {
         var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true));
         await using var context = CreateContext(inputs);
@@ -142,9 +144,19 @@ public sealed class WeatherTodayCardTests
 
         Assert.Contains("Loading forecast", card.Find("[data-state=weather-today-forecast-loading]").TextContent);
         Assert.Empty(inputs.Reads);
-        card.Render(p => p.Add(component => component.Context, view with { WorkItems = [job with { Status = WorkItemStatus.Completed }] }));
-        Assert.Equal("Forecast not loaded yet", card.Find("[data-state=weather-today-forecast-not-loaded]").TextContent);
-        Assert.Equal("Refresh", card.Find("button").TextContent.Trim());
+        card.Render(p => p.Add(component => component.Context, view with { WorkItems = [job with { Status = status }] }));
+        Assert.Empty(card.FindAll("[data-state=weather-today-forecast-loading]"));
+        if (status == WorkItemStatus.Completed)
+        {
+            Assert.Equal(WeatherFakes.Oregon.Id, Assert.Single(inputs.Reads));
+            Assert.NotNull(card.Find(".weather-today__temperature"));
+        }
+        else
+        {
+            Assert.Empty(inputs.Reads);
+            Assert.Equal("Forecast not loaded yet", card.Find("[data-state=weather-today-forecast-not-loaded]").TextContent);
+            Assert.Equal("Refresh", card.Find("button").TextContent.Trim());
+        }
     }
 
     [Fact]

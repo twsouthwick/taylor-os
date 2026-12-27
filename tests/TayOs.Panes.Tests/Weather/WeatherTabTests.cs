@@ -68,12 +68,13 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
-    public async Task FirstSaveSetsDefaultAndQueuesRefreshWhileAnActiveRefreshCoversTheNextSave()
+    public async Task EachSaveRequestsRefreshEvenWhenTheDisplayedJobIsStale()
     {
         var inputs = new WeatherInputsFake { Unit = TemperatureUnit.Fahrenheit };
         var jobs = Substitute.For<IAgentOrchestratorService>();
         var active = Job("refresh", WorkItemStatus.Queued);
-        jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>()).Returns(active);
+        jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>())
+            .Returns(active, Job("next-refresh", WorkItemStatus.Queued));
         await using var context = CreateContext(inputs, orchestrator: jobs);
         var routed = new RoutedSettings(context, SettingsPaneView.Destination("weather"));
         var tab = routed.Tab;
@@ -103,14 +104,15 @@ public sealed class WeatherTabTests
         Assert.Empty(tab.FindAll(".weather-result"));
         Assert.Equal("", tab.Find("#weather-query").GetAttribute("value"));
 
-        routed.SetJobs(active);
+        // The first refresh finished in the queue, but the dashboard hasn't received its new status.
+        routed.SetJobs(active with { Status = WorkItemStatus.Running });
         await tab.Find("#weather-query").InputAsync("Portland");
         await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
         await tab.FindAll(".weather-result")[1].ClickAsync(new());
         await Button(tab, "Save Portland");
         Assert.DoesNotContain("default", tab.Find("[data-state=weather-place-saved]").TextContent);
         Assert.Equal(Oregon.Id, Assert.Single(inputs.Places, place => place.IsDefault).Location.Id);
-        await jobs.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(request => request.Kind == WeatherPaneView.RefreshKind), Arg.Any<CancellationToken>());
+        await jobs.Received(2).QueueAsync(Arg.Is<TabWorkRequest>(request => request.Kind == WeatherPaneView.RefreshKind), Arg.Any<CancellationToken>());
         Assert.Equal(TemperatureUnit.Fahrenheit, inputs.Unit);
         Assert.Empty(inputs.Reads);
     }

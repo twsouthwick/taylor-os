@@ -136,12 +136,13 @@ internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : 
 {
     public async Task<JobOutcome> RunAsync(WeatherRefreshPayload payload, JobContext context, CancellationToken ct)
     {
-        var places = await context.User.WeatherPlaces.ListAsync(ct);
+        var places = (await context.User.WeatherPlaces.ListAsync(ct)).ToList();
         if (places.Count == 0)
             return new(new([], [], 0, 0), "No saved places to refresh.");
 
         var result = new JobResult([], [], 0, 0);
         ProviderDisabledException? disabled = null;
+        var reconciled = false;
         for (var index = 0; index < places.Count; index++)
         {
             var place = places[index];
@@ -160,6 +161,15 @@ internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : 
             if (failed > 0)
                 context.Log.LogWarning("{Failed} weather reading(s) failed for place {Index} of {Count}.", failed, index + 1, places.Count);
             changes.Publish(context.User.Id, WeatherChangeTopics.Readings);
+            if (index == places.Count - 1 && !reconciled)
+            {
+                // Saves made while the job was running coalesce into it. Reconcile once after the initial pass
+                // without rereading the same places or keeping a busy owner's refresh running indefinitely.
+                reconciled = true;
+                var seen = places.Select(saved => saved.Id).ToHashSet();
+                var current = await context.User.WeatherPlaces.ListAsync(ct);
+                places.AddRange(current.Where(saved => seen.Add(saved.Id)));
+            }
             if (index < places.Count - 1)
                 await context.ReportAsync(context.Checkpoint + 1, Math.Max(context.Progress, (index + 1) * 99 / places.Count),
                     $"Refreshed {index + 1} of {places.Count} places.", result, ct);

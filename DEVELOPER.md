@@ -1316,7 +1316,8 @@ binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` 
 the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
 Settings → Weather places offers search only when an owner has enabled a registered place-search
 provider. A save sets the new place as the default if there is no default, in the same owner-locked
-write. It requests the same refresh job, which coalesces with any active refresh. Until readings
+write. It requests the same refresh job, which coalesces with any active refresh. The job checks once
+for places saved during its initial pass and reads those too. Until readings
 arrive, the Weather pane and Today distinguish a pending forecast from a completed read with no temperature.
 A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
 survive a restart; the pane then reads live as before.
