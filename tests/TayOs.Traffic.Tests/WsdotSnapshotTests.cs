@@ -193,6 +193,97 @@ public sealed class WsdotSnapshotTests
     }
 
     [Fact]
+    public async Task AHeaderless304KeepsTheShorterMaxAge()
+    {
+        var clock = new FakeTimeProvider(Start);
+        var images = new FakeImages();
+        images.Respond(_ => Image(Jpeg, etag: "\"a\"", cacheControl: "max-age=20"));
+        var (reader, _, _) = Create(images, clock);
+        var user = new TestUser("8205");
+        await reader.ReadAsync(user, "8205", default);
+
+        images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
+        clock.Advance(TimeSpan.FromSeconds(20));
+        await reader.ReadAsync(user, "8205", default);
+        clock.Advance(TimeSpan.FromSeconds(19));
+        await reader.ReadAsync(user, "8205", default);
+        Assert.Equal(2, images.Requests.Count);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await reader.ReadAsync(user, "8205", default);
+        Assert.Equal(3, images.Requests.Count);
+    }
+
+    [Fact]
+    public async Task TheResponsesAgeShortensItsReuse()
+    {
+        var clock = new FakeTimeProvider(Start);
+        var images = new FakeImages();
+        images.Respond(_ =>
+        {
+            var response = Image(Jpeg, cacheControl: "max-age=20");
+            response.Headers.Age = TimeSpan.FromSeconds(19);
+            return response;
+        });
+        var (reader, _, _) = Create(images, clock);
+        var user = new TestUser("8205");
+
+        await reader.ReadAsync(user, "8205", default);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await reader.ReadAsync(user, "8205", default);
+
+        Assert.Equal(2, images.Requests.Count);
+    }
+
+    [Fact]
+    public async Task AnExpiresAlreadyPastIsRevalidatedEveryTime()
+    {
+        var clock = new FakeTimeProvider(Start);
+        var images = new FakeImages();
+        images.Respond(_ =>
+        {
+            var response = Image(Jpeg);
+            response.Headers.Date = Start.AddMinutes(-5);
+            response.Content.Headers.Expires = Start.AddMinutes(-1);
+            return response;
+        });
+        var (reader, _, _) = Create(images, clock);
+        var user = new TestUser("8205");
+
+        await reader.ReadAsync(user, "8205", default);
+        await reader.ReadAsync(user, "8205", default);
+
+        Assert.Equal(2, images.Requests.Count);
+    }
+
+    [Fact]
+    public async Task RevalidationAndReplacementRenewHowLongTheBytesStayReadable()
+    {
+        var clock = new FakeTimeProvider(Start);
+        var images = new FakeImages();
+        images.Respond(_ => Image(Jpeg, etag: "\"a\""));
+        var (reader, cache, _) = Create(images, clock);
+        var user = new TestUser("8205");
+        var first = await reader.ReadAsync(user, "8205", default);
+
+        images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
+        for (var minute = 1; minute <= 20; minute++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(1));
+            Assert.Equal(first, await reader.ReadAsync(user, "8205", default));
+        }
+        Assert.NotNull(cache.Read(Key(first)));
+
+        images.Respond(_ => Image(Png, etag: "\"b\""));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var changed = await reader.ReadAsync(user, "8205", default);
+        clock.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1));
+        Assert.NotNull(cache.Read(Key(first)));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Null(cache.Read(Key(first)));
+        Assert.NotEqual(first, changed);
+    }
+
+    [Fact]
     public async Task ALongerMaxAgeIsCappedAtAMinute()
     {
         var clock = new FakeTimeProvider(Start);
@@ -217,10 +308,8 @@ public sealed class WsdotSnapshotTests
         var user = new TestUser("8205");
 
         var first = await reader.ReadAsync(user, "8205", default);
-        images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified)
-        {
-            Headers = { CacheControl = new() { NoCache = true } },
-        });
+        // A 304 without cache headers keeps the no-cache policy of the response it validated.
+        images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
 
         Assert.Equal(first, await reader.ReadAsync(user, "8205", default));
         Assert.Equal(first, await reader.ReadAsync(user, "8205", default));

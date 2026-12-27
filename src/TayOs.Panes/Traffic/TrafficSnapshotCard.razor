@@ -41,6 +41,17 @@
 
 @code {
     private string? _failedImage;
+    private TrafficSnapshotControl? _read;
+
+    // Each read builds a new model, so the browser retries an image that failed before it, even at the same URL.
+    protected override void OnParametersSet()
+    {
+        if (Model != _read)
+        {
+            _read = Model;
+            _failedImage = null;
+        }
+    }
 
     private string HeadingId => $"traffic-camera-{Model.Camera.Id.ToString(CultureInfo.InvariantCulture)}-title";
 

@@ -99,17 +99,23 @@ public sealed class TrafficTabTests
     }
 
     [Fact]
-    public async Task AnImageThatFailsToLoadShowsUnavailable()
+    public async Task AnImageThatFailsToLoadShowsUnavailableUntilTheNextRead()
     {
+        var clock = new FakeTimeProvider(Now);
         var inputs = new TrafficInputsFake();
         inputs.Cameras.Add(new(1, "Summit", Available("/traffic/cameras/images/a", Now)));
-        await using var context = CreateContext(inputs);
+        await using var context = CreateContext(inputs, clock);
         var tab = context.Render<TrafficTab>();
 
         await tab.Find(".traffic-camera img").TriggerEventAsync("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
 
         Assert.Empty(tab.FindAll("img"));
         Assert.NotNull(tab.Find("[data-state=traffic-snapshot-unavailable]"));
+
+        // A refresh that returns the same cached URL lets the browser try again.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await tab.Find("button[aria-label='Refresh camera snapshots']").ClickAsync(new());
+        Assert.Equal("/traffic/cameras/images/a", tab.Find(".traffic-camera img").GetAttribute("src"));
     }
 
     [Fact]

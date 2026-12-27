@@ -103,9 +103,13 @@ internal sealed class WsdotSnapshotCache : IDisposable
             var now = _clock.GetUtcNow();
             if (response.StatusCode == HttpStatusCode.NotModified && previous is not null)
             {
-                if (Reuse(response, now) is not { } reused)
+                // A 304 without cache headers keeps the policy of the response it validated.
+                var policy = CachePolicy.Read(response, now) ?? previous.Policy;
+                if (policy.Reuse(response, now) is not { } reused)
                     return Fail(url, "no-store");
-                var revalidated = previous with { FreshUntil = now + reused };
+                if (!Renew(previous.Key))
+                    return Fail(url, "cache full");
+                var revalidated = previous with { Policy = policy, FreshUntil = now + reused };
                 _entries[url] = revalidated;
                 return revalidated.Snapshot;
             }
@@ -116,14 +120,15 @@ internal sealed class WsdotSnapshotCache : IDisposable
             if (response.Content.Headers.ContentType?.MediaType is not { } declared
                 || !declared.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The snapshot isn't an image.");
-            if (Reuse(response, now) is not { } reuse)
+            var received = CachePolicy.Read(response, now) ?? CachePolicy.Default;
+            if (received.Reuse(response, now) is not { } reuse)
                 return Fail(url, "no-store");
 
             var bytes = await BoundedContent.ReadAsync(response.Content, MaxImageBytes, timeout.Token)
                 ?? throw new InvalidDataException("The snapshot exceeds the size limit.");
             var contentType = ImageSignature.Sniff(bytes)
                 ?? throw new InvalidDataException("The snapshot isn't a supported raster format.");
-            return Store(url, new CachedImage(bytes, contentType), response, now + reuse);
+            return Store(url, new CachedImage(bytes, contentType), response, received, now + reuse, previous);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
         {
@@ -137,22 +142,37 @@ internal sealed class WsdotSnapshotCache : IDisposable
         }
     }
 
-    private TrafficSnapshot Store(string url, CachedImage image, HttpResponseMessage response, DateTimeOffset freshUntil)
+    private TrafficSnapshot Store(string url, CachedImage image, HttpResponseMessage response, CachePolicy policy,
+        DateTimeOffset freshUntil, Entry? replaced)
     {
         var key = Guid.NewGuid();
-        _images.Set(key, image, new MemoryCacheEntryOptions
-        {
-            Size = image.Bytes.Length,
-            AbsoluteExpirationRelativeToNow = ImageLifetime,
-        });
+        Keep(key, image);
         if (!_images.TryGetValue(key, out _))
             return Fail(url, "cache full");
 
-        var entry = new Entry(key, response.Content.Headers.LastModified, response.Headers.ETag, freshUntil);
+        // The replaced snapshot stays readable for a full lifetime from now, for pages that rendered it.
+        if (replaced is not null)
+            Renew(replaced.Key);
+        var entry = new Entry(key, response.Content.Headers.LastModified, response.Headers.ETag, policy, freshUntil);
         _entries[url] = entry;
         _failures.TryRemove(url, out _);
         return entry.Snapshot;
     }
+
+    /// <summary>Restarts the retention of the cached bytes for <paramref name="key"/>, returning false when they're gone.</summary>
+    private bool Renew(Guid key)
+    {
+        if (!_images.TryGetValue(key, out CachedImage? image) || image is null)
+            return false;
+        Keep(key, image);
+        return _images.TryGetValue(key, out _);
+    }
+
+    private void Keep(Guid key, CachedImage image) => _images.Set(key, image, new MemoryCacheEntryOptions
+    {
+        Size = image.Bytes.Length,
+        AbsoluteExpirationRelativeToNow = ImageLifetime,
+    });
 
     private TrafficSnapshot Fail(string url, string reason, HttpStatusCode? status = null)
     {
@@ -160,24 +180,6 @@ internal sealed class WsdotSnapshotCache : IDisposable
         _failures[url] = _clock.GetUtcNow();
         _entries.TryRemove(url, out _);
         return TrafficSnapshot.Unavailable;
-    }
-
-    /// <summary>
-    /// How long the snapshot may be reused before revalidating: at most <see cref="MaxReuse"/>, less when the response's
-    /// <c>max-age</c> or <c>Expires</c> is shorter, and zero for <c>no-cache</c>. Null when <c>no-store</c> forbids storing it.
-    /// </summary>
-    internal static TimeSpan? Reuse(HttpResponseMessage response, DateTimeOffset now)
-    {
-        var cacheControl = response.Headers.CacheControl;
-        if (cacheControl is { NoStore: true })
-            return null;
-        if (cacheControl is { NoCache: true } || (cacheControl is null
-            && response.Headers.Pragma.Any(pragma => string.Equals(pragma.Name, "no-cache", StringComparison.OrdinalIgnoreCase))))
-            return TimeSpan.Zero;
-
-        var upstream = cacheControl?.MaxAge
-            ?? (response.Content.Headers.Expires is { } expires ? expires - (response.Headers.Date ?? now) : null);
-        return upstream is { } fresh && fresh < MaxReuse ? (fresh > TimeSpan.Zero ? fresh : TimeSpan.Zero) : MaxReuse;
     }
 
     /// <summary>The snapshot transport: no cookies, proxy or redirects, and only public destinations.</summary>
@@ -199,7 +201,51 @@ internal sealed class WsdotSnapshotCache : IDisposable
         _downloads.Dispose();
     }
 
-    private sealed record Entry(Guid Key, DateTimeOffset? LastModified, EntityTagHeaderValue? ETag, DateTimeOffset FreshUntil)
+    /// <summary>
+    /// A response's caching directives. <paramref name="Lifetime"/> is the upstream freshness lifetime from <c>max-age</c> or
+    /// <c>Expires</c>, or null when the response gave none.
+    /// </summary>
+    internal sealed record CachePolicy(bool NoStore, bool NoCache, TimeSpan? Lifetime)
+    {
+        public static CachePolicy Default { get; } = new(false, false, null);
+
+        /// <summary>The directives <paramref name="response"/> sends, or null when it sends no caching headers.</summary>
+        public static CachePolicy? Read(HttpResponseMessage response, DateTimeOffset now)
+        {
+            var cacheControl = response.Headers.CacheControl;
+            var pragmaNoCache = response.Headers.Pragma.Any(pragma =>
+                string.Equals(pragma.Name, "no-cache", StringComparison.OrdinalIgnoreCase));
+            var expires = response.Content.Headers.Expires;
+            if (cacheControl is null && !pragmaNoCache && expires is null)
+                return null;
+
+            return new(cacheControl is { NoStore: true }, cacheControl is { NoCache: true } || (cacheControl is null && pragmaNoCache),
+                cacheControl?.MaxAge ?? (expires is { } at ? at - (response.Headers.Date ?? now) : null));
+        }
+
+        /// <summary>
+        /// How long <paramref name="response"/>'s snapshot may be reused before revalidating: at most <see cref="MaxReuse"/>,
+        /// less when the upstream lifetime minus the response's age is shorter, and zero for <c>no-cache</c>. Null when
+        /// <c>no-store</c> forbids storing it.
+        /// </summary>
+        public TimeSpan? Reuse(HttpResponseMessage response, DateTimeOffset now)
+        {
+            if (NoStore)
+                return null;
+            if (NoCache)
+                return TimeSpan.Zero;
+            if (Lifetime is not { } lifetime)
+                return MaxReuse;
+
+            var apparentAge = response.Headers.Date is { } date ? now - date : TimeSpan.Zero;
+            var age = response.Headers.Age is { } reported && reported > apparentAge ? reported : apparentAge;
+            var remaining = lifetime - (age > TimeSpan.Zero ? age : TimeSpan.Zero);
+            return remaining <= TimeSpan.Zero ? TimeSpan.Zero : remaining < MaxReuse ? remaining : MaxReuse;
+        }
+    }
+
+    private sealed record Entry(Guid Key, DateTimeOffset? LastModified, EntityTagHeaderValue? ETag, CachePolicy Policy,
+        DateTimeOffset FreshUntil)
     {
         public TrafficSnapshot Snapshot => new(TrafficSnapshotState.Available, $"{RoutePrefix}/{Key:D}", LastModified);
     }
