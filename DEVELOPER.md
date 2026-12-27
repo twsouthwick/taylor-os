@@ -635,9 +635,11 @@ one could regress.
 
 ## Dashboard panes
 
-The shell remembers the browser's compact pane list preference. On narrow screens, a sticky chip
-shows the active pane and opens the navigation drawer. The pane that supplies
-the work queue sets `ShowsWorkQueue` on its descriptor to make the shell's job status a link.
+The shell remembers the browser's compact pane list preference. On narrow screens, one sticky bar
+holds the active-pane picker and a compact job-status link. The dashboard H1 stays available to
+assistive technology and receives navigation focus, while the pane supplies the visible content
+heading. The pane that supplies the work queue sets `ShowsWorkQueue` on its descriptor to make
+the shell's job status a link.
 For transient action feedback, inject the circuit-scoped
 `PaneNotifications` service and call `ShowAsync` with a `PaneNotification`. A notification can
 include one `NotificationAction` targeting a `PaneDestination`. Toasts are docked below the

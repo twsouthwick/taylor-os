@@ -18,10 +18,12 @@
 }
 else
 {
+    var queue = Tabs.FirstOrDefault(tab => tab.ShowsWorkQueue);
     <div class="dashboard-shell @(_compact ? "compact" : null) @(_navigationReady ? "navigation-ready" : null)">
         <header class="dashboard-header">
-            <h1 id="dashboard-heading" tabindex="-1" @ref="_heading" aria-label="@($"Dashboard: {CurrentTab?.Title}")">Dashboard</h1>
-            @if (Tabs.FirstOrDefault(tab => tab.ShowsWorkQueue) is { } queue)
+            <h1 id="dashboard-heading" tabindex="-1" @ref="_heading"
+                aria-label="@HeadingLabel">Dashboard</h1>
+            @if (queue is not null)
             {
                 <a class="header-status" href="@GetPaneHref(queue)">
                     <span class="status-dot" aria-hidden="true"></span>
@@ -36,7 +38,7 @@ else
         </header>
 
         <div class="pane-sidebar" @ref="_sidebar" @onkeydown="HandleNavigationKey">
-            <div>
+            <div class="pane-picker">
                 <button type="button" class="pane-list-toggle" @ref="_toggle" aria-expanded="@(Expanded ? "true" : "false")"
                         aria-controls="pane-list" aria-label="@(_narrow ? null : ToggleLabel)"
                         title="@(_narrow ? null : ToggleLabel)" disabled="@(!_navigationReady)"
@@ -57,6 +59,13 @@ else
                         <path d="@(_compact ? "m13 9 3 3-3 3" : "m16 9-3 3 3 3")" />
                     </svg>
                 </button>
+                @if (queue is not null)
+                {
+                    <a class="picker-status" href="@GetPaneHref(queue)">
+                        <span>@queue.Title</span>
+                        <span class="picker-status-detail">@StatusText</span>
+                    </a>
+                }
             </div>
             <nav id="pane-list" class="tab-bar" aria-label="Dashboard navigation"
                  hidden="@(_narrow && !_drawerOpen)">
@@ -197,6 +206,10 @@ else
     private string SelectedTabId => _destination.PaneId;
 
     private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
+
+    private string HeadingLabel => (CurrentTab?.Title ?? PaneRoutes.Unavailable(SelectedTabId)?.Title) is { } title
+        ? $"Dashboard: {title}"
+        : "Dashboard";
 
     private string StatusText => WorkItems.Count == 0
         ? "Live workspace"
