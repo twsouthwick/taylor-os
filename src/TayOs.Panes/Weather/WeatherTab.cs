@@ -29,6 +29,9 @@ public sealed class WeatherTab : ControlPane
     private PaneDestination? _destination;
     private bool _routeApplied, _routed, _overviewRequested;
     private long? _routeId;
+    private TimeZoneInfo? _deviceZone;
+
+    private const string DeviceModule = "./_content/TayOs.Panes/weather/device.js";
 
     private SavedWeatherPlace? Selected => _places?.FirstOrDefault(place => place.Location.Id == _selectedId);
 
@@ -88,6 +91,7 @@ public sealed class WeatherTab : ControlPane
     {
         if (!firstRender) return;
         _ = UpdateFreshnessAsync();
+        _ = ReadDeviceZoneAsync();
         await RestoreLastViewedAsync();
     }
 
@@ -194,7 +198,10 @@ public sealed class WeatherTab : ControlPane
             });
         if (forecast is not null && weather.Report is { } report)
             yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
-                new(forecast, report.RetrievedAt, now - report.RetrievedAt >= StaleAfter, _unit) { Now = now });
+                new(forecast, report.RetrievedAt, now - report.RetrievedAt >= StaleAfter, _unit)
+                {
+                    Now = now, Place = Name(selected), DeviceZone = _deviceZone,
+                });
         else if (weather.Report is not null)
             yield return new PaneStateControl("weather-forecast-unavailable", PaneRegion.Main, PaneStateKind.Notice,
                 "The forecast is unavailable for this place.");
@@ -220,12 +227,9 @@ public sealed class WeatherTab : ControlPane
         if (weather.AlertsFailed)
             yield return new PaneStateControl("weather-alerts-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
                 "Couldn't refresh weather alerts. Showing alerts from the last check that haven't expired.");
+        // Radar's section reports missing alert coverage, combined with its own when neither covers the place.
         if (alerts.Coverage == AlertCoverage.NotCovered)
-        {
-            yield return new PaneStateControl("weather-alerts-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
-                "Official alerts aren't available for this place. NWS alerts cover only the United States and its territories.");
             yield break;
-        }
         if (active.Count == 0)
         {
             yield return new PaneTextControl("weather-alerts-none", PaneRegion.Main,
@@ -240,6 +244,16 @@ public sealed class WeatherTab : ControlPane
     private IEnumerable<PaneControl> RadarControls(SavedWeatherPlace selected, PlaceWeather weather, TimeZoneInfo? zone)
     {
         var radar = weather.Radar;
+        var noAlerts = weather.Alerts?.Coverage == AlertCoverage.NotCovered;
+        if (noAlerts && radar?.Coverage == RadarCoverage.NotCovered && !weather.RadarFailed)
+        {
+            yield return new PaneStateControl("weather-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
+                "Official alerts and radar aren't available for this place.");
+            yield break;
+        }
+        if (noAlerts)
+            yield return new PaneStateControl("weather-alerts-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
+                "Official alerts aren't available for this place.");
         if (radar is null)
         {
             if (weather.RadarRequest is not null)
@@ -256,7 +270,7 @@ public sealed class WeatherTab : ControlPane
         if (radar.Coverage == RadarCoverage.NotCovered)
         {
             yield return new PaneStateControl("weather-radar-no-coverage", PaneRegion.Main, PaneStateKind.Notice,
-                "Radar isn't available for this place. NOAA/NWS radar covers only the United States and its territories.");
+                "Radar isn't available for this place.");
             yield break;
         }
 
@@ -495,6 +509,25 @@ public sealed class WeatherTab : ControlPane
             _ = ReadInBackgroundAsync(() => ReadAlertsAsync(place, weather));
         if (weather.Radar is null && weather.RadarRequest is null && !weather.RadarFailed)
             _ = ReadInBackgroundAsync(() => ReadRadarAsync(place, weather));
+    }
+
+    private async Task ReadDeviceZoneAsync()
+    {
+        try
+        {
+            await using var module = await Js.InvokeAsync<IJSObjectReference>("import", Lifetime, DeviceModule);
+            if (await module.InvokeAsync<string?>("getTimeZone", Lifetime) is { Length: > 0 } id
+                && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) && !Lifetime.IsCancellationRequested)
+            {
+                _deviceZone = zone;
+                StateHasChanged();
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException
+            or OperationCanceledException or TaskCanceledException)
+        {
+            Logger.LogDebug("Could not read the device's time zone ({FailureType}); weather shows a zone label.", ex.GetType().Name);
+        }
     }
 
     private string? LastViewedKey => Context.OwnerId is { } owner ? $"tayos.weather.place.{owner:N}" : null;

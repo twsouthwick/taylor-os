@@ -520,7 +520,7 @@ public sealed class WeatherTabTests
         await using var context = CreateContext(inputs);
         var forecast = Render(context).Find("[aria-labelledby=weather-forecast-title]");
 
-        Assert.Contains("Times in America/Los_Angeles.", forecast.TextContent);
+        Assert.Equal("Times in Pacific Standard Time (UTC−8).", forecast.QuerySelector(".weather-forecast__zone")?.TextContent);
         Assert.Equal(Now.ToString("O"), forecast.QuerySelector(".weather-forecast__source time")?.GetAttribute("datetime"));
         Assert.Contains("Tue 22 Dec 08:00", forecast.QuerySelector(".weather-forecast__source")!.TextContent);
         Assert.Equal([
@@ -529,11 +529,25 @@ public sealed class WeatherTabTests
             ], WeatherFakes.HourCells(forecast));
         Assert.Equal("time", forecast.QuerySelector(".weather-hourly__hour")!.GetAttribute("aria-current"));
         Assert.Equal([
-                ["Today, Tue 22 Dec", "Condition unavailable", "Precipitation chance 60 %", "Low 4 °C", "High 12 °C", "Wind 15 km/h",
-                    "Gusts 35 km/h", "Sunrise 07:30", "Sunset 16:30"],
-                ["Wed 23 Dec", "Condition unavailable", "Precipitation chance Unavailable", "Low Unavailable", "High 9 °C", "Wind 10 km/h",
-                    "Gusts 25 km/h", "Sunrise Unavailable", "Sunset Unavailable"],
+                ["Today, Tue 22 Dec", "Condition unavailable", "Precipitation chance 60 %", "Low 4 °C", "High 12 °C"],
+                ["Wed 23 Dec", "Condition unavailable", "Precipitation chance Unavailable", "Low Unavailable", "High 9 °C"],
             ], WeatherDailyOutlookTests.DayRows(forecast));
+    }
+
+    [Theory]
+    [InlineData("America/Los_Angeles", null)]
+    [InlineData("America/Tijuana", null)]
+    [InlineData("Europe/London", "Times in Pacific Standard Time (UTC−8).")]
+    public async Task ForecastNamesThePlacesZoneOnlyWhenTheDeviceHasAnotherOffset(string device, string? label)
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true));
+        await using var context = CreateContext(inputs);
+        context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/device.js").Setup<string?>("getTimeZone").SetResult(device);
+        var tab = Render(context);
+
+        tab.WaitForAssertion(() => Assert.Equal(label,
+            tab.Find("[aria-labelledby=weather-forecast-title]").QuerySelector(".weather-forecast__zone")?.TextContent));
+        Assert.Contains("Tue 22 Dec 08:00", tab.Find(".weather-forecast__source").TextContent);
     }
 
     [Fact]
@@ -851,6 +865,22 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
+    public async Task APlaceWithRadarButNoAlertCoverageSaysOnlyAlertsAreUnavailable()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Leeds, null, true));
+        inputs.Latest[Leeds.Id] = PlaceReadings.None with
+        {
+            Alerts = AlertReport.NotCovered(Now), Radar = WeatherFakes.Radar(RadarFrameState.Precipitation),
+        };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+
+        Assert.Equal("Official alerts aren't available for this place.", tab.Find("[data-state=weather-alerts-no-coverage]").TextContent.Trim());
+        Assert.Empty(tab.FindAll("[data-state=weather-no-coverage], [data-state=weather-radar-no-coverage]"));
+        Assert.NotEmpty(tab.FindAll(".weather-radar__frames button"));
+    }
+
+    [Fact]
     public async Task APlaceOutsideTheUsHasForecastButNoAlertOrRadarCoverage()
     {
         var inputs = new WeatherInputsFake(new SavedWeatherPlace(Leeds, null, true));
@@ -858,8 +888,8 @@ public sealed class WeatherTabTests
         await using var context = CreateContext(inputs);
         var tab = Render(context);
 
-        Assert.StartsWith("Radar isn't available", tab.Find("[data-state=weather-radar-no-coverage]").TextContent);
-        Assert.StartsWith("Official alerts aren't available", tab.Find("[data-state=weather-alerts-no-coverage]").TextContent);
+        Assert.Equal("Official alerts and radar aren't available for this place.", tab.Find("[data-state=weather-no-coverage]").TextContent.Trim());
+        Assert.Empty(tab.FindAll("[data-state=weather-radar-no-coverage], [data-state=weather-alerts-no-coverage]"));
         Assert.Empty(tab.FindAll("[aria-labelledby=weather-radar-title], [aria-labelledby=weather-alerts-title], .weather-alerts-none"));
         Assert.NotEmpty(tab.FindAll("[aria-labelledby=weather-forecast-title]"));
         Assert.Equal("Leeds, England, United Kingdom, default place", tab.Find(".weather-tabs__tab[aria-current=true]").GetAttribute("aria-label"));

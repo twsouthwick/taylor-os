@@ -93,8 +93,10 @@ internal sealed record TestWeatherPlace(IFeatureCollection Features, IChangeToke
     internal const string Key = "0";
     public long Id => PlaceId;
     public string Name => "Sample Weather Place";
-    public double Latitude => 0;
-    public double Longitude => 0;
+    // Seattle, so the sample shows times in a real zone that isn't UTC.
+    public double Latitude => 47.6062;
+    public double Longitude => -122.3321;
+    internal static TimeZoneInfo Zone { get; } = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
 
     internal static async Task<bool> IsEnabledAsync(ITayOsUser user, CancellationToken ct) =>
         await user.Providers.IsEnabledAsync(TestAccounts.Kind.Id, ct) && await HasChoiceAsync(user, ct);
@@ -142,29 +144,39 @@ internal sealed class TestWeatherPlaceLink(TimeProvider clock) : IFeatureProvide
             if (!await TestWeatherPlace.HasChoiceAsync(user, ct))
                 throw new WeatherUnavailableException();
 
+            var zone = TestWeatherPlace.Zone;
             var now = clock.GetUtcNow();
-            var midnight = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
-            var hour = midnight.AddHours(now.Hour);
+            var local = TimeZoneInfo.ConvertTime(now, zone);
+            var hour = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerHour, TimeSpan.Zero);
+            var today = DateOnly.FromDateTime(local.DateTime);
+            var days = Enumerable.Range(0, 7).Select(index =>
+            {
+                var date = today.AddDays(index);
+                return new DailyForecast(date, 19 + index % 3, 9, 20, 14, 22,
+                    At(date, new(7, 50 + index), zone), At(date, new(16, 20 + index), zone)) { Condition = WeatherCondition.PartlyCloudy };
+            }).ToArray();
             var hours = Enumerable.Range(0, 24).Select(index =>
             {
                 var time = hour.AddHours(index);
+                var day = days.First(day => day.Date == DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time, zone).DateTime));
                 return new HourlyForecast(time, 12 + index % 8, index < 6 ? 10 : 35, 14, 22)
                 {
                     Condition = index < 6 ? WeatherCondition.PartlyCloudy : WeatherCondition.Cloudy,
-                    IsDay = time.Hour is >= 6 and < 18,
+                    IsDay = time >= day.Sunrise && time < day.Sunset,
                 };
-            }).ToArray();
-            var days = Enumerable.Range(0, 7).Select(index =>
-            {
-                var day = midnight.AddDays(index);
-                return new DailyForecast(DateOnly.FromDateTime(day.UtcDateTime), 19 + index % 3, 9, 20,
-                    14, 22, day.AddHours(6), day.AddHours(18)) { Condition = WeatherCondition.PartlyCloudy };
             }).ToArray();
             return new(now, new(hour, hours[0].Temperature, 11, 14, 62, 0)
             {
                 Condition = hours[0].Condition,
                 IsDay = hours[0].IsDay,
-            }, new(TimeZoneInfo.Utc, hours, days));
+            }, new(zone, hours, days));
+        }
+
+        // Sunrise and sunset fall well clear of the zone's 2 AM clock changes.
+        private static DateTimeOffset At(DateOnly date, TimeOnly time, TimeZoneInfo zone)
+        {
+            var local = date.ToDateTime(time);
+            return new DateTimeOffset(local, zone.GetUtcOffset(local));
         }
     }
 }

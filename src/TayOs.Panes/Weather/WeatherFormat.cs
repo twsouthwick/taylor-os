@@ -41,6 +41,31 @@ public static class WeatherFormat
         return zone.IsAmbiguousTime(instant) ? $"{text} (UTC{local:zzz})" : text;
     }
 
+    /// <summary>
+    /// Names the place's time zone for a forecast, or null when it has the device's current offset. An unknown device
+    /// zone always shows the label. The label names the zone and its offset, never a raw zone ID.
+    /// </summary>
+    public static string? ZoneLabel(TimeZoneInfo zone, TimeZoneInfo? device, DateTimeOffset now, string place)
+    {
+        var offset = zone.GetUtcOffset(now);
+        if (device is not null && device.GetUtcOffset(now) == offset)
+            return null;
+        var name = zone.IsDaylightSavingTime(now) ? zone.DaylightName : zone.StandardName;
+        var readable = !string.IsNullOrWhiteSpace(name) && name != zone.Id && !name.Contains('/') && !name.StartsWith("GMT", StringComparison.Ordinal)
+            ? name : $"{place} time";
+        return $"Times in {readable} ({Offset(offset)}).";
+    }
+
+    /// <summary>A UTC offset such as "UTC−8", "UTC+5:30" or "UTC+0".</summary>
+    public static string Offset(TimeSpan offset)
+    {
+        var sign = offset < TimeSpan.Zero ? "−" : "+";
+        var value = offset.Duration();
+        return value.Minutes == 0
+            ? $"UTC{sign}{value.Hours.ToString(CultureInfo.InvariantCulture)}"
+            : $"UTC{sign}{value.Hours.ToString(CultureInfo.InvariantCulture)}:{value.Minutes.ToString("00", CultureInfo.InvariantCulture)}";
+    }
+
     public static string Day(DateOnly date) => date.ToString("ddd d MMM", CultureInfo.InvariantCulture);
 
     public static string UnitLabel(TemperatureUnit unit) => unit == TemperatureUnit.Fahrenheit ? "°F" : "°C";

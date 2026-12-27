@@ -790,6 +790,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(report.Current.ModelTime.AddHours(23), report.Forecast!.Hours.Last().Time);
         Assert.Equal(new DateOnly(2026, 12, 25), report.Forecast.Days.First().Date);
         Assert.Equal(new DateOnly(2026, 12, 31), report.Forecast.Days.Last().Date);
+        Assert.Equal(TimeSpan.FromHours(-8), report.Forecast.TimeZone.GetUtcOffset(report.RetrievedAt));
+        Assert.Equal(new DateTimeOffset(2026, 12, 25, 7, 50, 0, TimeSpan.FromHours(-8)), report.Forecast.Days[0].Sunrise);
+        // 15:00, 16:00 and 17:00 in Seattle, against the day's 16:20 sunset.
+        Assert.Equal([true, true, false], report.Forecast.Hours.Take(3).Select(hour => hour.IsDay));
+        Assert.True(report.Current.IsDay);
         Assert.Equal(RadarCoverage.NotCovered, (await inputs.ReadRadarAsync(sample, default)).Coverage);
         Assert.Equal(AlertCoverage.NotCovered, (await inputs.ReadAlertsAsync(sample, default)).Coverage);
         Assert.Equal(report.RetrievedAt, (await inputs.ReadLatestAsync(sample, default)).Weather!.RetrievedAt);

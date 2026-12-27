@@ -37,15 +37,51 @@ else
                     </span>
                     <span class="weather-daily__high@(Missing(day.High))"><span class="visually-hidden">High </span>@WeatherFormat.Temperature(day.High, Unit, whole: true)</span>
                 </span>
-                <dl class="weather-daily__details">
-                    <div><dt>Wind</dt> <dd>@WeatherFormat.Wind(day.WindSpeed, Unit)</dd></div>
-                    <div><dt>Gusts</dt> <dd>@WeatherFormat.Wind(day.WindGusts, Unit)</dd></div>
-                    <div><dt>Sunrise</dt> <dd>@Sun(day.Sunrise)</dd></div>
-                    <div><dt>Sunset</dt> <dd>@Sun(day.Sunset)</dd></div>
-                </dl>
             </li>
         }
     </ol>
+    var (shared, varying) = Details;
+    <details class="weather-daily__more">
+        <summary>Wind, sunrise and sunset</summary>
+        @if (shared.Length > 0)
+        {
+            <dl class="weather-daily__shared">
+                @foreach (var (label, value) in shared)
+                {
+                    <div><dt>@label</dt> <dd>@value</dd></div>
+                }
+            </dl>
+        }
+        @if (varying.Length > 0)
+        {
+            @* Focusable so keyboard users can scroll a table that's wider than the card. *@
+            <div class="weather-daily__table" role="region" aria-label="Wind, sunrise and sunset by day" tabindex="0">
+                <table class="weather-daily__details">
+                    <thead>
+                        <tr>
+                            <th scope="col">Day</th>
+                            @foreach (var detail in varying)
+                            {
+                                <th scope="col">@detail.Label</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var day in Ordered)
+                        {
+                            <tr @key="day.Date">
+                                <th scope="row">@Name(day.Date)</th>
+                                @foreach (var detail in varying)
+                                {
+                                    <td>@detail.Value(day)</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                    </table>
+            </div>
+        }
+    </details>
 }
 
 @code {
@@ -70,6 +106,28 @@ else
     private string Name(DateOnly date) => date == Today ? "Today" : WeatherFormat.Day(date);
 
     private string Sun(DateTimeOffset? time) => time is { } value ? WeatherFormat.Time(value, Zone) : WeatherFormat.Unavailable;
+
+    private (string Label, Func<DailyForecast, string> Value)[] DetailColumns =>
+    [
+        ("Wind", day => WeatherFormat.Wind(day.WindSpeed, Unit)),
+        ("Gusts", day => WeatherFormat.Wind(day.WindGusts, Unit)),
+        ("Sunrise", day => Sun(day.Sunrise)),
+        ("Sunset", day => Sun(day.Sunset)),
+    ];
+
+    /// <summary>
+    /// The on-demand details: those with the same value every day are shown once, and the rest per day in a table.
+    /// </summary>
+    private ((string Label, string Value)[] Shared, (string Label, Func<DailyForecast, string> Value)[] Varying) Details
+    {
+        get
+        {
+            var columns = DetailColumns;
+            var shared = columns.Where(column => Days.Select(column.Value).Distinct().Count() == 1).ToArray();
+            return ([.. shared.Select(column => (Days.Count == 1 ? column.Label : $"{column.Label}, every day", column.Value(Days[0])))],
+                [.. columns.Except(shared)]);
+        }
+    }
 
     private static string Missing(double? value) => value is null ? " weather-daily--unavailable" : "";
 
