@@ -133,6 +133,12 @@ public sealed class PaneViewRegistrationTests
 
         Assert.Equal(traffic ? ["accounts", "providers", "weather", "traffic-cameras", "appearance"]
             : ["accounts", "providers", "weather", "appearance"], sections);
+        var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
+        Assert.Equal(traffic ? ["today", "get-started", "weather", "traffic"] : new[] { "today", "get-started", "weather" }, panes);
+        var trafficPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == TrafficPaneView.PaneId);
+        Assert.Equal(traffic, trafficPane is not null);
+        if (trafficPane is not null)
+            Assert.Equal(SettingsPaneView.Destination(TrafficCamerasSection.SectionId), trafficPane.SetupDestination);
     }
 
     [Fact]
@@ -147,7 +153,9 @@ public sealed class PaneViewRegistrationTests
         await new TrafficPaneInputs.Link().BindAsync(with, services);
 
         Assert.Null(without.Features.Get<ITrafficSettingsInputs>());
+        Assert.Null(without.Features.Get<ITrafficPaneInputs>());
         Assert.NotNull(with.Features.Get<ITrafficSettingsInputs>());
+        Assert.Same(with.Features.Get<ITrafficSettingsInputs>(), with.Features.Get<ITrafficPaneInputs>());
     }
 
     [Fact]

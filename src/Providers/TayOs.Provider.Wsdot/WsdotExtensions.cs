@@ -14,6 +14,8 @@ public static class WsdotExtensions
         /// <summary>
         /// Adds WSDOT's public highway camera catalog as the <see cref="ITrafficCameraCatalog"/>, an opt-in provider. The
         /// catalog is shared across owners, refreshed at most once a day, and lists only cameras whose snapshots WSDOT hosts.
+        /// Also adds the <see cref="ITrafficSnapshotReader"/> for saved cameras, whose validated snapshots the dashboard serves
+        /// from a shared cache.
         /// </summary>
         public ITayOsBuilder AddWsdot()
         {
@@ -39,7 +41,18 @@ public static class WsdotExtensions
                     ConnectCallback = (context, ct) => PublicDestinationPolicy.ConnectAsync(context.DnsEndPoint, ct),
                 })
                 .RemoveAllLoggers();
-            return builder.AddIntegrationProvider(WsdotCameraCatalog.Registration);
+
+            services.TryAddSingleton<WsdotSnapshotCache>();
+            services.TryAddSingleton<ITrafficSnapshotReader, WsdotSnapshotReader>();
+            services.AddHttpClient(WsdotSnapshotCache.Client, client =>
+                {
+                    client.Timeout = WsdotSnapshotCache.FetchTimeout;
+                    client.MaxResponseContentBufferSize = WsdotSnapshotCache.MaxImageBytes;
+                })
+                .ConfigurePrimaryHttpMessageHandler(WsdotSnapshotCache.CreateHandler)
+                .RemoveAllLoggers();
+            return builder.AddCachedImageReader<WsdotSnapshotImages>()
+                .AddIntegrationProvider(WsdotCameraCatalog.Registration);
         }
     }
 }

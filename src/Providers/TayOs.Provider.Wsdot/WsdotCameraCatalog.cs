@@ -57,6 +57,11 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
         return catalog.ById.TryGetValue(cameraId, out var camera) ? new(camera.Id, camera.Name) : null;
     }
 
+    /// <summary>The listed camera with <paramref name="cameraId"/> and its snapshot URL, without checking the owner's opt-in.</summary>
+    /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
+    internal async Task<WsdotCamera?> FindCameraAsync(string cameraId, CancellationToken ct) =>
+        (await ReadAsync(ct)).ById.GetValueOrDefault(cameraId);
+
     private async Task<Catalog> ReadAsync(CancellationToken ct)
     {
         if (Volatile.Read(ref _current) is { } current && IsFresh(current))

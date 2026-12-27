@@ -1,0 +1,29 @@
+.traffic-camera__snapshot {
+    margin: 0.5rem 0 0;
+}
+
+.traffic-camera__snapshot img {
+    display: block;
+    width: 100%;
+    max-width: 640px;
+    height: auto;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+}
+
+.traffic-camera__age {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.4rem;
+}
+
+.traffic-camera__missing {
+    margin: 0.5rem 0 0;
+}
+
+.traffic-camera__credit {
+    margin: 0.4rem 0 0;
+    font-size: 0.85rem;
+}

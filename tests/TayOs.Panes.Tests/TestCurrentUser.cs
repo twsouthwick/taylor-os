@@ -76,6 +76,7 @@ internal static class TestCurrentUserExtensions
         Add<IWeatherSettingsInputs>();
         Add<IUserProviders>();
         Add<ITrafficSettingsInputs>();
+        Add<ITrafficPaneInputs>();
         Add<ICopilotSessionsPaneSource>();
         Add<ICardImageStore>();
         if (services.GetService<INewsSubscriptionStore>() is { } subscriptions)

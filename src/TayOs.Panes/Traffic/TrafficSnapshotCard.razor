@@ -1,0 +1,69 @@
+@using System.Globalization
+@using TayOs.Traffic
+@inherits PaneControlComponent<TrafficSnapshotControl>
+
+@{ var camera = Model.Camera; var snapshot = camera.Snapshot; }
+
+<PaneCard Title="@camera.Name" HeadingId="@HeadingId" Class="traffic-camera">
+    @if (snapshot is { State: TrafficSnapshotState.Available, ImageUrl: { } image } && _failedImage != image)
+    {
+        <figure class="traffic-camera__snapshot" data-state="@(Model.IsStale ? "traffic-snapshot-stale" : "traffic-snapshot-current")">
+            <img src="@image" alt="Traffic camera snapshot: @camera.Name" loading="lazy" @onerror="() => _failedImage = image" />
+            <figcaption class="traffic-camera__age">
+                @if (Model.IsStale)
+                {
+                    <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
+                    <span class="visually-hidden">This snapshot may be out of date. </span>
+                }
+                @if (snapshot.CapturedAt is { } captured)
+                {
+                    <time datetime="@captured.ToString("O", CultureInfo.InvariantCulture)">@Age(captured)</time>
+                }
+                else
+                {
+                    <span>Capture time unknown</span>
+                }
+            </figcaption>
+        </figure>
+    }
+    else if (snapshot.State == TrafficSnapshotState.NotListed)
+    {
+        <p class="traffic-camera__missing" data-state="traffic-snapshot-not-listed">No longer listed by @Model.ProviderName. Remove it in Settings.</p>
+    }
+    else
+    {
+        <p class="traffic-camera__missing" data-state="traffic-snapshot-unavailable">Snapshot unavailable</p>
+    }
+    <p class="traffic-camera__credit">
+        <a href="@Model.Credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@Model.Credit.Text</a>
+    </p>
+</PaneCard>
+
+@code {
+    private string? _failedImage;
+    private TrafficSnapshotControl? _read;
+
+    // Each read builds a new model, so the browser retries an image that failed before it, even at the same URL.
+    protected override void OnParametersSet()
+    {
+        if (Model != _read)
+        {
+            _read = Model;
+            _failedImage = null;
+        }
+    }
+
+    private string HeadingId => $"traffic-camera-{Model.Camera.Id.ToString(CultureInfo.InvariantCulture)}-title";
+
+    private string Age(DateTimeOffset captured)
+    {
+        var age = Model.Now - captured;
+        if (age < TimeSpan.FromMinutes(1))
+            return "Captured just now";
+        if (age < TimeSpan.FromHours(1))
+            return $"Captured {(int)age.TotalMinutes} min ago";
+        if (age < TimeSpan.FromDays(1))
+            return $"Captured {(int)age.TotalHours} h ago";
+        return $"Captured {captured.ToString("d MMM HH:mm 'UTC'", CultureInfo.InvariantCulture)}";
+    }
+}
