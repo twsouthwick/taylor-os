@@ -12,6 +12,7 @@ using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Mail;
 using TayOs.Models;
@@ -73,6 +74,7 @@ internal static class TestCurrentUserExtensions
         Add<INewsDigestRuns>();
         Add<IWeatherPaneInputs>();
         Add<IWeatherSettingsInputs>();
+        Add<ITrafficSettingsInputs>();
         Add<ICopilotSessionsPaneSource>();
         Add<ICardImageStore>();
         if (services.GetService<INewsSubscriptionStore>() is { } subscriptions)

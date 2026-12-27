@@ -20,6 +20,7 @@ using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Services.News;
 using TayOs.Data;
@@ -29,6 +30,7 @@ using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Tests.Infrastructure;
 using TayOs.Tasks;
+using TayOs.Traffic;
 using TayOs.Weather;
 using Xunit;
 using QueuePaneView = TayOs.Components.Panes.Workstreams.TasksPaneView;
@@ -112,6 +114,40 @@ public sealed class PaneViewRegistrationTests
                 context.Host.Features.Set(replacement);
             return next();
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheTrafficCamerasSectionFollowsWeatherOnlyWithTheTrafficModule(bool traffic)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "true";
+        builder.AddDashboard();
+        builder.TayOs.AddWeather();
+        if (traffic) builder.TayOs.AddTraffic();
+
+        await using var app = builder.Build();
+        await using var scope = app.Services.CreateAsyncScope();
+        var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
+
+        Assert.Equal(traffic ? ["accounts", "providers", "weather", "traffic-cameras", "appearance"]
+            : ["accounts", "providers", "weather", "appearance"], sections);
+    }
+
+    [Fact]
+    public async Task TrafficInputsAttachOnlyToUsersWithSavedCameras()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var without = TestUsers.Features(Guid.NewGuid());
+        var with = TestUsers.Features(Guid.NewGuid());
+        with.Features.Set(Substitute.For<ITrafficCameras>());
+
+        await new TrafficPaneInputs.Link().BindAsync(without, services);
+        await new TrafficPaneInputs.Link().BindAsync(with, services);
+
+        Assert.Null(without.Features.Get<ITrafficSettingsInputs>());
+        Assert.NotNull(with.Features.Get<ITrafficSettingsInputs>());
     }
 
     [Fact]

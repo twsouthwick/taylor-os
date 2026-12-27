@@ -12,10 +12,12 @@ using TayOs.Services;
 using TayOs.News;
 using TayOs.Tasks;
 using TayOs.Today;
+using TayOs.Traffic;
 using TayOs.Weather;
 using TayOs.Provider.Noaa;
 using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Test;
+using TayOs.Provider.Wsdot;
 
 namespace TayOs;
 
@@ -38,9 +40,10 @@ internal static class DashboardHost
             .AddRss()
             .AddOpenMeteo()
             .AddNoaa()
+            .AddWsdot()
             .AddTestProvider();
 
-        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTasks().AddToday().AddAgents();
+        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddTasks().AddToday().AddAgents();
 
         var app = builder.Build();
         app.UseDashboard();
