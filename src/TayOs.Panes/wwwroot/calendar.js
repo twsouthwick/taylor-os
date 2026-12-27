@@ -37,7 +37,33 @@ export function layout(root, scroll, scrollTo) {
     if (scrollTo !== null && scrollTo !== undefined) {
         // Leave a quarter hour above the target so its hour label clears the sticky header.
         scroll.scrollTop = Math.max(0, (scrollTo / 60 - .25) * hourHeight(scroll));
+        revealTodayColumn(scroll);
     }
+}
+
+// A week wider than the screen opens with today's column first, just after the sticky hour gutter.
+function revealTodayColumn(scroll) {
+    const day = scroll.querySelector('.calendar-day[data-today="true"]');
+    const gutter = scroll.querySelector(".calendar-gutter");
+    if (scroll.scrollWidth - scroll.clientWidth <= 1) return;
+    if (!day || !gutter) {
+        scroll.scrollLeft = 0;
+    } else {
+        const rtl = getComputedStyle(scroll).direction === "rtl";
+        const dayBox = day.getBoundingClientRect();
+        const gutterBox = gutter.getBoundingClientRect();
+        scroll.scrollLeft += rtl ? dayBox.right - gutterBox.left : dayBox.left - gutterBox.right;
+    }
+    markEdges(scroll);
+}
+
+/** Scrolls the page so today's Agenda row is in view when it isn't the first day shown. */
+export function revealToday(root) {
+    const today = root.querySelector('.agenda-day[data-today="true"]');
+    if (!today || !today.previousElementSibling) return;
+    const box = today.getBoundingClientRect();
+    if (box.top >= 0 && box.bottom <= innerHeight) return;
+    today.scrollIntoView({ block: "start" });
 }
 
 export function release(root) {

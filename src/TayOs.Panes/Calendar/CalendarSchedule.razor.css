@@ -61,6 +61,18 @@
 }
 .calendar-viewport[data-more-before]::before,
 .calendar-viewport[data-more-after]::after { opacity: 1; }
+/* A chevron on the shaded edge says more days are a swipe away. */
+.calendar-viewport[data-overflow]::before,
+.calendar-viewport[data-overflow]::after {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 1.4rem;
+    line-height: 1;
+}
+.calendar-viewport[data-overflow]::before { content: "‹"; }
+.calendar-viewport[data-overflow]::after { content: "›"; }
 .calendar-scroll-hint { display: none; }
 .calendar-content:has(> .calendar-viewport[data-overflow]) .calendar-scroll-hint { display: inline; }
 .calendar-scroll {
@@ -84,22 +96,23 @@
     }
 }
 .calendar-days {
+    --calendar-column-min: 0px;
     display: grid;
-    grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(0, 1fr));
+    grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(var(--calendar-column-min), 1fr));
     grid-template-rows: var(--calendar-head) auto auto;
+    /* As wide as its columns, so the sticky hour gutter stays pinned while days scroll sideways. */
+    inline-size: max(100%, calc(var(--calendar-gutter) + var(--calendar-columns) * var(--calendar-column-min)));
     min-height: 100%;
 }
 /* Narrow enough that a desktop week fits beside the Calendars sidebar at common widths. */
-.calendar-days[data-view="week"] { grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(6rem, 1fr)); }
+.calendar-days[data-view="week"] { --calendar-column-min: 6rem; }
 @media (max-width: 56rem), (pointer: coarse) {
     .calendar-days {
         --calendar-touch-column: calc((44px + .15rem) * var(--calendar-overlap) + .5rem + 1px);
-        grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(var(--calendar-touch-column), 1fr));
+        --calendar-column-min: var(--calendar-touch-column);
     }
 
-    .calendar-days[data-view="week"] {
-        grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(max(6.5rem, var(--calendar-touch-column)), 1fr));
-    }
+    .calendar-days[data-view="week"] { --calendar-column-min: max(6.5rem, var(--calendar-touch-column)); }
 }
 .calendar-gutter, .calendar-day {
     display: grid;
@@ -235,6 +248,18 @@ dialog {
 }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
 dialog dt { color: var(--text-muted); font-size: .8rem; }
+.detail-header { display: flex; align-items: start; gap: .5rem; margin-block-end: .5rem; }
+.detail-header h3 { flex: 1; min-width: 0; margin: 0; padding-block-start: .3rem; }
+.detail-header .detail-close {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+    padding: 0;
+    min-inline-size: 2.25rem;
+    border-color: transparent;
+    background: none;
+    font-size: 1rem;
+    line-height: 1;
+}
 dialog dd { margin: 0 0 .6rem; }
 
 dialog { max-height: calc(100% - 2rem); overflow-y: auto; }
@@ -243,8 +268,23 @@ dialog { max-height: calc(100% - 2rem); overflow-y: auto; }
 .agenda-day { display: grid; gap: .4rem; padding-block-end: .75rem; border-block-end: 1px solid var(--calendar-line); }
 .agenda-day:last-child { border-block-end: 0; }
 .agenda-day h4 { margin: 0; font-size: .95rem; }
-.agenda-day h4 button { padding-inline: .5rem; }
+.agenda-day h4 { display: flex; }
+/* The day heading opens that day; it reads as a heading link rather than a raised button. */
+.agenda-day h4 button {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+    font-weight: inherit;
+    text-align: start;
+    text-decoration: underline transparent;
+    text-underline-offset: .2em;
+}
+.agenda-day h4 button:enabled:hover { background: none; text-decoration-color: currentColor; }
 .agenda-day h4 [aria-current="date"] { color: var(--accent); }
+.agenda-day[data-empty] { grid-template-columns: auto 1fr; align-items: baseline; column-gap: .75rem; }
+.agenda-gap { padding-block-end: .75rem; border-block-end: 1px solid var(--calendar-line); }
+.agenda-gap:last-child { border-block-end: 0; }
 .agenda-day ul { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
 .agenda-day ::deep button.event-card {
     grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr);
@@ -283,6 +323,7 @@ dialog { max-height: calc(100% - 2rem); overflow-y: auto; }
 
 @media (max-width: 56rem), (pointer: coarse) {
     .all-day ::deep button.event-card { min-block-size: 44px; }
+    .detail-header .detail-close { min-inline-size: 44px; }
 }
 
 @media (max-width: 56rem) {

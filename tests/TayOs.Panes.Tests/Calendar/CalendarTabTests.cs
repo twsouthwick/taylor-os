@@ -61,7 +61,7 @@ public sealed class CalendarTabTests
         var planning = today.QuerySelector(".timed button")!;
         Assert.Matches("Planning, .+ – .+, primary, Work", planning.GetAttribute("aria-label")!);
         await planning.ClickAsync(new());
-        Assert.Contains("busy", tab.Find("#calendar-event-detail").TextContent);
+        Assert.Contains("Busy", tab.Find("#calendar-event-detail").TextContent);
         Assert.Contains("LocationRoom 4", tab.Find("#calendar-event-detail").TextContent);
         Assert.Contains("primary · Work", tab.Find("#calendar-event-detail").TextContent);
         Assert.Empty(_orchestrator.ReceivedCalls());
@@ -98,21 +98,31 @@ public sealed class CalendarTabTests
         Assert.Matches("Review, .+ – .+, primary, Work", review.GetAttribute("aria-label")!);
         await review.ClickAsync(new());
         Assert.Contains("Review", tab.Find("#calendar-event-detail h3").TextContent);
+        var header = tab.Find("#calendar-event-detail .detail-header");
+        Assert.Equal(["H3", "BUTTON"], header.Children.Select(e => e.TagName));
+        Assert.Equal("Close event details", header.QuerySelector("button")!.GetAttribute("aria-label"));
+        Assert.Equal("Busy", tab.FindAll("#calendar-event-detail dd")[^1].TextContent);
     }
 
     [Theory]
-    [InlineData(10.5, 480)]
+    [InlineData(10.5, 570)]
     [InlineData(20, 1140)]
     [InlineData(.5, 0)]
-    public async Task OpensAtWorkingHoursOrAtTheCurrentTimeOutsideThem(double hour, int minutes)
+    public async Task OpensAnHourBeforeNowOnTodayThenAtTheFirstEventOrTheWorkingDay(double hour, int minutes)
     {
-        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { Account("outlook", "Work", "primary") });
+        var tomorrow = new DateTimeOffset(Now.Date, TimeSpan.Zero).AddDays(1);
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
+            Account("outlook", "Work", "primary", new CalendarEvent("late", null, "Late", tomorrow.AddDays(1).AddHours(14),
+                tomorrow.AddDays(1).AddHours(15), null, null, "busy", "accepted", false))
+        });
         await using var ui = CreateContext(narrow: true);
-        ((FakeTimeProvider)ui.Services.GetRequiredService<TimeProvider>()).SetUtcNow(new DateTimeOffset(Now.Date, TimeSpan.Zero).AddDays(1).AddHours(hour));
+        ((FakeTimeProvider)ui.Services.GetRequiredService<TimeProvider>()).SetUtcNow(tomorrow.AddHours(hour));
         var tab = Render(ui);
         var module = _module!;
         Assert.Equal(minutes, module.Invocations["layout"][^1].Arguments[2]);
 
+        tab.Find("[aria-label='Next day']").Click();
+        Assert.Equal(14 * 60, module.Invocations["layout"][^1].Arguments[2]);
         tab.Find("[aria-label='Next day']").Click();
         Assert.Equal(480, module.Invocations["layout"][^1].Arguments[2]);
         tab.Render(parameters => parameters.Add(c => c.Context, View()));
@@ -229,7 +239,10 @@ public sealed class CalendarTabTests
         tab.FindAll("[aria-label='Calendar view'] button").Single(e => e.TextContent == "Week").Click();
         Assert.Equal(7, tab.FindAll("[data-view=week] .calendar-day").Count);
         tab.FindAll("[aria-label='Calendar view'] button").Single(e => e.TextContent == "Agenda").Click();
-        Assert.Equal(7, tab.FindAll(".agenda-day").Count);
+        Assert.Equal(["Mon, Mar 9 – Tue, Mar 10 · No events", "Thu, Mar 12 – Sun, Mar 15 · No events"],
+            tab.FindAll(".agenda-gap").Select(e => e.TextContent.Trim()));
+        Assert.Equal("Wednesday, March 11, 2026", tab.Find(".agenda-day").GetAttribute("aria-label"));
+        Assert.Single(_module!.Invocations["revealToday"]);
         Assert.NotEmpty(_module!.Invocations["release"]);
         Assert.Contains("Today event", tab.Find(".calendar-agenda").TextContent);
         await tab.Find(".agenda-day button[aria-label^='Open']").ClickAsync(new());
@@ -370,7 +383,8 @@ public sealed class CalendarTabTests
         module.Setup<CalendarDevice>("getDevice").SetResult(new("UTC", narrow));
         module.SetupVoid("watchDetails", _ => true).SetVoidResult();
         module.SetupVoid("layout", _ => true);
-        module.SetupVoid("release", _ => true);
+        module.SetupVoid("release", _ => true).SetVoidResult();
+        module.SetupVoid("revealToday", _ => true);
         module.SetupVoid("releaseDetails", _ => true).SetVoidResult();
         _module = module;
         return ui;

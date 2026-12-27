@@ -34,26 +34,33 @@
             @if (Model.View == CalendarView.Agenda)
             {
                 <div class="calendar-agenda">
-                    @foreach (var day in Model.Days)
+                    @foreach (var row in CalendarDisplay.Agenda(Model.Days, today))
                     {
-                        var isToday = day.Date == today;
-                        var entries = day.AllDay.Concat(day.Timed.Select(slot => slot.Entry).OrderBy(entry => entry.Start)).ToArray();
-                        <section class="agenda-day" aria-label="@day.Date.ToString("dddd, MMMM d, yyyy")"
-                                 data-today="@(isToday ? "true" : null)" @key="day.Date">
+                        if (row.From != row.To)
+                        {
+                            <p class="agenda-empty agenda-gap" @key="row.From">
+                                @($"{row.From:ddd, MMM d} – {row.To:ddd, MMM d}") · No events
+                            </p>
+                            continue;
+                        }
+                        var date = row.From;
+                        var isToday = date == today;
+                        <section class="agenda-day" aria-label="@date.ToString("dddd, MMMM d, yyyy")"
+                                 data-today="@(isToday ? "true" : null)" data-empty="@(row.Entries.Length == 0 ? "true" : null)" @key="date">
                             <h4>
-                                <button type="button" aria-label="@($"Open {day.Date:dddd, MMMM d}")"
-                                        aria-current="@(isToday ? "date" : null)" @onclick="() => Model.OpenDay.InvokeAsync(day.Date)">
-                                    @day.Date.ToString("dddd, MMM d")
+                                <button type="button" aria-label="@($"Open {date:dddd, MMMM d}")"
+                                        aria-current="@(isToday ? "date" : null)" @onclick="() => Model.OpenDay.InvokeAsync(date)">
+                                    @date.ToString("dddd, MMM d")@(isToday ? " · Today" : "")
                                 </button>
                             </h4>
-                            @if (entries.Length == 0)
+                            @if (row.Entries.Length == 0)
                             {
                                 <p class="agenda-empty">No events</p>
                             }
                             else
                             {
                                 <ul>
-                                    @foreach (var entry in entries)
+                                    @foreach (var entry in row.Entries)
                                     {
                                         <li @key="entry.Key"><CalendarEventButton Entry="entry" Select="Model.Select" ShowCalendar /></li>
                                     }
@@ -136,10 +143,16 @@
         <CalendarDrawer Model="Model.Drawer" />
     </dialog>
     <dialog id="calendar-event-detail" aria-label="Calendar event details">
-        <button type="button" commandfor="calendar-event-detail" command="close" autofocus>Close event details</button>
+        <div class="detail-header">
+            @if (Model.Selected is { } heading)
+            {
+                <h3>@heading.Event.Title</h3>
+            }
+            <button type="button" class="detail-close" commandfor="calendar-event-detail" command="close" autofocus
+                    aria-label="Close event details" title="Close">✕</button>
+        </div>
         @if (Model.Selected is { } selected)
         {
-            <h3>@selected.Event.Title</h3>
             <dl aria-live="polite">
                 <dt>When</dt><dd>@selected.TimeLabel (@Model.Zone.Id)</dd>
                 @if (selected.Event.Location is { } location)
@@ -147,7 +160,7 @@
                     <dt>Location</dt><dd>@location</dd>
                 }
                 <dt>Calendar</dt><dd>@selected.Source.Calendar.Name · @selected.AccountName</dd>
-                <dt>Availability</dt><dd>@selected.Event.Availability</dd>
+                <dt>Availability</dt><dd>@CalendarDisplay.Availability(selected.Event.Availability)</dd>
             </dl>
         }
     </dialog>
@@ -168,9 +181,11 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Opening a different range or view scrolls to working hours, or to now when today is outside them.
+        // Opening a different range or view scrolls to an hour before now when today is shown, otherwise to the first
+        // event or the start of the working day, and brings today's column or Agenda row into view.
         var range = $"{Model.Days[0].Date:O}/{Model.View}";
-        int? scrollTo = range == _shownRange ? null : CalendarDisplay.ScrollTarget(Model.Days, Model.Now);
+        var opened = range != _shownRange;
+        int? scrollTo = opened ? CalendarDisplay.ScrollTarget(Model.Days, Model.Now) : null;
         _shownRange = range;
         try
         {
@@ -180,6 +195,7 @@
             {
                 // Release by the persistent root; the grid's ElementReference is already detached here.
                 await _module.InvokeVoidAsync("release", _calendar);
+                if (opened) await _module.InvokeVoidAsync("revealToday", _calendar);
                 return;
             }
             await _module.InvokeVoidAsync("layout", _calendar, _scroll, scrollTo);
