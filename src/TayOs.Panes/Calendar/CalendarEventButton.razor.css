@@ -6,7 +6,7 @@ button.event-card {
     padding: .5rem .55rem;
     border: 0;
     border-inline-start: .25rem solid var(--calendar-color);
-    border-radius: .4rem;
+    border-radius: var(--radius-small);
     color: inherit;
     background: color-mix(in srgb, var(--calendar-color) 14%, transparent);
     text-align: start;

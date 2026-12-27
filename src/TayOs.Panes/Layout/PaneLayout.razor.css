@@ -71,7 +71,7 @@
 }
 
 .pane-layout__detail:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -132,7 +132,7 @@
 .pane-layout__back {
     align-items: center;
     gap: 0.5rem;
-    min-height: 2.75rem;
+    min-height: var(--control-height-large);
     padding: 0.5rem 0.875rem;
     border: 1px solid var(--line);
     border-radius: var(--radius-small);
@@ -207,7 +207,7 @@
     border-radius: var(--radius) var(--radius) 0 0;
     background: var(--surface);
     color: var(--text);
-    box-shadow: 0 -0.5rem 1.5rem rgb(0 0 0 / 0.2);
+    box-shadow: var(--elevation-sheet);
 }
 
 .pane-layout__rail-content:popover-open::backdrop {
@@ -236,7 +236,7 @@
 }
 
 .pane-layout__sheet-done {
-    min-height: 2.75rem;
+    min-height: var(--control-height-large);
     padding: 0.5rem 1rem;
     border: 1px solid var(--accent);
     border-radius: var(--radius-small);

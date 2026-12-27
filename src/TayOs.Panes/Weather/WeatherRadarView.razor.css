@@ -13,7 +13,7 @@
     aspect-ratio: 3 / 2;
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: 0.5rem;
+    border-radius: var(--radius-small);
     background: #f4f4f1;
 }
 
@@ -51,7 +51,7 @@
     bottom: 0.5rem;
     margin: 0;
     padding: 0.3rem 0.5rem;
-    border-radius: 0.35rem;
+    border-radius: var(--radius-small);
     background: rgb(255 255 255 / 0.9);
     color: #1d1d1d;
     font-size: 0.9rem;
@@ -80,7 +80,7 @@
 .weather-radar__frame-button {
     padding: 0.2rem 0.45rem;
     border: 1px solid var(--line);
-    border-radius: 0.35rem;
+    border-radius: var(--radius-small);
     background: var(--surface);
     color: inherit;
     font-variant-numeric: tabular-nums;
@@ -95,8 +95,8 @@
 @media (max-width: 56rem), (pointer: coarse) {
     .weather-radar__frame-button,
     .weather-radar__controls > button {
-        min-inline-size: 44px;
-        min-block-size: 44px;
+        min-inline-size: var(--touch-target);
+        min-block-size: var(--touch-target);
     }
 }
 
@@ -114,7 +114,7 @@
     display: block;
     height: 0.6rem;
     margin: 0.25rem 0;
-    border-radius: 0.3rem;
+    border-radius: var(--radius-xsmall);
     background: linear-gradient(to right, #9ca3b5, #4963a1, #5eadcf, #22d63f, #0b880f, #ffd300, #ff8e00, #e80000);
 }
 
@@ -139,7 +139,7 @@
     gap: 0.35rem;
     margin: 0;
     padding: 0.2rem 0.5rem;
-    border-radius: 0.35rem;
+    border-radius: var(--radius-small);
     background: rgb(17 17 17 / 0.82);
     color: #fff;
     font-size: 0.95rem;
@@ -150,7 +150,7 @@
 
 .weather-radar__latest {
     padding: 0 0.35rem;
-    border-radius: 0.25rem;
+    border-radius: var(--radius-xsmall);
     background: #fff;
     color: #111;
     font-size: 0.75rem;

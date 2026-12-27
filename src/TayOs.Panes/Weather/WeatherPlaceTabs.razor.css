@@ -67,7 +67,7 @@
 }
 
 .weather-tabs__tab:hover {
-    background: var(--surface-muted);
+    background: var(--state-hover);
     color: var(--text);
 }
 
@@ -87,7 +87,7 @@
 .weather-tabs__default {
     flex: none;
     padding: 0.05rem 0.4rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 0.7rem;
@@ -137,6 +137,6 @@
 
 @media (max-width: 56rem), (pointer: coarse) {
     .weather-tabs__tab {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
     }
 }

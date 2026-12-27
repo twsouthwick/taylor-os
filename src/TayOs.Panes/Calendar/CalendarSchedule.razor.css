@@ -28,13 +28,13 @@
 .calendar-toolbar h3 { grid-area: title; min-width: 0; margin: 0 .45rem; font-size: 1.2rem; }
 .calendar-views { grid-area: views; display: flex; }
 .calendar-views button { border-radius: 0; }
-.calendar-views button:first-child { border-start-start-radius: var(--radius-sm, .5rem); border-end-start-radius: var(--radius-sm, .5rem); }
-.calendar-views button:last-child { border-start-end-radius: var(--radius-sm, .5rem); border-end-end-radius: var(--radius-sm, .5rem); }
+.calendar-views button:first-child { border-start-start-radius: var(--radius-small); border-end-start-radius: var(--radius-small); }
+.calendar-views button:last-child { border-start-end-radius: var(--radius-small); border-end-end-radius: var(--radius-small); }
 .calendar-views button + button { margin-inline-start: -1px; }
 .calendar-toolbar button[aria-pressed="true"] { position: relative; background: var(--accent-soft); border-color: var(--accent); }
 .drawer-trigger { grid-area: drawer; display: none; }
 .calendar-body { display: grid; grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr); gap: 1rem; }
-.desktop-drawer { padding: .8rem; border: 1px solid var(--calendar-line); border-radius: .75rem; align-self: start; }
+.desktop-drawer { padding: .8rem; border: 1px solid var(--calendar-line); border-radius: var(--radius-large); align-self: start; }
 .calendar-content { min-width: 0; }
 .calendar-viewport { position: relative; }
 /* Shades the edge where days are scrolled out of view. */
@@ -55,8 +55,8 @@
 }
 .calendar-viewport::after {
     inset-inline-end: 1px;
-    border-start-end-radius: .75rem;
-    border-end-end-radius: .75rem;
+    border-start-end-radius: var(--radius-large);
+    border-end-end-radius: var(--radius-large);
     background: linear-gradient(to left, color-mix(in srgb, currentColor 16%, transparent), transparent);
 }
 .calendar-viewport[data-more-before]::before,
@@ -85,7 +85,7 @@
     overflow: auto;
     overscroll-behavior: contain;
     border: 1px solid var(--calendar-line);
-    border-radius: .75rem;
+    border-radius: var(--radius-large);
     background: var(--calendar-surface);
 }
 
@@ -162,7 +162,7 @@
     display: flex;
     flex-direction: column;
     gap: .3rem;
-    min-height: 2.25rem;
+    min-height: var(--control-height);
     max-height: 7.5rem;
     padding: .3rem;
     overflow-y: auto;
@@ -241,7 +241,7 @@ dialog {
     color: inherit;
     background: var(--calendar-surface);
     border: 1px solid var(--calendar-line);
-    border-radius: .75rem;
+    border-radius: var(--radius-large);
     padding: 1rem;
     max-width: min(30rem, calc(100% - 2rem));
     overflow-wrap: anywhere;
@@ -254,7 +254,7 @@ dialog dt { color: var(--text-muted); font-size: .8rem; }
     flex-shrink: 0;
     margin-inline-start: auto;
     padding: 0;
-    min-inline-size: 2.25rem;
+    min-inline-size: var(--control-height);
     border-color: transparent;
     background: none;
     font-size: 1rem;
@@ -301,11 +301,11 @@ dialog { max-height: calc(100% - 2rem); overflow-y: auto; }
         grid-template-areas: "title title drawer" "nav . views";
     }
     .calendar-toolbar h3 { margin: 0; }
-    .calendar-nav button { min-inline-size: 44px; min-block-size: 44px; }
+    .calendar-nav button { min-inline-size: var(--touch-target); min-block-size: var(--touch-target); }
     .calendar-body { grid-template-columns: minmax(0, 1fr); }
     .desktop-drawer { display: none; }
     .drawer-trigger { display: inline-block; }
-    .agenda-day ::deep button.event-card { min-block-size: 44px; }
+    .agenda-day ::deep button.event-card { min-block-size: var(--touch-target); }
 }
 
 /* Phones put the range with the Calendars drawer, then navigation, then a full-width view switch. */
@@ -322,8 +322,8 @@ dialog { max-height: calc(100% - 2rem); overflow-y: auto; }
 }
 
 @media (max-width: 56rem), (pointer: coarse) {
-    .all-day ::deep button.event-card { min-block-size: 44px; }
-    .detail-header .detail-close { min-inline-size: 44px; }
+    .all-day ::deep button.event-card { min-block-size: var(--touch-target); }
+    .detail-header .detail-close { min-inline-size: var(--touch-target); }
 }
 
 @media (max-width: 56rem) {

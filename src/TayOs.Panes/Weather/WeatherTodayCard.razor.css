@@ -80,7 +80,7 @@
     --alert-tone: var(--accent);
     padding: 0.35rem 0.6rem;
     border-inline-start: 0.3rem solid var(--alert-tone);
-    border-radius: var(--radius-small, 0.4rem);
+    border-radius: var(--radius-small);
     background: color-mix(in srgb, var(--alert-tone) 10%, var(--surface));
 }
 
@@ -97,7 +97,7 @@
     .weather-today h3 a {
         display: inline-flex;
         align-items: center;
-        min-inline-size: 44px;
-        min-block-size: 44px;
+        min-inline-size: var(--touch-target);
+        min-block-size: var(--touch-target);
     }
 }

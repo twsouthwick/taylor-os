@@ -49,7 +49,7 @@
     display: inline-flex;
     max-width: 100%;
     border: 1px solid var(--control-border);
-    border-radius: 0.5rem;
+    border-radius: var(--radius-small);
 }
 
 .account-access__segments label {
@@ -91,23 +91,23 @@
 
 .account-access__segments label:has(input:focus-visible) {
     z-index: 1;
-    outline: 2px solid var(--accent);
+    outline: var(--focus-ring);
     outline-offset: 2px;
 }
 
 @media (max-width: 56rem), (pointer: coarse) {
     .account-access__extra {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
     }
 
     .account-access__segments label {
-        min-block-size: 44px;
-        min-inline-size: 44px;
+        min-block-size: var(--touch-target);
+        min-inline-size: var(--touch-target);
         overflow-wrap: anywhere;
     }
 
     .account-access__details summary {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
         align-content: center;
     }
 }
@@ -144,7 +144,7 @@
 
 .account-access__scopes code {
     padding: 0.0625rem 0.3125rem;
-    border-radius: 0.25rem;
+    border-radius: var(--radius-xsmall);
     background: var(--surface-muted);
     font-size: 0.75rem;
     overflow-wrap: normal;

@@ -73,6 +73,10 @@
     display: none !important;
 }
 
+.print-page :is(h1, h2, h3, h4, h5) {
+    font-family: inherit;
+}
+
 .print-page a {
     color: inherit;
     text-decoration: none;

@@ -20,11 +20,11 @@
 
 @media (max-width: 56rem), (pointer: coarse) {
     .mail-rail ::deep .pane-rail-item {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
     }
 
     .rail-about summary {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
         align-content: center;
     }
 }

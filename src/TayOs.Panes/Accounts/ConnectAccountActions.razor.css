@@ -68,7 +68,7 @@
 }
 
 .connect-account__tile:has(input:focus-visible) {
-    outline: 2px solid var(--accent);
+    outline: var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -84,7 +84,7 @@
     place-items: center;
     width: 2.125rem;
     aspect-ratio: 1;
-    border-radius: 0.5rem;
+    border-radius: var(--radius-small);
     background: var(--accent);
     color: var(--on-accent);
     font-weight: 700;

@@ -3,7 +3,7 @@
     grid-template-columns: minmax(0, 1fr) auto 2ch;
     align-items: center;
     gap: .5rem;
-    min-block-size: 44px;
+    min-block-size: var(--touch-target);
     padding: .2rem .5rem;
     border-block-end: 1px solid var(--control-border, GrayText);
     cursor: pointer;
@@ -29,7 +29,7 @@
     padding-inline: .15rem;
     color: inherit;
     border: 1px solid currentColor;
-    border-radius: 1rem;
+    border-radius: var(--radius-pill);
     cursor: inherit;
 }
 
@@ -47,7 +47,7 @@
 }
 
 .provider-switch:focus-within {
-    outline: 2px solid currentColor;
+    outline: var(--focus-ring-width) solid currentColor;
     outline-offset: -2px;
 }
 

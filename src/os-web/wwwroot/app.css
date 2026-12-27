@@ -8,7 +8,7 @@ body {
     margin: 0;
     background: var(--canvas);
     color: var(--text);
-    font: 1rem/1.5 system-ui, sans-serif;
+    font: 1rem/1.5 var(--font-body);
 }
 
 @media screen {
@@ -37,12 +37,17 @@ h1, h2, h3, h4, h5, p {
 }
 
 h1, h2, h3, h4, h5 {
+    font-weight: var(--subheading-weight);
     line-height: 1.2;
+}
+
+:where(h1, h2, h3, h4, h5) {
+    font-family: var(--font-heading);
 }
 
 h1 {
     font-size: clamp(1.625rem, 3vw, 2.125rem);
-    font-weight: 650;
+    font-weight: var(--heading-weight);
     letter-spacing: -0.025em;
 }
 
@@ -69,8 +74,8 @@ a {
 }
 
 :is(a, button, input, select, textarea, summary):focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
 }
 
 button, input, select, textarea {
@@ -83,8 +88,8 @@ select,
 input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]),
 textarea,
 .button-primary {
-    padding: 0.4rem 0.7rem;
-    border: 1px solid var(--control-border);
+    padding: var(--control-padding);
+    border: var(--control-border-width) solid var(--control-border);
     border-radius: var(--radius-small);
     background: var(--surface);
     color: var(--text);
@@ -93,14 +98,19 @@ textarea,
 button,
 select,
 .button-primary {
-    min-height: 2.25rem;
+    min-height: var(--control-height);
     font-size: 0.875rem;
     font-weight: 600;
     cursor: pointer;
 }
 
 button:enabled:hover {
-    background: var(--surface-muted);
+    background: var(--state-hover);
+}
+
+/* Same specificity as the hover rule, so pressed only replaces the neutral hover background. */
+button:enabled:hover:where(:active) {
+    background: var(--state-pressed);
 }
 
 :is(button, input, select, textarea):disabled {
@@ -115,13 +125,13 @@ input:is([type="checkbox"], [type="radio"]) {
 fieldset {
     min-width: 0;
     margin: 0;
-    padding: 0.75rem 1rem 1rem;
-    border: 1px solid var(--line);
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    border: var(--control-border-width) solid var(--line);
     border-radius: var(--radius-small);
 }
 
 fieldset > * + * {
-    margin-block-start: 0.5rem;
+    margin-block-start: var(--space-2);
 }
 
 legend {
@@ -156,8 +166,8 @@ theme-picker label {
     select,
     summary,
     .button-primary {
-        min-block-size: 44px;
-        min-inline-size: 44px;
+        min-block-size: var(--touch-target);
+        min-inline-size: var(--touch-target);
     }
 
     summary {
@@ -196,7 +206,7 @@ theme-picker label {
 }
 
 .button-primary:hover {
-    background: var(--accent-soft);
+    background: var(--state-hover-accent);
     color: var(--accent);
 }
 

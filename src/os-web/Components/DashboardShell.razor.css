@@ -31,7 +31,7 @@
 
 .pane-unavailable a {
     display: inline-block;
-    min-block-size: 44px;
+    min-block-size: var(--touch-target);
     line-height: 44px;
 }
 
@@ -52,7 +52,7 @@
     align-items: center;
     justify-content: center;
     gap: 0.375rem;
-    min-inline-size: 2.75rem;
+    min-inline-size: var(--control-height-large);
     padding: 0;
     border-color: transparent;
     background: var(--surface-muted);
@@ -60,7 +60,7 @@
 }
 
 .pane-list-toggle:enabled:hover {
-    background: var(--accent-soft);
+    background: var(--state-hover-accent);
     color: var(--accent);
 }
 
@@ -107,8 +107,8 @@
 }
 
 #dashboard-heading:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
 }
 
 .picker-status {
@@ -127,7 +127,7 @@
 }
 
 a.header-status {
-    min-block-size: 2.25rem;
+    min-block-size: var(--control-height);
 }
 
 .status-destination {
@@ -203,7 +203,7 @@ a.tab-button {
 }
 
 .tab-button:not(.active):hover {
-    background: var(--surface-muted);
+    background: var(--state-hover);
 }
 
 .tab-button.active,
@@ -279,7 +279,7 @@ a.tab-button {
     display: inline-flex;
     align-items: center;
     padding: 0.25rem 0.6rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 0.75rem;
@@ -301,7 +301,7 @@ a.tab-button {
     .pane-switcher .tab-button {
         display: inline-flex;
         align-items: center;
-        min-block-size: 2.75rem;
+        min-block-size: var(--control-height-large);
     }
 
     .dashboard-shell:not(.empty) {
@@ -326,7 +326,7 @@ a.tab-button {
     }
 
     .dashboard-header:has(#dashboard-heading:focus-visible) + .pane-sidebar .pane-picker {
-        outline: 2px solid var(--accent);
+        outline: var(--focus-ring);
         outline-offset: 1px;
     }
 
@@ -350,7 +350,7 @@ a.tab-button {
         flex-direction: column;
         justify-content: center;
         align-items: flex-end;
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
         max-inline-size: 50%;
         padding-inline: 0.25rem;
         font-size: 0.875rem;
@@ -364,14 +364,14 @@ a.tab-button {
     }
 
     .pane-list-toggle {
-        min-block-size: 44px;
-        min-inline-size: 44px;
+        min-block-size: var(--touch-target);
+        min-inline-size: var(--touch-target);
         overflow: hidden;
         padding-inline: 0.65rem;
-        border-radius: 999px;
+        border-radius: var(--radius-pill);
         background: var(--surface);
         color: var(--text);
-        box-shadow: 0 0.125rem 0.375rem var(--shadow);
+        box-shadow: var(--elevation-1);
         pointer-events: auto;
         vertical-align: top;
     }
@@ -428,10 +428,10 @@ a.tab-button {
             linear-gradient(transparent, var(--drawer-scroll-shadow)) bottom / 100% 0.75rem scroll,
             var(--surface);
         background-repeat: no-repeat;
-        box-shadow: 0 0.5rem 1.5rem var(--shadow);
+        box-shadow: var(--elevation-3);
     }
 
     .tab-bar .tab-button {
-        min-block-size: 2.75rem;
+        min-block-size: var(--control-height-large);
     }
 }

@@ -655,7 +655,7 @@ include one `NotificationAction` targeting a `PaneDestination`. Toasts are docke
 workspace scrollport so they don't cover pane controls. Keep loading, empty and persistent
 error states in the pane rather than publishing them as toasts.
 
-1. Put the controller, descriptor, and any pane-specific renderers, styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Inherit `ControlPane` for the controller and `ControlPaneView<YourController>, IPaneView` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace.
+1. Put the controller, descriptor, and any pane-specific renderers, styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Inherit `ControlPane` for the controller and `ControlPaneView<YourController>, IPaneView` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace. Pane styles use the [design and palette tokens](#dashboard-themes) only: no literal radii, shadows, font stacks, control heights or focus and hover treatments.
 2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order controls navigation order within each group. Descriptors in `PaneGroup.Manage` appear below the divider in dashboard navigation. Descriptors with the same `TabGroup` within a pane group share one navigation entry and an in-pane switcher. If the pane needs services or feature gating, put both in `Add<Pane>PaneInputs()` in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and register the descriptor from there. The host composes panes after module registration. Descriptors supply metadata and typed `Content`, implemented by `ControlPaneView<TPane>`; they don't register services. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
 3. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Add the new namespace segment to the `Panes` set and the descriptor/component pair to the colocation theory in [`PaneNamespaceBoundaryTests`](tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs). Update the host's [`PaneViewRegistrationTests`](tests/os-web.Tests/PaneViewRegistrationTests.cs) for the new tab and its position. No route, `Home.razor`, project, solution, or container changes are needed just to add a pane.
 
@@ -943,12 +943,40 @@ system query returned before calling ordinary stores. Never substitute an empty 
 
 ## Dashboard themes
 
-The web app uses standard CSS: `src/os-web/wwwroot/themes.css` defines semantic color tokens
-such as `--surface`, `--text`, and `--accent`. Shared form controls live in `app.css`;
-Blazor's isolated styles handle component layout and consume the same tokens.
+The web app uses standard CSS custom properties in two stylesheets, loaded from `App.razor`:
+
+- `src/os-web/wwwroot/themes.css` holds the color palettes (`data-theme` on `<html>`): semantic
+  color tokens such as `--surface`, `--text`, `--accent` and the `--shadow` color. Palettes hold
+  colors only.
+- `src/os-web/wwwroot/designs.css` holds the design style (`data-design` on `<html>`): shape,
+  elevation, typography, density, strokes, focus and interaction states. Taylor is defined on
+  `:root` and `:root[data-design="taylor"]`, so it's the fallback when there is no attribute.
+
+Shared form controls live in `app.css`; Blazor's isolated styles handle component layout and
+consume the same tokens. Any style works with any palette, so design tokens reference palette
+colors rather than defining their own.
+
+| Group | Tokens |
+|---|---|
+| Shape | `--radius-xsmall`, `--radius-small`, `--radius`, `--radius-large`, `--radius-pill` |
+| Elevation | `--elevation-1` (raised controls), `--elevation-2` (dialogs), `--elevation-3` (popovers and toasts), `--elevation-bar` and `--elevation-sheet` (bottom-docked surfaces) |
+| Typography | `--font-body`, `--font-heading`, `--font-mono`, `--heading-weight` (H1), `--subheading-weight` (H2–H5) |
+| Density | `--control-height-small`, `--control-height`, `--control-height-large`, `--control-padding`, `--touch-target`, `--space-1`…`--space-6`, `--workspace-width`, `--gutter`, `--panel-padding` |
+| Strokes and focus | `--control-border-width`, `--focus-ring`, `--focus-ring-width`, `--focus-ring-offset` |
+| Selection | `--selected-indicator-width` (inset bar on the current row), `--selected-ring-width` (inset ring on the selected item) |
+| States | `--state-hover` and `--state-pressed` (neutral controls), `--state-hover-accent` (accent-tinted controls) |
+
+**Panes use tokens only.** Pane and shell styles take radii, shadows, font stacks, control
+heights, focus rings and hover backgrounds from these tokens, never literal values; `0`, `none`,
+`inherit` and `50%` circles are fine. No pane, controller or renderer switches on the design
+style or palette. `DesignTokenStyleTests` fails when a stylesheet adds a literal `border-radius`,
+`box-shadow` or `font-family`. The printable Today Paper, the weather radar map and calendar
+swatch colors keep their own styling and are excluded.
+
 Keep literal palette colors out of pane styles. To add a theme, add a `:root[data-theme="..."]`
 rule in `themes.css` and a matching picker entry in `theme.js`. Set `color-scheme` for native
-form controls and check text, controls, and focus contrast on every surface.
+form controls and check text, controls, and focus contrast on every surface. Fonts come from
+local system font stacks only; don't add web fonts or external requests.
 
 ## Prerequisites
 

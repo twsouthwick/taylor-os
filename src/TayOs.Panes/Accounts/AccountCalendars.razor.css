@@ -44,6 +44,6 @@ p {
 
 @media (max-width: 56rem), (pointer: coarse) {
     .account-calendars__choices label {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
     }
 }

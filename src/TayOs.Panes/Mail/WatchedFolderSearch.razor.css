@@ -13,6 +13,6 @@ input {
 
 @media (max-width: 56rem), (pointer: coarse) {
     input {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
     }
 }

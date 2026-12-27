@@ -46,6 +46,7 @@
 }
 
 .paper :is(h1, h2, h3) {
+    font-family: inherit;
     font-weight: 500;
     line-height: 1.08;
 }
@@ -248,8 +249,8 @@
     .paper-toolbar :is(a, button),
     .paper-print-panel button,
     .paper-edition-tools ::deep :is(button, select, input[type="time"], .paper-schedule-toggle) {
-        min-inline-size: 44px;
-        min-block-size: 44px;
+        min-inline-size: var(--touch-target);
+        min-block-size: var(--touch-target);
     }
 
     .paper-edition-tools ::deep .paper-schedule-toggle {

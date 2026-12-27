@@ -33,7 +33,7 @@
     border-inline-start: 0.25rem solid var(--accent);
     border-radius: var(--radius);
     background: var(--surface);
-    box-shadow: 0 0.5rem 1.5rem var(--shadow);
+    box-shadow: var(--elevation-3);
     overflow-wrap: anywhere;
 }
 

@@ -19,7 +19,7 @@
     align-items: center;
     gap: 0.6rem;
     inline-size: 100%;
-    min-height: 2.75rem;
+    min-height: var(--control-height-large);
     padding: 0.35rem 0.4rem 0.35rem 0.75rem;
     border: 0;
     border-radius: 0;
@@ -29,17 +29,17 @@
 }
 
 .account-section:first-child .account-section__header {
-    border-start-start-radius: calc(var(--radius-small) - 1px);
-    border-start-end-radius: calc(var(--radius-small) - 1px);
+    border-start-start-radius: calc(var(--radius-small) - var(--control-border-width));
+    border-start-end-radius: calc(var(--radius-small) - var(--control-border-width));
 }
 
 .account-section:last-child .account-section__header[aria-expanded="false"] {
-    border-end-start-radius: calc(var(--radius-small) - 1px);
-    border-end-end-radius: calc(var(--radius-small) - 1px);
+    border-end-start-radius: calc(var(--radius-small) - var(--control-border-width));
+    border-end-end-radius: calc(var(--radius-small) - var(--control-border-width));
 }
 
 .account-section__header:enabled:hover {
-    background: var(--surface-muted);
+    background: var(--state-hover);
 }
 
 .account-section__header:disabled {
@@ -78,7 +78,7 @@
 }
 
 .account-section__header:enabled:hover .account-section__chevron {
-    background: var(--accent-soft);
+    background: var(--state-hover-accent);
     color: var(--accent);
 }
 

@@ -263,7 +263,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         var path = new Uri(route.Request.Url).AbsolutePath;
         var file = path switch
         {
-            "/app.css" or "/themes.css" => Path.Combine(Repository, "src", "os-web", "wwwroot", path[1..]),
+            "/app.css" or "/themes.css" or "/designs.css" => Path.Combine(Repository, "src", "os-web", "wwwroot", path[1..]),
             "/host-scoped.css" => ScopedStyles("os-web", "TayOs"),
             "/panes-scoped.css" => ScopedStyles("TayOs.Panes", "TayOs.Panes"),
             _ when path.StartsWith("/_content/TayOs.Panes/", StringComparison.Ordinal)
@@ -317,7 +317,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         return $$"""
             <!DOCTYPE html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="/">
-            <link rel="stylesheet" href="themes.css"><link rel="stylesheet" href="app.css">
+            <link rel="stylesheet" href="themes.css"><link rel="stylesheet" href="designs.css"><link rel="stylesheet" href="app.css">
             <link rel="stylesheet" href="panes-scoped.css"><link rel="stylesheet" href="host-scoped.css">
             </head><body>{{body}}</body></html>
             """;

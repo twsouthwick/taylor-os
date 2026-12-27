@@ -8,5 +8,5 @@
 
 .agent-view-picker select {
     min-inline-size: 0;
-    min-block-size: 2.75rem;
+    min-block-size: var(--control-height-large);
 }

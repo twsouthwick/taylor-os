@@ -14,7 +14,7 @@
 }
 
 .job-row[aria-current="true"] {
-    box-shadow: inset 3px 0 0 var(--accent);
+    box-shadow: inset var(--selected-indicator-width) 0 0 var(--accent);
     background: var(--accent-soft);
 }
 
@@ -40,7 +40,7 @@
     display: block;
     height: 0.25rem;
     overflow: hidden;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--surface-muted);
 }
 

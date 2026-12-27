@@ -14,7 +14,7 @@
 }
 
 .story-row[aria-current="true"] {
-    box-shadow: inset 3px 0 0 var(--accent);
+    box-shadow: inset var(--selected-indicator-width) 0 0 var(--accent);
     background: var(--accent-soft);
 }
 

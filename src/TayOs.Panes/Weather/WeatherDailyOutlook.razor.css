@@ -114,7 +114,7 @@
 .weather-daily__range {
     position: relative;
     height: 0.45rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--line);
 }
 
@@ -125,7 +125,7 @@
     inset-block: 0;
     inset-inline-start: clamp(0%, calc((var(--weather-start) + var(--weather-end)) / 2 - var(--weather-width) / 2), calc(100% - var(--weather-width)));
     width: var(--weather-width);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: linear-gradient(to right, var(--weather-low), var(--weather-high));
 }
 
@@ -136,7 +136,7 @@
 
 .weather-daily__more > summary {
     cursor: pointer;
-    min-block-size: 2.75rem;
+    min-block-size: var(--control-height-large);
     display: flex;
     align-items: center;
     color: var(--accent);

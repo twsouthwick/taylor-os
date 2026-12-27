@@ -18,7 +18,7 @@
 
 .pane-command-bar__badge {
     padding: 0.2rem 0.6rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 0.75rem;
