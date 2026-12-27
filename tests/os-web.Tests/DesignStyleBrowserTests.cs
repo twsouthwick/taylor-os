@@ -35,11 +35,13 @@ public sealed class DesignStyleBrowserTests
     private static readonly Guid Bob = Guid.NewGuid();
 
     [BrowserTheory]
-    [InlineData("material", 390)]
-    [InlineData("material", 1280)]
-    [InlineData("fluent", 390)]
-    [InlineData("fluent", 1280)]
-    public async Task DesignFollowsTheOwnerAcrossReloadsNavigationAndBrowsers(string style, int width)
+    [InlineData("material", 390, "4px")]
+    [InlineData("material", 1280, "4px")]
+    [InlineData("fluent", 390, "4px")]
+    [InlineData("fluent", 1280, "4px")]
+    [InlineData("cupertino", 390, "10px")]
+    [InlineData("cupertino", 1280, "10px")]
+    public async Task DesignFollowsTheOwnerAcrossReloadsNavigationAndBrowsers(string style, int width, string fieldRadius)
     {
         var designs = new FakeDesignStyles();
         await using var app = await StartAsync(designs);
@@ -59,8 +61,7 @@ public sealed class DesignStyleBrowserTests
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         Assert.Equal(style, designs.Saved(Alice));
         Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('taylor-os.design')"));
-        // Both styles use the extra-small shape for selects.
-        await Expect(design).ToHaveCSSAsync("border-top-left-radius", "4px");
+        await Expect(design).ToHaveCSSAsync("border-top-left-radius", fieldRadius);
 
         // Interactive navigation keeps the style the server rendered.
         await page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })
@@ -88,16 +89,17 @@ public sealed class DesignStyleBrowserTests
     }
 
     [BrowserTheory]
-    [InlineData(390)]
-    public async Task FluentKeepsFieldsAndNavigationTappableOnPhones(int width)
+    [InlineData("fluent", false)]
+    [InlineData("cupertino", true)]
+    public async Task DesignKeepsFieldsAndNavigationTappableOnPhones(string style, bool keepsLargeFieldsOnDesktop)
     {
         var designs = new FakeDesignStyles();
-        designs.Save(Alice, "fluent");
+        designs.Save(Alice, style);
         await using var app = await StartAsync(designs);
         var origin = new Uri(app.Urls.Single());
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = 390, Height = 850 });
         await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
         await ReadyAsync(page);
 
@@ -108,14 +110,14 @@ public sealed class DesignStyleBrowserTests
         await page.Locator(".pane-list-toggle").ClickAsync();
         var destination = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" }).GetByRole(AriaRole.Link, new() { Name = "Settings" });
 
-        foreach (var target in new[] { field, brand, destination })
+        foreach (var target in new[] { field, page.GetByLabel("Design"), brand, destination })
         {
             await Expect(target).ToBeVisibleAsync();
             Assert.True((await target.BoundingBoxAsync())!.Height >= 44);
         }
 
         await page.SetViewportSizeAsync(1280, 850);
-        Assert.True((await field.BoundingBoxAsync())!.Height < 44);
+        Assert.Equal(keepsLargeFieldsOnDesktop, (await field.BoundingBoxAsync())!.Height >= 44);
     }
 
     [BrowserTheory]
