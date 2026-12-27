@@ -59,6 +59,10 @@ public sealed class DesignStyleBrowserTests
         var design = page.GetByLabel("Design");
         await Expect(design).ToHaveCountAsync(0);
         await AssertSingleLineAsync(otherSummary);
+        Assert.True(await index.EvaluateAsync<bool>("""
+            index => index.scrollWidth <= index.clientWidth &&
+                index.getBoundingClientRect().width <= index.closest('.tab-panel').clientWidth + 1
+            """));
         await appearanceLink.ClickAsync();
         await Expect(page).ToHaveURLAsync(appearance);
         await Expect(design).ToHaveValueAsync("taylor");
