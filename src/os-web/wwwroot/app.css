@@ -108,7 +108,8 @@ button:enabled:hover {
     background: var(--state-hover);
 }
 
-button:enabled:active {
+/* Same specificity as the hover rule, so pressed only replaces the neutral hover background. */
+button:enabled:hover:where(:active) {
     background: var(--state-pressed);
 }
 
