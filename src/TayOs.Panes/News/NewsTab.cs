@@ -109,7 +109,7 @@ public sealed class NewsTab : ControlPane
                     _story = (entry.SubscriptionId, entry.Key);
                     ShowDetail();
                     return Task.CompletedTask;
-                })))
+                })) { ExcerptOnlyFeeds = NewsLabels.ExcerptOnlyFeeds(stories) })
             : new PaneStateControl("no-stories", PaneRegion.Main, PaneStateKind.Empty,
                 "No saved news entries yet. Open News sources in Settings to check refresh status or refresh your feeds.");
         var selected = stories.FirstOrDefault(entry => (entry.SubscriptionId, entry.Key) == _story);

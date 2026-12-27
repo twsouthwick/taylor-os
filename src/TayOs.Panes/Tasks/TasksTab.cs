@@ -39,8 +39,8 @@ public sealed class TasksTab : ControlPane
         bool Unconfirmed = false);
     private sealed record WriteProgress(TaskWriteRequest Request, WorkItemProgress Progress);
 
-    protected override string RailSummary => Selection() is { } selected
-        ? $"{selected.Source.DisplayName} / {selected.List.List.Name}" : "Task lists";
+    // The list heading names the account and list, so the summary only describes the filter.
+    protected override string RailSummary => _showCompleted ? "All tasks" : "Incomplete";
     protected override string DetailBackLabel => "Back to tasks";
 
     protected override async Task OnInitializedAsync()
@@ -143,10 +143,10 @@ public sealed class TasksTab : ControlPane
         var group = groups.First(group => group.Alias == source.Source.AccountAlias);
         if ((CurrentStatus(source) != TaskSourceStatus.Fresh || IsRefreshing(source)) && !IsWriting(source.Source))
             yield return new PaneStateControl("task-list-status", PaneRegion.Top, PaneStateKind.Notice,
-                $"{source.DisplayName}: {group.Status} {group.Freshness}".TrimEnd());
+                $"{group.Status} {group.Freshness}".TrimEnd());
         if (!source.HasWriteGrant)
             yield return new PaneStateControl("task-write-access", PaneRegion.Top, PaneStateKind.Notice,
-                $"{source.DisplayName} has read-only Tasks access.",
+                "This account has read-only Tasks access.",
                 source.CanChangeAccess ? ChangeAccessLink(source.Source.AccountAlias) : null);
 
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), _zone).DateTime);
@@ -155,18 +155,14 @@ public sealed class TasksTab : ControlPane
             .OrderBy(row => row.Item.IsCompleted).ThenBy(row => row.Due ?? DateOnly.MaxValue)
             .ThenBy(row => row.Item.Fields.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
         var sourceLabel = $"{source.DisplayName} / {list.List.Name}";
-        yield return new PaneListControl("tasks", PaneRegion.Main, sourceLabel, "task-items-title",
-            items.Select(row => new PaneListRow(row.Item.Key, row.Item.Fields.Title,
-                row.Due is { } due ? $"Due {due:d}" : null,
-                Status: row.Item.IsCompleted ? new("Completed", StatusTone.Success)
-                    : row.Due < today ? new("Overdue · Incomplete", StatusTone.Warning) : new("Incomplete", StatusTone.Neutral),
-                Actions: RowActions(source, row.Item))).ToArray())
-        {
-            HeaderActions = CanWrite(source) && !_submitting
-                ? [new("New task", Bind((source.Source, listKey), NewTaskAsync)) { Kind = PaneActionKind.Primary },
-                    new(_showCompleted ? "Hide completed" : "Show completed", Handle(ToggleCompletedAsync))]
-                : [new(_showCompleted ? "Hide completed" : "Show completed", Handle(ToggleCompletedAsync))]
-        };
+        var toggleCompleted = new PaneButton(_showCompleted ? "Hide completed" : "Show completed", Handle(ToggleCompletedAsync));
+        yield return PaneControl.For<TaskItemList, TaskItemListData>("tasks", PaneRegion.Main, new(sourceLabel,
+            items.Select(row => new TaskItemRow(row.Item.Key, row.Item.Fields.Title, RowStatus(row.Item, row.Due, today))).ToArray(),
+            _selectedTask,
+            CanWrite(source) && !_submitting
+                ? [new("New task", Bind((source.Source, listKey), NewTaskAsync)) { Kind = PaneActionKind.Primary }, toggleCompleted]
+                : [toggleCompleted],
+            Handle<TaskKey>(SelectTaskAsync)));
 
         if (items.Length == 0 && CurrentStatus(source) == TaskSourceStatus.Fresh && !IsRefreshing(source))
             yield return new PaneStateControl("tasks-empty", PaneRegion.Main, PaneStateKind.Empty,
@@ -188,7 +184,7 @@ public sealed class TasksTab : ControlPane
                 };
                 yield return PaneControl.For<TaskNotes, TaskNotesData>("task-conflict", PaneRegion.Detail,
                     new($"Current task: {latest.Fields.Title}", sourceLabel, latest.Fields.Notes,
-                        latest.Fields.Due?.InTimeZone(_zone), latest.IsCompleted, CanWrite(source) && !_submitting ? retry : null));
+                        DetailStatus(latest, today), CanWrite(source) && !_submitting ? retry : null));
             }
             else
                 yield return new PaneStateControl("task-conflict-refresh", PaneRegion.Detail, PaneStateKind.Notice,
@@ -211,16 +207,27 @@ public sealed class TasksTab : ControlPane
         }
         else if (conflict is null && list.Items.FirstOrDefault(item => item.Key == _selectedTask) is { } active)
             yield return PaneControl.For<TaskNotes, TaskNotesData>("task-notes", PaneRegion.Detail,
-                new(active.Fields.Title, sourceLabel, active.Fields.Notes, active.Fields.Due?.InTimeZone(_zone), active.IsCompleted,
+                new(active.Fields.Title, sourceLabel, active.Fields.Notes, DetailStatus(active, today),
                     CanWrite(source, active) ? CompletionButton(source, active) : null,
                     CanWrite(source, active) ? EditButton(source, active) : null));
     }
 
-    private IReadOnlyList<PaneButton> RowActions(TaskSourceSnapshot source, TaskItem task)
+    // One line per row: "Overdue" already implies incomplete, and incomplete rows without a due date need no line.
+    private static PaneStatus? RowStatus(TaskItem task, DateOnly? due, DateOnly today) => task.IsCompleted
+        ? new("Completed", StatusTone.Success)
+        : due is not { } date ? null
+        : date < today ? new($"Overdue · {ShortDate(date)}", StatusTone.Warning)
+        : new(date == today ? "Due today" : $"Due {ShortDate(date)}", StatusTone.Neutral);
+
+    private string DetailStatus(TaskItem task, DateOnly today)
     {
-        var notes = new PaneButton("View notes", Bind(task.Key, SelectTaskAsync)) { AccessibleLabel = $"View notes for {task.Fields.Title}" };
-        return CanWrite(source, task) ? [notes, EditButton(source, task), CompletionButton(source, task)] : [notes];
+        var due = task.Fields.Due?.InTimeZone(_zone);
+        var state = task.IsCompleted ? "Completed" : due < today ? "Overdue" : null;
+        var date = due is { } value ? $"Due {value:d}" : task.IsCompleted ? null : "No due date";
+        return string.Join(" · ", new[] { state, date }.OfType<string>());
     }
+
+    private static string ShortDate(DateOnly date) => date.ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture);
 
     private PaneButton EditButton(TaskSourceSnapshot source, TaskItem task) =>
         new("Edit", Bind((source.Source, task), EditTaskAsync)) { AccessibleLabel = $"Edit {task.Fields.Title}" };

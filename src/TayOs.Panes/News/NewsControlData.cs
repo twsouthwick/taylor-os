@@ -10,8 +10,13 @@ public sealed record NewsRailData(IReadOnlyList<NewsSubscriptionView> Feeds, IRe
 
 public sealed record NewsNoticesData(string? Status, string? Error, WorkItemProgress? ActiveRefresh, WorkItemProgress? LatestRefresh);
 
+/// <param name="ExcerptOnlyFeeds">Listed sources whose every story is a feed excerpt, keyed by subscription with their titles.
+/// The list says so once for each of them instead of on every row.</param>
 public sealed record StoryListData(IReadOnlyList<NewsDigestEntry> Entries, (Guid Feed, string Key)? Selected,
-    EventCallback<NewsDigestEntry> OnSelected);
+    EventCallback<NewsDigestEntry> OnSelected)
+{
+    public IReadOnlyDictionary<Guid, string> ExcerptOnlyFeeds { get; init; } = new Dictionary<Guid, string>();
+}
 
 public sealed record StoryDetailData(NewsDigestEntry? Entry, bool AllowsArticleText);
 
