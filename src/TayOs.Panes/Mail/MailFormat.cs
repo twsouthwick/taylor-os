@@ -1,7 +1,10 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
 namespace TayOs.Components.Panes.Mail;
 
 /// <summary>Display text for mailbox freshness, message times and untrusted provider fields.</summary>
-public static class MailFormat
+public static partial class MailFormat
 {
     private static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
 
@@ -33,6 +36,74 @@ public static class MailFormat
     };
 
     public static string Sender(string? sender) => string.IsNullOrEmpty(sender) ? "(unknown sender)" : sender;
+
+    /// <summary>
+    /// A sender's display name for compact rows, such as "Riley Chen" from <c>Riley Chen &lt;riley@example.test&gt;</c>,
+    /// falling back to the address when there's no name. The reading pane shows the full sender.
+    /// </summary>
+    public static string SenderName(string? sender)
+    {
+        var text = sender?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return Sender(null);
+        }
+        var open = text.LastIndexOf('<');
+        if (open < 0 || !text.EndsWith('>'))
+        {
+            return text;
+        }
+        var name = DecodeWords(text[..open].Trim()).Trim().Trim('"', '\'').Trim();
+        if (name.Length > 0)
+        {
+            return name;
+        }
+        var address = text[(open + 1)..^1].Trim();
+        return address.Length > 0 ? address : text;
+    }
+
+    // RFC 2047 encoded words, such as =?UTF-8?Q?Ren=C3=A9?=, as some providers return raw From headers.
+    [GeneratedRegex(@"=\?(?<charset>[^?*\s]+)(\*[^?\s]*)?\?(?<encoding>[BbQq])\?(?<text>[^?\s]*)\?=(\s+(?==\?))?")]
+    private static partial Regex EncodedWord();
+
+    private static string DecodeWords(string value) => value.Contains("=?", StringComparison.Ordinal)
+        ? EncodedWord().Replace(value, match => DecodeWord(match) ?? match.Value)
+        : value;
+
+    private static string? DecodeWord(Match match)
+    {
+        try
+        {
+            var encoding = Encoding.GetEncoding(match.Groups["charset"].Value);
+            var text = match.Groups["text"].Value;
+            if (match.Groups["encoding"].Value is "B" or "b")
+            {
+                return encoding.GetString(Convert.FromBase64String(text));
+            }
+            var bytes = new List<byte>(text.Length);
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (text[i] == '_')
+                {
+                    bytes.Add((byte)' ');
+                }
+                else if (text[i] == '=' && i + 2 < text.Length && byte.TryParse(text.AsSpan(i + 1, 2), System.Globalization.NumberStyles.HexNumber, null, out var value))
+                {
+                    bytes.Add(value);
+                    i += 2;
+                }
+                else
+                {
+                    bytes.Add((byte)text[i]);
+                }
+            }
+            return encoding.GetString(bytes.ToArray());
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            return null;
+        }
+    }
 
     public static string Freshness(PaneInboxMailbox mailbox, DateTimeOffset now)
     {
