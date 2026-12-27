@@ -75,6 +75,7 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public TemperatureUnit Unit { get; set; }
     public List<TemperatureUnit> UnitWrites { get; } = [];
     public string? Query { get; private set; }
+    public Func<Task<IReadOnlyList<WeatherLocation>>>? SearchOverride { get; set; }
 
     public Func<Task>? ListGate { get; set; }
 
@@ -87,13 +88,14 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
     {
         Query = query;
-        return Task.FromResult<IReadOnlyList<WeatherLocation>>([WeatherFakes.Oregon, WeatherFakes.Maine]);
+        return SearchOverride?.Invoke() ?? Task.FromResult<IReadOnlyList<WeatherLocation>>([WeatherFakes.Oregon, WeatherFakes.Maine]);
     }
 
     public Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)
     {
-        Places.Add(new(location, null, false));
-        return Task.FromResult(SaveWeatherPlaceResult.Saved);
+        var isDefault = !Places.Any(place => place.IsDefault);
+        Places.Add(new(location, null, isDefault));
+        return Task.FromResult(isDefault ? SaveWeatherPlaceResult.SavedAsDefault : SaveWeatherPlaceResult.Saved);
     }
 
     public Task<bool> RenameAsync(long id, string label, CancellationToken ct)

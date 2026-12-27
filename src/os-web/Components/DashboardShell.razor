@@ -19,6 +19,7 @@
 else
 {
     var queue = Tabs.FirstOrDefault(tab => tab.ShowsWorkQueue);
+    var hiddenPane = CurrentTab is null ? PaneRoutes.Unavailable(SelectedTabId) : null;
     <div class="dashboard-shell @(_compact ? "compact" : null) @(_navigationReady ? "navigation-ready" : null)">
         <header class="dashboard-header">
             <h1 id="dashboard-heading" tabindex="-1" @ref="_heading"
@@ -44,8 +45,8 @@ else
                         title="@(_narrow ? null : ToggleLabel)" disabled="@(!_navigationReady)"
                         @onclick="TogglePaneList">
                     <span class="pane-chip-content">
-                        <span class="pane-chip-icon" aria-hidden="true">@CurrentTab?.Icon</span>
-                        <span class="pane-chip-title">@CurrentTab?.Title</span>
+                        <span class="pane-chip-icon" aria-hidden="true">@(CurrentTab?.Icon ?? hiddenPane?.Icon)</span>
+                        <span class="pane-chip-title">@(CurrentTab?.Title ?? hiddenPane?.Title)</span>
                         <span class="visually-hidden"> Switch pane</span>
                         <svg class="pane-chip-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -115,7 +116,7 @@ else
                     @(page.Content(page.Context))
                 </CascadingValue>
             }
-            else if (ShowActivePane && PaneRoutes.Unavailable(SelectedTabId) is { } unavailable)
+            else if (ShowActivePane && hiddenPane is { } unavailable)
             {
                 var home = Tabs.FirstOrDefault(tab => tab.Id == PaneRoutes.DefaultPaneId);
                 <section class="pane-unavailable" aria-labelledby="pane-unavailable-heading">

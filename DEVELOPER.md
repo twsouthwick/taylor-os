@@ -1314,6 +1314,11 @@ every saved place's forecast, alerts and radar. The module's `LatestWeatherLink`
 place's features to record the latest successful read or failure per owner and place in memory, and
 binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` after each place, and
 the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
+Settings → Weather places offers search only when an owner has enabled a registered place-search
+provider. A save sets the new place as the default if there is no default, in the same owner-locked
+write. It requests the same refresh job, which coalesces with any active refresh. The job checks once
+for places saved during its initial pass and reads those too. Until readings
+arrive, the Weather pane and Today distinguish a pending forecast from a completed read with no temperature.
 A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
 survive a restart; the pane then reads live as before.
 `WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with the frame time overlaid on the map and

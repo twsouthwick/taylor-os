@@ -31,7 +31,8 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
 
         var oregon = new WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
         var maine = new WeatherLocation(2, "Portland", "Maine", "United States", 43.66, -70.26);
-        Assert.Equal(SaveWeatherPlaceResult.Saved, await Store(alice).SaveAsync(oregon, default));
+        Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, await Store(alice).SaveAsync(oregon, default));
+        Assert.True(Assert.Single(await Store(alice).ListAsync(default)).IsDefault);
         Assert.Equal(SaveWeatherPlaceResult.Saved, await Store(alice).SaveAsync(maine, default));
         Assert.Equal(SaveWeatherPlaceResult.AlreadySaved, await Store(alice).SaveAsync(oregon, default));
         Assert.Empty(await Store(bob).ListAsync(default));
@@ -39,7 +40,7 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         Assert.False(await Store(bob).SetDefaultAsync(oregon.Id, default));
         Assert.False(await Store(bob).RemoveAsync(oregon.Id, default));
 
-        Assert.Equal(SaveWeatherPlaceResult.Saved, await Store(bob).SaveAsync(oregon, default));
+        Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, await Store(bob).SaveAsync(oregon, default));
         Assert.True(await Store(bob).SetDefaultAsync(oregon.Id, default));
         Assert.True(await Store(alice).RenameAsync(oregon.Id, "  Home  ", default));
         Assert.True(await Store(alice).SetDefaultAsync(oregon.Id, default));
@@ -52,7 +53,9 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         Assert.True(await Store(alice).RemoveAsync(maine.Id, default));
         Assert.Equal(new SavedWeatherPlace(oregon, "Home", false), Assert.Single(await Store(alice).ListAsync(default)));
         Assert.True(Assert.Single(await Store(bob).ListAsync(default)).IsDefault);
-        Assert.Equal([alice, alice, bob, bob, alice, alice, alice, alice], published.Owners);
+        Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, await Store(alice).SaveAsync(maine, default));
+        Assert.Equal(maine, Assert.Single(await Store(alice).ListAsync(default), place => place.IsDefault).Location);
+        Assert.Equal([alice, alice, bob, bob, alice, alice, alice, alice, alice], published.Owners);
     }
 
     [PostgresFact]

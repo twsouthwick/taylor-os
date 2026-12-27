@@ -1,5 +1,7 @@
 @using System.Globalization
 @using Microsoft.Extensions.Logging
+@using TayOs.Models
+@using TayOs.Services
 @inherits PaneControlComponent
 @inject TimeProvider Clock
 @inject IPaneFailures Failures
@@ -24,7 +26,8 @@
     else if (_place is not { } place)
     {
         <p data-state="weather-today-no-default">
-            No default place is set. Choose one in Weather.
+            No default place is set.
+            <a href="@PaneRoutes.Href(WeatherPlacesSection.Destination())">Choose a default place</a>
         </p>
     }
     else
@@ -45,7 +48,20 @@
                 }
             </ul>
         }
-        @if (_report is null && _weatherUnavailable)
+        @if (_report is null && ActiveRefresh is not null)
+        {
+            <p data-state="weather-today-forecast-loading" role="status">Loading forecast…</p>
+        }
+        else if (_report is null && !_weatherUnavailable)
+        {
+            <p data-state="weather-today-forecast-not-loaded">Forecast not loaded yet</p>
+            <PaneControlButton Button="@(new("Refresh", new EventCallback(this, RefreshAsync)) { Kind = PaneActionKind.Refresh, Busy = _queuing })" />
+            @if (_refreshFailed)
+            {
+                <p role="alert">Couldn't start a weather refresh. Try again.</p>
+            }
+        }
+        else if (_report is null)
         {
             <p data-state="weather-today-unavailable">Weather is temporarily unavailable.</p>
         }
@@ -110,6 +126,12 @@
     private Summary? _report;
     private AlertReport? _alerts;
     private TemperatureUnit _unit;
+    private WorkItemProgress? _queuedRefresh;
+    private string? _activeRefreshId;
+    private bool _queuing, _refreshFailed, _forecastAttempted;
+
+    private WorkItemProgress? ActiveRefresh => WeatherPaneView.ActiveRefresh(Context.WorkItems)
+        ?? (_queuedRefresh is { IsTerminal: false } ? _queuedRefresh : null);
 
     private sealed record Summary(DateTimeOffset RetrievedAt, CurrentWeather? Current, WeatherForecast? Forecast)
     {
@@ -134,8 +156,49 @@
 
     protected override Task OnInitializedAsync()
     {
+        _activeRefreshId = ActiveRefresh?.Id;
         Watch([WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged, WeatherPaneView.ReadingsChanged], LoadAsync);
         return LoadAsync();
+    }
+
+    protected override Task OnParametersSetAsync() => ObserveRefreshAsync();
+
+    private Task ObserveRefreshAsync()
+    {
+        if (_queuedRefresh is { } queued && Context.WorkItems.Any(job => job.Id == queued.Id))
+            _queuedRefresh = null;
+        var previous = _activeRefreshId;
+        _activeRefreshId = ActiveRefresh?.Id;
+        // A refresh on another replica updates the job but not this replica's in-memory readings.
+        return previous is not null && _activeRefreshId is null && _report is null &&
+            Context.WorkItems.Any(job => job.Id == previous && job.Status == WorkItemStatus.Completed)
+            ? LoadAsync()
+            : Task.CompletedTask;
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_queuing || ActiveRefresh is not null) return;
+        var ct = _lifetime.Token;
+        _queuing = true;
+        _refreshFailed = false;
+        try
+        {
+            _queuedRefresh = await WeatherPaneView.QueueRefreshAsync(RequireUserFeature<IAgentOrchestratorService>(), ct);
+            if (!_queuedRefresh.IsTerminal)
+                _activeRefreshId = _queuedRefresh.Id;
+            await ObserveRefreshAsync();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
+        {
+            Logger.LogWarning("Cannot queue a weather refresh ({FailureType}).", ex.GetType().Name);
+            if (!ct.IsCancellationRequested) _refreshFailed = true;
+        }
+        finally
+        {
+            _queuing = false;
+        }
     }
 
     protected override void OnAfterRender(bool firstRender)
@@ -173,9 +236,9 @@
             var unit = await Inputs.ReadUnitAsync(ct);
             var place = places.FirstOrDefault(saved => saved.IsDefault);
             var latest = place is null ? PlaceReadings.None : await Inputs.ReadLatestAsync(place.Location, ct);
-            // Only a new default place reads live, once. Later changes reuse what it has and take refresh readings, and a
-            // read the refresh job already failed isn't retried here.
-            var tried = place is not null && _place?.Location == place.Location;
+            var samePlace = place is not null && _place?.Location == place.Location;
+            var triedForecast = samePlace && _forecastAttempted;
+            var forecastAttempted = triedForecast || latest.Weather is not null || latest.WeatherFailed;
             Summary? report = null;
             AlertReport? alerts = null;
             var weatherUnavailable = false;
@@ -183,12 +246,13 @@
             {
                 if (latest.Weather is { } fresh)
                     report = new(fresh);
-                else if (tried)
+                else if (triedForecast)
                     (report, weatherUnavailable) = (_report, _weatherUnavailable || latest.WeatherFailed && _report is null);
                 else if (latest.WeatherFailed)
                     weatherUnavailable = true;
-                else
+                else if (ActiveRefresh is null)
                 {
+                    forecastAttempted = true;
                     try
                     {
                         report = new(await Inputs.ReadWeatherAsync(place.Location, ct));
@@ -201,7 +265,7 @@
 
                 if (latest.Alerts is { } freshAlerts)
                     alerts = freshAlerts;
-                else if (tried)
+                else if (samePlace)
                     alerts = _alerts;
                 else if (!latest.AlertsFailed)
                     alerts = await ReadAlertsAsync(place.Location, ct);
@@ -209,6 +273,7 @@
             ct.ThrowIfCancellationRequested();
             (_hasPlaces, _place, _unit, _report, _alerts, _weatherUnavailable, _failure)
                 = (places.Count > 0, place, unit, report, alerts, weatherUnavailable, null);
+            _forecastAttempted = forecastAttempted;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))

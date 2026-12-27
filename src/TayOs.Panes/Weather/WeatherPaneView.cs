@@ -19,6 +19,12 @@ public sealed class WeatherPaneView : ControlPaneView<WeatherTab>, IPaneView
     public static string RefreshSource => TayOs.Weather.WeatherRefreshRequest.Source;
     public static string RefreshTitle => TayOs.Weather.WeatherRefreshRequest.Title;
 
+    internal static WorkItemProgress? ActiveRefresh(IEnumerable<WorkItemProgress> jobs) =>
+        jobs.FirstOrDefault(job => job.Kind == RefreshKind && !job.IsTerminal);
+
+    internal static Task<WorkItemProgress> QueueRefreshAsync(IAgentOrchestratorService jobs, CancellationToken ct) =>
+        jobs.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), RefreshSource, RefreshTitle, Kind: RefreshKind), ct);
+
     public const string PaneId = "weather";
 
     private static readonly PaneDetailRoute[] Routes =

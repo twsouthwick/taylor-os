@@ -19,6 +19,7 @@ public enum SaveWeatherPlaceResult
     Saved,
     AlreadySaved,
     LimitReached,
+    SavedAsDefault,
 }
 
 /// <summary>The owner's weather units. Fahrenheit also shows wind in mph and precipitation in inches.</summary>

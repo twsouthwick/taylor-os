@@ -117,6 +117,9 @@ public sealed class WeatherTab : ControlPane
                     Kind = PaneActionKind.Refresh,
                     Busy = refresh is not null,
                 });
+        if (Routes.Href(WeatherPlacesSection.Destination()) is { } managePlaces)
+            yield return new PaneButtonControl("weather-manage-places", PaneRegion.CommandActions,
+                new("Manage places", default) { Href = managePlaces, SameTab = true });
         if (_places is { Count: > 0 } tabs)
             yield return PaneControl.For<WeatherPlaceTabs, WeatherTabsControl>("weather-places", PaneRegion.Top,
                 new([.. tabs.Select(place => Tab(place, tabs))], _selectedId, Handle<long>(SelectTabAsync), Handle(ShowOverviewAsync))
@@ -184,24 +187,27 @@ public sealed class WeatherTab : ControlPane
         foreach (var control in AlertControls(selected, weather, zone, active, now))
             yield return control;
 
-        if (weather.WeatherRequest is not null && weather.Report is null)
-            yield return new PaneStateControl("weather-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading weather…");
+        if (weather.Report is null && (ActiveRefresh is not null || weather.WeatherRequest is not null))
+            yield return new PaneStateControl("weather-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading forecast…");
         else if (weather.Report is not null && current is null)
             yield return new PaneStateControl("weather-unavailable", PaneRegion.Main, PaneStateKind.Notice,
                 "Current conditions are unavailable for this place.");
         else if (weather.Report is null && weather.WeatherFailed)
             yield return new PaneStateControl("weather-unavailable", PaneRegion.Main, PaneStateKind.Notice,
                 "Weather is temporarily unavailable for this place. Try Refresh shortly.");
+        else if (weather.Report is null)
+            yield return new PaneStateControl("weather-not-loaded", PaneRegion.Main, PaneStateKind.Notice, "Forecast not loaded yet");
         else if (weather.WeatherFailed)
             yield return new PaneStateControl("weather-refresh-failed", PaneRegion.Main, PaneStateKind.Notice,
                 "Couldn't refresh. Showing the last available estimates.");
 
-        yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
-            new(Name(selected), current, current is not null && now - current.ModelTime >= StaleAfter)
-            {
-                Unit = _unit, TimeZone = zone,
-                Today = forecast?.Days.FirstOrDefault(day => day.Date == DateOnly.FromDateTime(WeatherFormat.Local(now, forecast.TimeZone).DateTime)),
-            });
+        if (weather.Report is not null)
+            yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
+                new(Name(selected), current, current is not null && now - current.ModelTime >= StaleAfter)
+                {
+                    Unit = _unit, TimeZone = zone,
+                    Today = forecast?.Days.FirstOrDefault(day => day.Date == DateOnly.FromDateTime(WeatherFormat.Local(now, forecast.TimeZone).DateTime)),
+                });
         if (forecast is not null && weather.Report is { } report)
             yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
                 new(forecast, report.RetrievedAt, now - report.RetrievedAt >= StaleAfter, _unit)
@@ -326,7 +332,10 @@ public sealed class WeatherTab : ControlPane
         var now = Clock.GetUtcNow();
         var current = weather.Report?.Current;
         var active = ActiveAlerts(weather.Alerts, now);
-        return new(place.Location, TabName(place, places), FullName(place), WeatherFormat.Temperature(current?.Temperature, _unit),
+        var temperature = weather.Report is null
+            ? ActiveRefresh is not null ? "Loading forecast…" : "Forecast not loaded yet"
+            : WeatherFormat.Temperature(current?.Temperature, _unit);
+        return new(place.Location, TabName(place, places), FullName(place), temperature,
             current?.Temperature is not null && now - current.ModelTime >= StaleAfter,
             active.Count > 0 ? active[0].Severity : null);
     }
@@ -353,7 +362,7 @@ public sealed class WeatherTab : ControlPane
         .Where(job => job.Kind == WeatherPaneView.RefreshKind)
         .Concat(_queuedRefresh is { } queued && Context.WorkItems.All(job => job.Id != queued.Id) ? [queued] : []);
 
-    private WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
+    private WorkItemProgress? ActiveRefresh => WeatherPaneView.ActiveRefresh(RefreshJobs);
 
     private WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
 
@@ -366,8 +375,7 @@ public sealed class WeatherTab : ControlPane
         _refreshError = null;
         try
         {
-            _queuedRefresh = await Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
-                WeatherPaneView.RefreshSource, WeatherPaneView.RefreshTitle, Kind: WeatherPaneView.RefreshKind), Lifetime);
+            _queuedRefresh = await WeatherPaneView.QueueRefreshAsync(Orchestrator, Lifetime);
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
@@ -555,7 +563,7 @@ public sealed class WeatherTab : ControlPane
     private void ReadMissing(SavedWeatherPlace place)
     {
         if (!_restored || !_weather.TryGetValue(place.Location.Id, out var weather)) return;
-        if (weather.Report is null && weather.WeatherRequest is null && !weather.WeatherFailed)
+        if (ActiveRefresh is null && weather.Report is null && weather.WeatherRequest is null && !weather.WeatherFailed)
             _ = ReadInBackgroundAsync(() => ReadWeatherAsync(place, weather));
         var recheck = weather.Recheck;
         weather.Recheck = false;
