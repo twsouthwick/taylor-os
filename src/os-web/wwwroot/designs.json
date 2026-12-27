@@ -1,4 +1,5 @@
 [
   { "id": "taylor", "displayName": "Taylor" },
-  { "id": "material", "displayName": "Material" }
+  { "id": "material", "displayName": "Material" },
+  { "id": "fluent", "displayName": "Fluent" }
 ]

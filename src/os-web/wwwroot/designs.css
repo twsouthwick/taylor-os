@@ -56,6 +56,7 @@
     --focus-ring-width: 2px;
     --focus-ring-offset: 3px;
     --focus-ring: var(--focus-ring-width) solid var(--accent);
+    --focus-ring-inner: none;
     --selected-indicator-width: 3px;
     --selected-ring-width: 2px;
 
@@ -115,6 +116,40 @@
     --state-pressed: color-mix(in srgb, var(--text) 12%, var(--surface));
     --state-hover-accent: color-mix(in srgb, var(--accent) 12%, var(--surface));
     --state-hover-filled: color-mix(in srgb, var(--on-accent) 8%, var(--accent));
+    --state-hover-filled-text: var(--on-accent);
+    --state-hover-filled-button: var(--state-hover-filled);
+}
+
+/* Fluent: inspired by Fluent 2's small corners, layered shadows and compact controls. */
+:root[data-design="fluent"] {
+    --radius-small: var(--radius-xsmall);
+    --radius: 0.5rem;
+    --radius-card: var(--radius);
+
+    --elevation-1: 0 1px 2px var(--shadow), 0 0 2px var(--shadow);
+    --elevation-2: 0 2px 4px var(--shadow), 0 0 2px var(--shadow);
+    --elevation-3: 0 4px 8px var(--shadow), 0 0 2px var(--shadow);
+    --elevation-bar: 0 -1px 2px var(--shadow), 0 0 2px var(--shadow);
+    --elevation-sheet: 0 -4px 8px var(--shadow), 0 0 2px var(--shadow);
+
+    --font-body: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    --heading-weight: 600;
+    --subheading-weight: 600;
+
+    --control-height-small: 1.75rem;
+    --control-height: 2rem;
+    --control-height-large: 2.5rem;
+    --control-padding: 0.25rem 0.625rem;
+
+    /* The surface-colored inner ring separates the strong outer stroke from filled controls. */
+    --focus-ring-offset: 1px;
+    --focus-ring: var(--focus-ring-width) solid var(--text);
+    --focus-ring-inner: 0 0 0 var(--focus-ring-offset) var(--surface);
+
+    --state-hover: color-mix(in srgb, var(--text) 3%, var(--surface));
+    --state-pressed: color-mix(in srgb, var(--text) 6%, var(--surface));
+    --state-hover-accent: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    --state-hover-filled: color-mix(in srgb, var(--on-accent) 5%, var(--accent));
     --state-hover-filled-text: var(--on-accent);
     --state-hover-filled-button: var(--state-hover-filled);
 }

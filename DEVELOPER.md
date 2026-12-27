@@ -964,7 +964,7 @@ colors rather than defining their own.
 | Elevation | `--elevation-1` (raised controls), `--elevation-2` (dialogs), `--elevation-3` (popovers and toasts), `--elevation-bar` and `--elevation-sheet` (bottom-docked surfaces) |
 | Typography | `--font-body`, `--font-heading`, `--font-mono`, `--heading-weight` (H1), `--subheading-weight` (H2–H5) |
 | Density | `--control-height-small`, `--control-height`, `--control-height-large`, `--control-padding`, `--touch-target`, `--space-1`…`--space-6`, `--workspace-width`, `--gutter`, `--panel-padding` |
-| Strokes and focus | `--control-border-width`, `--focus-ring`, `--focus-ring-width`, `--focus-ring-offset` |
+| Strokes and focus | `--control-border-width`, `--focus-ring`, `--focus-ring-width`, `--focus-ring-offset`, `--focus-ring-inner` (optional inner stroke for shared controls) |
 | Selection | `--selected-indicator-width` (inset bar on the current row), `--selected-ring-width` (inset ring on the selected item) |
 | States | `--state-hover` and `--state-pressed` (neutral controls), `--state-hover-accent` (accent-tinted controls), `--state-hover-filled`, `--state-hover-filled-text` and `--state-hover-filled-button` (filled primary links and pane actions, their text, and native filled buttons) |
 
