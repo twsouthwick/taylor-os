@@ -227,7 +227,7 @@ public sealed class TodayTabTests
             .AddPaneView<SettingsPaneView>();
         var empty = Render(nothing, OwnerContext());
         Assert.Contains("No sources can be set up", empty.Find("[data-state=today-setup-unavailable]").TextContent);
-        Assert.Equal("./settings/accounts", empty.Find(".today-setup a").GetAttribute("href"));
+        Assert.Equal("./settings", empty.Find(".today-setup a").GetAttribute("href"));
         Assert.Empty(empty.FindAll("a[href='today/paper'], .today-add-sources"));
     }
 

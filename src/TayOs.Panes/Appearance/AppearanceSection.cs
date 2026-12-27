@@ -9,6 +9,7 @@ public sealed class AppearanceSection : SettingsSectionView<AppearanceSettingsTa
 {
     public override string Id => "appearance";
     public override string Title => "Appearance";
+    public override string Summary => "Colors and design style";
     public override string Icon => "◐";
     public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
 }

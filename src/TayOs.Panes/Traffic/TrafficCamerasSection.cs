@@ -8,6 +8,7 @@ public sealed class TrafficCamerasSection : SettingsSectionView<TrafficCamerasSe
 
     public override string Id => SectionId;
     public override string Title => "Traffic cameras";
+    public override string Summary => "Choose cameras to follow";
     public override string Icon => "◉";
 
     public override UserFeatureRequirement ConfiguredWhen { get; } = UserFeatureRequirement.Any(

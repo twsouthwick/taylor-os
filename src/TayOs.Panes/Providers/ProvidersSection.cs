@@ -10,6 +10,7 @@ public sealed class ProvidersSection : SettingsSectionView<ProvidersTab>
 {
     public override string Id => SettingsPaneView.ProvidersSection;
     public override string Title => "Providers";
+    public override string Summary => "Choose which services Taylor OS can use";
     public override string Icon => "◈";
     public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
 }

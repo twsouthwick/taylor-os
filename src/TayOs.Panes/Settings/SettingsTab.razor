@@ -1,16 +1,49 @@
 @namespace TayOs.Components.Panes.Settings
 @inherits PaneComponent
+@inject PaneRoutes Routes
 
-@if (Sections.FirstOrDefault(section => section.Id == Navigation?.Current.Section) is { } selected)
-{
-    <CascadingValue @key="selected.Id" Value="@Menu">
-        @selected.Content(Context)
-    </CascadingValue>
+@{
+    var selected = Sections.FirstOrDefault(section => section.Id == Navigation?.Current.Section);
 }
+
+<div class="settings-layout @(selected is null ? null : "settings-layout--section")">
+    <nav class="settings-sections" aria-label="Settings sections">
+        @if (selected is null)
+        {
+            <h2>Settings</h2>
+        }
+        <ul role="list">
+            @foreach (var section in Sections)
+            {
+                var titleId = $"settings-section-title-{section.Id}";
+                var summary = section.Summary;
+                var summaryId = string.IsNullOrWhiteSpace(summary) ? null : $"settings-section-summary-{section.Id}";
+                <li @key="section.Id">
+                    <a href="@Routes.Href(SettingsPaneView.Destination(section.Id))"
+                       aria-labelledby="@titleId" aria-describedby="@summaryId"
+                       aria-current="@(section.Id == selected?.Id ? "page" : null)">
+                        <span class="settings-section-icon" aria-hidden="true">@section.Icon</span>
+                        <span class="settings-section-copy">
+                            <span id="@titleId" class="settings-section-title">@section.Title</span>
+                            @if (summaryId is not null)
+                            {
+                                <span id="@summaryId" class="settings-section-summary" title="@summary">@summary</span>
+                            }
+                        </span>
+                    </a>
+                </li>
+            }
+        </ul>
+    </nav>
+    @if (selected is not null)
+    {
+        <div class="settings-page" @key="selected.Id">
+            <a class="settings-back" href="@Routes.LandingHref(SettingsPaneView.PaneId)"><span aria-hidden="true">‹</span> Settings</a>
+            @selected.Content(Context)
+        </div>
+    }
+</div>
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<ISettingsSection> Sections { get; set; } = [];
-
-    private PaneControl Menu => PaneControl.For<SettingsSectionMenu, IReadOnlyList<ISettingsSection>>(
-        "settings-section-navigation", PaneRegion.Intro, Sections) with { Order = int.MinValue };
 }
