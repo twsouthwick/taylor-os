@@ -78,7 +78,13 @@ internal sealed class AgentOrchestrator(
             job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0)
         {
             ResultCardJson = result?.CardJson,
-            ErrorCode = job.Error
+            ErrorCode = job.Error,
+            RepeatScope = registration?.Coalescing switch
+            {
+                JobCoalescing.SameKind or JobCoalescing.SameKindOrFinishedSinceDue => job.Kind.Name,
+                JobCoalescing.SameKindAndConnection => $"{job.Kind.Name}/{job.ConnectionAlias}",
+                _ => null,
+            },
         };
         if (registration?.Progress is { } project)
         {

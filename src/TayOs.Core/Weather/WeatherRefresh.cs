@@ -25,6 +25,7 @@ public static class WeatherChangeTopics
 /// <summary>
 /// A saved place's most recent forecast, alert and radar reads, whether from a refresh or an earlier direct read. A failed
 /// read keeps the last report and sets its failed flag; a later successful read clears it. Null reports haven't been read.
+/// A read whose provider the owner turned off drops that report and names the provider instead, until a read succeeds.
 /// </summary>
 public sealed record LatestWeather
 {
@@ -34,8 +35,10 @@ public sealed record LatestWeather
     public bool WeatherFailed { get; init; }
     public AlertReport? Alerts { get; init; }
     public bool AlertsFailed { get; init; }
+    public string? AlertsDisabled { get; init; }
     public RadarReport? Radar { get; init; }
     public bool RadarFailed { get; init; }
+    public string? RadarDisabled { get; init; }
 }
 
 /// <summary>

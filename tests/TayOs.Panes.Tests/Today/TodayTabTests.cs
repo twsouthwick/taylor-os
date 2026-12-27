@@ -87,6 +87,35 @@ public sealed class TodayTabTests
     }
 
     [Fact]
+    public async Task AFailedRefreshStopsNeedingAttentionOnceALaterRunSucceeds()
+    {
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        var failed = Job("failed", default, "", WorkItemStatus.Failed) with
+        {
+            Title = "Refresh weather for saved places", Source = "Weather", ReplaySafe = true, UpdatedAt = Now.AddMinutes(-5),
+            RepeatScope = "RefreshWeather",
+        };
+        // Jobs that share labels but each do their own work, such as agent runs, aren't superseded.
+        var once = Job("once", default, "", WorkItemStatus.Failed) with
+        {
+            Title = "Run agent", ReplaySafe = true, UpdatedAt = Now.AddMinutes(-5),
+        };
+        var otherScope = failed with { Id = "other", RepeatScope = "SyncInbox/work" };
+        var paneContext = new PaneViewContext([], null, default, default);
+        const string attention = "section[aria-labelledby=today-job-attention-heading] li strong";
+        var tab = Render(context, paneContext with { WorkItems = [failed, once, otherScope] });
+        Assert.Equal(3, tab.FindAll(attention).Count);
+
+        var succeeded = failed with { Id = "succeeded", Status = WorkItemStatus.Completed, UpdatedAt = Now };
+        var onceAgain = once with { Id = "once-again", Status = WorkItemStatus.Completed, UpdatedAt = Now };
+        tab.Render(parameters => parameters.Add(p => p.Context,
+            paneContext with { WorkItems = [failed, once, otherScope, succeeded, onceAgain] }));
+
+        // Only the repeatable job in the same scope is superseded.
+        Assert.Equal(["Run agent", "Refresh weather for saved places"], tab.FindAll(attention).Select(title => title.TextContent));
+    }
+
+    [Fact]
     public async Task JobCardsUpdateFromJobProgressEvenWithoutSources()
     {
         await using var context = CreateContext(features: new(Mail: false, Calendar: false));

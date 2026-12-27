@@ -7,7 +7,7 @@ namespace TayOs.Components.Panes.Providers;
 
 public sealed class ProvidersSection : SettingsSectionView<ProvidersTab>
 {
-    public override string Id => "providers";
+    public override string Id => SettingsPaneView.ProvidersSection;
     public override string Title => "Providers";
     public override string Icon => "◈";
     public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;

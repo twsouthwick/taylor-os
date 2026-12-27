@@ -168,6 +168,13 @@ public sealed record WorkItemProgress(
     public Guid? ConfirmedCalendarPreviewId { get; init; }
     public string? ErrorCode { get; init; }
 
+    /// <summary>
+    /// The work this job repeats, when its owner registered it so that a newer job of the same kind (and, for per-account
+    /// work, the same connection) replaces an older one, such as a refresh. A later finished job with the same scope
+    /// supersedes this one's failure. Null when each job is its own work.
+    /// </summary>
+    public string? RepeatScope { get; init; }
+
     public string StatusLabel => Status switch
     {
         WorkItemStatus.Queued => "Queued",

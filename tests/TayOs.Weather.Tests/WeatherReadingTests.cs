@@ -95,6 +95,45 @@ public sealed class WeatherReadingTests
     }
 
     [Fact]
+    public async Task ARefreshSkipsATurnedOffProviderWithoutFailing()
+    {
+        var providers = new FakeProviders { DisableNoaa = true };
+        var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        await using var user = await WeatherTestUser.OpenAsync(root);
+
+        var outcome = await RunAsync(user, new TestJobContext(user));
+
+        Assert.Equal((1, 0), (outcome.Result.SuccessfulSteps, outcome.Result.FailedSteps));
+        Assert.Equal("Refreshed weather for 1 place. NOAA is turned off in Settings under Providers, so its readings were skipped.",
+            outcome.Message);
+        var latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        Assert.NotNull(latest.Weather);
+        Assert.Equal((false, "NOAA"), (latest.AlertsFailed, latest.AlertsDisabled));
+        Assert.Equal((false, "NOAA"), (latest.RadarFailed, latest.RadarDisabled));
+
+        // Turning the provider back on replaces the disabled state with the new readings.
+        providers.DisableNoaa = false;
+        await RunAsync(user, new TestJobContext(user));
+        latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        Assert.Equal((true, (string?)null), (latest.Alerts is not null, latest.AlertsDisabled));
+
+        // Turning it off again drops the earlier alerts so they can't mask the choice.
+        providers.DisableNoaa = true;
+        await RunAsync(user, new TestJobContext(user));
+        latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        Assert.Equal((null, "NOAA"), (latest.Alerts, latest.AlertsDisabled));
+
+        // A failing enabled provider is still a failure alongside the skipped one.
+        providers.FailForecast = true;
+        await Assert.ThrowsAsync<TransientJobException>(() => RunAsync(user, new TestJobContext(user)));
+
+        // With every provider off, nothing was refreshed.
+        providers.FailForecast = false;
+        providers.DisableForecast = true;
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => RunAsync(user, new TestJobContext(user)));
+    }
+
+    [Fact]
     public async Task ARefreshWithNoSavedPlacesSucceedsWithoutReading()
     {
         var providers = new FakeProviders();
@@ -161,6 +200,9 @@ public sealed class WeatherReadingTests
     {
         public bool Fail { get; set; }
         public bool FailAlerts { get; set; }
+        public bool FailForecast { get; set; }
+        public bool DisableNoaa { get; set; }
+        public bool DisableForecast { get; set; }
         public List<long> Reads { get; } = [];
 
         internal sealed class Link(FakeProviders providers) : IFeatureProvider<IWeatherPlaceFeatureContext>
@@ -185,7 +227,8 @@ public sealed class WeatherReadingTests
             public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct)
             {
                 providers.Reads.Add(id);
-                return providers.Fail ? Task.FromException<WeatherReport>(new WeatherUnavailableException())
+                if (providers.DisableForecast) return Task.FromException<WeatherReport>(new ProviderDisabledException("Forecasts"));
+                return providers.Fail || providers.FailForecast ? Task.FromException<WeatherReport>(new WeatherUnavailableException())
                     : Task.FromResult(new WeatherReport(Now, null, null));
             }
         }
@@ -195,6 +238,7 @@ public sealed class WeatherReadingTests
             public Task<AlertReport> ReadAlertsAsync(CancellationToken ct)
             {
                 providers.Reads.Add(id);
+                if (providers.DisableNoaa) return Task.FromException<AlertReport>(new ProviderDisabledException("NOAA"));
                 return providers.Fail || providers.FailAlerts ? Task.FromException<AlertReport>(new AlertsUnavailableException())
                     : Task.FromResult(new AlertReport(Now, AlertCoverage.Covered, []));
             }
@@ -205,6 +249,7 @@ public sealed class WeatherReadingTests
             public Task<RadarReport> ReadRadarAsync(CancellationToken ct)
             {
                 providers.Reads.Add(id);
+                if (providers.DisableNoaa) return Task.FromException<RadarReport>(new ProviderDisabledException("NOAA"));
                 return providers.Fail ? Task.FromException<RadarReport>(new RadarUnavailableException())
                     : Task.FromResult(RadarReport.NotCovered(Now));
             }

@@ -73,7 +73,8 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
         public LatestWeather Read() => store.Read(owner, place);
 
         public async Task<T> RecordAsync<T, TFailure>(Func<Task<T>> read, Func<LatestWeather, T, LatestWeather> succeeded,
-            Func<LatestWeather, LatestWeather> failed) where TFailure : Exception
+            Func<LatestWeather, LatestWeather> failed, Func<LatestWeather, string, LatestWeather>? disabled = null)
+            where TFailure : Exception
         {
             T report;
             try
@@ -83,6 +84,11 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
             catch (TFailure)
             {
                 store.Update(owner, place, failed);
+                throw;
+            }
+            catch (ProviderDisabledException ex) when (disabled is not null)
+            {
+                store.Update(owner, place, latest => disabled(latest, ex.ProviderName));
                 throw;
             }
             store.Update(owner, place, latest => succeeded(latest, report));
@@ -104,16 +110,18 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
     {
         public Task<AlertReport> ReadAlertsAsync(CancellationToken ct) =>
             reading.RecordAsync<AlertReport, AlertsUnavailableException>(() => inner.ReadAlertsAsync(ct),
-                (latest, report) => latest with { Alerts = report, AlertsFailed = false },
-                latest => latest with { AlertsFailed = true });
+                (latest, report) => latest with { Alerts = report, AlertsFailed = false, AlertsDisabled = null },
+                latest => latest with { AlertsFailed = true },
+                (latest, provider) => latest with { Alerts = null, AlertsFailed = false, AlertsDisabled = provider });
     }
 
     private sealed class Radar(IRadarFeature inner, Reading reading) : IRadarFeature
     {
         public Task<RadarReport> ReadRadarAsync(CancellationToken ct) =>
             reading.RecordAsync<RadarReport, RadarUnavailableException>(() => inner.ReadRadarAsync(ct),
-                (latest, report) => latest with { Radar = report, RadarFailed = false },
-                latest => latest with { RadarFailed = true });
+                (latest, report) => latest with { Radar = report, RadarFailed = false, RadarDisabled = null },
+                latest => latest with { RadarFailed = true },
+                (latest, provider) => latest with { Radar = null, RadarFailed = false, RadarDisabled = provider });
     }
 }
 
@@ -157,19 +165,25 @@ internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : 
                     $"Refreshed {index + 1} of {places.Count} places.", result, ct);
         }
 
-        if (result.SuccessfulSteps == 0 && disabled is not null)
+        // Every reading was skipped because its provider is turned off, so nothing was refreshed.
+        if (result.SuccessfulSteps == 0 && result.FailedSteps == 0 && disabled is not null)
             throw disabled;
 
         if (result.SuccessfulSteps == 0 && result.FailedSteps > 0)
             throw new TransientJobException("Weather providers are temporarily unavailable. Try again shortly.");
 
         var count = places.Count == 1 ? "1 place" : $"{places.Count} places";
-        return new(result, disabled is not null ? $"Some readings were skipped. {disabled.Message}" : result.FailedSteps == 0
+        var message = result.FailedSteps == 0
             ? $"Refreshed weather for {count}."
-            : $"Refreshed weather for {count}; {result.FailedSteps} {(result.FailedSteps == 1 ? "reading" : "readings")} couldn't be updated.");
+            : $"Refreshed weather for {count}; {result.FailedSteps} {(result.FailedSteps == 1 ? "reading" : "readings")} couldn't be updated.";
+        return new(result, disabled is null ? message
+            : $"{message} {disabled.ProviderName} is turned off in Settings under Providers, so its readings were skipped.");
     }
 
-    /// <summary>True when the read succeeded, false when its provider was unavailable, and null when the place has no such feature.</summary>
+    /// <summary>
+    /// True when the read succeeded, false when its provider was unavailable, and null when the place has no such feature or
+    /// its provider is turned off. A turned-off provider is the owner's choice, not a failed reading.
+    /// </summary>
     private static async Task<(bool? Succeeded, ProviderDisabledException? Disabled)> ReadAsync<TFailure>(Task? read)
         where TFailure : Exception
     {
@@ -182,7 +196,7 @@ internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : 
         }
         catch (ProviderDisabledException ex)
         {
-            return (false, ex);
+            return (null, ex);
         }
         catch (TFailure)
         {
