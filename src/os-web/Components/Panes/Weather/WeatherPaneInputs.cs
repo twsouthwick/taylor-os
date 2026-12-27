@@ -233,7 +233,7 @@ internal static class WeatherPaneInputs
 {
     internal static IServiceCollection AddWeatherPaneInputs(this IServiceCollection services)
     {
-        services.TryAddEnumerable(ServiceDescriptor.Scoped<IProviderGroup, WeatherPlacesSection.ProviderGroup>());
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IProviderGroup, WeatherPlacesSection.Group>());
         var options = services.LastOrDefault(service => !service.IsKeyedService && service.ServiceType == typeof(Module.WeatherOptions));
         if (options?.ImplementationInstance is not Module.WeatherOptions { Enabled: true })
             return services;

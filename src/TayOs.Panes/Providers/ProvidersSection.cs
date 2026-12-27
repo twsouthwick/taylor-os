@@ -20,6 +20,7 @@ public sealed class ProvidersTab : ControlPane
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<ProvidersTab> Logger { get; set; } = default!;
     [Inject] private IEnumerable<IProviderGroup> Groups { get; set; } = default!;
+    [Inject] private IEnumerable<ISettingsSection> Sections { get; set; } = default!;
     [Inject] private IHostEnvironment Environment { get; set; } = default!;
 
     private IReadOnlyList<IntegrationProviderChoice> _choices = [];
@@ -55,9 +56,14 @@ public sealed class ProvidersTab : ControlPane
         var groups = Groups.ToArray();
         var claimed = _choices.Where(choice => !choice.Provider.DevelopmentOnly)
             .ToLookup(choice => groups.FirstOrDefault(group => group.Claims(choice.Provider)));
+        var nested = Sections.Where(section => section.Id != SettingsPaneView.ProvidersSection)
+            .ToLookup(section => SettingsSections.NestedIn(section, groups));
         foreach (var group in groups)
         {
-            if (GroupControl($"provider-goal-{group.Id}", group.Title, group.Description, claimed[group], group.NextStep) is { } control)
+            var anchor = SettingsPaneView.ProviderGroupAnchor(group.Id);
+            if (GroupControl(anchor, group.Title, group.Description, claimed[group], group.NextStep,
+                    [.. nested[group].Select(section => new ProviderGroupLink(section.Id, section.Title, section.Icon, section.Summary,
+                        SettingsPaneView.SectionHref(section.Id)))], anchor) is { } control)
                 yield return control;
         }
         if (GroupControl("provider-other", "Other providers", null, claimed[null]) is { } other)
@@ -69,7 +75,8 @@ public sealed class ProvidersTab : ControlPane
     }
 
     private PaneControl? GroupControl(string id, string title, string? description,
-        IEnumerable<IntegrationProviderChoice> choices, PaneButton? nextStep = null)
+        IEnumerable<IntegrationProviderChoice> choices, PaneButton? nextStep = null,
+        IReadOnlyList<ProviderGroupLink>? links = null, string? anchor = null)
     {
         var rows = new List<ProviderGroupRow>();
         string? confirmation = null;
@@ -90,8 +97,9 @@ public sealed class ProvidersTab : ControlPane
                 : [];
             rows.Add(new(toggle, provider.Description, features));
         }
-        return rows.Count == 0 ? null : PaneControl.For<ProviderGroupControl, ProviderGroupModel>(id, PaneRegion.Main,
-            new(title, description, rows, _saving, anyEnabled ? nextStep : null, confirmation));
+        links ??= [];
+        return rows.Count == 0 && links.Count == 0 ? null : PaneControl.For<ProviderGroupControl, ProviderGroupModel>(id, PaneRegion.Main,
+            new(title, description, rows, _saving, anyEnabled ? nextStep : null, confirmation) { Links = links, Anchor = anchor });
     }
 
     private async Task LoadAsync()
