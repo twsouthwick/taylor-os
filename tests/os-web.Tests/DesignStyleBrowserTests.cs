@@ -88,6 +88,37 @@ public sealed class DesignStyleBrowserTests
     }
 
     [BrowserTheory]
+    [InlineData(390)]
+    public async Task FluentKeepsFieldsAndNavigationTappableOnPhones(int width)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, "fluent");
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
+        await ReadyAsync(page);
+
+        var panel = page.Locator("main.tab-panel");
+        await panel.EvaluateAsync("panel => { panel.appendChild(document.createElement('input')); }");
+        var field = panel.GetByRole(AriaRole.Textbox);
+        var brand = page.Locator(".masthead a.brand");
+        await page.Locator(".pane-list-toggle").ClickAsync();
+        var destination = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" }).GetByRole(AriaRole.Link, new() { Name = "Settings" });
+
+        foreach (var target in new[] { field, brand, destination })
+        {
+            await Expect(target).ToBeVisibleAsync();
+            Assert.True((await target.BoundingBoxAsync())!.Height >= 44);
+        }
+
+        await page.SetViewportSizeAsync(1280, 850);
+        Assert.True((await field.BoundingBoxAsync())!.Height < 44);
+    }
+
+    [BrowserTheory]
     [InlineData(1280)]
     public async Task FailedSaveKeepsTheSavedStyleAndSaysSo(int width)
     {

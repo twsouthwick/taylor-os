@@ -39,6 +39,7 @@
     --control-height-small: 2rem;
     --control-height: 2.25rem;
     --control-height-large: 2.75rem;
+    --field-min-height: auto;
     --control-padding: 0.4rem 0.7rem;
     --touch-target: 44px;
     --space-1: 0.25rem;
@@ -152,4 +153,11 @@
     --state-hover-filled: color-mix(in srgb, var(--on-accent) 5%, var(--accent));
     --state-hover-filled-text: var(--on-accent);
     --state-hover-filled-button: var(--state-hover-filled);
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    :root[data-design="fluent"] {
+        --control-height-large: max(2.5rem, var(--touch-target));
+        --field-min-height: var(--touch-target);
+    }
 }

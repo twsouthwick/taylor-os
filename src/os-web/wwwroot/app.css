@@ -108,6 +108,7 @@ select,
 input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]),
 textarea {
     border-radius: var(--radius-field);
+    min-block-size: var(--field-min-height);
 }
 
 button,
