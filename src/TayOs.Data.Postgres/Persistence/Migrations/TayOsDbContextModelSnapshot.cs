@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225201442_AddProviderOptIns";
+    public override string LastMigrationId => "20261227060507_AddDashboardPreferences";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -109,6 +109,21 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("connection_cache_generations");
             });
 
+        modelBuilder.Entity("TayOs.Data.DashboardPreference", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("DesignStyle")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.HasKey("OwnerId");
+
+                b.ToTable("dashboard_preferences");
+            });
+
         modelBuilder.Entity("TayOs.Data.DataProtectionKeyRecord", b =>
             {
                 b.Property<string>("FriendlyName")
@@ -182,6 +197,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.DashboardPreference", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithOne()
+                    .HasForeignKey("TayOs.Data.DashboardPreference", "OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

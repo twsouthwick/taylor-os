@@ -96,6 +96,17 @@ textarea,
 }
 
 button,
+.button-primary {
+    border-radius: var(--radius-button);
+}
+
+select,
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]),
+textarea {
+    border-radius: var(--radius-field);
+}
+
+button,
 select,
 .button-primary {
     min-height: var(--control-height);
@@ -140,6 +151,7 @@ legend {
 }
 
 theme-picker label,
+.design-picker,
 .mailbox-actions {
     display: flex;
     flex-wrap: wrap;
@@ -147,7 +159,8 @@ theme-picker label,
     gap: 0.5rem;
 }
 
-theme-picker label {
+theme-picker label,
+.design-picker {
     flex-wrap: nowrap;
     font-size: 0.875rem;
     color: var(--text-muted);
@@ -206,8 +219,8 @@ theme-picker label {
 }
 
 .button-primary:hover {
-    background: var(--state-hover-accent);
-    color: var(--accent);
+    background: var(--state-hover-filled);
+    color: var(--state-hover-filled-text);
 }
 
 [role="alert"],

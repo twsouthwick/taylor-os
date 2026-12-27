@@ -25,6 +25,8 @@ internal sealed class TayOsDbContext(
 
     internal DbSet<ProviderOptIn> ProviderOptIns => Set<ProviderOptIn>();
 
+    internal DbSet<DashboardPreference> DashboardPreferences => Set<DashboardPreference>();
+
     public DbSet<AccountConnection> AccountConnections => Set<AccountConnection>();
 
 
@@ -60,6 +62,7 @@ internal sealed class TayOsDbContext(
         modelBuilder.ApplyConfiguration(new OwnerRecordConfiguration(this));
         modelBuilder.ApplyConfiguration(new AppUserConfiguration());
         modelBuilder.ApplyConfiguration(new ProviderOptInConfiguration());
+        modelBuilder.ApplyConfiguration(new DashboardPreferenceConfiguration());
 
         modelBuilder.ApplyConfiguration(new AccountConnectionConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());

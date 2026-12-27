@@ -1,5 +1,5 @@
 ﻿<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-design="@_design">
 
 <head>
     <meta charset="utf-8" />
@@ -30,6 +30,29 @@
 @code {
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
+
+    [Inject]
+    private ILogger<App> Logger { get; set; } = default!;
+
+    // The signed-in owner's saved design style, rendered before first paint. Signed-out pages use the CSS default.
+    private string? _design;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (HttpContext.Features.Get<TayOs.Services.ITayOsUser>()?.Features.Get<TayOs.Services.IUserDesign>() is not { } design)
+        {
+            return;
+        }
+
+        try
+        {
+            _design = (await design.GetAsync(HttpContext.RequestAborted)).Id;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning("Could not read the owner's design style ({FailureType}); using the default.", ex.GetType().Name);
+        }
+    }
 
     private IComponentRenderMode? PageRenderMode =>
         HttpContext.AcceptsInteractiveRouting() ? InteractiveServer : null;

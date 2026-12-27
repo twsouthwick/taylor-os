@@ -12,6 +12,13 @@
     --radius: 0.625rem;
     --radius-large: 0.75rem;
     --radius-pill: 999px;
+    /* Component shapes: buttons, text fields and selects, and cards. */
+    --radius-button: var(--radius-small);
+    --radius-field: var(--radius-small);
+    --radius-card: var(--radius-small);
+
+    /* Surfaces: a style can tint cards from the palette; it never sets its own colors. */
+    --surface-card: var(--surface);
 
     /* Elevation: raised controls, dialogs, and popovers or toasts. */
     --elevation-1: 0 0.125rem 0.375rem var(--shadow);
@@ -56,4 +63,56 @@
     --state-hover: var(--surface-muted);
     --state-pressed: var(--surface-muted);
     --state-hover-accent: var(--accent-soft);
+    /* Hovered filled (primary) buttons. */
+    --state-hover-filled: var(--state-hover-accent);
+    --state-hover-filled-text: var(--accent);
+}
+
+/*
+ * Material: inspired by Material Design 3's shape scale, tonal surfaces, elevation levels and state layers.
+ * Fonts come from local stacks only; Roboto is used when the device has it.
+ */
+:root[data-design="material"] {
+    /* Shape: extra-small 4, small 8, medium 12 and large 16; fully rounded buttons and chips. */
+    --radius-xsmall: 0.25rem;
+    --radius-small: 0.5rem;
+    --radius: 0.75rem;
+    --radius-large: 1rem;
+    --radius-pill: 999px;
+    --radius-button: var(--radius-pill);
+    --radius-field: var(--radius-xsmall);
+    --radius-card: var(--radius);
+
+    /* Tonal surfaces: cards carry a light tint of the palette's accent. */
+    --surface-card: color-mix(in srgb, var(--accent) 5%, var(--surface));
+
+    /* Elevation levels 1-3: a tight key shadow under a softer ambient one. */
+    --elevation-1: 0 1px 2px var(--shadow), 0 1px 3px 1px var(--shadow);
+    --elevation-2: 0 1px 2px var(--shadow), 0 2px 6px 2px var(--shadow);
+    --elevation-3: 0 1px 3px var(--shadow), 0 4px 8px 3px var(--shadow);
+    --elevation-bar: 0 -1px 3px var(--shadow);
+    --elevation-sheet: 0 -1px 3px var(--shadow), 0 -4px 8px 3px rgb(0 0 0 / 0.15);
+
+    /* Typography: regular headlines and medium titles. */
+    --font-body: Roboto, system-ui, sans-serif;
+    --heading-weight: 400;
+    --subheading-weight: 500;
+
+    /* Density: 40px buttons and 48px touch targets. */
+    --control-height-small: 2rem;
+    --control-height: 2.5rem;
+    --control-height-large: 3rem;
+    --control-padding: 0.5rem 0.75rem;
+    --touch-target: 48px;
+
+    /* Focus: a thicker ring set close to the control. */
+    --focus-ring-width: 3px;
+    --focus-ring-offset: 2px;
+
+    /* State layers: 8% hover and 12% pressed overlays of the content color. */
+    --state-hover: color-mix(in srgb, var(--text) 8%, var(--surface));
+    --state-pressed: color-mix(in srgb, var(--text) 12%, var(--surface));
+    --state-hover-accent: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    --state-hover-filled: color-mix(in srgb, var(--on-accent) 8%, var(--accent));
+    --state-hover-filled-text: var(--on-accent);
 }

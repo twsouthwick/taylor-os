@@ -5,8 +5,8 @@
     min-width: 0;
     padding: 0.9rem 1rem;
     border: 1px solid var(--line);
-    border-radius: var(--radius-small);
-    background: var(--surface);
+    border-radius: var(--radius-card);
+    background: var(--surface-card);
 }
 
 .pane-card h3 {

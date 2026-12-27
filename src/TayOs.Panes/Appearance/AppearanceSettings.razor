@@ -1,8 +1,23 @@
 @namespace TayOs.Components.Panes.Appearance
 @using Microsoft.AspNetCore.Components.Forms
-@inherits PaneControlComponent
+@using Microsoft.AspNetCore.Components.Web
+@inherits PaneControlComponent<AppearanceModel>
 
-<theme-picker></theme-picker>
+<div class="appearance-pickers">
+    <theme-picker></theme-picker>
+    @if (Model.Design is { } design)
+    {
+        <label class="design-picker">
+            <span>Design</span>
+            <select aria-busy="@(design.Saving ? "true" : null)" @bind:get="design.Selected" @bind:set="design.Change.InvokeAsync">
+                @foreach (var style in design.Styles)
+                {
+                    <option value="@style.Id">@style.DisplayName</option>
+                }
+            </select>
+        </label>
+    }
+</div>
 <form method="post" action="auth/sign-out">
     <AntiforgeryToken />
     <button type="submit">Sign out</button>

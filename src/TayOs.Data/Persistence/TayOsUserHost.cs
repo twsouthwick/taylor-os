@@ -25,6 +25,8 @@ internal sealed class TayOsUserHost(IServiceProvider services, IEnumerable<Integ
         var user = new BuiltUser(id, changes, features);
         features.Set<IUserProviders>(new UserProviders(user, providers.ToDictionary(provider => provider.Id, StringComparer.Ordinal),
             services.GetRequiredService<IOwnerChangePublisher>()));
+        if (services.GetService<DesignStyleCatalog>() is { } designs)
+            features.Set<IUserDesign>(new UserDesign(user, designs, services.GetRequiredService<IOwnerChangePublisher>()));
         if (services.GetService<IFeatureChain<IUserFeatureContext>>() is { } chain)
         {
             await chain.AddFeaturesAsync(new Context(user, services), ct);

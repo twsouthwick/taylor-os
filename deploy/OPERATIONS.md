@@ -170,6 +170,12 @@ Provider configuration is separate from consent. After configuration, each signe
 does not remove saved accounts, feeds, or places. GitHub Copilot and embeddings have independent
 choices.
 
+### Design style
+
+Each signed-in owner picks a design style in **Settings → Appearance**. It's saved in the
+`dashboard_preferences` table and follows the owner across browsers. Existing owners start in
+Taylor; the migration adds the table without backfilling rows. The color theme stays in each browser.
+
 ### Hosted Weather
 
 Weather is off by default. Set `Weather__AllowNonCommercialOpenMeteo=true` on the web host only

@@ -1,0 +1,57 @@
+@using TayOs.Services
+@using Microsoft.Extensions.Primitives
+@implements IDisposable
+@inject IJSRuntime JS
+@inject ILogger<DesignStyleSync> Logger
+
+@code {
+    // The document renders the owner's saved style before first paint; this keeps an open dashboard in step with
+    // later saves from this or any other session without reloading the page.
+    private IDisposable? _watch;
+    private bool _disposed;
+
+    [CascadingParameter]
+    private ITayOsUser? User { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (User?.Features.Get<IUserDesign>() is null || !RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        var changes = User.Changes;
+        _watch = ChangeToken.OnChange(() => changes.Watch(IUserDesign.Changed), () => _ = InvokeAsync(ApplyAsync));
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (_disposed || User is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var style = await User.Design.GetAsync(CancellationToken.None);
+            if (!_disposed)
+            {
+                await JS.InvokeVoidAsync("taylorOs.applyDesign", style.Id);
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // There is no document to restyle after the circuit disconnects.
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning("Could not apply the owner's design style ({FailureType}).", ex.GetType().Name);
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _watch?.Dispose();
+    }
+}

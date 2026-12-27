@@ -38,7 +38,8 @@ internal static class DashboardRegistration
                 .AddOwnerCircuitFilter()
                 .AddDashboardOrigins()
                 .AddPaneNotifications()
-                .AddCardImages();
+                .AddCardImages()
+                .AddDesignStyles();
             // Compose panes after all module registrations, but before the container validates their inputs.
             builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
             {
