@@ -663,12 +663,13 @@ error states in the pane rather than publishing them as toasts.
 
 Register a Settings section with `AddSettingsSection<TSection>()` from the owning
 `Add<Pane>PaneInputs()` extension. Derive its descriptor from `SettingsSectionView<TControl>`
-and its controller from `ControlPane`, just like a reader. The Settings pane in Manage lists
-sections in registration order and opens the first section from the rail. Each section has a
+and its controller from `ControlPane`, just like a reader. `/settings` lists sections in
+registration order using each section's icon, title and optional `Summary`. The index stays
+beside the section on desktop; at widths up to 56rem or on a coarse pointer, the section shows
+a back link instead. Section controls still render in `PaneControlShell`. Each section has a
 `/settings/{section}` route; `DetailRoutes` are relative to that route and bind detail IDs to
 `PaneDestination.ItemId`. Use `SettingsPaneView.Destination` with `PaneRoutes.Href` or
-`PaneNavigation.Navigate` to link to a section or detail. The section selector and controller
-controls render in the same `PaneControlShell`.
+`PaneNavigation.Navigate` to link to a section or detail.
 
 `IPaneView.Visibility` defaults to `PaneVisibility.Always`. For a source-dependent reader, declare
 `PaneVisibility.WhenUserHas<T>()` or `WhenUserHas<THost, TFeature>()` and supply the existing
@@ -1028,7 +1029,7 @@ generates it. For a non-isolated run, find `Parameters:authelia-password` with
 `dotnet user-secrets list --project src/TayOs.AppHost` (this also prints other AppHost secrets).
 To replace the default account, configure `Authelia:Users` entries with `Username`,
 `DisplayName`, and `Email`. These local accounts share the `authelia-password` parameter.
-The sign-in name in the dashboard masthead opens personal Settings, where you can change
+The sign-in name in the dashboard masthead opens the Settings index. Under Appearance you can change
 the browser-local theme and your account's design style, or sign out. The dashboard's Manage panes stay in the dashboard.
 The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.

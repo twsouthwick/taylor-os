@@ -87,9 +87,23 @@ public sealed class PaneRoutesTests
         Assert.Null(_routes.Match("mail/inbox"));
     }
 
+    [Fact]
+    public void SettingsOpensItsIndexInsteadOfTheFirstSection()
+    {
+        var view = new SettingsPaneView([new AccountsSection(new(new Dictionary<string, AccountProvider>()))]);
+        var routes = new PaneRoutes([view]);
+        var index = new PaneDestination("settings");
+
+        Assert.Equal(index, view.LandingDestination);
+        Assert.Equal(index, routes.Match("settings"));
+        Assert.Equal("./settings", routes.Href(index));
+        Assert.Equal("./settings", routes.LandingHref("settings"));
+    }
+
     [Theory]
     [InlineData("", "./#dashboard-heading")]
     [InlineData("mail/analysis", "./mail/analysis#dashboard-heading")]
+    [InlineData("settings", "./settings#dashboard-heading")]
     [InlineData("settings/accounts", "./settings/accounts#dashboard-heading")]
     [InlineData("settings/accounts/add", "./settings/accounts#dashboard-heading")]
     [InlineData("//outside.test", "./settings/accounts#dashboard-heading")]

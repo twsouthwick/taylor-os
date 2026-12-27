@@ -74,9 +74,10 @@ public sealed class TodaySetupBrowserTests
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
         var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
         var current = sections.GetByRole(AriaRole.Link, new() { Name = "Providers" });
-        await Expect(current).ToHaveAttributeAsync("aria-current", "page");
-        if (width < 600)
+        if (width <= 896)
             await AssertPhoneNavigationAsync();
+        else
+            await Expect(current).ToHaveAttributeAsync("aria-current", "page");
 
         var samples = page.GetByRole(AriaRole.Region, new() { Name = "Development samples" });
         var sample = samples.GetByRole(AriaRole.Switch, new() { Name = "Fixture samples" });
@@ -95,7 +96,7 @@ public sealed class TodaySetupBrowserTests
         Assert.True(bounds.Width >= 44 && bounds.Height >= 44);
         Assert.True((await firstFeature.Locator("..").BoundingBoxAsync())!.X > bounds.X);
         await AssertNoGapsAsync(page, width);
-        if (width < 600)
+        if (width <= 896)
         {
             var groups = page.Locator(".provider-group");
             var first = (await groups.First.BoundingBoxAsync())!;
@@ -105,10 +106,8 @@ public sealed class TodaySetupBrowserTests
         else
         {
             var maxWidth = await page.EvaluateAsync<double>("48 * parseFloat(getComputedStyle(document.documentElement).fontSize)");
-            Assert.InRange((await samples.BoundingBoxAsync())!.Width, maxWidth - 1, maxWidth + 1);
-            await page.SetViewportSizeAsync(360, 850);
-            await sections.EvaluateAsync("menu => menu.scrollIntoView({block: 'start'})");
-            // Do not focus the chip: that would scroll the row even without the resize observer.
+            Assert.True((await samples.BoundingBoxAsync())!.Width <= maxWidth + 1);
+            await page.SetViewportSizeAsync(896, 850);
             await AssertPhoneNavigationAsync();
         }
 
@@ -119,10 +118,15 @@ public sealed class TodaySetupBrowserTests
 
         async Task AssertPhoneNavigationAsync()
         {
-            Assert.InRange((await sections.BoundingBoxAsync())!.Height, 44, 56);
-            Assert.Equal("none", await current.EvaluateAsync<string>("link => getComputedStyle(link).textDecorationLine"));
-            await Expect(current).ToBeInViewportAsync(new() { Ratio = .99f });
-            Assert.True(await sections.EvaluateAsync<bool>("menu => menu.scrollLeft > 0"));
+            var back = page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Settings", Exact = true });
+            await Expect(sections).ToBeHiddenAsync();
+            await back.PressAsync("Enter");
+            await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings").AbsoluteUri);
+            await Expect(current).ToBeVisibleAsync();
+            Assert.True((await current.BoundingBoxAsync())!.Height >= 44);
+            await current.PressAsync("Enter");
+            await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/providers").AbsoluteUri);
+            await Expect(sections).ToBeHiddenAsync();
         }
     }
 
@@ -235,12 +239,20 @@ public sealed class TodaySetupBrowserTests
     private static async Task AssertSettingsKeyboardAsync(IPage page, Uri origin, int width)
     {
         var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
+        var back = page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Settings", Exact = true });
+        var phone = width <= 896;
+        if (phone)
+        {
+            await back.PressAsync("Enter");
+            await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings").AbsoluteUri);
+        }
+
         var accounts = sections.GetByRole(AriaRole.Link, new() { Name = "Accounts" });
         var weather = sections.GetByRole(AriaRole.Link, new() { Name = "Weather places" });
         var news = sections.GetByRole(AriaRole.Link, new() { Name = "News sources" });
         var appearance = sections.GetByRole(AriaRole.Link, new() { Name = "Appearance" });
         Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
-        if (width == 375)
+        if (phone)
             Assert.True((await weather.BoundingBoxAsync())?.Height >= 44);
         await accounts.FocusAsync();
         await page.Keyboard.PressAsync("Tab");
@@ -253,15 +265,27 @@ public sealed class TodaySetupBrowserTests
         await Expect(news).ToBeFocusedAsync();
         await page.Keyboard.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/news").AbsoluteUri);
-        await Expect(news).ToHaveAttributeAsync("aria-current", "page");
-        await appearance.FocusAsync();
+        if (phone)
+        {
+            await Expect(sections).ToBeHiddenAsync();
+            await back.FocusAsync();
+        }
+        else
+        {
+            await Expect(news).ToHaveAttributeAsync("aria-current", "page");
+            await appearance.FocusAsync();
+        }
         await page.Keyboard.PressAsync("Tab");
         await Expect(page.GetByLabel("Feed URL", new() { Exact = true })).ToBeFocusedAsync();
         Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
         await page.GoBackAsync();
-        await Expect(page.GetByLabel("City or postal code", new() { Exact = true })).ToBeVisibleAsync();
+        if (phone)
+            await Expect(sections).ToBeVisibleAsync();
+        else
+            await Expect(page.GetByLabel("City or postal code", new() { Exact = true })).ToBeVisibleAsync();
         await page.GoForwardAsync();
-        await Expect(news).ToHaveAttributeAsync("aria-current", "page");
+        if (!phone)
+            await Expect(news).ToHaveAttributeAsync("aria-current", "page");
         await Expect(page.GetByLabel("Feed URL", new() { Exact = true })).ToBeVisibleAsync();
     }
 

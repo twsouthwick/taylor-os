@@ -15,8 +15,7 @@ public sealed class SettingsPaneView(IEnumerable<ISettingsSection> sections) : I
     public string Title => "Settings";
     public string Icon => "⚙";
     public PaneGroup Group => PaneGroup.Manage;
-    public bool HasRootRoute => false;
-    public PaneDestination LandingDestination => new(PaneId, _sections.FirstOrDefault()?.Id);
+    public PaneDestination LandingDestination => new(PaneId);
 
     public static PaneDestination Destination(string section, string? detail = null) => new(PaneId, section, ItemId: detail);
 

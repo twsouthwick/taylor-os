@@ -26,6 +26,7 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
 
     public override string Id => AccountSetupLinks.Section;
     public override string Title => "Accounts";
+    public override string Summary => "Connect mail, calendar and task accounts";
     public override string Icon => "◉";
     public override IReadOnlyList<PaneDetailRoute> DetailRoutes { get; } = [PaneDetailRoute.ForSection(AccountSetupLinks.AddSection)];
     public override UserFeatureRequirement ConfiguredWhen { get; } =

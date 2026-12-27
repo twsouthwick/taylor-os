@@ -31,7 +31,7 @@ public sealed class DashboardSettingsTests
         var layout = ui.Render<CascadingValue<Task<AuthenticationState>>>(parameters => parameters
             .Add(cascade => cascade.Value, Task.FromResult(new AuthenticationState(principal)))
             .AddChildContent<MainLayout>());
-        var link = layout.Find("header a[href='./settings/appearance']");
+        var link = layout.Find("header a[href='./settings']");
 
         Assert.Equal(text, link.TextContent.Trim());
         Assert.Equal(label, link.GetAttribute("aria-label"));
@@ -181,7 +181,7 @@ public sealed class DashboardSettingsTests
     }
 
     [Fact]
-    public void SettingsRendersFakeSectionsInRegistrationOrderAndBindsDetails()
+    public void SettingsIndexAndSectionDetailsUseTheSameDashboardPane()
     {
         using var ui = new BunitContext();
         ui.AddDashboardShell();
@@ -189,20 +189,22 @@ public sealed class DashboardSettingsTests
             .AddSettingsSection<SecondSection>().AddPaneView<SettingsPaneView>();
         var routes = ui.Services.GetRequiredService<PaneRoutes>();
         var tabs = ui.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
-        Assert.Equal("./settings/second", routes.LandingHref("settings"));
         Assert.Null(routes.Match("settings/first/unknown"));
         Assert.Equal(new("settings", "first", ItemId: "edit"), routes.Match("settings/first/edit"));
 
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
-        navigation.NavigateTo("settings/first/edit");
+        navigation.NavigateTo("settings");
         var shell = ui.Render<DashboardShell>(parameters => parameters.Add(component => component.Tabs, tabs));
         Assert.Equal(["Second", "First"], shell.FindAll("nav[aria-label='Settings sections'] a").Select(link => link.TextContent.Trim()));
-        Assert.Equal("First", shell.Find("[aria-current=page]").TextContent.Trim());
+        Assert.Empty(shell.FindAll("[aria-label='Main content']"));
+
+        navigation.NavigateTo("settings/first/edit");
+        Assert.Equal("First", shell.Find(".settings-sections [aria-current=page]").TextContent.Trim());
         Assert.Equal("Selected detail: edit", shell.Find("[aria-label='Main content']").TextContent);
 
         navigation.NavigateTo("settings/second");
         Assert.Equal("Selected detail: none", shell.Find("[aria-label='Main content']").TextContent);
-        Assert.Equal("Second", shell.Find("[aria-current=page]").TextContent.Trim());
+        Assert.Equal("Second", shell.Find(".settings-sections [aria-current=page]").TextContent.Trim());
     }
 
     private static BunitContext CreateDashboardContext()

@@ -23,6 +23,7 @@ public sealed class NewsSourcesSection : SettingsSectionView<NewsSourcesSettings
 
     public override string Id => SectionId;
     public override string Title => "News sources";
+    public override string Summary => "Manage followed feeds and publisher sign-ins";
     public override string Icon => "▤";
     public override UserFeatureRequirement ConfiguredWhen { get; } =
         UserFeatureRequirement.Any<IFeedSource>(NewsPaneView.RefreshFeedsAsync);

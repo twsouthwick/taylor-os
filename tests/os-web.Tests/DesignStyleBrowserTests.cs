@@ -44,15 +44,21 @@ public sealed class DesignStyleBrowserTests
         var designs = new FakeDesignStyles();
         await using var app = await StartAsync(designs);
         var origin = new Uri(app.Urls.Single());
+        var settings = new Uri(origin, "/settings").AbsoluteUri;
         var appearance = new Uri(origin, "/settings/appearance").AbsoluteUri;
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var viewport = new ViewportSize { Width = width, Height = 850 };
 
         var page = await OpenAsync(browser, origin, Alice, viewport);
-        Assert.Contains("data-design=\"taylor\"", await (await page.GotoAsync(appearance))!.TextAsync());
+        Assert.Contains("data-design=\"taylor\"", await (await page.GotoAsync(settings))!.TextAsync());
         await ReadyAsync(page);
+        var index = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
+        var appearanceLink = index.GetByRole(AriaRole.Link, new() { Name = "Appearance", Exact = true });
         var design = page.GetByLabel("Design");
+        await Expect(design).ToHaveCountAsync(0);
+        await appearanceLink.ClickAsync();
+        await Expect(page).ToHaveURLAsync(appearance);
         await Expect(design).ToHaveValueAsync("taylor");
 
         await design.SelectOptionAsync(style);
@@ -62,9 +68,29 @@ public sealed class DesignStyleBrowserTests
         // Both styles use the extra-small shape for selects.
         await Expect(design).ToHaveCSSAsync("border-top-left-radius", "4px");
 
+        var back = page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Settings", Exact = true });
+        if (width <= 896)
+        {
+            await Expect(appearanceLink).ToHaveCountAsync(0);
+            await Expect(back).ToBeVisibleAsync();
+            await page.Locator("main.tab-panel").EvaluateAsync("panel => { panel.tabIndex = -1; panel.focus(); }");
+            await page.Keyboard.PressAsync("Tab");
+            await Expect(back).ToBeFocusedAsync();
+            await page.Keyboard.PressAsync("Enter");
+            await Expect(page).ToHaveURLAsync(settings);
+            await Expect(design).ToHaveCountAsync(0);
+        }
+        else
+        {
+            await Expect(back).ToHaveCountAsync(0);
+            await Expect(appearanceLink).ToHaveAttributeAsync("aria-current", "page");
+            var sidebar = (await index.BoundingBoxAsync())!;
+            var section = (await page.GetByRole(AriaRole.Region, new() { Name = "Appearance" }).BoundingBoxAsync())!;
+            Assert.True(sidebar.X + sidebar.Width < section.X);
+        }
+
         // Interactive navigation keeps the style the server rendered.
-        await page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })
-            .GetByRole(AriaRole.Link, new() { Name = "Other" }).ClickAsync();
+        await index.GetByRole(AriaRole.Link, new() { Name = "Other" }).ClickAsync();
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/other").AbsoluteUri);
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
 

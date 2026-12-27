@@ -19,8 +19,6 @@ internal static class DashboardTestSetup
         ui.SetupCardPreferences();
         // Panes lay out wide, keeping list and detail side by side.
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
-        ui.JSInterop.SetupModule("./_content/TayOs.Panes/settings.js")
-            .SetupModule("connect", _ => true).SetupVoid("disconnect").SetVoidResult();
         ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
         var module = ui.JSInterop.SetupModule("./dashboard-navigation.js");
         var client = module.SetupModule("connect", _ => true);

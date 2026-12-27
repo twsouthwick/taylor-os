@@ -221,6 +221,7 @@ public sealed class PaneViewRegistrationTests
             .Add(component => component.ShowActivePane, false));
         Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agent activity", "Queue", "Settings"]),
             shell.FindAll("nav[aria-label='Dashboard navigation'] a").Select(entry => entry.TextContent.Trim()));
+        Assert.Equal("Settings", shell.Find("#pane-list a[href='./settings']").TextContent.Trim());
         Assert.Equal(["Main panes", "Manage"],
             shell.FindAll("#pane-list > [role=group]").Select(group => group.GetAttribute("aria-label")));
         Assert.Equal("true", shell.Find("#pane-list [aria-label=Manage] > :first-child.pane-divider").GetAttribute("aria-hidden"));
@@ -311,7 +312,6 @@ public sealed class PaneViewRegistrationTests
     [InlineData("news/setup")]
     [InlineData("accounts")]
     [InlineData("accounts/add")]
-    [InlineData("settings")]
     public void RetiredRoutesDoNotMatchEvenWhenTheirModulesAreEnabled(string path)
     {
         using var context = new BunitContext();
@@ -324,6 +324,7 @@ public sealed class PaneViewRegistrationTests
     [InlineData("today", "Today")]
     [InlineData("queue", "Queue")]
     [InlineData("tasks", "Tasks")]
+    [InlineData("settings", "Settings")]
     public async Task CanonicalPathOpensItsPaneEvenWhenItIsNotFirst(string path, string title)
     {
         await using var context = new BunitContext();
