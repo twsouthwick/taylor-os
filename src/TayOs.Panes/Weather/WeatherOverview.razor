@@ -1,6 +1,26 @@
 @inherits PaneControlComponent<WeatherOverviewControl>
 
 <PaneCard Title="Weather overview" HeadingId="weather-overview-title">
+    <ul class="weather-overview__places" aria-label="Conditions at saved places">
+        @foreach (var place in Model.Places)
+        {
+            <li @key="place.Location.Id">
+                <button type="button" class="weather-overview__place" data-alert-severity="@place.AlertSeverity"
+                        @onclick="() => Model.Select.InvokeAsync(place.Location.Id)">
+                    <strong class="weather-overview__place-name">@place.FullName</strong>
+                    <span class="weather-overview__temperature">@TemperatureLabel(place)</span>
+                    @if (place.Condition is not null)
+                    {
+                        <WeatherConditionLabel Condition="place.Condition" IsDay="place.IsDay" />
+                    }
+                    @if (place.AlertSeverity is { } severity)
+                    {
+                        <span class="weather-overview__alert" data-alert-severity="@severity">! @severity alert</span>
+                    }
+                </button>
+            </li>
+        }
+    </ul>
     @if (_interactive && !_outlineFailed && Model.Places.Count > 0)
     {
         var map = new WeatherOverviewMap(Model.Places);
@@ -72,21 +92,6 @@
         <p role="status" data-state="weather-overview-map-unavailable">The map is unavailable. You can still open a place from the list.</p>
     }
 
-    <ul class="weather-overview__places" aria-label="Conditions at saved places">
-        @foreach (var place in Model.Places)
-        {
-            <li @key="place.Location.Id">
-                <button type="button" class="weather-overview__place" @onclick="() => Model.Select.InvokeAsync(place.Location.Id)">
-                    <strong>@place.FullName</strong>
-                    <span>@TemperatureLabel(place)</span>
-                    @if (place.AlertSeverity is { } severity)
-                    {
-                        <span class="weather-overview__alert" data-alert-severity="@severity">! @severity alert</span>
-                    }
-                </button>
-            </li>
-        }
-    </ul>
 </PaneCard>
 
 @code {

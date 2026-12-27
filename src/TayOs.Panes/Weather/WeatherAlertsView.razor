@@ -9,17 +9,17 @@
         @foreach (var alert in Model.Alerts)
         {
             <li @key="alert.Id" class="weather-alerts__alert" data-severity="@alert.Severity">
-                <h4 class="weather-alerts__event">
-                    <span>@alert.Event</span>
+                <div class="weather-alerts__summary">
                     <StatusChip Tone="Tone(alert.Severity)">@Severity(alert.Severity)</StatusChip>
-                </h4>
-                <p class="weather-alerts__when">@When(alert)</p>
-                @if (!string.IsNullOrWhiteSpace(alert.Headline))
-                {
-                    <p class="weather-alerts__headline">@alert.Headline</p>
-                }
+                    <h4 class="weather-alerts__event">@alert.Event</h4>
+                    <p class="weather-alerts__when">@When(alert)</p>
+                </div>
                 <details class="weather-alerts__details">
                     <summary>Details<span class="visually-hidden"> for @alert.Event</span></summary>
+                    @if (!string.IsNullOrWhiteSpace(alert.Headline))
+                    {
+                        <p class="weather-alerts__headline">@WeatherFormat.SentenceCase(alert.Headline)</p>
+                    }
                     @if (!string.IsNullOrWhiteSpace(alert.Description))
                     {
                         <p class="weather-alerts__text">@alert.Description</p>
@@ -75,14 +75,13 @@
 
     private static DateTimeOffset? Start(WeatherAlert alert) => alert.Effective;
 
-    /// <summary>When the alert starts and ends, in words: "Until Tue 22 Dec 11:00" or "From … until …".</summary>
+    /// <summary>When the alert ends: "Until Tue 22 Dec 11:00", or "From … until …" for one that hasn't started.</summary>
     private string When(WeatherAlert alert)
     {
-        var end = alert.Ends ?? alert.Expires;
-        var until = end is { } time ? $"until {Format(time)}" : "until further notice";
-        return Start(alert) is { } start && start > Model.Now
-            ? $"From {Format(start)} {until}"
-            : $"In effect {until}";
+        var end = (alert.Ends ?? alert.Expires) is { } time ? Format(time) : null;
+        if (Start(alert) is { } start && start > Model.Now)
+            return $"From {Format(start)} until {end ?? "further notice"}";
+        return end is null ? "Until further notice" : $"Until {end}";
     }
 
     private string Format(DateTimeOffset time) => Model.TimeZone is { } zone

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using TayOs.Models;
+using TayOs.Weather;
 
 namespace TayOs.Components.Panes.Weather;
 
@@ -31,7 +32,11 @@ public sealed record WeatherTabsControl(IReadOnlyList<WeatherPlaceTab> Places, l
 public sealed record WeatherOverviewControl(IReadOnlyList<WeatherOverviewPlace> Places, EventCallback<long> Select);
 
 public sealed record WeatherOverviewPlace(WeatherLocation Location, string Name, string FullName, string Temperature,
-    bool IsStale, AlertSeverity? AlertSeverity);
+    bool IsStale, AlertSeverity? AlertSeverity)
+{
+    public WeatherCondition? Condition { get; init; }
+    public bool? IsDay { get; init; }
+}
 
 public sealed record WeatherConditionsControl(string Place, CurrentWeather? Current, bool IsStale)
 {
@@ -78,4 +83,10 @@ public sealed record WeatherRadarControl(long PlaceId, string Place, RadarReport
     public bool IsStale { get; init; }
 }
 
-public sealed record WeatherUnitControl(TemperatureUnit Unit, bool Busy, EventCallback<TemperatureUnit> Changed);
+/// <summary>
+/// The units shown. <see cref="IsDefault"/> marks the browser locale's default, shown until the owner picks units.
+/// </summary>
+public sealed record WeatherUnitControl(TemperatureUnit Unit, bool Busy, EventCallback<TemperatureUnit> Changed)
+{
+    public bool IsDefault { get; init; }
+}

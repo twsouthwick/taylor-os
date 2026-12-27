@@ -5,15 +5,20 @@
 
 .weather-alerts__list {
     display: grid;
-    gap: 0.75rem;
+    gap: 0.4rem;
     margin: 0;
     padding: 0;
     list-style: none;
 }
 
+/* A compact row: severity, event and end time, with Details at the end of the row. Opened details take the full width. */
 .weather-alerts__alert {
     --alert-tone: var(--accent);
-    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.75rem;
+    padding: 0.35rem 0.75rem;
     border: 1px solid color-mix(in srgb, var(--alert-tone) 45%, var(--line));
     border-inline-start: 0.4rem solid var(--alert-tone);
     border-radius: var(--radius-small, 0.5rem);
@@ -29,27 +34,40 @@
     --alert-tone: var(--warning);
 }
 
-.weather-alerts__event {
+.weather-alerts__summary {
     display: flex;
-    align-items: baseline;
+    flex: 1 1 12rem;
     flex-wrap: wrap;
-    gap: 0.5rem;
+    align-items: baseline;
+    gap: 0.1rem 0.5rem;
+    min-inline-size: 0;
+}
+
+.weather-alerts__event {
     margin: 0;
-    font-size: 1.05rem;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
 }
 
 .weather-alerts__when {
-    margin: 0.3rem 0 0;
-    font-weight: 600;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.9rem;
 }
 
 .weather-alerts__headline {
     margin: 0.35rem 0 0;
+    font-weight: 600;
     overflow-wrap: anywhere;
 }
 
 .weather-alerts__details {
-    margin-block-start: 0.5rem;
+    flex: none;
+}
+
+.weather-alerts__details[open] {
+    flex-basis: 100%;
+    padding-block-end: 0.35rem;
 }
 
 .weather-alerts__details summary {

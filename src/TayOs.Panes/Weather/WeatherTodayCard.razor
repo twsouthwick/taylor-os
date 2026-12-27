@@ -7,6 +7,7 @@
 @inject IPaneFailures Failures
 @inject ILogger<WeatherTodayCard> Logger
 @inject PaneRoutes PaneRoutes
+@inject Microsoft.JSInterop.IJSRuntime Js
 
 @* Without a saved place, Today offers Weather setup instead of this card. *@
 @if (!_loading && _failure is null && !_hasPlaces)
@@ -71,7 +72,7 @@
             {
                 <p class="weather-today__now">
                     <span class="weather-today__sky"><WeatherConditionLabel Condition="current.Condition" IsDay="current.IsDay" /></span>
-                    <span class="weather-today__temperature"><span class="visually-hidden">Temperature </span>@WeatherFormat.Temperature(current.Temperature, _unit, whole: true)</span>
+                    <span class="weather-today__temperature"><span class="visually-hidden">Temperature </span>@WeatherFormat.Temperature(current.Temperature, Unit, whole: true)</span>
                     @if (Clock.GetUtcNow() - current.ModelTime >= WeatherTab.StaleAfter)
                     {
                         <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
@@ -85,8 +86,8 @@
             if (Today is { } day)
             {
                 <dl class="weather-today__facts">
-                    <div><dt>High</dt><dd>@WeatherFormat.Temperature(day.High, _unit, whole: true)</dd></div>
-                    <div><dt>Low</dt><dd>@WeatherFormat.Temperature(day.Low, _unit, whole: true)</dd></div>
+                    <div><dt>High</dt><dd>@WeatherFormat.Temperature(day.High, Unit, whole: true)</dd></div>
+                    <div><dt>Low</dt><dd>@WeatherFormat.Temperature(day.Low, Unit, whole: true)</dd></div>
                     <div><dt>Precipitation</dt><dd>@WeatherFormat.Percent(day.PrecipitationChance)</dd></div>
                 </dl>
             }
@@ -97,7 +98,7 @@
             if (_report?.Forecast is { } forecast)
             {
                 <h4 id="weather-today-hours-title" class="weather-today__hours-title">Next hours</h4>
-                <WeatherHourlyStrip Hours="NextHours(forecast)" Zone="forecast.TimeZone" Unit="_unit" Now="Clock.GetUtcNow()"
+                <WeatherHourlyStrip Hours="NextHours(forecast)" Zone="forecast.TimeZone" Unit="Unit" Now="Clock.GetUtcNow()"
                                     HeadingId="weather-today-hours-title" Compact />
             }
         }
@@ -125,7 +126,8 @@
     private SavedWeatherPlace? _place;
     private Summary? _report;
     private AlertReport? _alerts;
-    private TemperatureUnit _unit;
+    private TemperatureUnit? _unitChoice, _localeUnit;
+    private TemperatureUnit Unit => WeatherUnits.Effective(_unitChoice, _localeUnit);
     private WorkItemProgress? _queuedRefresh;
     private string? _activeRefreshId;
     private bool _queuing, _refreshFailed, _forecastAttempted;
@@ -203,7 +205,18 @@
 
     protected override void OnAfterRender(bool firstRender)
     {
-        if (firstRender) _ = UpdateFreshnessAsync();
+        if (!firstRender) return;
+        _ = UpdateFreshnessAsync();
+        _ = ReadLocaleUnitAsync();
+    }
+
+    private async Task ReadLocaleUnitAsync()
+    {
+        var ct = _lifetime.Token;
+        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Js, Logger, ct);
+        if (ct.IsCancellationRequested || unit == _localeUnit) return;
+        _localeUnit = unit;
+        await InvokeAsync(StateHasChanged);
     }
 
     // Redraws without refetching so staleness and the place's current day keep up while Today stays open.
@@ -271,7 +284,7 @@
                     alerts = await ReadAlertsAsync(place.Location, ct);
             }
             ct.ThrowIfCancellationRequested();
-            (_hasPlaces, _place, _unit, _report, _alerts, _weatherUnavailable, _failure)
+            (_hasPlaces, _place, _unitChoice, _report, _alerts, _weatherUnavailable, _failure)
                 = (places.Count > 0, place, unit, report, alerts, weatherUnavailable, null);
             _forecastAttempted = forecastAttempted;
         }

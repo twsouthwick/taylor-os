@@ -1,6 +1,10 @@
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
 @inherits PaneControlComponent<WeatherTabsControl>
+@inject IJSRuntime Js
+@inject ILogger<WeatherPlaceTabs> Logger
 
-<nav class="weather-tabs" aria-label="Saved places">
+<nav class="weather-tabs" aria-label="Saved places" @ref="_strip">
     <ul class="weather-tabs__list">
         <li>
             <button type="button" class="weather-tabs__tab" aria-current="@(Model.Selected is null && !Model.NoneSelected ? "true" : null)"
@@ -31,6 +35,53 @@
 </nav>
 
 @code {
+    private const string Module = "./_content/TayOs.Panes/weather/tabs.js";
+    private ElementReference _strip;
+    private IJSObjectReference? _module;
+    private readonly CancellationTokenSource _lifetime = new();
+    private (long? Selected, int Count)? _revealed;
+
+    // Keeps the current tab in view when the strip first renders, when the choice changes and when places are added or removed.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var state = (Model.Selected, Model.Places.Count);
+        if (!firstRender && _revealed == state) return;
+        _revealed = state;
+        try
+        {
+            if (_module is null)
+            {
+                _module = await Js.InvokeAsync<IJSObjectReference>("import", _lifetime.Token, Module);
+                await _module.InvokeVoidAsync("track", _lifetime.Token, _strip);
+            }
+            await _module.InvokeVoidAsync("reveal", _lifetime.Token, _strip);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException
+            or OperationCanceledException or TaskCanceledException)
+        {
+            Logger.LogDebug("Could not keep the current weather tab in view ({FailureType}).", ex.GetType().Name);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _lifetime.Cancel();
+        if (_module is { } module) _ = ReleaseAsync(module);
+        base.Dispose(disposing);
+    }
+
+    private async Task ReleaseAsync(IJSObjectReference module)
+    {
+        try
+        {
+            await module.InvokeVoidAsync("untrack", _strip);
+            await module.DisposeAsync();
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or TaskCanceledException)
+        {
+        }
+    }
+
     private static string Label(WeatherPlaceTab place) => place.FullName
         + (place.IsDefault ? ", default place" : "")
         + place.ActiveAlerts switch

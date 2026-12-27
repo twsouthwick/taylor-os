@@ -159,6 +159,19 @@ public sealed class WeatherTodayCardTests
         }
     }
 
+    [Theory]
+    [InlineData("US", null, "50 °F")]
+    [InlineData("DE", null, "10 °C")]
+    [InlineData("US", TemperatureUnit.Celsius, "10 °C")]
+    public async Task WithoutAUnitChoiceTheBrowserRegionPicksTheUnits(string region, TemperatureUnit? choice, string temperature)
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true)) { Unit = choice };
+        await using var context = CreateContext(inputs, region: region);
+        var card = Render(context);
+
+        card.WaitForAssertion(() => Assert.Contains(temperature, card.Find(".weather-today__now").TextContent));
+    }
+
     [Fact]
     public async Task ReloadsOnPreferenceChangesWithoutAnotherProviderRequest()
     {
@@ -302,9 +315,11 @@ public sealed class WeatherTodayCardTests
     private static IRenderedComponent<WeatherTodayCard> Render(BunitContext context) => context.Render<WeatherTodayCard>(parameters => parameters
         .Add(card => card.Context, new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 
-    private static BunitContext CreateContext(WeatherInputsFake inputs, FakeOwnerChanges? changes = null, FakeTimeProvider? clock = null)
+    private static BunitContext CreateContext(WeatherInputsFake inputs, FakeOwnerChanges? changes = null, FakeTimeProvider? clock = null,
+        string? region = null)
     {
         var context = new BunitContext();
+        context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/device.js").Setup<string?>("getRegion").SetResult(region);
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
             .AddSingleton<TimeProvider>(clock ?? new(WeatherFakes.Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId))

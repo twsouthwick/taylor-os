@@ -6,7 +6,8 @@ public interface IWeatherPaneInputs
 {
     Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct);
     Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct);
-    Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
+    /// <summary>The owner's chosen units, or null when they haven't chosen and the pane shows the browser locale's default.</summary>
+    Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct);
     /// <exception cref="TayOs.Services.ProviderDisabledException">The owner has turned off the radar provider.</exception>
     Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct);
 
@@ -28,7 +29,8 @@ public interface IWeatherSettingsInputs
     Task<bool> RenameAsync(long id, string label, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
     Task<bool> SetDefaultAsync(long id, CancellationToken ct);
-    Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
+    /// <summary>The owner's chosen units, or null when they haven't chosen and the pane shows the browser locale's default.</summary>
+    Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct);
     Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
 }
 

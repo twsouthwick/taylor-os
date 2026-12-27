@@ -11,5 +11,11 @@
             </label>
         }
     </fieldset>
-    <small>Applies to Weather and Today.</small>
+    <small>
+        Applies to Weather and Today.
+        @if (Model.IsDefault)
+        {
+            <text> Shown for your browser's region until you choose.</text>
+        }
+    </small>
 </PaneCard>

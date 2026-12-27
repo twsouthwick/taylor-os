@@ -1,5 +1,8 @@
+/* The summaries come first; the map below them is capped at about 180 px tall, or 240 px on wide screens. */
 .weather-overview__map {
     position: relative;
+    max-inline-size: 360px;
+    margin-inline: auto;
     container-type: inline-size;
     isolation: isolate;
     overflow: hidden;
@@ -7,6 +10,12 @@
     border-radius: var(--radius-small);
     background: color-mix(in srgb, var(--accent) 10%, var(--surface));
     touch-action: pan-y pinch-zoom;
+}
+
+@media (min-width: 64rem) {
+    .weather-overview__map {
+        max-inline-size: 480px;
+    }
 }
 
 .weather-overview__outline {
@@ -112,8 +121,9 @@
 
 .weather-overview__places {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
     gap: 0.5rem;
+    margin: 0 0 0.75rem;
     list-style: none;
     padding: 0;
 }
@@ -137,6 +147,19 @@
 .weather-overview__place:hover {
     border-color: var(--accent);
     background: var(--accent-soft);
+}
+
+.weather-overview__place[data-alert-severity] {
+    border-inline-start: 0.3rem solid var(--warning);
+}
+
+.weather-overview__place:is([data-alert-severity="Severe"], [data-alert-severity="Extreme"]) {
+    border-inline-start-color: var(--danger);
+}
+
+.weather-overview__temperature {
+    font-size: 1.25rem;
+    font-weight: 700;
 }
 
 .weather-overview__alert {
