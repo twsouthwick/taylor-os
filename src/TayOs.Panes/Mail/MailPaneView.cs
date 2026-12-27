@@ -41,8 +41,8 @@ public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
         (destination, value) => destination with { Section = value },
         destination => destination.Section == section ? section : null);
 
-    private static PaneRouteParameter AccountAlias() => PaneRouteParameter.Create<string>("accountAlias",
-        (string segment, out string alias) => { alias = segment; return true; },
+    // Aliases outside the safe segment characters, such as sample:test-provider, are encoded so every mailbox has a path.
+    private static PaneRouteParameter AccountAlias() => PaneRouteParameter.Text("accountAlias",
         (destination, alias) => destination with { Account = alias },
         destination => destination.Account);
 

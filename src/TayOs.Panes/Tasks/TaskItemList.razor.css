@@ -1,0 +1,53 @@
+.task-items {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.task-items__row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding-block-end: 0.4rem;
+    border-block-end: 1px solid var(--line);
+    overflow-wrap: anywhere;
+}
+
+.task-items__row:last-child {
+    padding-block-end: 0;
+    border-block-end: none;
+}
+
+/* The title opens the task's notes, so it keeps a full 44px touch target. */
+.task-items__title {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.25rem 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    text-align: start;
+    cursor: pointer;
+}
+
+.task-items__title:hover,
+.task-items__title:focus-visible {
+    text-decoration: underline;
+}
+
+.task-items__title[aria-current="true"] {
+    box-shadow: inset 3px 0 0 var(--accent);
+    padding-inline-start: 0.6rem;
+}
+
+.task-items__status {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}

@@ -53,6 +53,30 @@ public sealed class PaneRoutesTests
         Assert.NotEqual(href, _routes.Href(PaneDestination.MailMessage("another", messageId)));
     }
 
+    [Theory]
+    [InlineData("sample:test-provider", "./mail/accounts/~c2FtcGxlOnRlc3QtcHJvdmlkZXI/messages/")]
+    [InlineData("~home", "./mail/accounts/~fmhvbWU/messages/")]
+    [InlineData("gmail-1", "./mail/accounts/gmail-1/messages/")]
+    public void MailMessageLinksEncodeAliasesThatArentRouteSafe(string alias, string prefix)
+    {
+        var destination = PaneDestination.MailMessage(alias, "m1");
+        var href = _routes.Href(destination)!;
+        Assert.StartsWith(prefix, href);
+        Assert.Equal(destination, _routes.Match(href[2..]));
+
+        var triage = PaneDestination.MailAnalysisMessage(alias, "m1");
+        Assert.Equal(triage, _routes.Match(_routes.Href(triage)![2..]));
+        var briefing = PaneDestination.MailBriefing(alias);
+        Assert.Equal(briefing, _routes.Match(_routes.Href(briefing)![2..]));
+    }
+
+    [Theory]
+    [InlineData("mail/accounts/~Z21haWwtMQ/messages/bTE")]
+    [InlineData("mail/accounts/~/messages/bTE")]
+    [InlineData("mail/accounts/~c2FtcGxl=/messages/bTE")]
+    [InlineData("mail/accounts/~_w/messages/bTE")]
+    public void RejectsNonCanonicalEncodedAliases(string path) => Assert.Null(_routes.Match(path));
+
     [Fact]
     public void MailViewsWithoutAMessageOpenTheirTab()
     {

@@ -59,42 +59,54 @@
         }
         @if (due.Count > 0)
         {
-            <ol class="tasks-today__list" aria-label="Overdue and due-today tasks">
-                @foreach (var task in due.Take(MaxShown))
+            <ul class="tasks-today__groups" aria-label="Overdue and due-today tasks">
+                @* Each list's tasks sit under one source label, in the order their most urgent task comes. *@
+                @foreach (var group in due.Take(MaxShown).GroupBy(task => task.List.Key))
                 {
-                    <li @key="task.Item.Key" class="tasks-today__task">
+                    var first = group.First();
+                    <li @key="group.Key" class="tasks-today__group">
                         @if (CanOpenTasks)
                         {
-                            <button type="button" class="tasks-today__title" @onclick="() => NavigateAsync(TasksDue.TaskDestination(task.Item.Key))">
-                                @task.Item.Fields.Title
+                            <button type="button" class="tasks-today__source"
+                                    aria-label="@($"Open {first.Source.DisplayName} / {first.List.Name} in Tasks")"
+                                    @onclick="() => NavigateAsync(TasksDue.ListDestination(group.Key))">
+                                @first.Source.DisplayName · @first.List.Name
                             </button>
                         }
                         else
                         {
-                            <span class="tasks-today__title">@task.Item.Fields.Title</span>
+                            <span class="tasks-today__source">@first.Source.DisplayName · @first.List.Name</span>
                         }
-                        <span class="tasks-today__meta">
-                            @if (task.Overdue)
+                        <ol class="tasks-today__list">
+                            @foreach (var task in group)
                             {
-                                <StatusChip Tone="StatusTone.Warning">Overdue</StatusChip>
+                                <li @key="task.Item.Key" class="tasks-today__task">
+                                    @if (CanOpenTasks)
+                                    {
+                                        <button type="button" class="tasks-today__title" @onclick="() => NavigateAsync(TasksDue.TaskDestination(task.Item.Key))">
+                                            @task.Item.Fields.Title
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <span class="tasks-today__title">@task.Item.Fields.Title</span>
+                                    }
+                                    <span class="tasks-today__meta">
+                                        @if (task.Overdue)
+                                        {
+                                            <StatusChip Tone="StatusTone.Warning">Overdue · @ShortDate(task.Date)</StatusChip>
+                                        }
+                                        else
+                                        {
+                                            <span class="tasks-today__due">@DueText(task)</span>
+                                        }
+                                    </span>
+                                </li>
                             }
-                            <span class="tasks-today__due">@DueText(task)</span>
-                            @if (CanOpenTasks)
-                            {
-                                <button type="button" class="tasks-today__source"
-                                        aria-label="@($"Open {task.Source.DisplayName} / {task.List.Name} in Tasks")"
-                                        @onclick="() => NavigateAsync(TasksDue.ListDestination(task.List.Key))">
-                                    @task.Source.DisplayName · @task.List.Name
-                                </button>
-                            }
-                            else
-                            {
-                                <span class="tasks-today__source">@task.Source.DisplayName · @task.List.Name</span>
-                            }
-                        </span>
+                        </ol>
                     </li>
                 }
-            </ol>
+            </ul>
             @if (CanOpenTasks && due.Count > MaxShown)
             {
                 <p class="tasks-today__more" data-state="tasks-today-more">
@@ -226,9 +238,10 @@
             && SourceRefresh.LatestSync(Context.WorkItems, TaskJobKinds.Refresh, source.Source.AccountAlias)?.Status == WorkItemStatus.Failed
             ? TaskSourceStatus.Unavailable : source.Status;
 
-    private string DueText(DueTask task) => task.Item.Fields.Due is TimedDue timed && !task.Overdue
-        ? $"Due {TimeZoneInfo.ConvertTime(timed.At, _zone!):t}"
-        : task.Overdue ? $"Due {task.Date:d}" : "Due today";
+    private string DueText(DueTask task) => task.Item.Fields.Due is TimedDue timed
+        ? $"Due {TimeZoneInfo.ConvertTime(timed.At, _zone!):t}" : "Due today";
+
+    private static string ShortDate(DateOnly date) => date.ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture);
 
     private Task NavigateAsync(PaneDestination destination) => _lifetime.IsCancellationRequested ? Task.CompletedTask
         : Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask;

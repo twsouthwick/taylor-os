@@ -5,11 +5,11 @@ namespace TayOs.Tests;
 /// <summary>Serves bUnit-rendered pane markup to Chromium with the app's style sheets and the scoped pane styles.</summary>
 internal static class PaneLayoutPage
 {
-    /// <summary>A page that links themes.css, app.css and panes.css around <paramref name="body"/>.</summary>
-    public static string Html(string body) => $$"""
+    public static string Html(string body, bool includeHostStyles = false) => $$"""
         <!DOCTYPE html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="/">
         <link rel="stylesheet" href="themes.css"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="panes.css">
+        {{(includeHostStyles ? """<link rel="stylesheet" href="host.css">""" : "")}}
         </head><body>{{body}}</body></html>
         """;
 
@@ -21,7 +21,8 @@ internal static class PaneLayoutPage
         var file = path switch
         {
             "/app.css" or "/themes.css" => Path.Combine(Repository, "src", "os-web", "wwwroot", path[1..]),
-            "/panes.css" => ScopedStyles(),
+            "/panes.css" => ScopedStyles("TayOs.Panes", "TayOs.Panes.bundle.scp.css"),
+            "/host.css" => ScopedStyles("os-web", "TayOs.bundle.scp.css"),
             _ when path.StartsWith("/_content/TayOs.Panes/", StringComparison.Ordinal)
                 => Path.Combine(Repository, "src", "TayOs.Panes", "wwwroot", path["/_content/TayOs.Panes/".Length..]),
             _ => null
@@ -35,9 +36,8 @@ internal static class PaneLayoutPage
         });
     }
 
-    // The component styles the build scoped to TayOs.Panes, from whichever configuration was built last.
-    private static string? ScopedStyles() => new DirectoryInfo(Path.Combine(Repository, "artifacts", "obj", "TayOs.Panes"))
-        .EnumerateFiles("TayOs.Panes.bundle.scp.css", SearchOption.AllDirectories)
+    private static string? ScopedStyles(string project, string bundle) => new DirectoryInfo(Path.Combine(Repository, "artifacts", "obj", project))
+        .EnumerateFiles(bundle, SearchOption.AllDirectories)
         .OrderByDescending(file => file.LastWriteTimeUtc)
         .FirstOrDefault()?.FullName;
 
