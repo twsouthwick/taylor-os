@@ -11,6 +11,7 @@ using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Services;
@@ -32,6 +33,7 @@ internal static class PaneViewExtensions
         .AddFeatureProvider<IUserFeatureContext, NewsPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, TodayPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, WeatherPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, TrafficPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CopilotSessionsPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CardImageCache.Link>();
 
@@ -47,6 +49,7 @@ internal static class PaneViewExtensions
             .AddAccountsPaneInputs()
             .AddSettingsSection<ProvidersSection>()
             .AddWeatherPaneInputs()
+            .AddTrafficPaneInputs()
             .AddCalendarPaneInputs()
             .AddTasksPaneInputs()
             .AddMailPaneInputs()

@@ -30,6 +30,8 @@ using TayOs.Today;
 using TayOs.Weather;
 using TayOs.Provider.Noaa;
 using TayOs.Provider.OpenMeteo;
+using TayOs.Provider.Wsdot;
+using TayOs.Traffic;
 using TayOs.Provider.Test;
 using Xunit;
 
@@ -40,9 +42,10 @@ public sealed partial class ProviderBoundaryTests
 {
     private static readonly Type[] ProviderEntryPoints =
         [typeof(CalDavExtensions), typeof(GoogleExtensions), typeof(IcsExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions),
-            typeof(OpenMeteoExtensions), typeof(NoaaExtensions), typeof(TestProviderExtensions)];
+            typeof(OpenMeteoExtensions), typeof(NoaaExtensions), typeof(TestProviderExtensions), typeof(WsdotExtensions)];
     private static readonly Type[] ModuleEntryPoints =
-        [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TasksModule), typeof(TodayModule)];
+        [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TasksModule), typeof(TodayModule),
+            typeof(TrafficModule)];
 
     // Each platform service's reviewed public surface: its builder entry point, its options and the read APIs panes use.
     // The host reaches TayOs.Data's internals as its friend assembly, so Data exports nothing.
@@ -263,7 +266,8 @@ public sealed partial class ProviderBoundaryTests
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
-            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo().AddNoaa();
+            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddTraffic().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo()
+            .AddNoaa().AddWsdot();
         builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
         builder.Services.AddLogging();
         builder.TayOs.AddPostgres();
@@ -289,6 +293,7 @@ public sealed partial class ProviderBoundaryTests
         Assert.Equal(typeof(WeatherModule).Assembly, modelPlugins["weather"].GetType().Assembly);
         Assert.Equal(typeof(TasksModule).Assembly, modelPlugins["tasks"].GetType().Assembly);
         Assert.Equal(typeof(TodayModule).Assembly, modelPlugins["today"].GetType().Assembly);
+        Assert.Equal(typeof(TrafficModule).Assembly, modelPlugins["traffic"].GetType().Assembly);
         foreach (var migration in migrations)
         {
             await using var context = await migration.CreateContextAsync(default);

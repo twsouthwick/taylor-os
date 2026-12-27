@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="us-ascii"?><rss xmlns:a10="http://www.w3.org/2005/Atom" version="2.0"><channel><title>WA State Highway Cameras</title><link>https://www.wsdot.wa.gov/traffic/api/HighwayCameras/rss.aspx</link><description>WA State Highway Cameras</description>
+<item><guid isPermaLink="false">8205</guid><link>https://images.wsdot.wa.gov/sc/090VC05200.jpg</link><title>I-90 at MP 52: Snoqualmie Summit</title><description>&lt;div&gt;&lt;img width="400" height="300" src="https://evil.example.test/track.jpg" alt=""&gt;&lt;/div&gt;</description><a10:updated>2026-12-26T00:00:00-08:00</a10:updated></item>
+<item><guid isPermaLink="false">8206</guid><link>https://IMAGES.WSDOT.WA.GOV/sc/090VC05340.jpg</link><title>  I-90 at MP 53.4: East Snoqualmie Summit  </title><a10:updated>2026-12-26T00:00:00-08:00</a10:updated></item>
+<item><guid isPermaLink="false">9000</guid><link>https://images.wsdot.wa.gov/nw/520vc00007.jpg</link><title>SR 520 @ MP 0.07: I-5 Interchange</title></item>
+<item><guid isPermaLink="false">9909</guid><link>https://cam.pangbornairport.com/webcam/pawebcam.jpg</link><title>Pangborn Memorial Airport I-90</title></item>
+<item><guid isPermaLink="false">9910</guid><link>http://images.wsdot.wa.gov/sc/plain.jpg</link><title>I-90 plain HTTP</title></item>
+<item><guid isPermaLink="false">9911</guid><link>https://images.wsdot.wa.gov.evil.example/sc/suffix.jpg</link><title>I-90 lookalike host</title></item>
+<item><guid isPermaLink="false">9912</guid><link>https://images.wsdot.wa.gov:8443/sc/port.jpg</link><title>I-90 other port</title></item>
+<item><guid isPermaLink="false">9913</guid><link>https://user@images.wsdot.wa.gov/sc/userinfo.jpg</link><title>I-90 user info</title></item>
+<item><guid isPermaLink="false">9914</guid><link>/sc/relative.jpg</link><title>I-90 relative</title></item>
+<item><guid isPermaLink="false">9915</guid><link>not a url</link><title>I-90 malformed</title></item>
+<item><link>https://images.wsdot.wa.gov/sc/noguid.jpg</link><title>I-90 no guid</title></item>
+<item><guid isPermaLink="false">bad id!</guid><link>https://images.wsdot.wa.gov/sc/badid.jpg</link><title>I-90 bad id</title></item>
+<item><guid isPermaLink="false">9916</guid><link>https://images.wsdot.wa.gov/sc/notitle.jpg</link><title>   </title></item>
+<item><guid isPermaLink="false">8205</guid><link>https://images.wsdot.wa.gov/sc/duplicate.jpg</link><title>I-90 duplicate guid</title></item>
+</channel></rss>

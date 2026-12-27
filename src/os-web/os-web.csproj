@@ -50,10 +50,12 @@
     <ProjectReference Include="..\Providers\TayOs.Provider.Rss\TayOs.Provider.Rss.csproj" />
     <ProjectReference Include="..\TayOs.ServiceDefaults\TayOs.ServiceDefaults.csproj" />
     <ProjectReference Include="..\TayOs.Today\TayOs.Today.csproj" />
+    <ProjectReference Include="..\TayOs.Traffic\TayOs.Traffic.csproj" />
     <ProjectReference Include="..\TayOs.Weather\TayOs.Weather.csproj" />
     <ProjectReference Include="..\TayOs.Tasks\TayOs.Tasks.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Noaa\TayOs.Provider.Noaa.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.OpenMeteo\TayOs.Provider.OpenMeteo.csproj" />
+    <ProjectReference Include="..\Providers\TayOs.Provider.Wsdot\TayOs.Provider.Wsdot.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Test\TayOs.Provider.Test.csproj" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Ai" />

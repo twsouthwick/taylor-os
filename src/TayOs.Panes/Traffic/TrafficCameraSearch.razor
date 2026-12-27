@@ -1,0 +1,14 @@
+@inherits PaneControlComponent<TrafficSearchControl>
+
+<PaneCard Title="Find a camera" HeadingId="traffic-search-title">
+    <form class="traffic-form" @onsubmit="() => Model.Submit.InvokeAsync()" @onsubmit:preventDefault>
+        <label for="traffic-query">Camera name or route</label>
+        <div class="traffic-form__row">
+            <input id="traffic-query" value="@Model.Query" @oninput="e => Model.QueryChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+                   placeholder="e.g. I-90, Snoqualmie or SR 520" autocomplete="off" maxlength="@TayOs.Traffic.ITrafficCameraCatalog.MaxQueryLength"
+                   aria-describedby="traffic-search-help" disabled="@Model.Busy" />
+            <button type="submit" class="button-primary" disabled="@Model.Busy">Search</button>
+        </div>
+        <small id="traffic-search-help">Searches @Model.ProviderName's camera list. A camera is followed only when you add it.</small>
+    </form>
+</PaneCard>
