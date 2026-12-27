@@ -334,6 +334,58 @@ public sealed class PaneViewCompositionTests
     }
 
     [Fact]
+    public async Task SelectingAMessageWhoseAliasIsntRouteSafeOpensAndReloadsItsDetail()
+    {
+        const string Alias = "sample:test-provider";
+        await using var context = new BunitContext();
+        context.AddDashboardShell();
+        var messageTabs = ComposeMessageTabs(context);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("mail");
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, messageTabs));
+        Assert.Equal("mail::", shell.Find("main .control-text").TextContent);
+
+        await shell.Find("main button").ClickAsync(new MouseEventArgs());
+
+        var uri = context.Services.GetRequiredService<NavigationManager>().Uri;
+        Assert.Contains("/mail/accounts/~", uri);
+        Assert.Equal($"mail:{Alias}:m1", shell.Find("main .control-text").TextContent);
+
+        await using var reloaded = new BunitContext();
+        reloaded.AddDashboardShell();
+        var tabs = ComposeMessageTabs(reloaded);
+        reloaded.Services.GetRequiredService<NavigationManager>().NavigateTo(uri);
+        var reloadedShell = reloaded.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs));
+        Assert.Equal($"mail:{Alias}:m1", reloadedShell.Find("main .control-text").TextContent);
+    }
+
+    private static IReadOnlyList<DashboardTab> ComposeMessageTabs(BunitContext ui)
+    {
+        List<IPaneView> panes = [new NavigationTestPaneView("today", "Today"), new MessageTestPaneView()];
+        ui.Services.AddSingleton(new PaneRoutes(panes));
+        return new PaneViewManager(panes).Compose(new([], null, default, default));
+    }
+
+    private sealed class MessageTestPaneView : ControlPaneView<MessageTestPane>, IPaneView
+    {
+        public override string Id => "mail";
+        public override string Title => "Mail";
+        public override string Icon => "✉";
+        public IReadOnlyList<PaneDetailRoute> DetailRoutes { get; } = new TayOs.Components.Panes.Mail.MailPaneView().DetailRoutes;
+    }
+
+    private sealed class MessageTestPane : ControlPane
+    {
+        protected override IEnumerable<PaneControl> DescribeControls()
+        {
+            var navigation = Navigation!;
+            var current = navigation.Current;
+            yield return new PaneButtonControl("open", PaneRegion.Main, new("Open",
+                Bind(PaneDestination.MailMessage("sample:test-provider", "m1"), navigation.Navigate.InvokeAsync)));
+            yield return new PaneTextControl("destination", PaneRegion.Main, $"{current.PaneId}:{current.Account}:{current.ItemId}");
+        }
+    }
+
+    [Fact]
     public async Task TodayOpensTheSelectedJobInDashboardQueue()
     {
         await using var context = new BunitContext();
