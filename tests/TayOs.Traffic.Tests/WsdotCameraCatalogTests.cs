@@ -129,6 +129,23 @@ public sealed class WsdotCameraCatalogTests
     }
 
     [Fact]
+    public async Task AStalledBodyTimesOutWithoutHoldingTheCatalog()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-26T08:00:00Z"));
+        var feed = new FakeFeed(Fixture) { Stall = true };
+        var catalog = Catalog(feed, clock);
+
+        var search = catalog.SearchAsync(new TestUser(), "I-90", default);
+        await feed.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => search.WaitAsync(TimeSpan.FromSeconds(10)));
+        feed.Stall = false;
+        clock.Advance(TimeSpan.FromMinutes(15));
+        Assert.Equal(2, (await catalog.SearchAsync(new TestUser(), "I-90", default)).Count);
+    }
+
+    [Fact]
     public async Task AnOversizedFeedIsUnavailable()
     {
         var catalog = Catalog(new FakeFeed(Fixture) { Padding = 8 * 1024 * 1024 });
@@ -149,6 +166,8 @@ public sealed class WsdotCameraCatalogTests
         public string Body { get; set; } = body;
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         public int Padding { get; init; }
+        public bool Stall { get; set; }
+        public TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? Client { get; private set; }
         public List<string> Requests { get; } = [];
 
@@ -164,9 +183,36 @@ public sealed class WsdotCameraCatalogTests
             {
                 feed.Requests.Add(request.RequestUri!.AbsoluteUri);
                 var body = Encoding.ASCII.GetBytes(feed.Body + new string(' ', feed.Padding));
-                return Task.FromResult(new HttpResponseMessage(feed.Status) { Content = new ByteArrayContent(body) });
+                HttpContent content = feed.Stall ? new StreamContent(new StalledStream(feed.Stalled)) : new ByteArrayContent(body);
+                return Task.FromResult(new HttpResponseMessage(feed.Status) { Content = content });
             }
         }
+    }
+
+    /// <summary>A body that never sends a byte until the read is cancelled.</summary>
+    private sealed class StalledStream(TaskCompletionSource stalled) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            stalled.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
+            ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class TestUser(bool enabled = true) : ITayOsUser

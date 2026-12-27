@@ -97,6 +97,12 @@ public sealed class TrafficCamerasSettingsTabTests
         await tab.Find("form").SubmitAsync();
         Assert.Contains("WSDOT's camera list is temporarily unavailable", tab.Find("[data-state=traffic-search-error]").TextContent);
         Assert.Empty(tab.FindAll("[data-state=traffic-no-results]"));
+
+        // The provider opt-in is read from saved data before the catalog; a transient read failure is also unavailable.
+        inputs.CatalogUnavailable = false;
+        inputs.SearchFailure = new TimeoutException();
+        await tab.Find("form").SubmitAsync();
+        Assert.Contains("WSDOT's camera list is temporarily unavailable", tab.Find("[data-state=traffic-search-error]").TextContent);
     }
 
     [Fact]
@@ -148,11 +154,18 @@ public sealed class TrafficCamerasSettingsTabTests
         var context = new BunitContext();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLogging().AddSingleton<ITrafficSettingsInputs>(inputs)
-            .AddSingleton(Substitute.For<IPaneFailures>())
+            .AddSingleton(Failures())
             .AddSingleton(new PaneRoutes([new SettingsPaneView([new TrafficCamerasSection(), new ProvidersSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;
+    }
+
+    private static IPaneFailures Failures()
+    {
+        var failures = Substitute.For<IPaneFailures>();
+        failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
+        return failures;
     }
 
     private sealed class TrafficInputsFake : ITrafficSettingsInputs
@@ -162,6 +175,7 @@ public sealed class TrafficCamerasSettingsTabTests
         public string? ProviderName { get; init; } = "WSDOT";
         public bool Enabled { get; init; } = true;
         public bool CatalogUnavailable { get; set; }
+        public Exception? SearchFailure { get; set; }
         public bool ForceLimit { get; set; }
         public List<TrafficCameraRow> Saved { get; } = [];
         public List<TrafficCameraListing> Catalog { get; } = [];
@@ -174,6 +188,8 @@ public sealed class TrafficCamerasSettingsTabTests
         public Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct)
         {
             Queries.Add(query);
+            if (SearchFailure is { } failure)
+                throw failure;
             if (CatalogUnavailable)
                 throw new TrafficCatalogUnavailableException();
             return Task.FromResult<IReadOnlyList<TrafficCameraListing>>(

@@ -26,7 +26,7 @@ public static class WsdotExtensions
             services.TryAddSingleton<ITrafficCameraCatalog>(provider => provider.GetRequiredService<WsdotCameraCatalog>());
             services.AddHttpClient(WsdotCameraCatalog.Client, client =>
                 {
-                    client.Timeout = TimeSpan.FromSeconds(30);
+                    client.Timeout = WsdotCameraCatalog.FetchTimeout;
                     client.MaxResponseContentBufferSize = WsdotCameraCatalog.MaxFeedBytes;
                     client.DefaultRequestHeaders.Accept.ParseAdd("application/rss+xml, application/xml;q=0.9, text/xml;q=0.8");
                 })

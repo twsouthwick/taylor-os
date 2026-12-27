@@ -176,6 +176,11 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         {
             if (!Lifetime.IsCancellationRequested) await LoadAsync();
         }
+        catch (Exception ex) when (IsStoreFailure(ex))
+        {
+            Logger.LogWarning("Cannot check the traffic camera provider choice ({FailureType}).", ex.GetType().Name);
+            if (!Lifetime.IsCancellationRequested) _searchFailed = true;
+        }
         finally
         {
             _searching = false;

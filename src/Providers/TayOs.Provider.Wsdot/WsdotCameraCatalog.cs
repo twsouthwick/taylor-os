@@ -28,6 +28,7 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
     internal static readonly Uri FeedUrl = new("https://apps.wsdot.wa.gov/traffic/api/HighwayCameras/rss.aspx");
     internal static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(24);
     internal static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(30);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Catalog? _current;
@@ -95,12 +96,15 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
 
     private async Task<IReadOnlyList<WsdotCamera>> FetchAsync(CancellationToken ct)
     {
+        // One deadline covers the headers and the body, so a stalled response can't hold the gate for every owner.
+        using var deadline = new CancellationTokenSource(FetchTimeout, clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var client = clients.CreateClient(Client);
         using var request = new HttpRequestMessage(HttpMethod.Get, FeedUrl);
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"The WSDOT camera feed returned {(int)response.StatusCode}.");
-        var body = await BoundedContent.ReadAsync(response.Content, MaxFeedBytes, ct)
+        var body = await BoundedContent.ReadAsync(response.Content, MaxFeedBytes, linked.Token)
             ?? throw new InvalidDataException("The WSDOT camera feed is too large.");
         using var stream = new MemoryStream(body, writable: false);
         return Parse(stream);
