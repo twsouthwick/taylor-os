@@ -70,14 +70,14 @@ public sealed class DashboardSettingsTests
         var select = settings.Find(".appearance-pickers .design-picker select");
         Assert.Single(settings.FindAll(".appearance-pickers theme-picker"));
         Assert.Equal("Design", settings.Find(".design-picker span").TextContent);
-        Assert.Equal(["Taylor", "Material", "Fluent"], select.QuerySelectorAll("option").Select(option => option.TextContent));
-        Assert.Equal(["taylor", "material", "fluent"], select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")));
+        Assert.Equal(["Taylor", "Material", "Fluent", "Cupertino"], select.QuerySelectorAll("option").Select(option => option.TextContent));
+        Assert.Equal(["taylor", "material", "fluent", "cupertino"], select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")));
         Assert.Equal("taylor", select.QuerySelector("option[selected]")?.GetAttribute("value"));
 
-        select.Change("fluent");
+        select.Change("cupertino");
 
-        Assert.Equal("fluent", designs.Saved(owner));
-        Assert.Equal("fluent", settings.Find(".design-picker option[selected]").GetAttribute("value"));
+        Assert.Equal("cupertino", designs.Saved(owner));
+        Assert.Equal("cupertino", settings.Find(".design-picker option[selected]").GetAttribute("value"));
         Assert.Empty(settings.FindAll("[data-control-id='design-style-error']"));
         Assert.DoesNotContain("could not be saved", settings.Markup);
     }

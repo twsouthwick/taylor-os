@@ -161,3 +161,33 @@
         --field-min-height: var(--touch-target);
     }
 }
+
+/* Cupertino: rounded groups, hairline separators and restrained elevation. */
+:root[data-design="cupertino"] {
+    --radius-small: 0.625rem;
+    --radius: 0.75rem;
+    --radius-card: var(--radius);
+
+    --elevation-1: none;
+    --elevation-2: 0 2px 8px var(--shadow);
+    --elevation-3: 0 4px 12px var(--shadow);
+    --elevation-bar: none;
+    --elevation-sheet: 0 -2px 8px var(--shadow);
+
+    --font-body: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --heading-weight: 700;
+    --subheading-weight: 600;
+
+    --control-height-small: var(--touch-target);
+    --control-height: var(--touch-target);
+    --control-height-large: max(3rem, var(--touch-target));
+    --field-min-height: var(--touch-target);
+
+    /* Keep the default 1px strokes and accent focus ring for contrast. */
+    --state-hover: color-mix(in srgb, var(--text) 4%, var(--surface));
+    --state-pressed: color-mix(in srgb, var(--text) 8%, var(--surface));
+    --state-hover-accent: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    --state-hover-filled: color-mix(in srgb, var(--on-accent) 5%, var(--accent));
+    --state-hover-filled-text: var(--on-accent);
+    --state-hover-filled-button: var(--state-hover-filled);
+}
