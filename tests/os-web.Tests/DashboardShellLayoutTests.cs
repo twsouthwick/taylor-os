@@ -1,0 +1,91 @@
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Playwright;
+using TayOs.Components;
+using TayOs.Components.Layout;
+using TayOs.Components.Panes;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Integration")]
+[Trait("Browser", "Chromium")]
+public sealed class DashboardShellLayoutTests
+{
+    [BrowserTheory]
+    [InlineData(360, 780)]
+    [InlineData(390, 844)]
+    [InlineData(1280, 900)]
+    public async Task DashboardChromeFitsTheViewportAndIndicatesKeyboardFocus(int width, int height)
+    {
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(
+            new() { ExecutablePath = BrowserTheoryAttribute.Executable, Headless = true });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = height } });
+        var narrow = width < 1280;
+        var html = await RenderAsync(narrow);
+        await page.RouteAsync("https://shell.test/**", route => PaneLayoutPage.Serve(route, html));
+        await page.GotoAsync("https://shell.test/");
+
+        var heading = page.GetByRole(AriaRole.Heading, new() { Level = 1, Name = "Dashboard: Today" });
+        var content = (await page.Locator("main h2").BoundingBoxAsync())!;
+        var sidebar = (await page.Locator(".pane-sidebar").BoundingBoxAsync())!;
+        if (!narrow)
+        {
+            Assert.True((await heading.BoundingBoxAsync())!.Height > 1);
+            Assert.True(sidebar.X + sidebar.Width < content.X);
+            await Assertions.Expect(page.Locator(".dashboard-header a")).ToBeVisibleAsync();
+            await Assertions.Expect(page.Locator(".picker-status")).ToBeHiddenAsync();
+            return;
+        }
+
+        Assert.InRange(content.Y, sidebar.Y + sidebar.Height, 140);
+        await Assertions.Expect(page.Locator(".dashboard-header")).ToHaveCSSAsync("clip-path", "inset(50%)");
+        await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Today Switch pane" })).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Queue Live workspace" }))
+            .ToHaveAttributeAsync("href", "./queue");
+        await Assertions.Expect(page.Locator(".dashboard-header a")).ToBeHiddenAsync();
+
+        var picker = page.Locator(".pane-picker");
+        await picker.Locator("button").ClickAsync();
+        await heading.FocusAsync();
+        await Assertions.Expect(heading).ToBeFocusedAsync();
+        await Assertions.Expect(picker).ToHaveCSSAsync("outline-style", "none");
+        await page.Keyboard.PressAsync("Tab");
+        await heading.FocusAsync();
+        await Assertions.Expect(picker).ToHaveCSSAsync("outline-style", "solid");
+
+        var bar = page.Locator(".pane-sidebar");
+        await page.Locator(".app-shell").EvaluateAsync("shell => { shell.scrollTop = 300; }");
+        await Assertions.Expect(bar).ToHaveCSSAsync("position", "sticky");
+        Assert.InRange((await bar.BoundingBoxAsync())!.Y, 0, 1);
+        await Assertions.Expect(bar).ToHaveCSSAsync("background-color",
+            await page.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"));
+    }
+
+    private static async Task<string> RenderAsync(bool narrow)
+    {
+        await using var ui = new BunitContext();
+        ui.AddDashboardShell(narrow: narrow);
+        ui.Services.AddPaneViews();
+        ui.AddAuthorization().SetAuthorized("owner").SetPolicies(OwnerIdentity.Policy);
+        var content = new PaneControlPage(_ => builder => builder.AddMarkupContent(0, """
+            <section class="tab-section" style="min-height: 150vh"><h2>Today</h2></section>
+            """), new([], null, default, default));
+        DashboardTab[] tabs =
+        [
+            new() { Id = "today", Title = "Today", Icon = "", ControlPage = content },
+            new() { Id = "workstreams", Title = "Queue", Icon = "", ShowsWorkQueue = true, ControlPage = content },
+        ];
+        var layout = ui.Render<MainLayout>(parameters => parameters.Add(component => component.Body, builder =>
+        {
+            builder.OpenComponent<DashboardShell>(0);
+            builder.AddComponentParameter(1, nameof(DashboardShell.Tabs), tabs);
+            builder.CloseComponent();
+        }));
+        return PaneLayoutPage.Html(layout.Markup, includeHostStyles: true);
+    }
+}

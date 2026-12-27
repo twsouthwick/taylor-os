@@ -1,3 +1,6 @@
+using System.Buffers.Text;
+using System.Text;
+
 namespace TayOs.Components.Panes;
 
 /// <summary>A named URL segment bound to a typed value owned by the pane.</summary>
@@ -20,6 +23,50 @@ public sealed class PaneRouteParameter
         new(name, (segment, destination) => parse(segment, out var value) ? bind(destination, value) : null, format);
 
     public delegate bool TryParse<T>(string segment, out T value);
+
+    /// <summary>
+    /// Free text, such as an account alias. A value that is already a safe segment is written as-is; any other value,
+    /// or one starting with <c>~</c>, is written as <c>~</c> and its UTF-8 bytes in unpadded base64url.
+    /// </summary>
+    public static PaneRouteParameter Text(string name, Func<PaneDestination, string, PaneDestination> bind,
+        Func<PaneDestination, string?> format) =>
+        new(name, (segment, destination) => TryDecodeText(segment, out var value) ? bind(destination, value) : null,
+            destination => format(destination) is { Length: > 0 } value ? EncodeText(value) : null);
+
+    private const char EncodedTextPrefix = '~';
+    private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
+
+    private static string EncodeText(string value) =>
+        PaneRoutes.IsSafeSegment(value) && value[0] != EncodedTextPrefix
+            ? value
+            : EncodedTextPrefix + Base64Url.EncodeToString(Encoding.UTF8.GetBytes(value));
+
+    private static bool TryDecodeText(string segment, out string value)
+    {
+        value = segment;
+        if (segment.Length == 0)
+            return false;
+        if (segment[0] != EncodedTextPrefix)
+            return true;
+
+        value = "";
+        var encoded = segment.AsSpan(1);
+        if (!Base64Url.IsValid(encoded, out var length) || length == 0)
+            return false;
+        var bytes = new byte[length];
+        if (Base64Url.DecodeFromChars(encoded, bytes) != length)
+            return false;
+        try
+        {
+            value = StrictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+        // Only the canonical form matches, so each value has one path.
+        return EncodeText(value) == segment;
+    }
 }
 
 /// <summary>A detail path relative to the pane's canonical segment.</summary>
