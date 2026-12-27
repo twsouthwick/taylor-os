@@ -21,6 +21,7 @@ internal static class PostgresPluginMigrations
         services.AddPostgresPluginMigrations<TasksMigrationsDbContext>(TasksMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<TestProviderMigrationsDbContext>(TestProviderMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<TodayMigrationsDbContext>(TodayMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<TrafficMigrationsDbContext>(TrafficMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<WeatherMigrationsDbContext>(WeatherMigrationsDbContext.PluginName);
     }
 
@@ -154,4 +155,11 @@ internal sealed class WeatherMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "weather";
+}
+
+internal sealed class TrafficMigrationsDbContext(
+    DbContextOptions<TrafficMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "traffic";
 }
