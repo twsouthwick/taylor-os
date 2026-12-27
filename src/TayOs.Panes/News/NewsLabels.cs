@@ -24,6 +24,20 @@ public static class NewsLabels
         _ => StatusTone.Neutral,
     };
 
+    /// <summary>Matches <see cref="NewsDigestEntry.StatusLabel"/>'s "Feed excerpt only".</summary>
+    public static bool IsExcerptOnly(NewsDigestEntry entry) => entry.ArticleStatus switch
+    {
+        ArticleAvailability.FeedExcerptOnly => true,
+        ArticleAvailability.FullArticle or ArticleAvailability.Unavailable => false,
+        _ => entry.Excerpt is not null,
+    };
+
+    /// <summary>Sources that have stories and only feed excerpts for all of them.</summary>
+    public static IReadOnlyDictionary<Guid, string> ExcerptOnlyFeeds(IEnumerable<NewsDigestEntry> entries) => entries
+        .GroupBy(entry => entry.SubscriptionId)
+        .Where(feed => feed.All(IsExcerptOnly))
+        .ToDictionary(feed => feed.Key, feed => feed.First().FeedTitle);
+
     public static string RefreshTime(NewsSubscriptionView feed) =>
         feed.LastSuccessfulRefreshAtUtc?.ToUniversalTime().ToString("u") ?? "Never";
 

@@ -1,10 +1,21 @@
 @inherits PaneControlComponent<StoryListData>
 
+@if (ExcerptNote is { } note)
+{
+    <p class="story-list__note" data-state="news-excerpt-only">@note</p>
+}
 <div class="story-list" role="list" aria-label="Stories">
     <Virtualize TItem="NewsDigestEntry" Items="@(Model.Entries as ICollection<NewsDigestEntry> ?? Model.Entries.ToArray())" ItemSize="76" Context="entry">
         <div role="listitem" @key="(entry.SubscriptionId, entry.Key)">
             <StoryRow Entry="entry" Selected="@(Model.Selected == (entry.SubscriptionId, entry.Key))"
+                      ShowStatus="@(!Model.ExcerptOnlyFeeds.ContainsKey(entry.SubscriptionId))"
                       OnSelected="() => Model.OnSelected.InvokeAsync(entry)" />
         </div>
     </Virtualize>
 </div>
+
+@code {
+    private string? ExcerptNote => Model.ExcerptOnlyFeeds.Count == 0 ? null
+        : $"Stories from {string.Join(", ", Model.ExcerptOnlyFeeds.Values.Order(StringComparer.CurrentCultureIgnoreCase))} "
+            + "are feed excerpts only. Open a story for details.";
+}
