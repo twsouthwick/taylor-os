@@ -55,8 +55,10 @@ public sealed class DesignStyleBrowserTests
         await ReadyAsync(page);
         var index = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
         var appearanceLink = index.GetByRole(AriaRole.Link, new() { Name = "Appearance", Exact = true });
+        var otherSummary = index.GetByText(OtherSection.SectionSummary, new() { Exact = true });
         var design = page.GetByLabel("Design");
         await Expect(design).ToHaveCountAsync(0);
+        await AssertSingleLineAsync(otherSummary);
         await appearanceLink.ClickAsync();
         await Expect(page).ToHaveURLAsync(appearance);
         await Expect(design).ToHaveValueAsync("taylor");
@@ -84,6 +86,7 @@ public sealed class DesignStyleBrowserTests
         {
             await Expect(back).ToHaveCountAsync(0);
             await Expect(appearanceLink).ToHaveAttributeAsync("aria-current", "page");
+            await AssertSingleLineAsync(otherSummary);
             var sidebar = (await index.BoundingBoxAsync())!;
             var section = (await page.GetByRole(AriaRole.Region, new() { Name = "Appearance" }).BoundingBoxAsync())!;
             Assert.True(sidebar.X + sidebar.Width < section.X);
@@ -170,6 +173,9 @@ public sealed class DesignStyleBrowserTests
     private static Task ReadyAsync(IPage page) =>
         Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync(new() { Timeout = 30_000 });
 
+    private static async Task AssertSingleLineAsync(ILocator summary) =>
+        Assert.True(await summary.EvaluateAsync<bool>("summary => summary.clientHeight <= parseFloat(getComputedStyle(summary).lineHeight) + 1"));
+
     private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
     {
         var context = await browser.NewContextAsync(new() { ViewportSize = viewport });
@@ -249,9 +255,11 @@ public sealed class DesignStyleBrowserTests
 
     private sealed class OtherSection : SettingsSectionView<OtherTab>
     {
+        public const string SectionSummary = "Manage example data, preferences and notifications";
         public override string Id => "other";
         public override string Title => "Other";
         public override string Icon => "";
+        public override string Summary => SectionSummary;
         public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
     }
 

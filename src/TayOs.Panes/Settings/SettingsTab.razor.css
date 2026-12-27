@@ -52,6 +52,10 @@
     text-align: center;
 }
 
+.settings-section-copy {
+    min-inline-size: 0;
+}
+
 .settings-section-title {
     display: block;
     font-weight: var(--subheading-weight);
@@ -60,6 +64,9 @@
 .settings-section-summary {
     display: block;
     color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .settings-back {

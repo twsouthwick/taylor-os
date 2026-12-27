@@ -16,17 +16,18 @@
             @foreach (var section in Sections)
             {
                 var titleId = $"settings-section-title-{section.Id}";
-                var summaryId = string.IsNullOrWhiteSpace(section.Summary) ? null : $"settings-section-summary-{section.Id}";
+                var summary = section.Summary;
+                var summaryId = string.IsNullOrWhiteSpace(summary) ? null : $"settings-section-summary-{section.Id}";
                 <li @key="section.Id">
                     <a href="@Routes.Href(SettingsPaneView.Destination(section.Id))"
                        aria-labelledby="@titleId" aria-describedby="@summaryId"
                        aria-current="@(section.Id == selected?.Id ? "page" : null)">
                         <span class="settings-section-icon" aria-hidden="true">@section.Icon</span>
-                        <span>
+                        <span class="settings-section-copy">
                             <span id="@titleId" class="settings-section-title">@section.Title</span>
                             @if (summaryId is not null)
                             {
-                                <span id="@summaryId" class="settings-section-summary">@section.Summary</span>
+                                <span id="@summaryId" class="settings-section-summary" title="@summary">@summary</span>
                             }
                         </span>
                     </a>
