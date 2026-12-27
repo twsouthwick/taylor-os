@@ -6,6 +6,7 @@ using Microsoft.Net.Http.Headers;
 using TayOs.Cards;
 using TayOs.Components.Panes;
 using TayOs.Components.Pages;
+using TayOs.Plugins;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Weather;
@@ -102,6 +103,7 @@ internal static class DashboardRegistration
             app.MapCopilotSessionExport(OwnerIdentity.Policy);
             app.MapRadarImages();
             app.MapCardImages();
+            app.MapCachedImages();
             app.MapRazorComponents<App>()
                 .AddInteractiveServerRenderMode(options =>
                     options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)
@@ -149,6 +151,36 @@ internal static class DashboardRegistration
             context.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.Bytes(png, "image/png", entityTag: new EntityTagHeaderValue($"\"{key:D}\""));
         }).RequireAuthorization(OwnerIdentity.Policy).WithMetadata(new SkipStatusCodePagesAttribute());
+    }
+
+    /// <summary>
+    /// Maps each registered <see cref="ICachedImageReader"/> under its own prefix. Only signed-in owners can read, and only
+    /// bytes that still sniff as a supported raster image are served.
+    /// </summary>
+    internal static void MapCachedImages(this IEndpointRouteBuilder endpoints)
+    {
+        var prefixes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var reader in endpoints.ServiceProvider.GetServices<ICachedImageReader>())
+        {
+            var prefix = reader.RoutePrefix;
+            if (!CachedImageReaderExtensions.IsValidRoutePrefix(prefix) || !prefixes.Add(prefix))
+                throw new InvalidOperationException($"The cached image route prefix '{prefix}' is invalid or already mapped.");
+
+            endpoints.MapGet($"{prefix}/{{key:guid}}", (Guid key, HttpContext context) =>
+            {
+                if (reader.Read(key) is not { } image || ImageSignature.Sniff(image.Bytes.Span) is not { } contentType
+                    || !string.Equals(contentType, image.ContentType, StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    return Results.NotFound();
+                }
+
+                context.Response.Headers.CacheControl = "private, no-cache";
+                context.Response.Headers.XContentTypeOptions = "nosniff";
+                context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+                return Results.Bytes(image.Bytes, contentType, entityTag: new EntityTagHeaderValue($"\"{key:D}\""));
+            }).RequireAuthorization(OwnerIdentity.Policy).WithMetadata(new SkipStatusCodePagesAttribute());
+        }
     }
 
     internal static void MapCardImages(this IEndpointRouteBuilder endpoints)

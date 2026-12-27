@@ -35,7 +35,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Today` | The Today Paper's curation: the edition built from saved sources, the `CurateTodayPaper` job, its daily schedule and admission policy, and the `today` schema. Reads mail, calendar, News and weather only through the Core contracts those modules register (`ISavedTodayInbox`, `ICalendarAgenda`, `INewsGroupedDigestReader`, `IDailyWeather`) and shows a section as disabled when its module isn't added; reaches the model only through `IChatClient`. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddToday()`. The host keeps the Today Paper page and the Today pane input adapter. |
 | `src/TayOs.Weather` | Saved weather places, the °C/°F preference and the default place behind the Today weather summary, in the `weather` schema. Its owner link adds each opened user's store, Core's `IWeatherPlaces` (`user.SavedWeatherPlaces`), and `IDailyWeather` (`TayOs.Services.Weather`, `user.DailyWeather`), the default place's forecast for one date in the owner's unit, which the Today Paper reads from the place's `IForecastFeature`. It also adds `user.WeatherPlaces`, which builds each saved place as an `IWeatherPlace` host. No Weather service reads an ambient current user. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWeather()`. |
 | `src/TayOs.Traffic` | Saved traffic cameras in the `traffic` schema, as plain owner-scoped records. Its owner link adds each opened user's store, Core's `ITrafficCameras` (`TayOs.Traffic`, `user.TrafficCameras`): at most 12 cameras per owner in the order they were added, each with its catalog provider's ID, the catalog's camera ID and the name at save time, publishing `ITrafficCameras.Changed`. Cameras are chosen from Core's `ITrafficCameraCatalog`, which a provider implements. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddTraffic()`. |
-| `src/Providers/TayOs.Provider.Wsdot` | WSDOT's public highway camera RSS as the opt-in `ITrafficCameraCatalog`. The catalog is shared across owners, refreshed at most once every 24 hours through the public-destination SSRF policy, keeps its last good copy when a refresh fails, and lists only items whose snapshot is on `https://images.wsdot.wa.gov`. Item descriptions and update times are ignored. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWsdot()`. |
+| `src/Providers/TayOs.Provider.Wsdot` | WSDOT's public highway camera RSS as the opt-in `ITrafficCameraCatalog`. The catalog is shared across owners, refreshed at most once every 24 hours through the public-destination SSRF policy, keeps its last good copy when a refresh fails, and lists only items whose snapshot is on `https://images.wsdot.wa.gov`. Item descriptions and update times are ignored. Also implements `ITrafficSnapshotReader` for saved cameras, with a shared snapshot cache served through the [cached image route](#module-primitives). Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddWsdot()`. |
 | `src/Providers/TayOs.Provider.OpenMeteo` | Open-Meteo place search and forecasts, with the shared request budget. Implements Core's `IWeatherPlaceSearch` and a place link that binds `IForecastFeature` with Open-Meteo's credit to every place. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddOpenMeteo()`. |
 | `src/Providers/TayOs.Provider.Noaa` | NWS alerts and NOAA/NWS MRMS radar. Place links bind `IRadarFeature` and `IAlertFeature` only to places inside NOAA/NWS coverage, checked without a network call. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddNoaa()`. Each weather provider applies the same outbound HTTP policy to its named clients, covered by `WeatherHttpPolicyTests`. |
 | `src/TayOs.Jobs` | Durable job queue, worker, handlers, orchestration, scheduling, protected job data and the `jobs` schema. Only references Core, `TayOs.Plugins` and its own packages; registers through `builder.TayOs.AddJobs()`. |
@@ -69,7 +69,7 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Agents.Tests` | Agent runs module tests: admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.News.Tests` | News module tests: fetching and the SSRF policy, robots handling, refresh, OPML, subscriptions, publishers, the digest agent and the news stores, plus the News pane against the module's real inputs. Compiles the module's source so it can test internal types without friend access. Database cases use `[PostgresFact]`. |
 | `tests/TayOs.Today.Tests` | Today module tests: the saved-source edition with modules left out, curation validation and dispatch through a recording `IChatClient`, and the daily schedule. Compiles the module's source so it can test internal types without friend access. Scheduler cases use `[PostgresFact]`. |
-| `tests/TayOs.Traffic.Tests` | WSDOT catalog tests through `AddWsdot()` with a fixture RSS feed, fake HTTP responses and `FakeTimeProvider`: parsing and the image-host allowlist, name search and its result limit, the opt-in check, the shared 24-hour cache and keeping the last good copy. No host, database or network requests. Saved-camera tests run with the PostgreSQL suite. |
+| `tests/TayOs.Traffic.Tests` | WSDOT catalog and snapshot tests through `AddWsdot()` with a fixture RSS feed, fake HTTP responses and `FakeTimeProvider`: parsing and the image-host allowlist, name search and its result limit, the opt-in check, the shared 24-hour cache and keeping the last good copy; snapshot reads only for saved, listed cameras, rejected responses and destinations, the 60-second reuse, revalidation and stricter `Cache-Control`. No host, database or network requests. Saved-camera tests run with the PostgreSQL suite. |
 | `tests/TayOs.Weather.Tests` | Weather provider tests through `AddOpenMeteo()` and `AddNoaa()` with fake HTTP responses and `FakeTimeProvider`, reading features from places built by their links; coverage-based binding, an override link and the user's place entries; each provider's HTTP client policy; and `user.DailyWeather` through `AddWeather()` with fake places and a fake forecast link. Tests open users through the registered user links (`WeatherTestUser`) rather than binding a current user. No host, database or network requests. Saved-place tests run with the PostgreSQL suite. |
 | `tests/TayOs.Provider.CalDav.Tests` | Database-free CalDAV tests against a fake server with synthetic multistatus responses. |
 | `tests/TayOs.Provider.Rss.Tests` | Database-free RSS, Atom and OPML parsing tests. |
@@ -588,6 +588,12 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   transient failure is logged and retried on the next run.
 - **Structured AI replies.** `TayOs.Ai.StructuredAiReply` parses and validates a model's JSON
   reply for application workflows.
+- **Cached images.** A provider that shows fetched images registers an `ICachedImageReader` with
+  `AddCachedImageReader<T>()`. The host maps each reader once at `<RoutePrefix>/{key}` (lowercase
+  segments, unique per reader) for signed-in owners, with `nosniff`, `private, no-cache` and a sandboxed
+  CSP, and serves only bytes whose `ImageSignature.Sniff` type matches. Reads never fetch: the provider
+  fetches with `PublicDestinationPolicy`, `BoundedContent` and no redirects, then hands out unguessable
+  keys. `TayOs.Provider.Wsdot` serves traffic camera snapshots this way.
 
 Modules that own tables add an `IDbModelBuilderPlugin`, as described in
 [database model plugins](#database-model-plugins).
@@ -1298,6 +1304,17 @@ foreign key to a News table.
 `user.TrafficCameras` and the registered `ITrafficCameraCatalog` to the **Traffic cameras** Settings tab in
 `TrafficPaneSource`. The catalog is read only after the owner enables its provider under **Providers**; with no catalog
 registered, the tab shows the provider as off. Saved cameras the enabled catalog no longer lists are marked and can still be removed.
+
+The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through the
+registered `ITrafficSnapshotReader`, which the same `TrafficPaneSource` adapts. It's shown once the owner has saved a
+camera; with the provider off it links to the Traffic cameras tab instead. `TrafficTab` re-reads snapshots every two
+minutes on the injected `TimeProvider` and on **Refresh**. The provider decides whether a read reuses its cached copy:
+WSDOT snapshots are reused for at most 60 seconds per image URL (less when `max-age` is shorter, never for `no-cache`),
+then revalidated with `If-None-Match` and `If-Modified-Since`. A `no-store` response, a blocked or failed fetch, a
+non-image or SVG body, or one over 2 MB is unavailable and remembered for 60 seconds. Downloads have a 10-second deadline,
+at most four run at once, and the shared cache holds about 32 MB. Capture time is the snapshot's `Last-Modified`, never the
+RSS `updated` stamp; the pane marks a snapshot stale after 10 minutes or when the capture time is unknown. Each card shows
+the provider's `TrafficImageCredit`, linking to WSDOT's camera page, and only snapshots, never video.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.

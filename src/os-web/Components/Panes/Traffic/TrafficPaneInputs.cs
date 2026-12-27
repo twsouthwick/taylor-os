@@ -5,13 +5,13 @@ namespace TayOs.Components.Panes.Traffic;
 
 internal static class TrafficPaneInputs
 {
-    /// <summary>Adds the Traffic cameras Settings tab when the Traffic module is registered.</summary>
+    /// <summary>Adds the Traffic cameras Settings tab and the Traffic pane when the Traffic module is registered.</summary>
     internal static IServiceCollection AddTrafficPaneInputs(this IServiceCollection services)
     {
         var module = typeof(TrafficModule).Assembly;
         if (!services.Any(service => service.ServiceType.Assembly == module))
             return services;
-        return services.AddSettingsSection<TrafficCamerasSection>();
+        return services.AddSettingsSection<TrafficCamerasSection>().AddPaneView<TrafficPaneView>();
     }
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
@@ -25,15 +25,46 @@ internal static class TrafficPaneInputs
 }
 
 /// <summary>
-/// Adapts the user's saved cameras and the registered camera catalog to the Settings tab. The catalog is read only while the
-/// owner has enabled its provider; when no catalog is registered the tab shows the provider as off.
+/// Adapts the user's saved cameras, the registered camera catalog and snapshot reader to the Settings tab and the Traffic
+/// pane. The catalog and snapshots are read only while the owner has enabled their provider; when none is registered the
+/// tab and pane show the provider as off.
 /// </summary>
-internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog? catalog) : ITrafficSettingsInputs
+internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog? catalog, ITrafficSnapshotReader? snapshots)
+    : ITrafficSettingsInputs, ITrafficPaneInputs
 {
     internal static void Attach(ITayOsUser user, IServiceProvider services)
     {
-        if (user.Features.Get<ITrafficCameras>() is not null)
-            user.Features.Set<ITrafficSettingsInputs>(new TrafficPaneSource(user, services.GetService<ITrafficCameraCatalog>()));
+        if (user.Features.Get<ITrafficCameras>() is null)
+            return;
+        var source = new TrafficPaneSource(user, services.GetService<ITrafficCameraCatalog>(),
+            services.GetService<ITrafficSnapshotReader>());
+        user.Features.Set<ITrafficSettingsInputs>(source);
+        user.Features.Set<ITrafficPaneInputs>(source);
+    }
+
+    async Task<TrafficPaneData> ITrafficPaneInputs.ReadAsync(CancellationToken ct)
+    {
+        var saved = await owner.TrafficCameras.ListAsync(ct);
+        if (snapshots is null)
+            return new(catalog?.Provider.DisplayName, false, null, []);
+        if (!await owner.Providers.IsEnabledAsync(snapshots.Provider.Id, ct))
+            return new(snapshots.Provider.DisplayName, false, null, []);
+
+        var cameras = await Task.WhenAll(saved.Select(async camera => new TrafficCameraSnapshot(camera.Id, camera.Name,
+            camera.Source == snapshots.Provider.Id ? await ReadSnapshotAsync(camera.CameraId, ct) : TrafficSnapshot.Unavailable)));
+        return new(snapshots.Provider.DisplayName, true, snapshots.Credit, cameras);
+    }
+
+    private async Task<TrafficSnapshot> ReadSnapshotAsync(string cameraId, CancellationToken ct)
+    {
+        try
+        {
+            return await snapshots!.ReadAsync(owner, cameraId, ct);
+        }
+        catch (ProviderDisabledException)
+        {
+            return TrafficSnapshot.Unavailable;
+        }
     }
 
     public async Task<TrafficSettingsData> ReadAsync(CancellationToken ct)

@@ -34,3 +34,32 @@ public sealed record TrafficCameraRow(long Id, string? CatalogId, string Name, b
 
 public sealed record TrafficSearchControl(string Query, bool Busy, string ProviderName, EventCallback<string> QueryChanged,
     EventCallback Submit);
+
+/// <summary>The owner's saved cameras with their current snapshots, for the Traffic pane.</summary>
+public interface ITrafficPaneInputs
+{
+    /// <summary>
+    /// The saved cameras in their saved order, each with its current snapshot. Snapshots are read only while the camera
+    /// provider is enabled; otherwise <see cref="TrafficPaneData.Enabled"/> is false and no snapshot is read.
+    /// </summary>
+    Task<TrafficPaneData> ReadAsync(CancellationToken ct);
+}
+
+/// <summary>
+/// <paramref name="ProviderName"/> names the camera provider, or is null when none is registered. <paramref name="Credit"/>
+/// is the provider's attribution, set while <paramref name="Enabled"/>.
+/// </summary>
+public sealed record TrafficPaneData(string? ProviderName, bool Enabled, TrafficImageCredit? Credit,
+    IReadOnlyList<TrafficCameraSnapshot> Cameras);
+
+public sealed record TrafficCameraSnapshot(long Id, string Name, TrafficSnapshot Snapshot);
+
+/// <summary>One camera's snapshot card, with the time it was read so the renderer can show the capture age.</summary>
+public sealed record TrafficSnapshotControl(TrafficCameraSnapshot Camera, string ProviderName, TrafficImageCredit Credit,
+    DateTimeOffset Now)
+{
+    /// <summary>A snapshot captured longer ago than this is marked stale.</summary>
+    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(10);
+
+    public bool IsStale => Camera.Snapshot.CapturedAt is not { } captured || Now - captured > StaleAfter;
+}

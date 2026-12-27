@@ -77,6 +77,59 @@ public sealed class TrafficPaneSourceTests
         await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => inputs.SearchAsync("I-90", default));
     }
 
+    [Fact]
+    public async Task ThePaneReadsNoSnapshotUntilTheOwnerEnablesTheProvider()
+    {
+        var (user, cameras, _) = User();
+        cameras.ListAsync(default).Returns([new SavedTrafficCamera(1, Provider.Id, "8205", "Summit")]);
+        var snapshots = Snapshots();
+
+        var data = await PaneInputs(user, snapshots).ReadAsync(default);
+
+        Assert.Equal(("Camera catalog", false, null), (data.ProviderName, data.Enabled, data.Credit));
+        Assert.Empty(data.Cameras);
+        await snapshots.DidNotReceiveWithAnyArgs().ReadAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task ThePaneReadsSnapshotsOnlyForTheProvidersSavedCamerasInSavedOrder()
+    {
+        var (user, cameras, choices) = User();
+        choices.IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
+        cameras.ListAsync(default).Returns([
+            new SavedTrafficCamera(2, Provider.Id, "9000", "Bridge"),
+            new SavedTrafficCamera(1, Provider.Id, "8205", "Summit"),
+            new SavedTrafficCamera(3, "other", "8205", "Elsewhere"),
+        ]);
+        var snapshots = Snapshots();
+        var bridge = new TrafficSnapshot(TrafficSnapshotState.Available, "/images/bridge", null);
+        snapshots.ReadAsync(user, "9000", Arg.Any<CancellationToken>()).Returns(bridge);
+        snapshots.ReadAsync(user, "8205", Arg.Any<CancellationToken>())
+            .Returns<TrafficSnapshot>(_ => throw new ProviderDisabledException(Provider.DisplayName));
+
+        var data = await PaneInputs(user, snapshots).ReadAsync(default);
+
+        Assert.True(data.Enabled);
+        Assert.Same(snapshots.Credit, data.Credit);
+        Assert.Equal([new(2, "Bridge", bridge), new(1, "Summit", TrafficSnapshot.Unavailable), new(3, "Elsewhere", TrafficSnapshot.Unavailable)],
+            data.Cameras);
+        await snapshots.Received(2).ReadAsync(user, Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    private static ITrafficSnapshotReader Snapshots()
+    {
+        var snapshots = Substitute.For<ITrafficSnapshotReader>();
+        snapshots.Provider.Returns(Provider);
+        snapshots.Credit.Returns(new TrafficImageCredit("Images from the catalog", new("https://catalog.example/cameras")));
+        return snapshots;
+    }
+
+    private static ITrafficPaneInputs PaneInputs(ITayOsUser user, ITrafficSnapshotReader snapshots)
+    {
+        TrafficPaneSource.Attach(user, new ServiceCollection().AddSingleton(snapshots).BuildServiceProvider());
+        return user.Features.GetRequiredFeature<ITrafficPaneInputs>();
+    }
+
     private static ITrafficCameraCatalog Catalog()
     {
         var catalog = Substitute.For<ITrafficCameraCatalog>();
