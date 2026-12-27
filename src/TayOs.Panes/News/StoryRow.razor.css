@@ -29,9 +29,12 @@
 
 .story-row__feed {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+}
+
+/* The source name wraps instead of truncating, so the chip keeps its size beside it. */
+.story-row__meta ::deep .status-chip {
+    flex-shrink: 0;
 }
 
 /* Long headlines wrap to two lines in the list; the detail shows them in full. */

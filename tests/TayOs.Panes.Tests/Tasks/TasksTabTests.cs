@@ -40,20 +40,24 @@ public sealed class TasksTabTests
         Assert.Equal(["Personal", "Work"], groups.Select(group => group.GetAttribute("aria-label")));
         Assert.All(groups, group => Assert.Equal("Inbox", group.QuerySelector("li button")!.TextContent));
         Assert.Equal(["Past due", "Due today"], Titles(tab));
-        var rows = tab.FindAll(".control-list li");
-        Assert.Contains($"Due {new DateOnly(2026, 12, 22):d}", rows[0].TextContent);
-        Assert.Contains("Overdue", rows[0].TextContent);
-        Assert.Contains($"Due {new DateOnly(2026, 12, 23):d}", rows[1].TextContent);
-        Assert.DoesNotContain("Overdue", rows[1].TextContent);
+        var rows = tab.FindAll(".task-items__row");
+        Assert.Equal("Overdue · Dec 22", rows[0].QuerySelector(".task-items__status")!.TextContent.Trim());
+        Assert.Equal("Due today", rows[1].QuerySelector(".task-items__status")!.TextContent.Trim());
+        Assert.DoesNotContain("Incomplete", tab.Find(".task-items").TextContent);
+        Assert.Single(tab.FindAll(".task-items__row:first-child button"));
+        Assert.Equal("Personal / Inbox", tab.Find("#task-items-title").TextContent.Trim());
+        Assert.DoesNotContain("Personal", tab.Find(".pane-layout__rail-summary").TextContent);
 
         tab.Find("button[aria-label='View notes for Past due']").Click();
         Assert.Equal("<b>Not markup</b>\nSecond line", tab.Find(".task-notes").TextContent);
         Assert.Empty(tab.FindAll(".task-notes b"));
         Assert.Contains("Personal / Inbox", tab.Find(".task-notes-detail").TextContent);
+        Assert.Contains($"Overdue · Due {new DateOnly(2026, 12, 22):d}", tab.Find(".task-notes-detail").TextContent);
+        Assert.DoesNotContain("Incomplete", tab.Find(".task-notes-detail").TextContent);
 
         Button(tab, "Show completed").Click();
         Assert.Equal(["Past due", "Due today", "Finished"], Titles(tab));
-        Assert.Contains("Completed", tab.FindAll(".control-list li")[2].TextContent);
+        Assert.Equal("Completed", tab.FindAll(".task-items__status")[2].TextContent.Trim());
         tab.Find("[aria-label=Work] li button").Click();
         Assert.Equal(["Work task"], Titles(tab));
         Assert.Empty(tab.FindAll(".task-notes"));
@@ -154,7 +158,8 @@ public sealed class TasksTabTests
         var tab = Render(ui);
         var queued = CaptureWrites();
 
-        tab.Find("button[aria-label='Edit Initial title']").Click();
+        OpenNotes(tab, "Initial title");
+        tab.Find(".task-notes-detail button[aria-label='Edit Initial title']").Click();
         tab.Find("#task-editor-name").Input("My edit");
         await tab.Find(".task-editor").SubmitAsync(new());
         Assert.Equal("v1", Assert.Single(queued).Version);
@@ -184,7 +189,7 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task CompleteFromListAndReopenFromDetailOnlyWithWriteAccessAndVersion()
+    public async Task CompleteAndReopenFromDetailOnlyWithWriteAccessAndVersion()
     {
         var list = List("work", ("Call back", null, false, null), ("No version", null, false, null));
         list = list with { Items = [list.Items[0], list.Items[1] with { Version = "" }] };
@@ -196,11 +201,14 @@ public sealed class TasksTabTests
 
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() is "New task" or "Edit" or "Complete" or "Reopen");
         Assert.Equal("./settings/accounts?accounts=change&account=work&addAccess=32", tab.Find("[data-state=task-write-access] a").GetAttribute("href"));
+        Assert.DoesNotContain("Work", tab.Find("[data-state=task-write-access]").TextContent);
         inputs.Data = new([source], []);
         await tab.InvokeAsync(() => changes.Publish(_owner, TaskChangeTopics.Sources("work")));
-        tab.WaitForAssertion(() => Assert.NotNull(tab.Find("button[aria-label='Complete Call back']")));
+        tab.WaitForAssertion(() => Assert.NotNull(Button(tab, "New task")));
+        OpenNotes(tab, "No version");
         Assert.Empty(tab.FindAll("button[aria-label='Complete No version']"));
-        await tab.Find("button[aria-label='Complete Call back']").ClickAsync(new());
+        OpenNotes(tab, "Call back");
+        await tab.Find(".task-notes-detail button[aria-label='Complete Call back']").ClickAsync(new());
         Assert.Equal(TaskWriteAction.Complete, Assert.Single(queued).Action);
 
         var completed = list.Items[0] with { IsCompleted = true, Version = "v2" };
@@ -227,7 +235,7 @@ public sealed class TasksTabTests
         var tab = Render(ui);
         var queued = CaptureWrites();
 
-        tab.Find("button[aria-label='Edit First task']").Click();
+        EditFromNotes(tab, "First task");
         tab.Find("#task-editor-name").Input("My first edit");
         await tab.Find(".task-editor").SubmitAsync(new());
         SetProgress(tab, Progress("write-1", WorkItemStatus.Failed, "Review the current task.", TaskJobKinds.WriteConflict));
@@ -236,7 +244,7 @@ public sealed class TasksTabTests
         if (create)
             Button(tab, "New task").Click();
         else
-            tab.Find("button[aria-label='Edit Other task']").Click();
+            EditFromNotes(tab, "Other task");
         tab.Find("#task-editor-name").Input("My other draft");
         Assert.False(Button(tab, "Save task").HasAttribute("disabled"));
         await tab.Find(".task-editor").SubmitAsync(new());
@@ -255,9 +263,10 @@ public sealed class TasksTabTests
         var tab = Render(ui);
         var queued = CaptureWrites();
 
-        tab.Find("button[aria-label='Edit Other task']").Click();
+        EditFromNotes(tab, "Other task");
         tab.Find("#task-editor-name").Input("Keep this draft");
-        await tab.Find("button[aria-label='Complete First task']").ClickAsync(new());
+        OpenNotes(tab, "First task");
+        await tab.Find(".task-notes-detail button[aria-label='Complete First task']").ClickAsync(new());
         var current = list.Items[0] with { IsCompleted = true, Version = "v2" };
         inputs.Data = new([source with { Lists = [list with { Items = [current, list.Items[1]] }] }], []);
         SetProgress(tab, Progress("write-1", WorkItemStatus.Failed, "Review the current task.", TaskJobKinds.WriteConflict));
@@ -267,7 +276,7 @@ public sealed class TasksTabTests
         Button(tab, "Dismiss conflict").Click();
         Assert.NotNull(tab.Find(".task-notes-detail button[aria-label='Reopen First task']"));
         Assert.NotNull(tab.Find(".task-notes-detail button[aria-label='Edit First task']"));
-        tab.Find("button[aria-label='Edit Other task']").Click();
+        OpenNotes(tab, "Other task");
         Assert.Equal("Keep this draft", tab.Find("#task-editor-name").GetAttribute("value"));
         Assert.Single(queued);
     }
@@ -306,13 +315,13 @@ public sealed class TasksTabTests
             .AddChildContent<TasksTab>(child => child.Add(component => component.Context, View())));
 
         tab.WaitForAssertion(() => Assert.Equal("Quarterly numbers", tab.Find(".task-notes").TextContent));
-        Assert.Equal(["Send report"], tab.FindAll(".control-list li strong").Select(element => element.TextContent));
+        Assert.Equal(["Send report"], tab.FindAll(".task-items__title").Select(element => element.TextContent));
 
         tab.Find("[aria-label=Personal] li button").Click();
         tab.Render(parameters => parameters.Add(value => value.Value,
                 new PaneNavigation(new(TasksPaneView.PaneId, "inbox", "work", "Send report"), default))
             .AddChildContent<TasksTab>(child => child.Add(component => component.Context, View())));
-        Assert.Equal(["Personal task"], tab.FindAll(".control-list li strong").Select(element => element.TextContent));
+        Assert.Equal(["Personal task"], tab.FindAll(".task-items__title").Select(element => element.TextContent));
     }
 
     private BunitContext CreateContext(Inputs inputs, out FakeOwnerChanges changes)
@@ -351,7 +360,16 @@ public sealed class TasksTabTests
     }
 
     private static string[] Titles(IRenderedComponent<TasksTab> tab) =>
-        tab.FindAll(".control-list li strong").Select(element => element.TextContent).ToArray();
+        tab.FindAll(".task-items__title").Select(element => element.TextContent).ToArray();
+
+    private static void OpenNotes(IRenderedComponent<TasksTab> tab, string title) =>
+        tab.Find($".task-items button[aria-label='View notes for {title}']").Click();
+
+    private static void EditFromNotes(IRenderedComponent<TasksTab> tab, string title)
+    {
+        OpenNotes(tab, title);
+        tab.Find($".task-notes-detail button[aria-label='Edit {title}']").Click();
+    }
 
     private static IElement Button(IRenderedComponent<TasksTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);

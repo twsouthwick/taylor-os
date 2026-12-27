@@ -3,7 +3,7 @@
 <div class="task-notes-detail">
     <PaneCard Title="@Model.Title" HeadingId="task-notes-title">
         <p>@Model.Source</p>
-        <p>@(Model.Completed ? "Completed" : "Incomplete")@(Model.Due is { } due ? $" · Due {due:d}" : "")</p>
+        <p>@Model.Status</p>
         <h4>Notes</h4>
         @if (string.IsNullOrWhiteSpace(Model.Notes))
         {

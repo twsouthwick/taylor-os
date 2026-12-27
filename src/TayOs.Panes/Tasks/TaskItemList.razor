@@ -1,0 +1,30 @@
+@inherits PaneControlComponent<TaskItemListData>
+
+<PaneCard Title="@Model.Title" HeadingId="task-items-title"
+          HeaderActions="@(Model.HeaderActions.Count == 0 ? null : HeaderActions)">
+    <ul class="task-items">
+        @foreach (var row in Model.Rows)
+        {
+            <li @key="row.Key" class="task-items__row">
+                <button type="button" class="task-items__title" aria-label="@($"View notes for {row.Title}")"
+                        aria-current="@(row.Key == Model.Selected ? "true" : null)"
+                        @onclick="() => Model.Open.InvokeAsync(row.Key)">@row.Title</button>
+                @if (row.Status is { } status)
+                {
+                    @if (status.Tone == StatusTone.Neutral)
+                    {
+                        <span class="task-items__status">@status.Text</span>
+                    }
+                    else
+                    {
+                        <span class="task-items__status"><StatusChip Tone="status.Tone">@status.Text</StatusChip></span>
+                    }
+                }
+            </li>
+        }
+    </ul>
+</PaneCard>
+
+@code {
+    private RenderFragment HeaderActions => @<PaneActionGroup Actions="Model.HeaderActions" />;
+}

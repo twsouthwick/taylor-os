@@ -13,6 +13,7 @@
 .tasks-today [data-state] { color: var(--text-muted); }
 
 .tasks-today__notices,
+.tasks-today__groups,
 .tasks-today__list {
     display: grid;
     gap: 0.4rem;
@@ -22,6 +23,13 @@
 }
 
 .tasks-today__notices { font-size: 0.85rem; }
+.tasks-today__groups { gap: 0.6rem; }
+
+.tasks-today__group {
+    display: grid;
+    gap: 0.3rem;
+    min-width: 0;
+}
 
 .tasks-today__task {
     display: grid;
@@ -54,4 +62,8 @@
     color: var(--text-muted);
 }
 
-.tasks-today .tasks-today__source { color: var(--text-muted); }
+.tasks-today .tasks-today__source {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+}

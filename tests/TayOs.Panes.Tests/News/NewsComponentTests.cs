@@ -65,6 +65,23 @@ public sealed class NewsComponentTests
     }
 
     [Fact]
+    public async Task StoryListSaysExcerptOnlyOncePerSourceInsteadOfOnEveryRow()
+    {
+        await using var ui = new BunitContext();
+        var full = new NewsDigestEntry(Other.Id, "c", "Full story", Other.Title, null, "Excerpt", ArticleAvailability.FullArticle, null);
+        var partial = full with { Key = "d", Title = "Partial story", ArticleStatus = ArticleAvailability.FeedExcerptOnly };
+        NewsDigestEntry[] stories = [Story, Story with { Key = "b", ArticleStatus = null }, full, partial];
+
+        var list = ui.Render<StoryList>(parameters => parameters.Add(l => l.Model,
+            new StoryListData(stories, null, default) { ExcerptOnlyFeeds = NewsLabels.ExcerptOnlyFeeds(stories) }));
+
+        Assert.Equal("Stories from Daily feed are feed excerpts only. Open a story for details.",
+            list.Find("[data-state=news-excerpt-only]").TextContent);
+        Assert.Equal(["", "", "Full article", "Feed excerpt only"],
+            list.FindAll(".story-row").Select(row => row.QuerySelector(".status-chip")?.TextContent ?? ""));
+    }
+
+    [Fact]
     public async Task StoryDetailShowsTheFeedExcerptWithoutSignInActions()
     {
         await using var ui = new BunitContext();

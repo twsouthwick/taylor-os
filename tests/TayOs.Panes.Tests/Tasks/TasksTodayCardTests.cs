@@ -43,10 +43,11 @@ public sealed class TasksTodayCardTests
         var rows = card.FindAll(".tasks-today__task");
         Assert.Contains("Overdue", rows[0].TextContent);
         Assert.Contains("Overdue", rows[1].TextContent);
-        Assert.Contains($"Due {new DateOnly(2026, 12, 22):d}", rows[1].TextContent);
+        Assert.Equal("Overdue · Dec 22", rows[1].QuerySelector(".tasks-today__meta")!.TextContent.Trim());
         Assert.DoesNotContain("Overdue", rows[2].TextContent);
         Assert.Contains("Due today", rows[3].TextContent);
-        Assert.Contains("Personal · Inbox", rows[0].TextContent);
+        Assert.Equal("Personal · Inbox", card.Find(".tasks-today__source").TextContent.Trim());
+        Assert.All(rows, row => Assert.DoesNotContain("Personal", row.TextContent));
         Assert.Empty(card.FindAll("[data-state=tasks-today-nothing-due]"));
 
         // Midnight in Los Angeles: yesterday's tasks become overdue and tomorrow's become due without another read.
@@ -74,6 +75,25 @@ public sealed class TasksTodayCardTests
         var more = card.Find("[data-state=tasks-today-more] a");
         Assert.Equal("2 more", more.TextContent);
         Assert.Equal("./tasks", more.GetAttribute("href"));
+    }
+
+    [Fact]
+    public void GroupsTasksUnderOneLabelPerList()
+    {
+        var inputs = new Inputs(new([
+            Source("work", "Work", TaskSourceStatus.Fresh, List("work", "Projects",
+                ("Work overdue", new DateDue(new(2026, 12, 20)), false), ("Work today", new DateDue(new(2026, 12, 23)), false))),
+            Source("personal", "Personal", TaskSourceStatus.Fresh, List("personal", "Inbox",
+                ("Personal overdue", new DateDue(new(2026, 12, 21)), false)))
+        ], []));
+        using var ui = CreateContext(inputs);
+        var card = Render(ui);
+
+        card.WaitForAssertion(() => Assert.Equal(3, Titles(card).Length));
+        var groups = card.FindAll(".tasks-today__group");
+        Assert.Equal(["Work · Projects", "Personal · Inbox"],
+            groups.Select(group => group.QuerySelector(".tasks-today__source")!.TextContent.Trim()));
+        Assert.Equal(["Work overdue", "Work today", "Personal overdue"], Titles(card));
     }
 
     [Fact]
