@@ -7,7 +7,10 @@ public interface IWeatherPaneInputs
     Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct);
     Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct);
     Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
+    /// <exception cref="TayOs.Services.ProviderDisabledException">The owner has turned off the radar provider.</exception>
     Task<RadarReport> ReadRadarAsync(WeatherLocation location, CancellationToken ct);
+
+    /// <exception cref="TayOs.Services.ProviderDisabledException">The owner has turned off the alerts provider.</exception>
     Task<AlertReport> ReadAlertsAsync(WeatherLocation location, CancellationToken ct);
 
     /// <summary>

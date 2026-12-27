@@ -8,7 +8,8 @@ namespace TayOs.Components.Panes.Weather;
 /// <summary>
 /// Adapts the weather module's places, place search and the features on the user's saved places to the pane's own
 /// contracts. A place without radar or alerts reads as not covered. When the saved places can't be loaded, each read is
-/// unavailable, like a provider failure.
+/// unavailable, like a provider failure. A radar or alert read whose provider is turned off throws
+/// <see cref="ProviderDisabledException"/>, so the pane can say so instead of reporting a failure.
 /// </summary>
 internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayOsUser owner,
     IOwnerChangePublisher changes, TimeProvider clock, IPaneFailures failures) : IWeatherPaneInputs, IWeatherSettingsInputs
@@ -80,7 +81,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
                 ? await radar.ReadRadarAsync(ct)
                 : Module.RadarReport.NotCovered(clock.GetUtcNow());
         }
-        catch (Exception ex) when (ex is Module.RadarUnavailableException or SavedPlacesUnavailableException or ProviderDisabledException)
+        catch (Exception ex) when (ex is Module.RadarUnavailableException or SavedPlacesUnavailableException)
         {
             throw new RadarUnavailableException();
         }
@@ -97,7 +98,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
                 ? await alerts.ReadAlertsAsync(ct)
                 : Module.AlertReport.NotCovered(clock.GetUtcNow());
         }
-        catch (Exception ex) when (ex is Module.AlertsUnavailableException or SavedPlacesUnavailableException or ProviderDisabledException)
+        catch (Exception ex) when (ex is Module.AlertsUnavailableException or SavedPlacesUnavailableException)
         {
             throw new AlertsUnavailableException();
         }

@@ -8,6 +8,9 @@ public sealed class SettingsPaneView(IEnumerable<ISettingsSection> sections) : I
     private readonly ISettingsSection[] _sections = sections.ToArray();
 
     public const string PaneId = "settings";
+
+    /// <summary>The section where the owner turns integration providers on and off.</summary>
+    public const string ProvidersSection = "providers";
     public string Id => PaneId;
     public string Title => "Settings";
     public string Icon => "⚙";

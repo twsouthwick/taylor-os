@@ -1006,6 +1006,39 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
+    public async Task ATurnedOffAlertsProviderIsShownOnceAsAChoiceNotAFailure()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true))
+        {
+            AlertsOverride = (_, _) => Task.FromException<AlertReport>(new ProviderDisabledException("NOAA / National Weather Service")),
+            RadarOverride = (_, _) => Task.FromException<RadarReport>(new ProviderDisabledException("NOAA / National Weather Service")),
+        };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+
+        var notice = tab.Find("[data-state=weather-alerts-disabled]");
+        Assert.Contains("Weather alerts and radar are off because NOAA / National Weather Service is turned off in Settings under Providers.",
+            notice.TextContent);
+        Assert.Equal("./settings/providers", notice.QuerySelector("a")!.GetAttribute("href"));
+        Assert.DoesNotContain("temporarily unavailable", tab.Markup);
+        Assert.DoesNotContain("Try Refresh", tab.Markup);
+        Assert.Empty(tab.FindAll("[data-state=weather-radar-disabled], [data-state=weather-refresh-failed]"));
+        Assert.Contains("10 °C", tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
+
+        // A completed refresh doesn't ask the provider again while it's still off.
+        SetJobs(tab, Job("refresh", WorkItemStatus.Completed));
+        Assert.Equal([Oregon.Id], inputs.AlertReads);
+
+        // Turning the provider back on reads alerts and radar again.
+        inputs.AlertsOverride = null;
+        inputs.RadarOverride = null;
+        await ReloadAsync(tab, context, IUserProviders.Changed);
+        tab.WaitForAssertion(() => Assert.NotNull(tab.Find(".weather-alerts-none")));
+        Assert.Empty(tab.FindAll("[data-state=weather-alerts-disabled]"));
+        Assert.NotEmpty(tab.FindAll("[aria-labelledby=weather-radar-title]"));
+    }
+
+    [Fact]
     public async Task PlaceLinksRestoreTheLinkedPlaceThroughHistoryAndSurviveRenaming()
     {
         var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false), new(Leeds, null, false));
@@ -1205,7 +1238,8 @@ public sealed class WeatherTabTests
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs).AddSingleton<IWeatherSettingsInputs>(inputs)
             .AddSingleton<TimeProvider>(clock ?? new(Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton(orchestrator ?? Substitute.For<IAgentOrchestratorService>())
-            .AddSingleton(new PaneRoutes([new WeatherPaneView(), new SettingsPaneView([new WeatherPlacesSection()])]))
+            .AddSingleton(new PaneRoutes([new WeatherPaneView(),
+                new SettingsPaneView([new WeatherPlacesSection(), new TayOs.Components.Panes.Providers.ProvidersSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser();
         return context;
