@@ -61,7 +61,8 @@ else
                 </button>
                 @if (queue is not null)
                 {
-                    <a class="picker-status" href="@GetPaneHref(queue)">
+                    <a class="picker-status" href="@GetPaneHref(queue)"
+                       @onclick="CloseDrawerForNavigation" @onclick:preventDefault="IsCurrentLocation(GetPaneHref(queue))">
                         <span>@queue.Title</span>
                         <span class="picker-status-detail">@StatusText</span>
                     </a>

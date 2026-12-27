@@ -281,6 +281,11 @@ public sealed class PaneViewCompositionTests
         var heading = Assert.Single(shell.FindAll("h1"));
         Assert.Equal("Dashboard: Queue", heading.GetAttribute("aria-label"));
         Assert.Equal("-1", heading.GetAttribute("tabindex"));
+
+        await shell.Find(".pane-list-toggle").ClickAsync(new());
+        Assert.True(shell.Find(".picker-status").HasAttribute("blazor:onclick:preventDefault"));
+        await shell.Find(".picker-status").ClickAsync(new());
+        Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
     }
 
     [Fact]
