@@ -359,7 +359,11 @@ public sealed class MailTabTests
             Sender = "\"Riley Chen\" <riley@example.test>",
         };
         var newsletter = Message("b", "Weekly newsletter", "Suggested: archive") with { ReceivedAtUtc = Now.AddMinutes(-5), IsRead = true };
-        var lunch = Message("c", "Lunch photos", "Left alone") with { ReceivedAtUtc = Now.AddDays(-1) };
+        var lunch = Message("c", "Lunch photos", "Left alone") with
+        {
+            ReceivedAtUtc = Now.AddDays(-1),
+            Sender = "=?UTF-8?Q?Ren=C3=A9?= =?UTF-8?B?IER1cG9udA==?= <rene@example.test>",
+        };
         var inbox = new FakeInbox(Overview(
             (PaneInboxGroup.NeedsYou, [contract]),
             (PaneInboxGroup.SuggestedCleanup, [newsletter]),
@@ -385,7 +389,7 @@ public sealed class MailTabTests
         Assert.Equal(["Read", "Unread", "Unread"], tab.FindAll(".message-row .row-read-state").Select(state => state.TextContent));
         Assert.Empty(tab.FindAll(".message-row .row-status"));
         // Rows show the sender's name, or the address when there's no name; the reading pane keeps the full sender.
-        Assert.Equal(["sender@example.test", "Riley Chen", "sender@example.test"],
+        Assert.Equal(["sender@example.test", "Riley Chen", "René Dupont"],
             tab.FindAll(".message-row .row-sender").Select(sender => sender.TextContent));
         Assert.Equal("Inbox", tab.Find("#folder-heading").TextContent);
         Assert.Equal("3", RailItem(tab, "Inbox").QuerySelector(".pane-rail-item__count")!.TextContent);

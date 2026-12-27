@@ -86,7 +86,7 @@
         display: flex;
     }
 
-    .pane-layout--rail.pane-layout--detail .pane-layout__rail[data-open="false"] > .pane-layout__rail-content {
+    .pane-layout--rail.pane-layout--detail .pane-layout__rail[data-open="false"] > .pane-layout__rail-content:not(:popover-open) {
         display: none;
     }
 }
@@ -112,7 +112,7 @@
         display: flex;
     }
 
-    .pane-layout--rail .pane-layout__rail[data-open="false"] > .pane-layout__rail-content {
+    .pane-layout--rail .pane-layout__rail[data-open="false"] > .pane-layout__rail-content:not(:popover-open) {
         display: none;
     }
 

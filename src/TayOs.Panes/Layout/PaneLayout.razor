@@ -12,7 +12,7 @@
         @if (Rail is not null)
         {
             <div class="pane-layout__rail" data-open="@(_railOpen ? "true" : "false")">
-                <button type="button" class="pane-layout__rail-toggle" aria-expanded="@(_railOpen ? "true" : "false")"
+                <button type="button" class="pane-layout__rail-toggle" aria-expanded="@(_railOpen || _railSheet ? "true" : "false")"
                         aria-controls="@_railId" @onclick="ToggleRail">
                     <span class="pane-layout__rail-label">@RailLabel</span>
                     @if (RailSummary is { Length: > 0 } summary)
@@ -55,8 +55,8 @@
     private bool _restorePending;
     private bool _detailOpen;
     private bool _railOpen;
+    // The phone sheet is tracked apart from the inline rail, so opening or closing it never reveals the rail inline.
     private bool _railSheet;
-    private bool _railOpenPending;
     private bool _railClosePending;
     private bool _disposed;
 
@@ -109,25 +109,53 @@
         {
             _detailOpen = false;
         }
+        if (Rail is null)
+        {
+            // A pane can drop its rail, for example after a failed reload, while the sheet is open.
+            _railOpen = false;
+            _railClosePending |= _railSheet;
+            _railSheet = false;
+        }
     }
 
-    private void ToggleRail()
+    private async Task ToggleRail()
     {
-        if (_railOpen)
+        if (_railOpen || _railSheet)
         {
-            CloseRail();
+            await CloseRail();
             return;
         }
-        _railOpen = true;
-        _railOpenPending = true;
+        try
+        {
+            var module = _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/pane-layout.js");
+            // Only a stacked (narrow) pane opens the rail as a sheet over the list; wider panes keep it inline.
+            _railSheet = await module.InvokeAsync<bool>("openRailSheet", _section, _self ??= DotNetObjectReference.Create(this));
+        }
+        catch (JSDisconnectedException)
+        {
+            return;
+        }
+        _railOpen = !_railSheet;
     }
 
-    private void CloseRail()
+    private async Task CloseRail()
     {
         _railOpen = false;
-        _railOpenPending = false;
-        _railClosePending |= _railSheet;
+        if (!_railSheet)
+        {
+            return;
+        }
         _railSheet = false;
+        try
+        {
+            if (_module is not null)
+            {
+                await _module.InvokeVoidAsync("closeRailSheet", _section);
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+        }
     }
 
     /// <summary>Called by the script when Escape or a tap outside closes the rail's sheet.</summary>
@@ -139,7 +167,6 @@
             return;
         }
         _railSheet = false;
-        _railOpen = false;
         StateHasChanged();
     }
 
@@ -158,7 +185,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!_showPending && !_focusDetailPending && !_restorePending && !_detailOpen && !_railOpenPending && !_railClosePending)
+        if (!_showPending && !_focusDetailPending && !_restorePending && !_detailOpen && !_railClosePending)
         {
             return;
         }
@@ -166,12 +193,6 @@
         try
         {
             var module = _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/pane-layout.js");
-            if (_railOpenPending)
-            {
-                _railOpenPending = false;
-                // Only a stacked (narrow) pane opens the rail as a sheet over the list; wider panes keep it inline.
-                _railSheet = await module.InvokeAsync<bool>("openRailSheet", _section, _self ??= DotNetObjectReference.Create(this));
-            }
             if (_railClosePending)
             {
                 _railClosePending = false;

@@ -124,6 +124,10 @@ export function openRailSheet(layout, owner) {
     content.showPopover();
 
     const keydown = event => {
+        if (!content.isConnected) {
+            dismiss(layout);
+            return;
+        }
         if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -150,6 +154,10 @@ export function openRailSheet(layout, owner) {
     };
     // A tap on the backdrop, which targets the sheet itself, closes the sheet like Done.
     const click = event => {
+        if (!content.isConnected) {
+            dismiss(layout);
+            return;
+        }
         const box = content.getBoundingClientRect();
         const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
         if (!content.contains(event.target) || event.target === content && outside) {
@@ -159,14 +167,21 @@ export function openRailSheet(layout, owner) {
         }
     };
     const focusin = event => {
-        if (!content.contains(event.target)) {
+        if (content.isConnected && !content.contains(event.target)) {
             (focusable(content)[0] ?? content).focus();
         }
     };
     document.addEventListener("keydown", keydown, true);
     document.addEventListener("click", click, true);
     document.addEventListener("focusin", focusin, true);
-    sheets.set(layout, { owner, toggle, content, keydown, click, focusin });
+    // A pane that widens past the stacked layout shows the rail inline again, so the sheet closes.
+    const resize = new ResizeObserver(() => {
+        if (!layout.isConnected || !isStacked(layout)) {
+            dismiss(layout);
+        }
+    });
+    resize.observe(layout);
+    sheets.set(layout, { owner, toggle, content, keydown, click, focusin, resize });
 
     content.setAttribute("tabindex", "-1");
     (content.querySelector(".pane-layout__sheet-done") ?? content).focus({ preventScroll: true });
@@ -179,7 +194,8 @@ export function closeRailSheet(layout) {
         return;
     }
     sheets.delete(layout);
-    const { toggle, content, keydown, click, focusin } = sheet;
+    const { toggle, content, keydown, click, focusin, resize } = sheet;
+    resize.disconnect();
     document.removeEventListener("keydown", keydown, true);
     document.removeEventListener("click", click, true);
     document.removeEventListener("focusin", focusin, true);
