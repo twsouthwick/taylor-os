@@ -5,7 +5,9 @@ using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Providers;
+using TayOs.Components.Panes.Traffic;
 using TayOs.Services;
+using TayOs.Traffic;
 using Xunit;
 
 namespace TayOs.Panes.Tests.Providers;
@@ -162,6 +164,52 @@ public sealed class ProvidersTabTests
         Assert.Empty(feeds.QuerySelectorAll("[role='switch']"));
         Assert.Equal("./settings/feeds", Assert.Single(feeds.QuerySelectorAll("a")).GetAttribute("href"));
         Assert.Empty(tab.FindAll("a[href='./settings/top']"));
+    }
+
+    [Fact]
+    public async Task TrafficGroupsCameraProvidersAndLinksToSavedCameras()
+    {
+        await using var ui = CreateUi(Environments.Production);
+        ui.Services.AddSingleton<IProviderGroup, TrafficCamerasSection.Group>()
+            .AddSettingsSection<TrafficCamerasSection>();
+        var snapshots = new IntegrationProvider("snapshots", "Snapshot service")
+        {
+            Capabilities = [typeof(ITrafficCameraCatalog)],
+        };
+        var setup = new IntegrationProvider("setup", "Camera search")
+        {
+            SetupCapabilities = [typeof(ITrafficCameraCatalog)],
+        };
+        var choices = Substitute.For<IUserProviders>();
+        var enabled = false;
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            Task.FromResult<IReadOnlyList<IntegrationProviderChoice>>([
+                new(snapshots, enabled), new(setup, false), new(new("other", "Other service"), false),
+            ]));
+        choices.SetEnabledAsync(snapshots.Id, true, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            enabled = true;
+            return Task.CompletedTask;
+        });
+        RegisterUser(ui, choices);
+
+        var tab = ui.Render<ProvidersTab>();
+        const string region = "section#provider-goal-traffic[aria-label='Traffic']";
+        var traffic = tab.Find(region);
+        Assert.Equal(["Snapshot service", "Camera search"],
+            traffic.QuerySelectorAll("[role='switch']").Select(toggle => toggle.GetAttribute("aria-label")));
+        Assert.Equal("Other service", tab.Find("section[aria-label='Other providers'] [role='switch']").GetAttribute("aria-label"));
+        var nested = Assert.Single(traffic.QuerySelectorAll(".provider-group__sections a"));
+        Assert.Contains("Traffic cameras", nested.TextContent);
+        Assert.Equal("./settings/traffic-cameras", nested.GetAttribute("href"));
+
+        Switch(tab, snapshots.DisplayName).Change(true);
+        tab.WaitForAssertion(() =>
+        {
+            var next = tab.Find($"{region} > a");
+            Assert.Equal("Choose cameras", next.TextContent.Trim());
+            Assert.Equal("./settings/traffic-cameras", next.GetAttribute("href"));
+        });
     }
 
     private static IElement Switch(IRenderedComponent<ProvidersTab> tab, string name) =>

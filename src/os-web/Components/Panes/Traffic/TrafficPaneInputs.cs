@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Traffic;
 
@@ -11,6 +12,7 @@ internal static class TrafficPaneInputs
         var module = typeof(TrafficModule).Assembly;
         if (!services.Any(service => service.ServiceType.Assembly == module))
             return services;
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, TrafficCamerasSection.Group>());
         return services.AddSettingsSection<TrafficCamerasSection>().AddPaneView<TrafficPaneView>();
     }
 
