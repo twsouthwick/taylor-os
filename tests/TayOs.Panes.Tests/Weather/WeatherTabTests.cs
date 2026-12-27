@@ -365,7 +365,7 @@ public sealed class WeatherTabTests
         Assert.Empty(inputs.UnitWrites);
 
         // Picking the shown default saves it as the owner's choice.
-        await settings.Find("input[value=Fahrenheit]").ChangeAsync(new() { Value = "Fahrenheit" });
+        await settings.Find("input[value=Fahrenheit]").ClickAsync(new());
         Assert.Equal([TemperatureUnit.Fahrenheit], inputs.UnitWrites);
         Assert.DoesNotContain("browser's region", settings.Find("[aria-labelledby=weather-units-title]").TextContent);
     }
@@ -572,6 +572,28 @@ public sealed class WeatherTabTests
         await tab.InvokeAsync(() => live.SetResult(WeatherFakes.Report(Estimate with { Temperature = 4 })));
 
         Assert.Equal("21 °C", tab.Find("[aria-labelledby=weather-conditions-title] dd").TextContent);
+    }
+
+    [Fact]
+    public async Task ThePlaceStripKeepsTheCurrentTabInViewWhenTabsChangeWithoutANewSelection()
+    {
+        var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false), new(Leeds, null, false));
+        await using var context = CreateContext(inputs);
+        var strip = context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/tabs.js");
+        strip.SetupVoid("track", _ => true).SetVoidResult();
+        var reveal = strip.SetupVoid("reveal", _ => true);
+        reveal.SetVoidResult();
+        var tab = Render(context);
+        tab.WaitForAssertion(() => Assert.NotEmpty(reveal.Invocations));
+        var count = reveal.Invocations.Count;
+
+        await SelectTab(tab, "Leeds");
+        tab.WaitForAssertion(() => Assert.Equal(count + 1, reveal.Invocations.Count));
+
+        // Renaming a place can widen or reorder tabs without changing the selection or the number of places.
+        await inputs.RenameAsync(Maine.Id, "A much longer name for the second Portland", default);
+        await ReloadAsync(tab, context, WeatherPaneView.SavedPlacesChanged);
+        tab.WaitForAssertion(() => Assert.Equal(count + 2, reveal.Invocations.Count));
     }
 
     [Fact]
@@ -845,7 +867,7 @@ public sealed class WeatherTabTests
 
         var settings = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
         Assert.True(settings.Find("input[value=Fahrenheit]").HasAttribute("checked"));
-        await settings.Find("input[value=Celsius]").ChangeAsync(new() { Value = "Celsius" });
+        await settings.Find("input[value=Celsius]").ClickAsync(new());
         await ReloadAsync(tab, context, WeatherPaneView.PreferencesChanged);
 
         Assert.Equal([TemperatureUnit.Celsius], inputs.UnitWrites);

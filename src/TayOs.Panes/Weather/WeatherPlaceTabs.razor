@@ -39,14 +39,14 @@
     private ElementReference _strip;
     private IJSObjectReference? _module;
     private readonly CancellationTokenSource _lifetime = new();
-    private (long? Selected, int Count)? _revealed;
+    private WeatherTabsControl? _revealed;
 
-    // Keeps the current tab in view when the strip first renders, when the choice changes and when places are added or removed.
+    // Keeps the current tab in view and the edge fades current whenever the choice or any tab's content or order changes.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        var state = (Model.Selected, Model.Places.Count);
-        if (!firstRender && _revealed == state) return;
-        _revealed = state;
+        if (!firstRender && _revealed is { } previous && previous.Selected == Model.Selected
+            && previous.NoneSelected == Model.NoneSelected && previous.Places.SequenceEqual(Model.Places)) return;
+        _revealed = Model;
         try
         {
             if (_module is null)
