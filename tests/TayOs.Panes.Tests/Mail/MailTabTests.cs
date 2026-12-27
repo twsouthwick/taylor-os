@@ -353,7 +353,11 @@ public sealed class MailTabTests
     public async Task MailOpensOnAPlainInboxAndAnalysisHasItsOwnTab(int width)
     {
         var narrow = width < 768;
-        var contract = Message("a", "Contract to sign", "Take action") with { Rationale = "You were asked to sign." };
+        var contract = Message("a", "Contract to sign", "Take action") with
+        {
+            Rationale = "You were asked to sign.",
+            Sender = "\"Riley Chen\" <riley@example.test>",
+        };
         var newsletter = Message("b", "Weekly newsletter", "Suggested: archive") with { ReceivedAtUtc = Now.AddMinutes(-5), IsRead = true };
         var lunch = Message("c", "Lunch photos", "Left alone") with { ReceivedAtUtc = Now.AddDays(-1) };
         var inbox = new FakeInbox(Overview(
@@ -380,6 +384,9 @@ public sealed class MailTabTests
             tab.FindAll(".message-row .row-subject").Select(subject => subject.TextContent));
         Assert.Equal(["Read", "Unread", "Unread"], tab.FindAll(".message-row .row-read-state").Select(state => state.TextContent));
         Assert.Empty(tab.FindAll(".message-row .row-status"));
+        // Rows show the sender's name, or the address when there's no name; the reading pane keeps the full sender.
+        Assert.Equal(["sender@example.test", "Riley Chen", "sender@example.test"],
+            tab.FindAll(".message-row .row-sender").Select(sender => sender.TextContent));
         Assert.Equal("Inbox", tab.Find("#folder-heading").TextContent);
         Assert.Equal("3", RailItem(tab, "Inbox").QuerySelector(".pane-rail-item__count")!.TextContent);
         Assert.DoesNotContain(tab.FindAll(".pane-rail-item__text"), item => item.TextContent is "Needs you" or "Briefing" or "Cleanup");
@@ -391,6 +398,7 @@ public sealed class MailTabTests
         Assert.Equal(narrow ? "detail" : "list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
         Assert.Equal("Contract to sign", tab.Find(".pane-detail__header h3").TextContent);
         Assert.Contains("Unread", tab.Find(".pane-detail__meta").TextContent);
+        Assert.Contains("\"Riley Chen\" <riley@example.test>", tab.Find(".pane-detail__meta").TextContent);
         Assert.Empty(tab.FindAll(".pane-detail__actions"));
         Assert.Empty(tab.FindAll(".pane-detail__meta .status-chip"));
         Assert.DoesNotContain("You were asked to sign.", tab.Find(".pane-detail").TextContent);
@@ -474,7 +482,9 @@ public sealed class MailTabTests
 
         Assert.Empty(tab.FindAll(".pane-command-bar input[type=search]"));
         Assert.NotNull(tab.Find(".pane-rail input[type=search]"));
-        Assert.Equal("Inbox · All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
+        Assert.Equal("All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
+        // The Inbox tab and list header name the section, so the title doesn't repeat it.
+        Assert.Equal("Mail", tab.Find(".pane-command-bar h2").TextContent);
         Assert.NotNull(tab.Find(".pane-rail .inbox-mailbox button"));
         Assert.Equal("page", RailItem(tab, "Inbox").GetAttribute("aria-current"));
 

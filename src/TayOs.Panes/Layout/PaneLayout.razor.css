@@ -164,10 +164,13 @@
 }
 
 .pane-layout__rail-label {
+    flex: none;
     font-weight: 600;
+    white-space: nowrap;
 }
 
 .pane-layout__rail-summary {
+    flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     color: var(--text-muted);
@@ -177,6 +180,71 @@
 
 .pane-layout__back {
     align-self: flex-start;
+}
+
+.pane-layout__sheet-head {
+    display: none;
+}
+
+/* On a stacked pane the script opens the rail in the top layer as a sheet over the list, which stays in place beneath it. */
+.pane-layout__rail-content:popover-open {
+    position: fixed;
+    inset: auto 0 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    max-height: 85dvh;
+    margin: 0;
+    padding: 0 var(--panel-padding, 1rem) calc(var(--panel-padding, 1rem) + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--line);
+    border-block-end: none;
+    border-radius: var(--radius) var(--radius) 0 0;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 -0.5rem 1.5rem rgb(0 0 0 / 0.2);
+}
+
+.pane-layout__rail-content:popover-open::backdrop {
+    background: rgb(0 0 0 / 0.4);
+}
+
+.pane-layout__rail-content:popover-open:focus {
+    outline: none;
+}
+
+.pane-layout__rail-content:popover-open > .pane-layout__sheet-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 0;
+    border-block-end: 1px solid var(--line);
+    background: var(--surface);
+}
+
+.pane-layout__sheet-title {
+    font-weight: 600;
+}
+
+.pane-layout__sheet-done {
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-small);
+    background: var(--accent);
+    color: var(--on-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
 }
 
 .pane-layout__back::before {

@@ -65,6 +65,8 @@ public sealed class ResponsivePaneTests
     public async Task RailToggleNamesTheCurrentViewAndControlsTheRail()
     {
         await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openRailSheet", _ => true).SetResult(false);
         var pane = Render(ui);
 
         var toggle = pane.Find(".pane-layout__rail-toggle");
@@ -82,7 +84,55 @@ public sealed class ResponsivePaneTests
 
         Assert.Equal("true", pane.Find(".pane-layout__rail-toggle").GetAttribute("aria-expanded"));
         Assert.Equal("true", pane.Find(".pane-layout__rail").GetAttribute("data-open"));
-        Assert.Empty(ui.JSInterop.Invocations);
+
+        // A wider pane keeps the rail inline, so closing it needs no sheet to dismiss.
+        await pane.Find(".pane-layout__rail-toggle").ClickAsync(new());
+
+        Assert.Equal("false", pane.Find(".pane-layout__rail").GetAttribute("data-open"));
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "openRailSheet");
+        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier == "closeRailSheet");
+    }
+
+    [Fact]
+    public async Task NarrowPaneOpensTheRailAsASheetThatDoneCloses()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openRailSheet", _ => true).SetResult(true);
+        module.SetupVoid("closeRailSheet", _ => true);
+        var pane = Render(ui);
+
+        await pane.Find(".pane-layout__rail-toggle").ClickAsync(new());
+
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "openRailSheet");
+        Assert.Equal("Views and filters", pane.Find(".pane-layout__rail-content .pane-layout__sheet-title").TextContent);
+        await pane.Find("button[aria-label='Show starred']").ClickAsync(new());
+        // Choosing a filter keeps the sheet open until Done.
+        Assert.Equal("true", pane.Find(".pane-layout__rail").GetAttribute("data-open"));
+        Assert.Equal("Starred", pane.Find(".pane-layout__rail-summary").TextContent);
+
+        await pane.Find(".pane-layout__sheet-done").ClickAsync(new());
+
+        Assert.Equal("false", pane.Find(".pane-layout__rail").GetAttribute("data-open"));
+        Assert.Equal("false", pane.Find(".pane-layout__rail-toggle").GetAttribute("aria-expanded"));
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "closeRailSheet");
+        Assert.Contains("A very long synthetic item title", pane.Find(".pane-layout__main").TextContent);
+    }
+
+    [Fact]
+    public async Task EscapeClosingTheSheetCollapsesTheRail()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openRailSheet", _ => true).SetResult(true);
+        var pane = Render(ui);
+        await pane.Find(".pane-layout__rail-toggle").ClickAsync(new());
+
+        await pane.InvokeAsync(() => pane.FindComponent<PaneLayout>().Instance.RailSheetClosed());
+
+        Assert.Equal("false", pane.Find(".pane-layout__rail").GetAttribute("data-open"));
+        // The script already hid the sheet and returned focus to the toggle.
+        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier == "closeRailSheet");
     }
 
     [Theory]

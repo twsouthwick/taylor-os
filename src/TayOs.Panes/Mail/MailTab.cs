@@ -46,9 +46,16 @@ public sealed class MailTab : ControlPane
         MailView.Briefing => "Briefing",
         MailView.Cleanup => "Cleanup",
         MailView.Settings => "Mail settings",
-        _ => _analysis ? "Analysis" : "Inbox",
+        // The Inbox and Analysis tabs under the title already name the section.
+        _ => "Mail",
     };
-    protected override string CommandLabel => _view == MailView.WatchedFolder ? "Folder commands" : $"{CommandTitle} commands";
+    private string SectionTitle => _analysis ? "Analysis" : "Inbox";
+    protected override string CommandLabel => _view switch
+    {
+        MailView.WatchedFolder => "Folder commands",
+        MailView.Inbox => $"{SectionTitle} commands",
+        _ => $"{CommandTitle} commands",
+    };
     protected override string? Badge => _analysis && _view == MailView.Inbox ? $"{_inbox.Overview.NeedsYouTotal} need you" : null;
     protected override string DetailBackLabel => "Back to messages";
     protected override EventCallback DetailBack => _linkKey is not null && Navigation is { Navigate.HasDelegate: true } navigation
@@ -57,10 +64,13 @@ public sealed class MailTab : ControlPane
     private PaneDestination TabDestination => TabDestinationFor(_analysis);
     protected override string RailSummary => _view switch
     {
-        MailView.Inbox when ShowsFolder =>
-            $"{(_analysis ? MailInboxState.FolderTitle(_inbox.Folder) : "Inbox")} · {MailboxName(_inbox.Filter.Mailbox)}",
+        // The tab and list header already say Inbox, so the plain Inbox summary names only the mailbox.
+        MailView.Inbox when ShowsFolder => _analysis
+            ? $"{MailInboxState.FolderTitle(_inbox.Folder)} · {MailboxName(_inbox.Filter.Mailbox)}"
+            : MailboxName(_inbox.Filter.Mailbox),
         MailView.WatchedFolder when _folders.Active is { } folder =>
             $"{folder.Path[^1].Name} · {MailboxName(folder.Folder.Key.Alias)}",
+        MailView.Inbox => SectionTitle,
         _ => CommandTitle,
     };
     private bool ShowsFolder => _view == MailView.Inbox && _inbox.HasMailboxes;

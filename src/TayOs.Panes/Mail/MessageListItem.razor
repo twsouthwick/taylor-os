@@ -2,7 +2,7 @@
 <button type="button" class="message-row @(Message.IsRead ? "" : "unread")" aria-current="@(Selected ? "true" : null)" @onclick="() => OnSelect.InvokeAsync(Message)">
     <span class="visually-hidden row-read-state">@(Message.IsRead ? "Read" : "Unread")</span>
     <span class="row-line">
-        <span class="row-sender">@MailFormat.Sender(Message.Sender)</span>
+        <span class="row-sender" title="@MailFormat.Sender(Message.Sender)">@MailFormat.SenderName(Message.Sender)</span>
         <span class="row-time">@MailFormat.ShortTime(Message.ReceivedAtUtc, Now)</span>
     </span>
     <span class="row-line">

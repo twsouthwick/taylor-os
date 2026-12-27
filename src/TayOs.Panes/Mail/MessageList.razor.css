@@ -41,3 +41,11 @@
         height: clamp(16rem, 50vh, 32rem);
     }
 }
+
+/* A stacked (phone-width) pane sizes the list to its rows, up to the usual height, instead of reserving a tall box. */
+@container pane (max-width: 47.999rem) {
+    .message-list {
+        height: auto;
+        max-height: clamp(16rem, 60vh, 32rem);
+    }
+}

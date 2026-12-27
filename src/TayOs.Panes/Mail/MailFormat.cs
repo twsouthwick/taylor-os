@@ -34,6 +34,31 @@ public static class MailFormat
 
     public static string Sender(string? sender) => string.IsNullOrEmpty(sender) ? "(unknown sender)" : sender;
 
+    /// <summary>
+    /// A sender's display name for compact rows, such as "Riley Chen" from <c>Riley Chen &lt;riley@example.test&gt;</c>,
+    /// falling back to the address when there's no name. The reading pane shows the full sender.
+    /// </summary>
+    public static string SenderName(string? sender)
+    {
+        var text = sender?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return Sender(null);
+        }
+        var open = text.LastIndexOf('<');
+        if (open < 0 || !text.EndsWith('>'))
+        {
+            return text;
+        }
+        var name = text[..open].Trim().Trim('"', '\'', ' ');
+        if (name.Length > 0)
+        {
+            return name;
+        }
+        var address = text[(open + 1)..^1].Trim();
+        return address.Length > 0 ? address : text;
+    }
+
     public static string Freshness(PaneInboxMailbox mailbox, DateTimeOffset now)
     {
         if (mailbox.LastSuccessAtUtc is not { } synced)
