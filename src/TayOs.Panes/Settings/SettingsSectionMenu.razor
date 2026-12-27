@@ -1,6 +1,7 @@
 @namespace TayOs.Components.Panes.Settings
 @using Microsoft.JSInterop
 @inherits PaneControlComponent<IReadOnlyList<ISettingsSection>>
+@implements IAsyncDisposable
 @inject PaneRoutes Routes
 @inject IJSRuntime JS
 
@@ -16,22 +17,44 @@
 
 @code {
     private ElementReference _menu;
-    private string? _revealedSection;
+    private IJSObjectReference? _browser;
+    private bool _disposed;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Navigation?.Current.Section is not { } current || current == _revealedSection)
+        if (!firstRender)
             return;
 
-        _revealedSection = current;
         try
         {
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/TayOs.Panes/settings.js");
-            await module.InvokeVoidAsync("revealCurrentSection", _menu);
+            if (_disposed)
+                return;
+            _browser = await module.InvokeAsync<IJSObjectReference>("connect", _menu);
+            if (_disposed)
+                await DisposeAsync();
         }
         catch (JSDisconnectedException)
         {
             // The browser closed before the selected section could be revealed.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        ((IDisposable)this).Dispose();
+        if (_browser is not { } browser)
+            return;
+        _browser = null;
+        try
+        {
+            await browser.InvokeVoidAsync("disconnect");
+            await browser.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit has already disconnected.
         }
     }
 }

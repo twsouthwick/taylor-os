@@ -76,12 +76,7 @@ public sealed class TodaySetupBrowserTests
         var current = sections.GetByRole(AriaRole.Link, new() { Name = "Providers" });
         await Expect(current).ToHaveAttributeAsync("aria-current", "page");
         if (width < 600)
-        {
-            Assert.InRange((await sections.BoundingBoxAsync())!.Height, 44, 56);
-            Assert.Equal("none", await current.EvaluateAsync<string>("link => getComputedStyle(link).textDecorationLine"));
-            await Expect(current).ToBeInViewportAsync(new() { Ratio = .99f });
-            Assert.True(await sections.EvaluateAsync<bool>("menu => menu.scrollLeft > 0"));
-        }
+            await AssertPhoneNavigationAsync();
 
         var samples = page.GetByRole(AriaRole.Region, new() { Name = "Development samples" });
         var sample = samples.GetByRole(AriaRole.Switch, new() { Name = "Fixture samples" });
@@ -111,12 +106,24 @@ public sealed class TodaySetupBrowserTests
         {
             var maxWidth = await page.EvaluateAsync<double>("48 * parseFloat(getComputedStyle(document.documentElement).fontSize)");
             Assert.InRange((await samples.BoundingBoxAsync())!.Width, maxWidth - 1, maxWidth + 1);
+            await page.SetViewportSizeAsync(360, 850);
+            await sections.EvaluateAsync("menu => menu.scrollIntoView({block: 'start'})");
+            // Do not focus the chip: that would scroll the row even without the resize observer.
+            await AssertPhoneNavigationAsync();
         }
 
         var addPlace = page.GetByRole(AriaRole.Region, new() { Name = "Weather", Exact = true })
             .GetByRole(AriaRole.Link, new() { Name = "Add a place" });
         await addPlace.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
+
+        async Task AssertPhoneNavigationAsync()
+        {
+            Assert.InRange((await sections.BoundingBoxAsync())!.Height, 44, 56);
+            Assert.Equal("none", await current.EvaluateAsync<string>("link => getComputedStyle(link).textDecorationLine"));
+            await Expect(current).ToBeInViewportAsync(new() { Ratio = .99f });
+            Assert.True(await sections.EvaluateAsync<bool>("menu => menu.scrollLeft > 0"));
+        }
     }
 
     [BrowserTheory]
