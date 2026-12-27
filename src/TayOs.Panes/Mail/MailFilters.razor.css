@@ -25,6 +25,6 @@
     .inbox-filters input[type="search"],
     .inbox-filters select,
     .unread-filter {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
     }
 }

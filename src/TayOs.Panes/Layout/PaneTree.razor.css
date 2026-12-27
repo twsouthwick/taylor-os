@@ -20,7 +20,7 @@
 }
 
 .pane-tree [role=treeitem]:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: var(--focus-ring);
     outline-offset: -2px;
 }
 
@@ -52,7 +52,7 @@
 }
 
 .pane-tree [aria-expanded] .pane-tree__chevron:hover {
-    background: var(--accent-soft);
+    background: var(--state-hover-accent);
     color: var(--accent);
 }
 
@@ -60,7 +60,7 @@
     inline-size: 1.125rem;
     block-size: 1.125rem;
     border: 1px solid currentColor;
-    border-radius: 0.2rem;
+    border-radius: var(--radius-xsmall);
     cursor: pointer;
 }
 
@@ -91,7 +91,7 @@
 .pane-tree__count,
 .pane-tree__indicator {
     padding: 0 0.45rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 0.8125rem;

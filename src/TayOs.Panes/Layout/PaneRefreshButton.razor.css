@@ -3,7 +3,7 @@
     align-items: center;
     justify-content: center;
     flex: none;
-    min-inline-size: 2.75rem;
+    min-inline-size: var(--control-height-large);
     padding: 0;
     border-color: transparent;
     background: var(--surface-muted);
@@ -11,7 +11,7 @@
 }
 
 .pane-refresh:enabled:hover {
-    background: var(--accent-soft);
+    background: var(--state-hover-accent);
     color: var(--accent);
 }
 
@@ -22,8 +22,8 @@
 
 @media (max-width: 56rem), (pointer: coarse) {
     .pane-refresh {
-        min-inline-size: max(44px, 2.75rem);
-        min-block-size: max(44px, 2.75rem);
+        min-inline-size: max(var(--touch-target), var(--control-height-large));
+        min-block-size: max(var(--touch-target), var(--control-height-large));
     }
 }
 

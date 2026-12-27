@@ -60,7 +60,7 @@
 
 @media (max-width: 56rem), (pointer: coarse) {
     .brand {
-        min-height: 2.75rem;
+        min-height: var(--control-height-large);
     }
 }
 
@@ -68,7 +68,7 @@
     background: var(--surface);
     border-top: 2px solid var(--danger);
     bottom: 0;
-    box-shadow: 0 -1px 2px var(--shadow);
+    box-shadow: var(--elevation-bar);
     box-sizing: border-box;
     display: none;
     left: 0;

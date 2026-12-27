@@ -10,7 +10,7 @@
     display: grid;
     align-content: center;
     width: 100%;
-    min-height: 44px;
+    min-height: var(--touch-target);
     padding: 0.2rem 0.65rem;
     line-height: 1.2;
     text-align: start;
@@ -23,5 +23,5 @@
 }
 
 .weather-result[aria-pressed=true] {
-    box-shadow: inset 0 0 0 2px currentColor;
+    box-shadow: inset 0 0 0 var(--selected-ring-width) currentColor;
 }

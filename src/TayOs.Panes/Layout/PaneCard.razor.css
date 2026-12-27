@@ -43,7 +43,7 @@
     align-items: center;
     justify-content: center;
     flex: none;
-    min-inline-size: 2.75rem;
+    min-inline-size: var(--control-height-large);
     padding: 0;
     border-color: transparent;
     background: var(--surface-muted);
@@ -51,7 +51,7 @@
 }
 
 .pane-card__toggle:enabled:hover {
-    background: var(--accent-soft);
+    background: var(--state-hover-accent);
     color: var(--accent);
 }
 
@@ -62,7 +62,7 @@
 
 .pane-card__count {
     padding: 0 0.45rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 0.8125rem;

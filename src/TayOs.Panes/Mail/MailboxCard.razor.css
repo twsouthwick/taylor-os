@@ -37,6 +37,6 @@
 
 @media (max-width: 56rem), (pointer: coarse) {
     .mailbox-actions button {
-        min-height: 44px;
+        min-height: var(--touch-target);
     }
 }

@@ -2,6 +2,6 @@
     a {
         display: inline-flex;
         align-items: center;
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
     }
 }

@@ -43,7 +43,7 @@
 .account-card__provider {
     flex: none;
     padding: 0.05rem 0.5rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 0.75rem;

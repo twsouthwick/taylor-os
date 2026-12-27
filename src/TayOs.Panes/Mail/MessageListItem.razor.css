@@ -20,7 +20,7 @@
 
 .message-row[aria-current] {
     background: var(--accent-soft);
-    box-shadow: inset 3px 0 0 var(--accent);
+    box-shadow: inset var(--selected-indicator-width) 0 0 var(--accent);
 }
 
 .message-row.unread::before {

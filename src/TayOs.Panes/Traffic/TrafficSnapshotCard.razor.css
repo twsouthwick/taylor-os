@@ -8,7 +8,7 @@
     max-width: 640px;
     height: auto;
     border: 1px solid var(--line);
-    border-radius: 0.5rem;
+    border-radius: var(--radius-small);
 }
 
 .traffic-camera__age {

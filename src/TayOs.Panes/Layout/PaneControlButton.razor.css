@@ -1,4 +1,4 @@
-:is(button, a)[data-pill="true"] { border-radius: 999px; }
+:is(button, a)[data-pill="true"] { border-radius: var(--radius-pill); }
 :is(button, a)[data-accent="true"] { color: var(--accent); }
 button[data-warning="true"]:not(:disabled), a[data-warning="true"]:not([aria-disabled="true"]) { color: var(--warning); border-color: currentColor; }
 :is(button, a):has(> span) { display: inline-flex; align-items: center; gap: 0.375rem; }
@@ -6,7 +6,7 @@ button[data-warning="true"]:not(:disabled), a[data-warning="true"]:not([aria-dis
 .pane-link-button {
     display: inline-flex;
     align-items: center;
-    min-height: 2.25rem;
+    min-height: var(--control-height);
     padding: 0.4rem 0.7rem;
     border: 1px solid var(--control-border);
     border-radius: var(--radius-small);
@@ -18,7 +18,7 @@ button[data-warning="true"]:not(:disabled), a[data-warning="true"]:not([aria-dis
 }
 
 .pane-link-button[href]:hover {
-    background: var(--surface-muted);
+    background: var(--state-hover);
 }
 
 .pane-link-button[aria-disabled="true"] {
@@ -38,7 +38,7 @@ a.pane-action[data-action="primary"], button.pane-action[data-action="primary"] 
 }
 
 a.pane-action[data-action="primary"][href]:hover, button.pane-action[data-action="primary"]:enabled:hover {
-    background: var(--accent-soft);
+    background: var(--state-hover-accent);
     color: var(--accent);
 }
 
@@ -59,7 +59,7 @@ a.pane-action[data-action="primary"][href]:hover, button.pane-action[data-action
 
 @media (max-width: 56rem), (pointer: coarse) {
     .pane-action {
-        min-inline-size: 44px;
-        min-block-size: 44px;
+        min-inline-size: var(--touch-target);
+        min-block-size: var(--touch-target);
     }
 }

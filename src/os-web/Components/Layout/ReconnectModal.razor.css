@@ -28,7 +28,7 @@
     padding: 2rem;
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    box-shadow: 0 3px 6px 2px var(--shadow);
+    box-shadow: var(--elevation-2);
     opacity: 0;
     transition: display 0.5s allow-discrete, overlay 0.5s allow-discrete;
     animation: components-reconnect-modal-fadeOutOpacity 0.5s both;

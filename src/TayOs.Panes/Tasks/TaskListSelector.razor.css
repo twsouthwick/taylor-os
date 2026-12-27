@@ -24,7 +24,7 @@
 
 .task-account li button {
     width: 100%;
-    min-height: 44px;
+    min-height: var(--touch-target);
     text-align: start;
     overflow-wrap: anywhere;
 }

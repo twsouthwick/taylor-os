@@ -12,10 +12,10 @@
 .today-add-sources summary {
     display: inline-flex;
     align-items: center;
-    min-block-size: 2.25rem;
+    min-block-size: var(--control-height);
     padding: 0.3rem 0.85rem;
     border: 1px solid var(--control-border);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--surface);
     font-size: 0.875rem;
     font-weight: 600;
@@ -34,13 +34,13 @@
 .today-add-sources a {
     display: inline-flex;
     align-items: center;
-    min-block-size: 2.25rem;
+    min-block-size: var(--control-height);
     overflow-wrap: anywhere;
 }
 
 @media (max-width: 56rem), (pointer: coarse) {
     .today-add-sources summary,
     .today-add-sources a {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
     }
 }

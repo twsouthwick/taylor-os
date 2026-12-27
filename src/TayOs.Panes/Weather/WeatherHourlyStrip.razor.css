@@ -9,7 +9,7 @@
     overflow-y: hidden;
     overscroll-behavior-x: contain;
     margin-bottom: 0.75rem;
-    border-radius: 0.5rem;
+    border-radius: var(--radius-small);
     /* Shadows at an edge with more hours past it, so sideways scrolling is visible. */
     background:
         linear-gradient(to right, var(--surface) 30%, transparent) left / 2rem 100% no-repeat local,
@@ -19,7 +19,7 @@
 }
 
 .weather-hourly:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -56,7 +56,7 @@
 .weather-hourly__hour--now {
     border-radius: var(--radius-small);
     background: var(--accent-soft);
-    box-shadow: inset 0 0 0 2px var(--accent);
+    box-shadow: inset 0 0 0 var(--selected-ring-width) var(--accent);
 }
 
 .weather-hourly--compact {
@@ -140,7 +140,7 @@
     width: 100%;
     height: 0.4rem;
     overflow: hidden;
-    border-radius: 0.2rem;
+    border-radius: var(--radius-xsmall);
     background: color-mix(in srgb, var(--text) 12%, transparent);
 }
 

@@ -15,7 +15,7 @@
 
 @media (max-width: 56rem), (pointer: coarse) {
     .weather-units label {
-        min-block-size: 44px;
+        min-block-size: var(--touch-target);
         padding-inline-end: 0.5rem;
     }
 

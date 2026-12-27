@@ -27,5 +27,5 @@
 @media (max-width: 56rem), (pointer: coarse) {
     .now-next { gap: 0.5rem; }
     .now-next > div { padding: 0.5rem 0.75rem; }
-    .now-next__links a { min-inline-size: 44px; min-block-size: 44px; }
+    .now-next__links a { min-inline-size: var(--touch-target); min-block-size: var(--touch-target); }
 }

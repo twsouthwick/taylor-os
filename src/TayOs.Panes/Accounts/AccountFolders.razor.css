@@ -1,11 +1,11 @@
 @media (max-width: 56rem), (pointer: coarse) {
     .account-folders__tree ::deep .pane-tree__row {
-        min-height: 44px;
+        min-height: var(--touch-target);
     }
 
     .account-folders__tree ::deep .pane-tree__chevron,
     .account-folders__tree ::deep .pane-tree__check {
-        min-inline-size: 44px;
-        min-block-size: 44px;
+        min-inline-size: var(--touch-target);
+        min-block-size: var(--touch-target);
     }
 }
