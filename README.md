@@ -85,9 +85,9 @@ choose **System** (follows your device), **Paper** (light blue and white), **Mid
 Taylor OS remembers the theme in your browser.
 
 The **Design** picker next to it changes the dashboard's shapes, type and controls. **Taylor** is the
-default; **Material** is inspired by Material Design 3, and **Fluent** by Fluent 2. Any design works with
-any theme. Your design is saved to your account, so it follows you to every browser and device where
-you sign in.
+default; **Material** is inspired by Material Design 3, **Fluent** by Fluent 2, and **Cupertino** by
+Apple's Human Interface Guidelines. Any design works with any theme. Your design is saved to your
+account, so it follows you to every browser and device where you sign in.
 
 ## What you need
 
