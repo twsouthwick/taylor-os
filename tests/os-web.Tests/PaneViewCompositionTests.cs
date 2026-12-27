@@ -268,13 +268,24 @@ public sealed class PaneViewCompositionTests
         Assert.Contains("0 running / 1 queued", status.TextContent);
         Assert.Contains("View Queue", status.TextContent);
         Assert.Equal("./queue", status.GetAttribute("href"));
+        var pickerStatus = shell.Find(".pane-picker a.picker-status");
+        Assert.Equal("./queue", pickerStatus.GetAttribute("href"));
+        Assert.Equal("Queue", pickerStatus.FirstElementChild!.TextContent);
+        Assert.Equal("0 running / 1 queued", pickerStatus.QuerySelector(".picker-status-detail")!.TextContent);
 
         await shell.Find(".pane-list-toggle").ClickAsync(new());
-        await shell.InvokeAsync(() => context.Services.GetRequiredService<NavigationManager>().NavigateTo(status.GetAttribute("href")!));
+        await FollowAsync(context, shell, ".picker-status");
 
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
         Assert.Equal("Queue", shell.Find(".pane-list-toggle .pane-chip-title").TextContent);
-        Assert.Equal("Dashboard: Queue", shell.Find("h1").GetAttribute("aria-label"));
+        var heading = Assert.Single(shell.FindAll("h1"));
+        Assert.Equal("Dashboard: Queue", heading.GetAttribute("aria-label"));
+        Assert.Equal("-1", heading.GetAttribute("tabindex"));
+
+        await shell.Find(".pane-list-toggle").ClickAsync(new());
+        Assert.True(shell.Find(".picker-status").HasAttribute("blazor:onclick:preventDefault"));
+        await shell.Find(".picker-status").ClickAsync(new());
+        Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
     }
 
     [Fact]
