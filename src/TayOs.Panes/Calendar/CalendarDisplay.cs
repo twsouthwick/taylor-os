@@ -26,6 +26,8 @@ public sealed record CalendarEntry(CalendarEvent Event, CalendarSource Source, s
 /// <summary>A timed event placed on a day's hour grid, in minutes after midnight, side by side with its overlaps.</summary>
 public sealed record CalendarSlot(CalendarEntry Entry, int Start, int End, int Column, int Columns);
 public sealed record CalendarDay(DateOnly Date, CalendarEntry[] AllDay, CalendarSlot[] Timed);
+/// <summary>An Agenda row: a single day's events, or a run of days from <see cref="From"/> to <see cref="To"/> without any.</summary>
+public sealed record CalendarAgendaRow(DateOnly From, DateOnly To, CalendarEntry[] Entries);
 public sealed record CalendarDrawerData(CalendarGroup[] Groups, string? Synced, string? Refreshing,
     bool RefreshDisabled, EventCallback Refresh, EventCallback OpenAccounts, IReadOnlyList<PaneAccessGap> MissingAccess,
     CalendarSelectionGroup[] SelectionGroups, EventCallback<CalendarSelection> ToggleCalendar, bool SelectionDisabled,
@@ -51,7 +53,6 @@ internal static class CalendarDisplay
     internal const int MinimumSlotMinutes = 30;
 
     internal const int WorkdayStart = 8 * 60;
-    internal const int WorkdayEnd = 18 * 60;
 
     /// <summary>Groups the calendars selected in Accounts. Unselected calendars are left out entirely.</summary>
     internal static CalendarGroup[] Group(CalendarAccount[] accounts) =>
@@ -129,12 +130,45 @@ internal static class CalendarDisplay
         }
     }
 
-    /// <summary>Where the grid opens: the start of working hours, or the current time when today is shown outside them.</summary>
+    /// <summary>
+    /// Where the grid opens: an hour before now when today is shown, otherwise the earliest timed event, otherwise the
+    /// start of the working day.
+    /// </summary>
     internal static int ScrollTarget(CalendarDay[] days, DateTimeOffset now)
     {
-        if (!days.Any(day => day.Date == DateOnly.FromDateTime(now.DateTime))) return WorkdayStart;
-        var minutes = MinutesInto(DateOnly.FromDateTime(now.DateTime), now);
-        return minutes is >= WorkdayStart and < WorkdayEnd ? WorkdayStart : Math.Max(0, minutes - 60);
+        var today = DateOnly.FromDateTime(now.DateTime);
+        if (days.Any(day => day.Date == today)) return Math.Max(0, MinutesInto(today, now) - 60);
+        return days.SelectMany(day => day.Timed).Select(slot => (int?)slot.Start).Min() ?? WorkdayStart;
+    }
+
+    /// <summary>Agenda rows: one per day with events, and today, with each run of other empty days collapsed into one row.</summary>
+    internal static CalendarAgendaRow[] Agenda(CalendarDay[] days, DateOnly today)
+    {
+        var rows = new List<CalendarAgendaRow>();
+        foreach (var day in days)
+        {
+            CalendarEntry[] entries = [.. day.AllDay, .. day.Timed.Select(slot => slot.Entry).OrderBy(entry => entry.Start)];
+            if (entries.Length == 0 && day.Date != today && rows is [.., { Entries.Length: 0 } last] && last.From != today)
+                rows[^1] = last with { To = day.Date };
+            else
+                rows.Add(new(day.Date, day.Date, entries));
+        }
+        return [.. rows];
+    }
+
+    /// <summary>A provider's availability, such as <c>busy</c> or <c>workingElsewhere</c>, in sentence case.</summary>
+    internal static string Availability(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "Unknown";
+        if (string.Equals(value, "oof", StringComparison.OrdinalIgnoreCase)) return "Out of office";
+        var words = new System.Text.StringBuilder(value.Length + 4);
+        foreach (var c in value.Trim())
+        {
+            if (words.Length == 0) words.Append(char.ToUpperInvariant(c));
+            else if (char.IsUpper(c)) words.Append(' ').Append(char.ToLowerInvariant(c));
+            else words.Append(c is '_' or '-' ? ' ' : char.ToLowerInvariant(c));
+        }
+        return words.ToString();
     }
 
     internal static int MinutesInto(DateOnly date, DateTimeOffset time) =>
