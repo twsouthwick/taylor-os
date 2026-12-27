@@ -46,9 +46,12 @@ public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSett
         return new(places.Count, OnboardingCard.ForProviders("add-weather-place", "Save a weather place",
             "See conditions and forecasts for a place you care about at a glance.",
             new("Add a weather place", default) { Href = Href, SameTab = true },
-            providers.Where(choice => choice.Provider.SetupCapabilities.Contains(typeof(IWeatherPlaceSearch))),
+            SearchProviders(providers),
             "Enable a place search provider to find and save a location."));
     }
+
+    internal static IEnumerable<IntegrationProviderChoice> SearchProviders(IEnumerable<IntegrationProviderChoice> providers) =>
+        providers.Where(choice => choice.Provider.SetupCapabilities.Contains(typeof(IWeatherPlaceSearch)));
 
     internal static PaneDestination Destination(long? id = null) =>
         SettingsPaneView.Destination(SectionId, id is { } place ? WeatherPaneView.FormatPlaceId(place) : null);

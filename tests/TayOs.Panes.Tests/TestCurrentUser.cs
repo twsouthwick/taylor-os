@@ -74,6 +74,7 @@ internal static class TestCurrentUserExtensions
         Add<INewsDigestRuns>();
         Add<IWeatherPaneInputs>();
         Add<IWeatherSettingsInputs>();
+        Add<IUserProviders>();
         Add<ITrafficSettingsInputs>();
         Add<ITrafficPaneInputs>();
         Add<ICopilotSessionsPaneSource>();

@@ -764,7 +764,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         }
         Assert.False(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
         var real = new Weather.WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
-        Assert.Equal(Weather.SaveWeatherPlaceResult.Saved, await alice.SavedWeatherPlaces.SaveAsync(real, default));
+        Assert.Equal(Weather.SaveWeatherPlaceResult.SavedAsDefault, await alice.SavedWeatherPlaces.SaveAsync(real, default));
         Assert.True(await alice.SavedWeatherPlaces.SetDefaultAsync(real.Id, default));
         Assert.True(await alice.SavedWeatherPlaces.SetUnitAsync(Weather.TemperatureUnit.Fahrenheit, default));
         Assert.Equal(real.Id, Assert.Single(await inputs.ListAsync(default)).Location.Id);

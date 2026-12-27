@@ -862,7 +862,7 @@ Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace
 
 | Component | Use |
 |---|---|
-| `PaneLayout` | Underlying shell with `CommandBar`, `Rail`, main content and `Detail` slots. It responds to the pane's own width (a `pane` container query), not the viewport: under 56rem a pane with both a rail and a detail folds the rail behind a labeled toggle above side-by-side list and detail, and under 48rem the regions stack, the rail sits behind its toggle before the content, an unselected placeholder detail is hidden and selection switches between the list and its detail. `PaneControlShell` fills these slots and owns the control layout. |
+| `PaneLayout` | Underlying shell with `CommandBar`, `Rail`, main content and `Detail` slots. It responds to the pane's own width (a `pane` container query), not the viewport: under 56rem a pane with both a rail and a detail folds the rail behind a labeled toggle above side-by-side list and detail, and under 48rem the regions stack, the rail sits behind its toggle before the content and opens as a sheet over the list with a Done button (Escape or a tap outside also closes it, focus stays inside while it's open and returns to the toggle), an unselected placeholder detail is hidden and selection switches between the list and its detail. `PaneControlShell` fills these slots and owns the control layout. |
 | `PaneCommandBar` | `role="toolbar"` header with a title, an optional badge, filters (child content) and `Actions`. |
 | `PaneRail`, `PaneRailSection`, `PaneRailItem` | Navigation between views or filters, with `aria-current`, counts and an optional footer. |
 | `PaneDetail` | Detail or reading pane for the selected item, with a placeholder when nothing is selected and an actions toolbar. Set `EmptyState` to `loading` or `notice` when `EmptyText` reports progress or a failure, so narrow panes don't hide it as an idle placeholder. |
@@ -1331,6 +1331,11 @@ every saved place's forecast, alerts and radar. The module's `LatestWeatherLink`
 place's features to record the latest successful read or failure per owner and place in memory, and
 binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` after each place, and
 the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
+Settings → Weather places offers search only when an owner has enabled a registered place-search
+provider. A save sets the new place as the default if there is no default, in the same owner-locked
+write. It requests the same refresh job, which coalesces with any active refresh. The job checks once
+for places saved during its initial pass and reads those too. Until readings
+arrive, the Weather pane and Today distinguish a pending forecast from a completed read with no temperature.
 A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
 survive a restart; the pane then reads live as before.
 `WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with the frame time overlaid on the map and

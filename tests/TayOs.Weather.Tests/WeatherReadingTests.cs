@@ -81,6 +81,37 @@ public sealed class WeatherReadingTests
     }
 
     [Fact]
+    public async Task AnActiveRefreshIncludesAPlaceSavedWhileTheFirstForecastIsBlocked()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var providers = new FakeProviders
+        {
+            BeforeForecast = id =>
+            {
+                if (id != Oregon.Id) return Task.CompletedTask;
+                started.SetResult();
+                return release.Task;
+            },
+        };
+        var places = new FakePlaces([new(Oregon, null, true)]);
+        var owner = new WeatherTestUser();
+        await using var root = Build(providers, places, owner: owner);
+        await using var user = await WeatherTestUser.OpenAsync(root);
+        var refresh = RunAsync(user, new TestJobContext(user));
+        await started.Task;
+
+        places.Places = [.. places.Places, new(Leeds, null, false)];
+        owner.PlacesChanged();
+        release.SetResult();
+
+        Assert.Equal("Refreshed weather for 2 places.", (await refresh).Message);
+        Assert.Equal([Oregon.Id, Oregon.Id, Oregon.Id, Leeds.Id], providers.Reads.Order());
+        var newPlace = await user.WeatherPlaces.GetAsync(Leeds.Id, default);
+        Assert.NotNull(newPlace?.Features.GetRequiredFeature<ILatestWeatherFeature>().Read().Weather);
+    }
+
+    [Fact]
     public async Task ARefreshReportsPartialFailuresAndRetriesWhenEveryReadFails()
     {
         var providers = new FakeProviders { FailAlerts = true };
@@ -155,10 +186,11 @@ public sealed class WeatherReadingTests
         return registration.RunAsync(scope, payload, context, default);
     }
 
-    private static ServiceProvider Build(FakeProviders providers, FakePlaces places, Publisher? changes = null, FixedClock? clock = null)
+    private static ServiceProvider Build(FakeProviders providers, FakePlaces places, Publisher? changes = null, FixedClock? clock = null,
+        WeatherTestUser? owner = null)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        WeatherTestUser.Register(builder.TayOs, places, new WeatherTestUser());
+        WeatherTestUser.Register(builder.TayOs, places, owner ?? new WeatherTestUser());
         builder.TayOs.AddWeather().AddFeatureProvider<IWeatherPlaceFeatureContext, FakeProviders.Link>();
         builder.Services.AddLogging().AddSingleton(providers).AddSingleton<TimeProvider>(clock ?? new FixedClock())
             .AddSingleton<IOwnerChangePublisher>(changes ?? new Publisher());
@@ -203,6 +235,7 @@ public sealed class WeatherReadingTests
         public bool FailForecast { get; set; }
         public bool DisableNoaa { get; set; }
         public bool DisableForecast { get; set; }
+        public Func<long, Task>? BeforeForecast { get; init; }
         public List<long> Reads { get; } = [];
 
         internal sealed class Link(FakeProviders providers) : IFeatureProvider<IWeatherPlaceFeatureContext>
@@ -224,12 +257,14 @@ public sealed class WeatherReadingTests
         {
             public WeatherCredit Credit { get; } = new("Test", "https://example.com/", "CC0", "https://example.com/licence");
 
-            public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct)
+            public async Task<WeatherReport> ReadWeatherAsync(CancellationToken ct)
             {
                 providers.Reads.Add(id);
-                if (providers.DisableForecast) return Task.FromException<WeatherReport>(new ProviderDisabledException("Forecasts"));
-                return providers.Fail || providers.FailForecast ? Task.FromException<WeatherReport>(new WeatherUnavailableException())
-                    : Task.FromResult(new WeatherReport(Now, null, null));
+                if (providers.BeforeForecast is { } beforeForecast)
+                    await beforeForecast(id);
+                if (providers.DisableForecast) throw new ProviderDisabledException("Forecasts");
+                if (providers.Fail || providers.FailForecast) throw new WeatherUnavailableException();
+                return new WeatherReport(Now, null, null);
             }
         }
 

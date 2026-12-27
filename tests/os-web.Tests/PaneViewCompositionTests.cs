@@ -251,6 +251,23 @@ public sealed class PaneViewCompositionTests
     }
 
     [Fact]
+    public async Task NarrowPickerUsesTheUnavailablePanesIconAndTitle()
+    {
+        await using var context = new BunitContext();
+        context.AddDashboardShell(narrow: true);
+        context.Services.AddSingleton(new TayOs.Weather.WeatherOptions { Enabled = true }).AddPaneViews();
+        var manager = context.Services.GetRequiredService<PaneViewManager>();
+        var tabs = manager.Compose(new([], null, default, default), new HashSet<string> { "weather" });
+        Assert.DoesNotContain(tabs, tab => tab.Id == "weather");
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("weather");
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs));
+
+        Assert.Equal("Weather", shell.Find(".pane-chip-title").TextContent);
+        Assert.Equal("☀", shell.Find(".pane-chip-icon").TextContent);
+        Assert.Equal("Set up Weather in Settings", shell.Find(".pane-unavailable a[href='./settings/weather']").TextContent);
+    }
+
+    [Fact]
     public async Task WorkStatusLinksToQueueAndRouteChangesDismissTheDrawer()
     {
         await using var context = new BunitContext();
