@@ -223,6 +223,11 @@ theme-picker label,
     color: var(--state-hover-filled-text);
 }
 
+/* Outranks the neutral button hover, so a filled button's text stays readable on its hover background. */
+button.button-primary:enabled:hover {
+    background: var(--state-hover-filled-button);
+}
+
 [role="alert"],
 .text-danger,
 .validation-message {

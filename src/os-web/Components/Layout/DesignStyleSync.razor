@@ -8,6 +8,9 @@
     // The document renders the owner's saved style before first paint; this keeps an open dashboard in step with
     // later saves from this or any other session without reloading the page.
     private IDisposable? _watch;
+    private string? _applied;
+    private bool _running;
+    private bool _again;
     private bool _disposed;
 
     [CascadingParameter]
@@ -24,20 +27,36 @@
         _watch = ChangeToken.OnChange(() => changes.Watch(IUserDesign.Changed), () => _ = InvokeAsync(ApplyAsync));
     }
 
+    // Runs on the renderer's dispatcher: one refresh at a time, with one more for a change that arrives meanwhile,
+    // so an older read never replaces a newer style.
     private async Task ApplyAsync()
     {
-        if (_disposed || User is null)
+        if (_running)
         {
+            _again = true;
             return;
         }
 
+        _running = true;
         try
         {
-            var style = await User.Design.GetAsync(CancellationToken.None);
-            if (!_disposed)
+            do
             {
-                await JS.InvokeVoidAsync("taylorOs.applyDesign", style.Id);
+                _again = false;
+                if (_disposed || User is null)
+                {
+                    return;
+                }
+
+                var style = await User.Design.GetAsync(CancellationToken.None);
+                // Change tokens also fire on a poll deadline; only restyle when the saved style differs.
+                if (!_disposed && style.Id != _applied)
+                {
+                    await JS.InvokeVoidAsync("taylorOs.applyDesign", style.Id);
+                    _applied = style.Id;
+                }
             }
+            while (_again);
         }
         catch (JSDisconnectedException)
         {
@@ -46,6 +65,10 @@
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.LogWarning("Could not apply the owner's design style ({FailureType}).", ex.GetType().Name);
+        }
+        finally
+        {
+            _running = false;
         }
     }
 

@@ -21,12 +21,21 @@ internal sealed class FakeDesignStyles
     /// <summary>When set, the next save throws it instead of saving.</summary>
     public Exception? FailNextSave { get; set; }
 
+    /// <summary>When set, saves wait for it before committing.</summary>
+    public Task? HoldSaves { get; set; }
+
     public string? Saved(Guid owner) => _saved.GetValueOrDefault(owner);
 
     /// <summary>Saves directly, as another session would, and notifies the owner.</summary>
     public void Save(Guid owner, string styleId)
     {
         _saved[owner] = styleId;
+        Poll(owner);
+    }
+
+    /// <summary>Fires the owner's change token without a change, as the platform's poll deadline does.</summary>
+    public void Poll(Guid owner)
+    {
         if (_changes.TryRemove(owner, out var changes))
         {
             changes.Cancel();
@@ -47,19 +56,22 @@ internal sealed class FakeDesignStyles
 
         public Task<DesignStyle> GetAsync(CancellationToken ct) => Task.FromResult(store.Catalog.Resolve(store.Saved(owner)));
 
-        public Task SetAsync(string styleId, CancellationToken ct)
+        public async Task SetAsync(string styleId, CancellationToken ct)
         {
+            if (store.HoldSaves is { } hold)
+            {
+                await hold;
+            }
             if (store.FailNextSave is { } failure)
             {
                 store.FailNextSave = null;
-                return Task.FromException(failure);
+                throw failure;
             }
             if (store.Catalog.Find(styleId) is null)
             {
-                return Task.FromException(new UnknownDesignStyleException(styleId));
+                throw new UnknownDesignStyleException(styleId);
             }
             store.Save(owner, styleId);
-            return Task.CompletedTask;
         }
     }
 

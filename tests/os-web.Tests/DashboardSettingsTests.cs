@@ -100,6 +100,33 @@ public sealed class DashboardSettingsTests
         Assert.Equal("taylor", designs.Saved(owner));
         Assert.Equal("taylor", settings.Find(".design-picker option[selected]").GetAttribute("value"));
         Assert.Contains(message, settings.Markup);
+
+        // A poll deadline reloads the picker but leaves the notice until the next save attempt.
+        designs.Poll(owner);
+        settings.WaitForAssertion(() => Assert.Contains(message, settings.Markup));
+        settings.Find(".design-picker select").Change("material");
+        Assert.DoesNotContain(message, settings.Markup);
+        Assert.Equal("material", designs.Saved(owner));
+    }
+
+    [Fact]
+    public void DesignPickerIsDisabledWhileASaveIsPending()
+    {
+        using var ui = CreateDashboardContext();
+        var designs = new FakeDesignStyles();
+        var hold = new TaskCompletionSource();
+        designs.HoldSaves = hold.Task;
+        var owner = Guid.NewGuid();
+        var settings = RenderAppearance(ui, DesignUser(designs, owner));
+
+        settings.Find(".design-picker select").Change("material");
+        Assert.True(settings.Find(".design-picker select").HasAttribute("disabled"));
+        Assert.Null(designs.Saved(owner));
+
+        hold.SetResult();
+        settings.WaitForAssertion(() => Assert.False(settings.Find(".design-picker select").HasAttribute("disabled")));
+        Assert.Equal("material", designs.Saved(owner));
+        Assert.Equal("material", settings.Find(".design-picker option[selected]").GetAttribute("value"));
     }
 
     [Fact]
@@ -123,6 +150,7 @@ public sealed class DashboardSettingsTests
         using var ui = new BunitContext();
         ui.Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
         var apply = ui.JSInterop.SetupVoid("taylorOs.applyDesign", _ => true);
+        apply.SetVoidResult();
         var designs = new FakeDesignStyles();
         var owner = Guid.NewGuid();
         var sync = ui.Render<CascadingValue<ITayOsUser>>(parameters => parameters
@@ -134,6 +162,11 @@ public sealed class DashboardSettingsTests
 
         designs.Save(owner, "material");
         sync.WaitForAssertion(() => Assert.Equal(["material"], apply.Invocations.Select(call => call.Arguments.Single())));
+
+        // A poll deadline without a change doesn't restyle the document again.
+        designs.Poll(owner);
+        designs.Save(owner, "taylor");
+        sync.WaitForAssertion(() => Assert.Equal(["material", "taylor"], apply.Invocations.Select(call => call.Arguments.Single())));
     }
 
     [Fact]

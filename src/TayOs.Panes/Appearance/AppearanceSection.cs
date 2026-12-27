@@ -21,7 +21,8 @@ public sealed class AppearanceSettingsTab : ControlPane
     private IReadOnlyList<DesignStyle> _styles = [];
     private string? _saved;
     private bool _saving;
-    private string? _error;
+    private string? _loadError;
+    private string? _saveError;
     private int _loadVersion;
 
     protected override Task OnInitializedAsync()
@@ -34,7 +35,7 @@ public sealed class AppearanceSettingsTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        if (_error is { } error)
+        if ((_saveError ?? _loadError) is { } error)
             yield return new PaneStateControl("design-style-error", PaneRegion.Main, PaneStateKind.Notice, error,
                 _saved is null ? new("Try again", Handle(LoadAsync)) : null);
         var design = _saved is { } saved ? new DesignPicker(_styles, saved, _saving, Handle<string>(SaveAsync)) : null;
@@ -54,8 +55,8 @@ public sealed class AppearanceSettingsTab : ControlPane
             {
                 _styles = design.Styles;
                 _saved = style.Id;
-                if (!_saving)
-                    _error = null;
+                // Change tokens also fire on a poll deadline, so a reload leaves a save error for the next save attempt.
+                _loadError = null;
             }
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
@@ -65,7 +66,7 @@ public sealed class AppearanceSettingsTab : ControlPane
         {
             Logger.LogWarning("Could not load the design style ({FailureType}).", ex.GetType().Name);
             if (version == _loadVersion && _saved is null)
-                _error = "Design styles are temporarily unavailable.";
+                _loadError = "Design styles are temporarily unavailable.";
         }
     }
 
@@ -74,28 +75,34 @@ public sealed class AppearanceSettingsTab : ControlPane
         if (_saving || User is not { } user || styleId == _saved)
             return;
         _saving = true;
-        _error = null;
+        _saveError = null;
+        var saved = false;
         try
         {
             await user.Design.SetAsync(styleId, Lifetime);
             _saved = styleId;
+            saved = true;
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
         {
         }
         catch (UnknownDesignStyleException ex)
         {
-            _error = ex.Message;
+            _saveError = ex.Message;
         }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
             Logger.LogWarning("Could not save the design style ({FailureType}).", ex.GetType().Name);
-            _error = "Your design style could not be saved. The previous style is still selected.";
+            _saveError = "Your design style could not be saved. The previous style is still selected.";
         }
         finally
         {
             _saving = false;
         }
+
+        // A fresh load supersedes any read that started before the commit.
+        if (saved)
+            await LoadAsync();
     }
 }
 

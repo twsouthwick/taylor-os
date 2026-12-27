@@ -49,7 +49,7 @@ public sealed class DesignStyleBrowserTests
 
         var page = await OpenAsync(browser, origin, Alice, viewport);
         Assert.Contains("data-design=\"taylor\"", await (await page.GotoAsync(appearance))!.TextAsync());
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await ReadyAsync(page);
         var design = page.GetByLabel("Design");
         await Expect(design).ToHaveValueAsync("taylor");
 
@@ -67,19 +67,19 @@ public sealed class DesignStyleBrowserTests
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "material");
 
         Assert.Contains("data-design=\"material\"", await (await page.ReloadAsync())!.TextAsync());
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await ReadyAsync(page);
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "material");
 
         // Another browser with no local state gets the owner's style in its first response.
         var elsewhere = await OpenAsync(browser, origin, Alice, viewport);
         Assert.Contains("data-design=\"material\"", await (await elsewhere.GotoAsync(appearance))!.TextAsync());
-        await Expect(elsewhere.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await ReadyAsync(elsewhere);
         await Expect(elsewhere.GetByLabel("Design")).ToHaveValueAsync("material");
 
         // A different owner gets their own style, even with an experimental browser key from earlier work.
         var other = await OpenAsync(browser, origin, Bob, viewport, preseed: "localStorage.setItem('taylor-os.design', 'material')");
         Assert.Contains("data-design=\"taylor\"", await (await other.GotoAsync(appearance))!.TextAsync());
-        await Expect(other.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await ReadyAsync(other);
         await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
         await Expect(other.GetByLabel("Design")).ToHaveValueAsync("taylor");
         Assert.Null(designs.Saved(Bob));
@@ -96,7 +96,7 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await ReadyAsync(page);
 
         var design = page.GetByLabel("Design");
         await design.SelectOptionAsync("material");
@@ -106,6 +106,10 @@ public sealed class DesignStyleBrowserTests
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
         Assert.Null(designs.Saved(Alice));
     }
+
+    // The first circuit in a cold test host can take longer to connect than Playwright's default wait.
+    private static Task ReadyAsync(IPage page) =>
+        Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync(new() { Timeout = 30_000 });
 
     private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
     {

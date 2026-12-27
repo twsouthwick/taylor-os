@@ -966,7 +966,7 @@ colors rather than defining their own.
 | Density | `--control-height-small`, `--control-height`, `--control-height-large`, `--control-padding`, `--touch-target`, `--space-1`…`--space-6`, `--workspace-width`, `--gutter`, `--panel-padding` |
 | Strokes and focus | `--control-border-width`, `--focus-ring`, `--focus-ring-width`, `--focus-ring-offset` |
 | Selection | `--selected-indicator-width` (inset bar on the current row), `--selected-ring-width` (inset ring on the selected item) |
-| States | `--state-hover` and `--state-pressed` (neutral controls), `--state-hover-accent` (accent-tinted controls), `--state-hover-filled` and `--state-hover-filled-text` (filled primary buttons) |
+| States | `--state-hover` and `--state-pressed` (neutral controls), `--state-hover-accent` (accent-tinted controls), `--state-hover-filled`, `--state-hover-filled-text` and `--state-hover-filled-button` (filled primary links and pane actions, their text, and native filled buttons) |
 
 **Panes use tokens only.** Pane and shell styles take radii, shadows, font stacks, control
 heights, focus rings and hover backgrounds from these tokens, never literal values; `0`, `none`,

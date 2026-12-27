@@ -9,7 +9,7 @@
     {
         <label class="design-picker">
             <span>Design</span>
-            <select aria-busy="@(design.Saving ? "true" : null)" @bind:get="design.Selected" @bind:set="design.Change.InvokeAsync">
+            <select disabled="@design.Saving" aria-busy="@(design.Saving ? "true" : null)" @bind:get="design.Selected" @bind:set="design.Change.InvokeAsync">
                 @foreach (var style in design.Styles)
                 {
                     <option value="@style.Id">@style.DisplayName</option>

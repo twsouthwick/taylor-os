@@ -63,9 +63,10 @@
     --state-hover: var(--surface-muted);
     --state-pressed: var(--surface-muted);
     --state-hover-accent: var(--accent-soft);
-    /* Hovered filled (primary) buttons. */
+    /* Hovered filled (primary) buttons: links and pane actions, then native buttons. */
     --state-hover-filled: var(--state-hover-accent);
     --state-hover-filled-text: var(--accent);
+    --state-hover-filled-button: var(--state-hover);
 }
 
 /*
@@ -115,4 +116,5 @@
     --state-hover-accent: color-mix(in srgb, var(--accent) 12%, var(--surface));
     --state-hover-filled: color-mix(in srgb, var(--on-accent) 8%, var(--accent));
     --state-hover-filled-text: var(--on-accent);
+    --state-hover-filled-button: var(--state-hover-filled);
 }

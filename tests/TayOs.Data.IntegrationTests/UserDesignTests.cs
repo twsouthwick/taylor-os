@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -117,6 +118,7 @@ public sealed class UserDesignTests(PostgresFixture postgres)
             new Dictionary<string, string?> { ["ConnectionStrings:taylordb"] = database.ConnectionString }).Build(), isDevelopment: true);
         services.AddOwnerChanges();
         services.AddTayOsUserHost();
+        builder.TayOs.AddUserDesign();
         return services.BuildServiceProvider(validateScopes: true);
     }
 
