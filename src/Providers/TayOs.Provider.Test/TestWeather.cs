@@ -148,21 +148,22 @@ internal sealed class TestWeatherPlaceLink(TimeProvider clock) : IFeatureProvide
             var now = clock.GetUtcNow();
             var local = TimeZoneInfo.ConvertTime(now, zone);
             var hour = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerHour, TimeSpan.Zero);
-            var hours = Enumerable.Range(0, 24).Select(index =>
-            {
-                var time = hour.AddHours(index);
-                return new HourlyForecast(time, 12 + index % 8, index < 6 ? 10 : 35, 14, 22)
-                {
-                    Condition = index < 6 ? WeatherCondition.PartlyCloudy : WeatherCondition.Cloudy,
-                    IsDay = TimeZoneInfo.ConvertTime(time, zone).Hour is >= 7 and < 17,
-                };
-            }).ToArray();
             var today = DateOnly.FromDateTime(local.DateTime);
             var days = Enumerable.Range(0, 7).Select(index =>
             {
                 var date = today.AddDays(index);
                 return new DailyForecast(date, 19 + index % 3, 9, 20, 14, 22,
                     At(date, new(7, 50 + index), zone), At(date, new(16, 20 + index), zone)) { Condition = WeatherCondition.PartlyCloudy };
+            }).ToArray();
+            var hours = Enumerable.Range(0, 24).Select(index =>
+            {
+                var time = hour.AddHours(index);
+                var day = days.First(day => day.Date == DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time, zone).DateTime));
+                return new HourlyForecast(time, 12 + index % 8, index < 6 ? 10 : 35, 14, 22)
+                {
+                    Condition = index < 6 ? WeatherCondition.PartlyCloudy : WeatherCondition.Cloudy,
+                    IsDay = time >= day.Sunrise && time < day.Sunset,
+                };
             }).ToArray();
             return new(now, new(hour, hours[0].Temperature, 11, 14, 62, 0)
             {

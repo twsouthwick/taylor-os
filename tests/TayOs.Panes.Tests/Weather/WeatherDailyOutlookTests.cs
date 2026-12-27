@@ -70,6 +70,9 @@ public sealed class WeatherDailyOutlookTests
         Assert.Null(details.GetAttribute("open"));
         Assert.Equal("Wind, sunrise and sunset", details.QuerySelector("summary")!.TextContent);
         Assert.Equal(["Gusts, every day 35 km/h", "Sunrise, every day 07:30"], Shared(outlook));
+        var region = outlook.Find(".weather-daily__table");
+        Assert.Equal(("region", "0"), (region.GetAttribute("role"), region.GetAttribute("tabindex")));
+        Assert.Equal("Wind, sunrise and sunset by day", region.GetAttribute("aria-label"));
         Assert.Equal(["Day", "Wind", "Sunset"], outlook.FindAll(".weather-daily__details thead th").Select(th => th.TextContent));
         var rows = outlook.FindAll(".weather-daily__details tbody tr").Select(row => row.Children.Select(cell => cell.TextContent).ToArray()).ToArray();
         Assert.Equal(7, rows.Length);

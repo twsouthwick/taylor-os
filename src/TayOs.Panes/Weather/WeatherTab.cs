@@ -91,7 +91,7 @@ public sealed class WeatherTab : ControlPane
     {
         if (!firstRender) return;
         _ = UpdateFreshnessAsync();
-        await ReadDeviceZoneAsync();
+        _ = ReadDeviceZoneAsync();
         await RestoreLastViewedAsync();
     }
 
@@ -517,8 +517,11 @@ public sealed class WeatherTab : ControlPane
         {
             await using var module = await Js.InvokeAsync<IJSObjectReference>("import", Lifetime, DeviceModule);
             if (await module.InvokeAsync<string?>("getTimeZone", Lifetime) is { Length: > 0 } id
-                && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone))
+                && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) && !Lifetime.IsCancellationRequested)
+            {
                 _deviceZone = zone;
+                StateHasChanged();
+            }
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException
             or OperationCanceledException or TaskCanceledException)
