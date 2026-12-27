@@ -96,22 +96,23 @@
     }
 }
 .calendar-days {
+    --calendar-column-min: 0px;
     display: grid;
-    grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(0, 1fr));
+    grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(var(--calendar-column-min), 1fr));
     grid-template-rows: var(--calendar-head) auto auto;
+    /* As wide as its columns, so the sticky hour gutter stays pinned while days scroll sideways. */
+    inline-size: max(100%, calc(var(--calendar-gutter) + var(--calendar-columns) * var(--calendar-column-min)));
     min-height: 100%;
 }
 /* Narrow enough that a desktop week fits beside the Calendars sidebar at common widths. */
-.calendar-days[data-view="week"] { grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(6rem, 1fr)); }
+.calendar-days[data-view="week"] { --calendar-column-min: 6rem; }
 @media (max-width: 56rem), (pointer: coarse) {
     .calendar-days {
         --calendar-touch-column: calc((44px + .15rem) * var(--calendar-overlap) + .5rem + 1px);
-        grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(var(--calendar-touch-column), 1fr));
+        --calendar-column-min: var(--calendar-touch-column);
     }
 
-    .calendar-days[data-view="week"] {
-        grid-template-columns: var(--calendar-gutter) repeat(var(--calendar-columns), minmax(max(6.5rem, var(--calendar-touch-column)), 1fr));
-    }
+    .calendar-days[data-view="week"] { --calendar-column-min: max(6.5rem, var(--calendar-touch-column)); }
 }
 .calendar-gutter, .calendar-day {
     display: grid;
