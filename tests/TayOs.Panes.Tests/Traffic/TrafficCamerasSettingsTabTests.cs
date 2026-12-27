@@ -27,8 +27,10 @@ public sealed class TrafficCamerasSettingsTabTests
         var tab = context.Render<TrafficCamerasSettingsTab>();
 
         var off = tab.Find("[data-state=traffic-provider-off]");
-        Assert.Contains("Enable WSDOT in Settings under Providers", off.TextContent);
-        Assert.Equal("./settings/providers", off.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Contains("WSDOT, which is off", off.TextContent);
+        var link = Assert.Single(off.QuerySelectorAll("a"));
+        Assert.Equal("Open Traffic providers", link.TextContent.Trim());
+        Assert.Equal("./settings/providers#provider-goal-traffic", link.GetAttribute("href"));
         Assert.Empty(tab.FindAll("#traffic-query"));
         Assert.Contains(Summit.Name, tab.Find("[aria-labelledby=traffic-saved-title]").TextContent);
         Assert.Empty(inputs.Queries);

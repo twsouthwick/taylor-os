@@ -119,7 +119,7 @@ public sealed class PaneViewRegistrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TheTrafficCamerasSectionFollowsWeatherOnlyWithTheTrafficModule(bool traffic)
+    public async Task TrafficSettingsAndProviderGroupFollowWeatherOnlyWithTheTrafficModule(bool traffic)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "true";
@@ -133,6 +133,9 @@ public sealed class PaneViewRegistrationTests
 
         Assert.Equal(traffic ? ["accounts", "providers", "weather", "traffic-cameras", "appearance"]
             : ["accounts", "providers", "weather", "appearance"], sections);
+        var groups = scope.ServiceProvider.GetServices<IProviderGroup>().Select(group => group.Title);
+        Assert.Equal(traffic ? ["Accounts", "Weather", "Traffic", "AI and assistance"]
+            : new[] { "Accounts", "Weather", "AI and assistance" }, groups);
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
         Assert.Equal(traffic ? ["today", "get-started", "weather", "traffic"] : new[] { "today", "get-started", "weather" }, panes);
         var trafficPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == TrafficPaneView.PaneId);

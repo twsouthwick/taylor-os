@@ -19,6 +19,8 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
 {
     internal static IntegrationProvider Registration { get; } = new("wsdot", "WSDOT")
     {
+        Description = "Washington State highway camera snapshots",
+        Capabilities = [typeof(ITrafficCameraCatalog)],
         SetupCapabilities = [typeof(ITrafficCameraCatalog)],
     };
 

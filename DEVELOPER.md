@@ -672,10 +672,10 @@ a back link instead. Section controls still render in `PaneControlShell`. Each s
 `PaneNavigation.Navigate` to link to a section or detail.
 
 A section that belongs to a provider goal sets `ProviderGroup` to that `IProviderGroup.Id`, in the
-owning pane's own section class (Weather places uses the Weather group, News sources the News
-group). While that group and the Providers section are registered, the section leaves the index and
-appears as a link row (icon, title and summary) in the group's card on Providers, even when all of
-the group's providers are off; a group with nested sections but no providers still shows its card.
+owning pane's own section class (Weather places uses Weather, News sources uses News, and Traffic
+cameras uses Traffic). While that group and the Providers section are registered, the section leaves
+the index and appears as a link row (icon, title and summary) in the group's card on Providers, even
+when all of the group's providers are off; a group with nested sections but no providers still shows its card.
 The nested page's phone back link reads "‹ Providers" and points at the group's card
 (`SettingsPaneView.ProviderGroupHref`), the desktop index marks Providers as current, and a
 breadcrumb reads Settings › Providers › *section*. A section whose group isn't registered stays
@@ -1354,9 +1354,11 @@ News also registers the `tayos.news` read tool and its feed scope. Feed provider
 foreign key to a News table.
 
 `TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. The host adapts
-`user.TrafficCameras` and the registered `ITrafficCameraCatalog` to the **Traffic cameras** Settings tab in
-`TrafficPaneSource`. The catalog is read only after the owner enables its provider under **Providers**; with no catalog
-registered, the tab shows the provider as off. Saved cameras the enabled catalog no longer lists are marked and can still be removed.
+`user.TrafficCameras` and the registered `ITrafficCameraCatalog` to `/settings/traffic-cameras` in
+`TrafficPaneSource`. The Traffic group in Settings › Providers links to **Traffic cameras** and claims
+providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read only after
+the owner enables its provider. When the provider is off, the camera page links back to that group. Saved cameras the
+enabled catalog no longer lists are marked and can still be removed.
 
 The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through the
 registered `ITrafficSnapshotReader`, which the same `TrafficPaneSource` adapts. It's shown once the owner has saved a

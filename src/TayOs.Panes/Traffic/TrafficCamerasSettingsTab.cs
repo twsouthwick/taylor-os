@@ -9,12 +9,9 @@ namespace TayOs.Components.Panes.Traffic;
 /// <summary>Searches the traffic camera catalog and adds or removes the owner's saved cameras.</summary>
 public sealed class TrafficCamerasSettingsTab : ControlPane
 {
-    private const string ProvidersSectionId = "providers";
-
     private ITrafficSettingsInputs Inputs => RequireUserFeature<ITrafficSettingsInputs>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<TrafficCamerasSettingsTab> Logger { get; set; } = default!;
-    [Inject] private PaneRoutes Routes { get; set; } = default!;
 
     private TrafficSettingsData? _data;
     private IReadOnlyList<TrafficCameraListing>? _results;
@@ -55,9 +52,9 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         if (!data.Enabled)
             yield return new PaneStateControl("traffic-provider-off", PaneRegion.Main, PaneStateKind.Notice,
                 data.ProviderName is { } provider
-                    ? $"Traffic cameras come from {provider}, which is off. Enable {provider} in Settings under Providers to search its cameras."
-                    : "No traffic camera provider is available. Enable one in Settings under Providers to search cameras.",
-                Link("Open Providers", SettingsPaneView.Destination(ProvidersSectionId)));
+                    ? $"Traffic cameras come from {provider}, which is off. Turn it on to search its cameras."
+                    : "No traffic camera provider is available.",
+                new("Open Traffic providers", default) { Href = SettingsPaneView.ProviderGroupHref(TrafficCamerasSection.GroupId), SameTab = true });
 
         if (data.Cameras.Count == 0)
             yield return new PaneStateControl("traffic-saved-empty", PaneRegion.Main, PaneStateKind.Empty,
@@ -118,9 +115,6 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
                     $"Showing the first {ITrafficCameraCatalog.MaxResults} matches. Add more words to narrow the search.");
         }
     }
-
-    private PaneButton Link(string label, PaneDestination destination) =>
-        new(label, default) { Href = Routes.Href(destination), SameTab = true };
 
     private async Task LoadAsync()
     {
