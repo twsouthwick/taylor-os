@@ -1,0 +1,42 @@
+@namespace TayOs.Components.Panes.Providers
+@using TayOs.Components.Panes.Layout
+@inherits PaneControlComponent<ProviderGroupModel>
+
+<section class="provider-group" aria-label="@Model.Title">
+    <h3>@Model.Title</h3>
+    @if (Model.Description is { } description)
+    {
+        <p class="provider-group__description">@description</p>
+    }
+    <ul class="provider-list" role="list">
+        @foreach (var row in Model.Rows)
+        {
+            <li @key="row.Toggle.Id">
+                <ProviderSwitch Toggle="row.Toggle" Description="@row.Description" Saving="Model.Saving" />
+                @if (row.Features.Count > 0)
+                {
+                    <ul class="provider-features" role="list">
+                        @foreach (var feature in row.Features)
+                        {
+                            <li @key="feature.Id"><ProviderSwitch Toggle="feature" Saving="Model.Saving" /></li>
+                        }
+                    </ul>
+                }
+            </li>
+        }
+    </ul>
+    @if (Model.NextStep is { } nextStep)
+    {
+        <PaneControlButton Button="nextStep" />
+    }
+    <div class="provider-confirmation" role="status">
+        @if (Model.Confirmation is { } confirmation)
+        {
+            <span>@confirmation</span>
+            @if (Model.NextStep is { } confirmationLink)
+            {
+                <PaneControlButton Button="confirmationLink" />
+            }
+        }
+    </div>
+</section>

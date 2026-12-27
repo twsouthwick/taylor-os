@@ -13,6 +13,8 @@ internal sealed class RssFeedProvider : IFeatureProvider<IFeedFeatureContext>
 {
     internal static IntegrationProvider Registration { get; } = new("rss", "RSS and OPML")
     {
+        Description = "Follow RSS and Atom feeds and OPML lists.",
+        Capabilities = [typeof(IFeedEntriesFeature), typeof(IFeedListFeature)],
         SetupCapabilities = [typeof(IFeedEntriesFeature)]
     };
 

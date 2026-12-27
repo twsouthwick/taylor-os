@@ -8,6 +8,22 @@ public sealed record AccountPaneProviders(IReadOnlyDictionary<string, AccountPro
 
 public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSectionView<AccountsTab>, IOnboardingSource
 {
+    public sealed class ProviderGroup(AccountPaneProviders providers) : IProviderGroup
+    {
+        public string Id => AccountSetupLinks.Section;
+        public string Title => "Accounts";
+        public string Description => "Bring in mail, calendars, and tasks from your accounts.";
+        public bool Claims(IntegrationProvider provider) => providers.ById.ContainsKey(provider.Id);
+        public PaneButton NextStep => ConnectAccount;
+    }
+
+    private static PaneButton ConnectAccount { get; } = new("Connect an account", default)
+    {
+        Href = AccountSetupLinks.Open(returnTo: ""),
+        SameTab = true,
+        Kind = PaneActionKind.Primary
+    };
+
     public override string Id => AccountSetupLinks.Section;
     public override string Title => "Accounts";
     public override string Icon => "◉";
@@ -17,12 +33,7 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
             .Or(UserFeatureRequirement.Any<AccountProviderUnavailable>());
 
     public override IEnumerable<PaneControl> SetupActions => providers.ById.Count == 0 ? [] :
-        [new PaneButtonControl("connect-account", PaneRegion.Main, new("Connect an account", default)
-        {
-            Href = AccountSetupLinks.Open(returnTo: ""),
-            SameTab = true,
-            Kind = PaneActionKind.Primary
-        })];
+        [new PaneButtonControl("connect-account", PaneRegion.Main, ConnectAccount)];
 
     IReadOnlyList<ChangeTopic> IOnboardingSource.ChangeTopics => [ChangeTopic.Account()];
 

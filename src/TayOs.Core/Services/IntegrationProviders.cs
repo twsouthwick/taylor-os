@@ -5,6 +5,13 @@ namespace TayOs.Services;
 /// <summary>Discoverable metadata, not a provider instance or a grant.</summary>
 public sealed record IntegrationProvider(string Id, string DisplayName)
 {
+    public string Description { get; init; } = "";
+
+    /// <summary>Feature and capability types supplied by the provider; not proof of consent or server availability.</summary>
+    public IReadOnlyList<Type> Capabilities { get; init; } = [];
+
+    public bool DevelopmentOnly { get; init; }
+
     /// <summary>Capabilities this provider supplies for adding a source, not proof of the owner's consent.</summary>
     public IReadOnlyList<Type> SetupCapabilities { get; init; } = [];
 }

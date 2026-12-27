@@ -1,0 +1,56 @@
+.provider-switch {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 2ch;
+    align-items: center;
+    gap: .5rem;
+    min-block-size: 44px;
+    padding: .2rem .5rem;
+    border-block-end: 1px solid var(--control-border, GrayText);
+    cursor: pointer;
+}
+
+.provider-switch__copy {
+    display: grid;
+    overflow-wrap: anywhere;
+}
+
+.provider-switch__description {
+    font-size: .875rem;
+}
+
+.provider-switch input {
+    appearance: none;
+    display: grid;
+    align-items: center;
+    box-sizing: border-box;
+    inline-size: 2.25rem;
+    block-size: 1.25rem;
+    margin: 0;
+    padding-inline: .15rem;
+    color: inherit;
+    border: 1px solid currentColor;
+    border-radius: 1rem;
+    cursor: inherit;
+}
+
+.provider-switch input::before {
+    content: "";
+    inline-size: .75rem;
+    block-size: .75rem;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.provider-switch input:checked::before {
+    justify-self: end;
+}
+
+.provider-switch:focus-within {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.provider-switch:has(input[aria-disabled="true"]) {
+    cursor: wait;
+}

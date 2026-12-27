@@ -11,7 +11,11 @@ namespace TayOs.Ai;
 internal sealed class CopilotChatClient(IAgentFactory agents, IOptions<CopilotOptions> options, TimeProvider time,
     ITayOsUser user) : IChatClient
 {
-    internal static IntegrationProvider Provider { get; } = new("copilot", "GitHub Copilot");
+    internal static IntegrationProvider Provider { get; } = new("copilot", "GitHub Copilot")
+    {
+        Description = "AI assistance for agent runs and briefs.",
+        Capabilities = [typeof(IChatClient)]
+    };
 
     private volatile bool _disposed;
 

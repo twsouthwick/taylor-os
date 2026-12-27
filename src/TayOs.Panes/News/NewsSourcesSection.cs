@@ -9,20 +9,25 @@ public sealed class NewsSourcesSection : SettingsSectionView<NewsSourcesSettings
     internal const string SectionId = "news";
     internal const string Href = "./" + SettingsPaneView.PaneId + "/" + SectionId;
 
+    public sealed class ProviderGroup : IProviderGroup
+    {
+        public string Id => SectionId;
+        public string Title => "News";
+        public string Description => "Keep up with updates from sites you choose to follow.";
+        public bool Claims(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
+            capability == typeof(IFeedEntriesFeature) || capability == typeof(IFeedListFeature));
+        public PaneButton NextStep => FollowFeed;
+    }
+
+    private static PaneButton FollowFeed { get; } = new("Follow a feed", default) { Href = Href, SameTab = true };
+
     public override string Id => SectionId;
     public override string Title => "News sources";
     public override string Icon => "▤";
     public override UserFeatureRequirement ConfiguredWhen { get; } =
         UserFeatureRequirement.Any<IFeedSource>(NewsPaneView.RefreshFeedsAsync);
 
-    public override IEnumerable<PaneControl> SetupActions
-    {
-        get
-        {
-            yield return new PaneButtonControl("follow-feed", PaneRegion.Main,
-                new("Follow a feed", default) { Href = Href, SameTab = true });
-        }
-    }
+    public override IEnumerable<PaneControl> SetupActions => [new PaneButtonControl("follow-feed", PaneRegion.Main, FollowFeed)];
 
     IReadOnlyList<ChangeTopic> IOnboardingSource.ChangeTopics => [ChangeTopic.FeedSources];
 

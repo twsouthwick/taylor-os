@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TayOs.Plugins;
@@ -44,6 +45,29 @@ public sealed class WeatherPlaceTests
 
         Assert.Equal(new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0",
             "https://creativecommons.org/licenses/by/4.0/"), place.Features.GetRequiredFeature<IForecastFeature>().Credit);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ProviderDescriptionsReflectTheAvailableWeatherSources(bool allowOpenMeteo)
+    {
+        var host = new HostApplicationBuilder();
+        host.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Weather:AllowNonCommercialOpenMeteo"] = allowOpenMeteo.ToString()
+        });
+        host.TayOs.AddOpenMeteo().AddNoaa();
+        using var services = host.Services.BuildServiceProvider();
+
+        var providers = services.GetServices<IntegrationProvider>().ToArray();
+        var forecast = Assert.Single(providers, provider => provider.Capabilities.Contains(typeof(IForecastFeature)));
+        Assert.Equal(allowOpenMeteo, forecast.SetupCapabilities.Contains(typeof(IWeatherPlaceSearch)));
+        Assert.Equal(!allowOpenMeteo, forecast.Description.Contains("unavailable on this server", StringComparison.Ordinal));
+        Assert.Contains(typeof(IWeatherPlaceSearch), forecast.Capabilities);
+        var alerts = Assert.Single(providers, provider => provider.Capabilities.Contains(typeof(IAlertFeature)));
+        Assert.Contains(typeof(IRadarFeature), alerts.Capabilities);
+        Assert.Contains("US places", alerts.Description);
     }
 
     [Fact]

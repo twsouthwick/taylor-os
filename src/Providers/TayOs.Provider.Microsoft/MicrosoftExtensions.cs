@@ -32,7 +32,11 @@ public static class MicrosoftExtensions
             // Mail.ReadWrite permits moves but never sending.
             return tayOs.AddDbModelPlugin<MicrosoftAccountModel>()
                 .AddAccountProvider<GraphAccountProvider, MicrosoftAccountRow>(GraphAccountProvider.ProviderKind,
-                    GraphAccountProvider.ReadConfiguration, GraphAccountProvider.Metadata)
+                    GraphAccountProvider.ReadConfiguration, "Outlook mail and calendars, and Microsoft To Do.",
+                    [typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
+                        typeof(IMessageBodyFeature), typeof(IRawMessageFeature), typeof(IMessageLinkFeature), typeof(IMailMoveFeature),
+                        typeof(ICalendarReadFeature), typeof(ICalendarWriteFeature), typeof(ITaskReadFeature), typeof(ITaskWriteFeature)],
+                    GraphAccountProvider.Metadata)
                 .AddAccountScopeNormalizer(ConnectedAccountProviders.Graph, scope =>
                     scope.StartsWith(ScopePrefix, StringComparison.Ordinal) ? scope[ScopePrefix.Length..] : scope)
                 .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailRead,

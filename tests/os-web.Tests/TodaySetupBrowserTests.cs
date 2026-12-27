@@ -17,6 +17,7 @@ using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
+using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
 using TayOs.Data;
@@ -46,9 +47,84 @@ public sealed class TodaySetupBrowserTests
     private static readonly IntegrationProvider[] Providers =
     [
         new("fixture", "Fixture Mail"),
-        new("fixture-feeds", "Fixture feeds") { SetupCapabilities = [typeof(IFeedEntriesFeature)] },
-        new("fixture-places", "Fixture places") { SetupCapabilities = [typeof(TayOs.Weather.IWeatherPlaceSearch)] }
+        new("fixture-feeds", "Fixture feeds")
+        {
+            Capabilities = [typeof(IFeedEntriesFeature)],
+            SetupCapabilities = [typeof(IFeedEntriesFeature)]
+        },
+        new("fixture-places", "Fixture places")
+        {
+            Capabilities = [typeof(TayOs.Weather.IWeatherPlaceSearch)],
+            SetupCapabilities = [typeof(TayOs.Weather.IWeatherPlaceSearch)]
+        }
     ];
+
+    [BrowserTheory]
+    [InlineData(360)]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task ProviderSwitchesAndSettingsNavigationWorkWithKeyboard(int width)
+    {
+        await using var app = await StartAsync(new Fixture { ShowProviderSettings = true });
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var origin = new Uri(app.Urls.Single());
+        await page.GotoAsync(new Uri(origin, "/settings/providers").AbsoluteUri);
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
+        var current = sections.GetByRole(AriaRole.Link, new() { Name = "Providers" });
+        await Expect(current).ToHaveAttributeAsync("aria-current", "page");
+        if (width < 600)
+            await AssertPhoneNavigationAsync();
+
+        var samples = page.GetByRole(AriaRole.Region, new() { Name = "Development samples" });
+        var sample = samples.GetByRole(AriaRole.Switch, new() { Name = "Fixture samples" });
+        var row = sample.Locator("..");
+        await Expect(samples.GetByRole(AriaRole.Switch)).ToHaveCountAsync(1);
+        await sample.FocusAsync();
+        await page.Keyboard.PressAsync("Space");
+        await Expect(sample).ToBeCheckedAsync();
+        await Expect(sample).ToHaveAttributeAsync("aria-checked", "true");
+        await Expect(sample).ToBeFocusedAsync();
+        var firstFeature = samples.GetByRole(AriaRole.Switch, new() { Name = "Sample tasks" });
+        await Expect(samples.GetByRole(AriaRole.Switch)).ToHaveCountAsync(6);
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(firstFeature).ToBeFocusedAsync();
+        var bounds = (await row.BoundingBoxAsync())!;
+        Assert.True(bounds.Width >= 44 && bounds.Height >= 44);
+        Assert.True((await firstFeature.Locator("..").BoundingBoxAsync())!.X > bounds.X);
+        await AssertNoGapsAsync(page, width);
+        if (width < 600)
+        {
+            var groups = page.Locator(".provider-group");
+            var first = (await groups.First.BoundingBoxAsync())!;
+            var last = (await groups.Last.BoundingBoxAsync())!;
+            Assert.True(last.Y + last.Height - first.Y < 2 * 850);
+        }
+        else
+        {
+            var maxWidth = await page.EvaluateAsync<double>("48 * parseFloat(getComputedStyle(document.documentElement).fontSize)");
+            Assert.InRange((await samples.BoundingBoxAsync())!.Width, maxWidth - 1, maxWidth + 1);
+            await page.SetViewportSizeAsync(360, 850);
+            await sections.EvaluateAsync("menu => menu.scrollIntoView({block: 'start'})");
+            // Do not focus the chip: that would scroll the row even without the resize observer.
+            await AssertPhoneNavigationAsync();
+        }
+
+        var addPlace = page.GetByRole(AriaRole.Region, new() { Name = "Weather", Exact = true })
+            .GetByRole(AriaRole.Link, new() { Name = "Add a place" });
+        await addPlace.PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
+
+        async Task AssertPhoneNavigationAsync()
+        {
+            Assert.InRange((await sections.BoundingBoxAsync())!.Height, 44, 56);
+            Assert.Equal("none", await current.EvaluateAsync<string>("link => getComputedStyle(link).textDecorationLine"));
+            await Expect(current).ToBeInViewportAsync(new() { Ratio = .99f });
+            Assert.True(await sections.EvaluateAsync<bool>("menu => menu.scrollLeft > 0"));
+        }
+    }
 
     [BrowserTheory]
     [InlineData(375)]
@@ -274,6 +350,13 @@ public sealed class TodaySetupBrowserTests
             .AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
             .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<AppearanceSection>();
+        if (fixture.ShowProviderSettings)
+        {
+            builder.Services.AddSettingsSection<ProvidersSection>()
+                .AddSingleton<IProviderGroup, AccountsSection.ProviderGroup>()
+                .AddScoped<IProviderGroup, WeatherPlacesSection.ProviderGroup>()
+                .AddSingleton<IProviderGroup, NewsSourcesSection.ProviderGroup>();
+        }
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
         var inbox = Substitute.For<ITodayPaneInbox>();
@@ -344,8 +427,14 @@ public sealed class TodaySetupBrowserTests
 
     private sealed class Fixture
     {
+        private static readonly IntegrationProvider Samples = new("fixture-samples", "Fixture samples")
+        {
+            Description = "Sample tasks, mail, calendar, news, and weather.",
+            DevelopmentOnly = true
+        };
         private CancellationTokenSource _placeChanges = new();
 
+        public bool ShowProviderSettings { get; init; }
         public FixtureAccounts Accounts { get; } = new() { Providers = [Provider] };
         public CalendarAccount[] Calendars { get; set; } = [];
         public PaneInboxToday Inbox { get; set; } = new([], new(PaneInboxGroup.NeedsYou, 0, []));
@@ -369,7 +458,23 @@ public sealed class TodaySetupBrowserTests
                 ? user.ChangeToken : NullChangeToken.Singleton);
             user.Features.Set(ownerChanges);
             var providers = Substitute.For<IUserProviders>();
-            providers.ListAsync(Arg.Any<CancellationToken>()).Returns([.. Providers.Select(provider => new IntegrationProviderChoice(provider, true))]);
+            var choices = Providers.Select(provider => new IntegrationProviderChoice(provider, true)).ToList();
+            if (ShowProviderSettings)
+            {
+                choices.AddRange(Enumerable.Range(1, 6).Select(i => new IntegrationProviderChoice(
+                    new($"example-{i}", $"Example provider {i}") { Description = "Reads a source you select." }, false)));
+                choices.Add(new(Samples, false));
+                providers.SetEnabledAsync(Samples.Id, true, Arg.Any<CancellationToken>()).Returns(_ =>
+                {
+                    choices[^1] = new(Samples, true);
+                    return Task.CompletedTask;
+                });
+                var features = Substitute.For<IIntegrationProviderFeatures>();
+                features.ListAsync(Arg.Any<CancellationToken>()).Returns(new[] { "tasks", "mail", "calendar", "news", "weather" }
+                    .Select(name => new IntegrationFeatureChoice(name, $"Sample {name}", false)).ToArray());
+                user.Features.AddKeyed(Samples.Id, features);
+            }
+            providers.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<IntegrationProviderChoice>)choices);
             user.Features.Set(providers);
             foreach (var account in Accounts.Accounts)
             {

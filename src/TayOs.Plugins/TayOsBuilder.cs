@@ -18,6 +18,8 @@ public sealed record AccountProviderDefinition(
     AccountProviderKind Kind, Func<Func<string, string?>, AccountProviderConfiguration> ReadConfiguration)
 {
     public IReadOnlyList<AccountCredentialField>? CredentialFields { get; init; }
+    public string Description { get; init; } = "";
+    public IReadOnlyList<Type> Capabilities { get; init; } = [];
 }
 
 /// <summary>Token-free account features for saved data, keyed by provider ID independently of OAuth configuration.</summary>
@@ -75,10 +77,25 @@ public static class TayOsBuilderExtensions
             AccountProviderMetadata? metadata = null)
             where TProvider : class, IAccountProvider
             where TRow : ProviderAccountRow, new() =>
-            RegisterAccountProvider<TProvider, TRow>(tayOs, new(kind, readConfiguration), metadata);
+            tayOs.AddAccountProvider<TProvider, TRow>(kind, readConfiguration, "", [], metadata);
+
+        public ITayOsBuilder AddAccountProvider<TProvider, TRow>(AccountProviderKind kind,
+            Func<Func<string, string?>, AccountProviderConfiguration> readConfiguration,
+            string description, IReadOnlyList<Type> capabilities, AccountProviderMetadata? metadata = null)
+            where TProvider : class, IAccountProvider
+            where TRow : ProviderAccountRow, new() =>
+            RegisterAccountProvider<TProvider, TRow>(tayOs,
+                new(kind, readConfiguration) { Description = description, Capabilities = capabilities }, metadata);
 
         public ITayOsBuilder AddCredentialAccountProvider<TProvider, TRow>(AccountProviderKind kind,
             IReadOnlyList<AccountCredentialField> fields, AccountProviderMetadata? metadata = null)
+            where TProvider : class, ICredentialAccountProvider
+            where TRow : CredentialAccountRow, new() =>
+            tayOs.AddCredentialAccountProvider<TProvider, TRow>(kind, fields, "", [], metadata);
+
+        public ITayOsBuilder AddCredentialAccountProvider<TProvider, TRow>(AccountProviderKind kind,
+            IReadOnlyList<AccountCredentialField> fields, string description, IReadOnlyList<Type> capabilities,
+            AccountProviderMetadata? metadata = null)
             where TProvider : class, ICredentialAccountProvider
             where TRow : CredentialAccountRow, new()
         {
@@ -89,7 +106,12 @@ public static class TayOsBuilderExtensions
                 throw new ArgumentException("Register distinct credential fields with a name, label and field kind.", nameof(fields));
             }
             return RegisterAccountProvider<TProvider, TRow>(tayOs,
-                new(kind, _ => AccountProviderConfiguration.NotConfigured(kind)) { CredentialFields = Array.AsReadOnly(fields.ToArray()) },
+                new(kind, _ => AccountProviderConfiguration.NotConfigured(kind))
+                {
+                    CredentialFields = Array.AsReadOnly(fields.ToArray()),
+                    Description = description,
+                    Capabilities = capabilities
+                },
                 metadata);
         }
 
@@ -193,7 +215,11 @@ public static class TayOsBuilderExtensions
             return tayOs;
         }
         var services = tayOs.Builder.Services;
-        tayOs.AddIntegrationProvider(new(id, definition.Kind.Label));
+        tayOs.AddIntegrationProvider(new(id, definition.Kind.Label)
+        {
+            Description = definition.Description,
+            Capabilities = definition.Capabilities
+        });
         services.AddSingleton(definition);
         services.TryAddKeyedSingleton<IAccountProvider, TProvider>(id);
         services.AddSingleton(new AccountStoreRegistration(id, definition.CredentialFields is not null,

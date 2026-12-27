@@ -9,6 +9,19 @@ public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSett
     public const string SectionId = "weather";
     private const string Href = "./" + SettingsPaneView.PaneId + "/" + SectionId;
 
+    public sealed class ProviderGroup(IEnumerable<ISettingsSection> sections) : IProviderGroup
+    {
+        public string Id => SectionId;
+        public string Title => "Weather";
+        public string Description => "Get forecasts and severe weather information for saved places.";
+        public bool Claims(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
+            capability == typeof(IForecastFeature) || capability == typeof(IWeatherPlaceSearch) ||
+            capability == typeof(IAlertFeature) || capability == typeof(IRadarFeature));
+        public PaneButton? NextStep => sections.Any(section => section.Id == SectionId)
+            ? new("Add a place", default) { Href = Href, SameTab = true }
+            : null;
+    }
+
     public override string Id => SectionId;
     public override string Title => "Weather places";
     public override string Icon => "☀";

@@ -196,6 +196,11 @@ public sealed class PaneViewRegistrationTests
         expectedSetup.Add(typeof(AppearanceSection));
         Assert.Equal(expectedSetup, services.Where(descriptor => descriptor.ServiceType == typeof(ISettingsSection))
             .Select(descriptor => descriptor.ImplementationType));
+
+        var groups = context.Services.GetServices<IProviderGroup>().ToArray();
+        Assert.Equal(news ? ["Accounts", "Weather", "News", "AI and assistance"] : new[] { "Accounts", "Weather", "AI and assistance" },
+            groups.Select(group => group.Title));
+        Assert.Equal(weather, groups[1].NextStep is not null);
     }
 
     [Theory]

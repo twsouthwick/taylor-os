@@ -1,0 +1,30 @@
+.provider-group {
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: 48rem;
+}
+
+.provider-group h3, .provider-group__description {
+    margin: 0;
+}
+
+.provider-group__description {
+    font-size: .875rem;
+}
+
+.provider-list, .provider-features {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.provider-features {
+    padding-inline-start: 1rem;
+}
+
+.provider-confirmation:not(:empty) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+}

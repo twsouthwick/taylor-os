@@ -16,3 +16,30 @@
     font-weight: 700;
     text-decoration: underline;
 }
+
+@media (width < 600px) {
+    .settings-sections {
+        flex-wrap: nowrap;
+        max-inline-size: 100%;
+        overflow-x: auto;
+        scrollbar-width: thin;
+    }
+
+    .settings-sections a {
+        box-sizing: border-box;
+        flex: none;
+        white-space: nowrap;
+        border: 1px solid currentColor;
+        border-radius: 2rem;
+        text-decoration: none;
+    }
+
+    .settings-sections a[aria-current="page"] {
+        background: color-mix(in srgb, currentColor 12%, transparent);
+        text-decoration: none;
+    }
+
+    .settings-sections a:focus-visible {
+        outline-offset: -3px;
+    }
+}

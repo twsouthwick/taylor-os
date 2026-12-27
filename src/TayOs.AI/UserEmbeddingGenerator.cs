@@ -3,7 +3,11 @@ namespace TayOs.Ai;
 internal sealed class UserEmbeddingGenerator(ITayOsUser user, IEmbeddingGenerator<string, Embedding<float>> inner)
     : IEmbeddingGenerator<string, Embedding<float>>
 {
-    internal static IntegrationProvider Provider { get; } = new("embeddings", "Embeddings");
+    internal static IntegrationProvider Provider { get; } = new("embeddings", "Embeddings")
+    {
+        Description = "Search saved content by meaning, not just keywords.",
+        Capabilities = [typeof(IEmbeddingGenerator<string, Embedding<float>>)]
+    };
 
     public async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> values,
         EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default)
