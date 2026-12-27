@@ -35,9 +35,11 @@ public sealed class DesignStyleBrowserTests
     private static readonly Guid Bob = Guid.NewGuid();
 
     [BrowserTheory]
-    [InlineData(390)]
-    [InlineData(1280)]
-    public async Task MaterialFollowsTheOwnerAcrossReloadsNavigationAndBrowsers(int width)
+    [InlineData("material", 390)]
+    [InlineData("material", 1280)]
+    [InlineData("fluent", 390)]
+    [InlineData("fluent", 1280)]
+    public async Task DesignFollowsTheOwnerAcrossReloadsNavigationAndBrowsers(string style, int width)
     {
         var designs = new FakeDesignStyles();
         await using var app = await StartAsync(designs);
@@ -53,28 +55,28 @@ public sealed class DesignStyleBrowserTests
         var design = page.GetByLabel("Design");
         await Expect(design).ToHaveValueAsync("taylor");
 
-        await design.SelectOptionAsync("material");
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "material");
-        Assert.Equal("material", designs.Saved(Alice));
+        await design.SelectOptionAsync(style);
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        Assert.Equal(style, designs.Saved(Alice));
         Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('taylor-os.design')"));
-        // Material's tokens restyle shared controls: text fields and selects take its extra-small shape.
+        // Both styles use the extra-small shape for selects.
         await Expect(design).ToHaveCSSAsync("border-top-left-radius", "4px");
 
         // Interactive navigation keeps the style the server rendered.
         await page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })
             .GetByRole(AriaRole.Link, new() { Name = "Other" }).ClickAsync();
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/other").AbsoluteUri);
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "material");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
 
-        Assert.Contains("data-design=\"material\"", await (await page.ReloadAsync())!.TextAsync());
+        Assert.Contains($"data-design=\"{style}\"", await (await page.ReloadAsync())!.TextAsync());
         await ReadyAsync(page);
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "material");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
 
         // Another browser with no local state gets the owner's style in its first response.
         var elsewhere = await OpenAsync(browser, origin, Alice, viewport);
-        Assert.Contains("data-design=\"material\"", await (await elsewhere.GotoAsync(appearance))!.TextAsync());
+        Assert.Contains($"data-design=\"{style}\"", await (await elsewhere.GotoAsync(appearance))!.TextAsync());
         await ReadyAsync(elsewhere);
-        await Expect(elsewhere.GetByLabel("Design")).ToHaveValueAsync("material");
+        await Expect(elsewhere.GetByLabel("Design")).ToHaveValueAsync(style);
 
         // A different owner gets their own style, even with an experimental browser key from earlier work.
         var other = await OpenAsync(browser, origin, Bob, viewport, preseed: "localStorage.setItem('taylor-os.design', 'material')");
@@ -83,6 +85,37 @@ public sealed class DesignStyleBrowserTests
         await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
         await Expect(other.GetByLabel("Design")).ToHaveValueAsync("taylor");
         Assert.Null(designs.Saved(Bob));
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    public async Task FluentKeepsFieldsAndNavigationTappableOnPhones(int width)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, "fluent");
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
+        await ReadyAsync(page);
+
+        var panel = page.Locator("main.tab-panel");
+        await panel.EvaluateAsync("panel => { panel.appendChild(document.createElement('input')); }");
+        var field = panel.GetByRole(AriaRole.Textbox);
+        var brand = page.Locator(".masthead a.brand");
+        await page.Locator(".pane-list-toggle").ClickAsync();
+        var destination = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" }).GetByRole(AriaRole.Link, new() { Name = "Settings" });
+
+        foreach (var target in new[] { field, brand, destination })
+        {
+            await Expect(target).ToBeVisibleAsync();
+            Assert.True((await target.BoundingBoxAsync())!.Height >= 44);
+        }
+
+        await page.SetViewportSizeAsync(1280, 850);
+        Assert.True((await field.BoundingBoxAsync())!.Height < 44);
     }
 
     [BrowserTheory]

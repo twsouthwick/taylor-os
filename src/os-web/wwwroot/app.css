@@ -78,6 +78,10 @@ a {
     outline-offset: var(--focus-ring-offset);
 }
 
+:where(a, button, input, select, textarea, summary):where(:focus-visible) {
+    box-shadow: var(--focus-ring-inner);
+}
+
 button, input, select, textarea {
     font: inherit;
     max-width: 100%;
@@ -104,6 +108,7 @@ select,
 input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]),
 textarea {
     border-radius: var(--radius-field);
+    min-block-size: var(--field-min-height);
 }
 
 button,
