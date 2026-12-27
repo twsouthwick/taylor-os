@@ -1,6 +1,7 @@
 /* The summaries come first; the map below them is capped at about 180 px tall, or 240 px on wide screens. */
 .weather-overview__map {
     position: relative;
+    inline-size: 100%;
     max-inline-size: 360px;
     margin-inline: auto;
     container-type: inline-size;

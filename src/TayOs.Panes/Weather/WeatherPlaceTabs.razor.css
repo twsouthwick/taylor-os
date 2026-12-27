@@ -111,8 +111,20 @@
 
 @media (max-width: 30rem) {
     .weather-tabs__tab {
-        max-inline-size: 9rem;
+        max-inline-size: 10rem;
         padding-inline: 0.6rem;
+    }
+
+    /* Phones keep the room for the name: the default badge becomes a star; the tab's label still says "default place". */
+    .weather-tabs__default {
+        padding: 0;
+        background: none;
+        font-size: 0;
+    }
+
+    .weather-tabs__default::before {
+        content: "★";
+        font-size: 0.8rem;
     }
 }
 
