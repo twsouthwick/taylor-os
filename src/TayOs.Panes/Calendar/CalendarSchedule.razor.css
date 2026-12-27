@@ -323,6 +323,7 @@ dialog { max-height: calc(100% - 2rem); overflow-y: auto; }
 
 @media (max-width: 56rem), (pointer: coarse) {
     .all-day ::deep button.event-card { min-block-size: 44px; }
+    .detail-header .detail-close { min-inline-size: 44px; }
 }
 
 @media (max-width: 56rem) {
