@@ -1,18 +1,49 @@
 .weather-tabs {
+    position: relative;
     margin-inline: -0.25rem;
     padding: 0.25rem;
     border-block-end: 1px solid var(--line);
     background: var(--canvas);
 }
 
+/* One row that scrolls sideways; a fade marks each edge that hides more places. */
 .weather-tabs__list {
     display: flex;
+    flex-wrap: nowrap;
     gap: 0.25rem;
     margin: 0;
     padding: 0;
     overflow-x: auto;
     list-style: none;
     scrollbar-width: thin;
+    overscroll-behavior-inline: contain;
+}
+
+.weather-tabs::before,
+.weather-tabs::after {
+    content: "";
+    position: absolute;
+    inset-block: 0.25rem;
+    z-index: 1;
+    inline-size: 2rem;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease-out;
+}
+
+.weather-tabs::before {
+    inset-inline-start: 0;
+    background: linear-gradient(to right, var(--canvas), transparent);
+}
+
+.weather-tabs::after {
+    inset-inline-end: 0;
+    background: linear-gradient(to left, var(--canvas), transparent);
+}
+
+.weather-tabs[data-more-start]::before,
+.weather-tabs[data-more-end]::after {
+    opacity: 1;
 }
 
 .weather-tabs__list > li {
@@ -75,6 +106,32 @@
 @media (max-width: 56rem) {
     .weather-tabs__tab {
         max-inline-size: 11rem;
+    }
+}
+
+@media (max-width: 30rem) {
+    .weather-tabs__tab {
+        max-inline-size: 10rem;
+        padding-inline: 0.6rem;
+    }
+
+    /* Phones keep the room for the name: the default badge becomes a star; the tab's label still says "default place". */
+    .weather-tabs__default {
+        padding: 0;
+        background: none;
+        font-size: 0;
+    }
+
+    .weather-tabs__default::before {
+        content: "★";
+        font-size: 0.8rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .weather-tabs::before,
+    .weather-tabs::after {
+        transition: none;
     }
 }
 

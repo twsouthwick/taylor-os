@@ -74,11 +74,11 @@ internal sealed class WeatherPlaceStore(ITayOsUser user, IOwnerChangePublisher c
         place.IsDefault = true;
     }, ct);
 
-    public async Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct)
+    public async Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.WeatherPreferences.AsNoTracking().Select(preference => (TemperatureUnit?)preference.Unit)
-            .SingleOrDefaultAsync(ct) ?? TemperatureUnit.Celsius;
+            .SingleOrDefaultAsync(ct);
     }
 
     public Task<bool> SetUnitAsync(TemperatureUnit unit, CancellationToken ct)

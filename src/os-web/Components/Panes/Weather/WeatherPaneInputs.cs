@@ -145,7 +145,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
     private readonly ConditionalWeakTable<Module.AlertReport, AlertReport> _alertReadings = new();
     private readonly ConditionalWeakTable<Module.RadarReport, RadarReport> _radarReadings = new();
 
-    public async Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => (TemperatureUnit)await places.ReadUnitAsync(ct);
+    public async Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct) => (TemperatureUnit?)await places.ReadUnitAsync(ct);
 
     public async Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct)
     {

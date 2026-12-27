@@ -24,7 +24,7 @@ public sealed class WeatherTab : ControlPane
     private int _loadVersion;
     private bool _restored, _loadFailed;
     private string? _refreshError;
-    private TemperatureUnit _unit;
+    private TemperatureUnit? _unitChoice, _localeUnit;
     private WorkItemProgress? _queuedRefresh;
     private string? _refreshFingerprint;
     private PaneDestination? _destination;
@@ -32,9 +32,12 @@ public sealed class WeatherTab : ControlPane
     private long? _routeId;
     private TimeZoneInfo? _deviceZone;
 
-    private const string DeviceModule = "./_content/TayOs.Panes/weather/device.js";
-
     private SavedWeatherPlace? Selected => _places?.FirstOrDefault(place => place.Location.Id == _selectedId);
+
+    // With one saved place there's nothing to choose between, so Weather has no tabs or Overview.
+    private SavedWeatherPlace? OnlyPlace => _places is [var only] ? only : null;
+
+    private TemperatureUnit Unit => WeatherUnits.Effective(_unitChoice, _localeUnit);
 
     // A place link resolves only against the owner's saved places; unknown and inaccessible places look the same.
     private bool RouteUnavailable => _routed && _places is not null && Selected is null && !_overviewRequested;
@@ -98,6 +101,7 @@ public sealed class WeatherTab : ControlPane
         if (!firstRender) return;
         _ = UpdateFreshnessAsync();
         _ = ReadDeviceZoneAsync();
+        _ = ReadLocaleUnitAsync();
         await RestoreLastViewedAsync();
     }
 
@@ -120,7 +124,7 @@ public sealed class WeatherTab : ControlPane
         if (Routes.Href(WeatherPlacesSection.Destination()) is { } managePlaces)
             yield return new PaneButtonControl("weather-manage-places", PaneRegion.CommandActions,
                 new("Manage places", default) { Href = managePlaces, SameTab = true });
-        if (_places is { Count: > 0 } tabs)
+        if (_places is { Count: > 1 } tabs)
             yield return PaneControl.For<WeatherPlaceTabs, WeatherTabsControl>("weather-places", PaneRegion.Top,
                 new([.. tabs.Select(place => Tab(place, tabs))], _selectedId, Handle<long>(SelectTabAsync), Handle(ShowOverviewAsync))
                 {
@@ -162,7 +166,7 @@ public sealed class WeatherTab : ControlPane
                 Navigator is { } navigator ? new("Back to Weather", Bind(new PaneDestination(WeatherPaneView.PaneId),
                     navigator.Navigate.InvokeAsync)) : null);
         }
-        else if (_places is { Count: > 0 } available)
+        else if (_places is { Count: > 1 } available)
         {
             yield return PaneControl.For<WeatherOverview, WeatherOverviewControl>("weather-overview", PaneRegion.Main,
                 new([.. available.Select(place => OverviewPlace(place, available))], Handle<long>(SelectTabAsync)));
@@ -205,12 +209,12 @@ public sealed class WeatherTab : ControlPane
             yield return PaneControl.For<WeatherConditions, WeatherConditionsControl>("weather-conditions", PaneRegion.Main,
                 new(Name(selected), current, current is not null && now - current.ModelTime >= StaleAfter)
                 {
-                    Unit = _unit, TimeZone = zone,
+                    Unit = Unit, TimeZone = zone,
                     Today = forecast?.Days.FirstOrDefault(day => day.Date == DateOnly.FromDateTime(WeatherFormat.Local(now, forecast.TimeZone).DateTime)),
                 });
         if (forecast is not null && weather.Report is { } report)
             yield return PaneControl.For<WeatherForecastView, WeatherForecastControl>("weather-forecast", PaneRegion.Main,
-                new(forecast, report.RetrievedAt, now - report.RetrievedAt >= StaleAfter, _unit)
+                new(forecast, report.RetrievedAt, now - report.RetrievedAt >= StaleAfter, Unit)
                 {
                     Now = now, Place = Name(selected), DeviceZone = _deviceZone,
                 });
@@ -334,10 +338,14 @@ public sealed class WeatherTab : ControlPane
         var active = ActiveAlerts(weather.Alerts, now);
         var temperature = weather.Report is null
             ? ActiveRefresh is not null ? "Loading forecast…" : "Forecast not loaded yet"
-            : WeatherFormat.Temperature(current?.Temperature, _unit);
+            : WeatherFormat.Temperature(current?.Temperature, Unit);
         return new(place.Location, TabName(place, places), FullName(place), temperature,
             current?.Temperature is not null && now - current.ModelTime >= StaleAfter,
-            active.Count > 0 ? active[0].Severity : null);
+            active.Count > 0 ? active[0].Severity : null)
+        {
+            Condition = current?.Condition,
+            IsDay = current?.IsDay,
+        };
     }
 
     private static IReadOnlyList<WeatherAlert> ActiveAlerts(AlertReport? report, DateTimeOffset now) =>
@@ -394,7 +402,7 @@ public sealed class WeatherTab : ControlPane
             var unit = await Inputs.ReadUnitAsync(Lifetime);
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
 
-            _unit = unit;
+            _unitChoice = unit;
             var selectDefault = _places is null || _selectedId is not null;
             _places = places;
             _loadFailed = false;
@@ -411,7 +419,8 @@ public sealed class WeatherTab : ControlPane
             var remembered = places.Any(place => place.IsDefault) ? _rememberedId : null;
             var next = _routed ? places.FirstOrDefault(place => place.Location.Id == _routeId)
                 : Selected ?? places.FirstOrDefault(place => place.Location.Id == remembered)
-                    ?? (selectDefault ? places.FirstOrDefault(place => place.IsDefault) : null);
+                    ?? (selectDefault ? places.FirstOrDefault(place => place.IsDefault) : null)
+                    ?? (places is [var only] ? only : null);
             _rememberedId = null;
             if (_selectedId != next?.Location.Id)
                 Show(next);
@@ -515,6 +524,7 @@ public sealed class WeatherTab : ControlPane
 
     private async Task ShowOverviewAsync()
     {
+        if (OnlyPlace is not null) return;
         if (_selectedId is not null) Show(null);
         if (_routed && Navigator is { } navigator)
         {
@@ -548,7 +558,7 @@ public sealed class WeatherTab : ControlPane
             _routed = false;
             _routeId = null;
             if (!arrival) return;
-            next = overview ? null : _places?.FirstOrDefault(place => place.IsDefault);
+            next = overview ? OnlyPlace : _places?.FirstOrDefault(place => place.IsDefault) ?? OnlyPlace;
         }
 
         if (_places is null) return;
@@ -573,11 +583,19 @@ public sealed class WeatherTab : ControlPane
             _ = ReadInBackgroundAsync(() => ReadRadarAsync(place, weather));
     }
 
+    private async Task ReadLocaleUnitAsync()
+    {
+        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Js, Logger, Lifetime);
+        if (Lifetime.IsCancellationRequested || unit == _localeUnit) return;
+        _localeUnit = unit;
+        StateHasChanged();
+    }
+
     private async Task ReadDeviceZoneAsync()
     {
         try
         {
-            await using var module = await Js.InvokeAsync<IJSObjectReference>("import", Lifetime, DeviceModule);
+            await using var module = await Js.InvokeAsync<IJSObjectReference>("import", Lifetime, WeatherUnits.DeviceModule);
             if (await module.InvokeAsync<string?>("getTimeZone", Lifetime) is { Length: > 0 } id
                 && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) && !Lifetime.IsCancellationRequested)
             {

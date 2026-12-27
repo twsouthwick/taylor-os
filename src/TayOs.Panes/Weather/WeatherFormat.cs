@@ -70,6 +70,28 @@ public static class WeatherFormat
 
     public static string UnitLabel(TemperatureUnit unit) => unit == TemperatureUnit.Fahrenheit ? "°F" : "°C";
 
+    /// <summary>
+    /// Provider text as received, except that text with letters but no lowercase letters, such as an NWS headline, is
+    /// shown in sentence case.
+    /// </summary>
+    public static string SentenceCase(string text)
+    {
+        if (!text.Any(char.IsLetter) || text.Any(char.IsLower)) return text;
+        var characters = text.ToLower(CultureInfo.InvariantCulture).ToCharArray();
+        var start = true;
+        for (var i = 0; i < characters.Length; i++)
+        {
+            if (char.IsLetter(characters[i]))
+            {
+                if (start) characters[i] = char.ToUpper(characters[i], CultureInfo.InvariantCulture);
+                start = false;
+            }
+            else if (characters[i] is '.' or '!' or '?' && (i + 1 == characters.Length || char.IsWhiteSpace(characters[i + 1])))
+                start = true;
+        }
+        return new string(characters);
+    }
+
     internal static string PlaceName(WeatherLocation location) => string.Join(", ",
         new[] { location.City, location.Region, location.Country }
             .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase));

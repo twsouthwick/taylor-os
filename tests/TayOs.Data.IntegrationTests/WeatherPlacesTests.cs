@@ -59,7 +59,7 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task UnitPreferenceIsPrivateAndDefaultsToCelsius()
+    public async Task UnitPreferenceIsPrivateAndUnsetUntilChosen()
     {
         await using var database = await postgres.CreateEmptyAsync();
         var factory = await MigrateAsync(database);
@@ -71,11 +71,11 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         await using var bobUser = await OpenAsync(services, bob);
         IWeatherPlaces Store(Guid owner) => (owner == alice ? aliceUser : bobUser).SavedWeatherPlaces;
 
-        Assert.Equal(TemperatureUnit.Celsius, await Store(alice).ReadUnitAsync(default));
+        Assert.Null(await Store(alice).ReadUnitAsync(default));
         Assert.True(await Store(alice).SetUnitAsync(TemperatureUnit.Fahrenheit, default));
         Assert.False(await Store(alice).SetUnitAsync(TemperatureUnit.Fahrenheit, default));
         Assert.Equal(TemperatureUnit.Fahrenheit, await Store(alice).ReadUnitAsync(default));
-        Assert.Equal(TemperatureUnit.Celsius, await Store(bob).ReadUnitAsync(default));
+        Assert.Null(await Store(bob).ReadUnitAsync(default));
 
         Assert.True(await Store(alice).SetUnitAsync(TemperatureUnit.Celsius, default));
         Assert.Equal(TemperatureUnit.Celsius, await Store(alice).ReadUnitAsync(default));

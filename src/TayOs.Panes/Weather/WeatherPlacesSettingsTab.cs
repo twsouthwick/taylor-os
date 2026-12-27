@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
 using TayOs.Services;
@@ -13,6 +14,7 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<WeatherPlacesSettingsTab> Logger { get; set; } = default!;
     [Inject] private PaneRoutes Routes { get; set; } = default!;
+    [Inject] private IJSRuntime Js { get; set; } = default!;
 
     private IReadOnlyList<SavedWeatherPlace>? _places;
     private IReadOnlyList<WeatherLocation>? _results;
@@ -21,7 +23,8 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
     private long? _selectedResult;
     private long? _selectedId;
     private int _loadVersion, _providerVersion, _focusVersion;
-    private TemperatureUnit _unit;
+    // Null until the owner picks units; the picker then shows the browser locale's default, which isn't saved.
+    private TemperatureUnit? _unitChoice, _localeUnit;
     private bool _loadFailed, _providersFailed, _enabling, _writing, _searching, _searchFailed, _unitSaving;
     private string _query = "", _label = "";
     private string? _writeError, _notice;
@@ -34,6 +37,15 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
         Watch(IUserProviders.Changed, LoadProvidersAsync);
         await LoadProvidersAsync();
         await LoadSavedAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Js, Logger, Lifetime);
+        if (Lifetime.IsCancellationRequested || unit == _localeUnit) return;
+        _localeUnit = unit;
+        StateHasChanged();
     }
 
     protected override void OnParametersSet()
@@ -96,7 +108,11 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
         foreach (var control in SearchControls())
             yield return control;
         yield return PaneControl.For<WeatherUnitPicker, WeatherUnitControl>("weather-units", PaneRegion.Main,
-            new(_unit, _unitSaving || _places is null || _loadFailed, Handle<TemperatureUnit>(SetUnitAsync)));
+            new(WeatherUnits.Effective(_unitChoice, _localeUnit), _unitSaving || _places is null || _loadFailed,
+                Handle<TemperatureUnit>(SetUnitAsync))
+            {
+                IsDefault = _unitChoice is null,
+            });
     }
 
     private PaneListRow SavedRow(SavedWeatherPlace place)
@@ -242,7 +258,7 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
             if (_label == previousLabel)
                 _label = Selected?.Label ?? "";
             if (!_unitSaving)
-                _unit = unit;
+                _unitChoice = unit;
             _loadFailed = false;
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
@@ -325,9 +341,9 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
 
     private async Task SetUnitAsync(TemperatureUnit unit)
     {
-        if (_unitSaving || unit == _unit) return;
-        var previous = _unit;
-        _unit = unit;
+        if (_unitSaving || unit == _unitChoice) return;
+        var previous = _unitChoice;
+        _unitChoice = unit;
         _unitSaving = true;
         _writeError = null;
         try
@@ -340,7 +356,7 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
             Logger.LogWarning("Cannot save the weather unit ({FailureType}).", ex.GetType().Name);
             if (!Lifetime.IsCancellationRequested)
             {
-                _unit = previous;
+                _unitChoice = previous;
                 _writeError = "Couldn't save your units. Try again.";
             }
         }

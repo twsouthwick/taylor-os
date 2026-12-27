@@ -72,7 +72,7 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public Func<WeatherLocation, CancellationToken, Task<AlertReport>>? AlertsOverride { get; set; }
     public List<long> AlertReads { get; } = [];
     public Dictionary<long, PlaceReadings> Latest { get; } = [];
-    public TemperatureUnit Unit { get; set; }
+    public TemperatureUnit? Unit { get; set; }
     public List<TemperatureUnit> UnitWrites { get; } = [];
     public string? Query { get; private set; }
     public Func<Task<IReadOnlyList<WeatherLocation>>>? SearchOverride { get; set; }
@@ -137,7 +137,7 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
     public Task<PlaceReadings> ReadLatestAsync(WeatherLocation location, CancellationToken ct) =>
         Task.FromResult(Latest.GetValueOrDefault(location.Id, PlaceReadings.None));
 
-    public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(Unit);
+    public Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct) => Task.FromResult(Unit);
 
     public Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct)
     {

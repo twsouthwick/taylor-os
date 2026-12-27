@@ -97,7 +97,7 @@ internal sealed class WeatherTestUser
 }
 
 /// <summary>Saved places held in memory; only listing and the unit are supported.</summary>
-internal sealed class FakePlaces(IReadOnlyList<SavedWeatherPlace> places, TemperatureUnit unit = TemperatureUnit.Celsius) : IWeatherPlaces
+internal sealed class FakePlaces(IReadOnlyList<SavedWeatherPlace> places, TemperatureUnit? unit = null) : IWeatherPlaces
 {
     public IReadOnlyList<SavedWeatherPlace> Places { get; set; } = places;
     public int Reads { get; private set; }
@@ -108,7 +108,7 @@ internal sealed class FakePlaces(IReadOnlyList<SavedWeatherPlace> places, Temper
         return Task.FromResult(Places);
     }
 
-    public Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct) => Task.FromResult(unit);
+    public Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct) => Task.FromResult(unit);
     public Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct) => throw new NotSupportedException();
     public Task<bool> RenameAsync(long id, string label, CancellationToken ct) => throw new NotSupportedException();
     public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();

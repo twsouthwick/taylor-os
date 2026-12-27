@@ -272,34 +272,131 @@ public sealed class WeatherTabTests
 
         tab.WaitForAssertion(() =>
         {
-            Assert.Equal(["Overview", "Home"], TabNames(tab));
+            Assert.Empty(TabNames(tab));
             Assert.DoesNotContain(sample.City, tab.Markup);
         });
     }
 
     [Fact]
-    public async Task OverviewStartsWithoutADefaultAndCentersOneSavedPlaceUsingItsRecordedTemperature()
+    public async Task OnePlaceOpensStraightToItWithoutTabsOrOverviewEvenFromAnOverviewLink()
     {
         var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, "Home", false)) { Unit = TemperatureUnit.Fahrenheit };
         inputs.Latest[Oregon.Id] = PlaceReadings.None with { Weather = WeatherFakes.Report() };
         await using var context = CreateContext(inputs);
-        context.JSInterop.Setup<string?>("localStorage.getItem", LastViewedKey).SetResult(Oregon.Id.ToString());
-        var tab = Render(context);
+        var routed = new RoutedWeather(context, new PaneDestination(WeatherPaneView.PaneId));
+        var tab = routed.Tab;
 
-        Assert.Equal(["Overview", "Home"], TabNames(tab));
-        Assert.Equal("Overview", SelectedTab(tab));
-        var pin = Assert.Single(tab.FindAll(".weather-overview__pin"));
-        Assert.Equal(50, MapPercent(pin, "left"));
-        Assert.Equal(50, MapPercent(pin, "top"));
-        Assert.Equal("Home (Portland, Oregon, United States), 50 °F", pin.GetAttribute("aria-label"));
-        Assert.Contains("50 °F", tab.Find(".weather-overview__place").TextContent);
+        Assert.Empty(tab.FindAll(".weather-tabs"));
+        Assert.Empty(tab.FindAll("[aria-labelledby=weather-overview-title]"));
+        Assert.Contains("Home", tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
+        Assert.Equal("50 °F", tab.Find("[aria-labelledby=weather-conditions-title] dd").TextContent);
         Assert.Single(tab.FindAll(".pane-command-bar button[data-action=refresh]"));
         Assert.Empty(inputs.Reads);
-        Assert.Empty(inputs.AlertReads);
-        Assert.Empty(inputs.RadarReads);
 
-        await pin.ClickAsync(new());
+        routed.Go(WeatherPaneView.Place(Oregon.Id));
+        routed.Go(new PaneDestination(WeatherPaneView.PaneId));
+        Assert.Empty(routed.Tab.FindAll(".weather-tabs, [aria-labelledby=weather-overview-title]"));
+        Assert.Contains("Home", routed.Tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
+        Assert.Empty(routed.Navigations);
+    }
+
+    [Fact]
+    public async Task SeveralPlacesLeadTheOverviewWithSummariesAboveTheMap()
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, "Home", false), new SavedWeatherPlace(Leeds, null, false));
+        inputs.Latest[Oregon.Id] = PlaceReadings.None with
+        {
+            Weather = WeatherFakes.Report(Estimate with { Condition = TayOs.Weather.WeatherCondition.Rain }),
+            Alerts = WeatherFakes.Alerts(WeatherFakes.Alert("storm", AlertSeverity.Severe, Now.AddHours(1))),
+        };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+
+        Assert.Equal(["Overview", "Home", "Leeds"], TabNames(tab));
+        Assert.Equal("Overview", SelectedTab(tab));
+        var overview = tab.Find("[aria-labelledby=weather-overview-title]");
+        var parts = overview.QuerySelectorAll(".weather-overview__places, .weather-overview__map").Select(part => part.ClassName!).ToArray();
+        Assert.Equal(["weather-overview__places", "weather-overview__map"], parts);
+        var home = overview.QuerySelectorAll(".weather-overview__place")[0];
+        Assert.Equal("Home (Portland, Oregon, United States)", home.QuerySelector(".weather-overview__place-name")!.TextContent);
+        Assert.Equal("10 °C", home.QuerySelector(".weather-overview__temperature")!.TextContent);
+        Assert.Equal("Rain", home.QuerySelector(".weather-condition > span")!.TextContent);
+        Assert.Equal("! Severe alert", home.QuerySelector(".weather-overview__alert")!.TextContent);
+        Assert.Contains("Forecast not loaded yet", overview.QuerySelectorAll(".weather-overview__place")[1].TextContent);
+        Assert.Empty(inputs.Reads);
+
+        await home.ClickAsync(new());
         Assert.Equal("Home", SelectedTab(tab));
+    }
+
+    [Theory]
+    [InlineData("US", null, "50 °F", "5 mph")]
+    [InlineData("PR", null, "50 °F", "5 mph")]
+    [InlineData("GB", null, "10 °C", "8 km/h")]
+    [InlineData(null, null, "10 °C", "8 km/h")]
+    [InlineData("US", TemperatureUnit.Celsius, "10 °C", "8 km/h")]
+    [InlineData("GB", TemperatureUnit.Fahrenheit, "50 °F", "5 mph")]
+    public async Task WithoutAUnitChoiceTheBrowserRegionPicksTheUnits(string? region, TemperatureUnit? choice, string temperature, string wind)
+    {
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)) { Unit = choice };
+        await using var context = CreateContext(inputs);
+        context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/device.js").Setup<string?>("getRegion").SetResult(region);
+        var tab = Render(context);
+
+        tab.WaitForAssertion(() =>
+        {
+            var readings = tab.FindAll("[aria-labelledby=weather-conditions-title] dd").Select(dd => dd.TextContent).ToArray();
+            Assert.Equal(temperature, readings[0]);
+            Assert.Contains(wind, readings);
+        });
+        Assert.Empty(inputs.UnitWrites);
+    }
+
+    [Fact]
+    public async Task TheUnitPickerShowsTheLocaleDefaultUntilAChoiceIsSaved()
+    {
+        var inputs = new WeatherInputsFake();
+        await using var context = CreateContext(inputs);
+        context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/device.js").Setup<string?>("getRegion").SetResult("US");
+        var settings = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+
+        settings.WaitForAssertion(() => Assert.True(settings.Find("input[value=Fahrenheit]").HasAttribute("checked")));
+        Assert.Contains("Shown for your browser's region until you choose.", settings.Find("[aria-labelledby=weather-units-title]").TextContent);
+        Assert.Empty(inputs.UnitWrites);
+
+        // Picking the shown default saves it as the owner's choice.
+        await settings.Find("input[value=Fahrenheit]").ClickAsync(new());
+        Assert.Equal([TemperatureUnit.Fahrenheit], inputs.UnitWrites);
+        Assert.DoesNotContain("browser's region", settings.Find("[aria-labelledby=weather-units-title]").TextContent);
+    }
+
+    [Fact]
+    public async Task AlertsAreCompactRowsWithAllCapsHeadlinesInSentenceCaseBehindDetails()
+    {
+        var alert = WeatherFakes.Alert("storm", AlertSeverity.Severe, Now.AddHours(3), Now.AddHours(4)) with
+        {
+            Event = "Winter Storm Warning",
+            Headline = "WINTER STORM WARNING ISSUED DECEMBER 22 BY NWS PORTLAND OR. HEAVY SNOW EXPECTED.",
+        };
+        var mixed = WeatherFakes.Alert("wind", AlertSeverity.Moderate, Now.AddHours(2)) with { Headline = "Wind Advisory for the COAST" };
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true)) { Alerts = WeatherFakes.Alerts(alert, mixed) };
+        await using var context = CreateContext(inputs);
+        var tab = Render(context);
+
+        var rows = tab.FindAll("li.weather-alerts__alert");
+        Assert.Equal(2, rows.Count);
+        var summary = rows[0].QuerySelector(".weather-alerts__summary")!;
+        Assert.Equal("Severe", summary.QuerySelector(".status-chip")?.TextContent.Trim());
+        Assert.Equal("Winter Storm Warning", summary.QuerySelector("h4")!.TextContent);
+        Assert.Equal("Until Tue 22 Dec 12:00", summary.QuerySelector(".weather-alerts__when")!.TextContent);
+        Assert.DoesNotContain("WINTER", summary.TextContent);
+
+        var details = rows[0].QuerySelector("details")!;
+        Assert.Null(details.GetAttribute("open"));
+        Assert.Equal("Winter storm warning issued december 22 by nws portland or. Heavy snow expected.",
+            details.QuerySelector(".weather-alerts__headline")!.TextContent);
+        Assert.NotNull(details.QuerySelector("a[href='https://www.weather.gov/pqr/']"));
+        Assert.Equal("Wind Advisory for the COAST", rows[1].QuerySelector(".weather-alerts__headline")!.TextContent);
     }
 
     [Fact]
@@ -308,8 +405,10 @@ public sealed class WeatherTabTests
         var west = Oregon with { Longitude = -179.8, Latitude = 10 };
         var east = Maine with { Longitude = 179.8, Latitude = 10.1 };
         var third = Leeds with { Longitude = 179.6, Latitude = 10.2 };
-        await using var one = CreateContext(new(new SavedWeatherPlace(west, "West", false)));
-        var single = Render(one);
+        await using var one = CreateContext(new());
+        var single = one.Render<WeatherOverview>(parameters => parameters
+            .Add(overview => overview.Context, new([], null, default, default, OwnerId: OwnerId))
+            .Add(overview => overview.Model, new([new(west, "West", "West", "1 °C", false, null)], default)));
         await using var several = CreateContext(new(new(west, "West", false), new(east, "East", false), new(third, "Third", false)));
         var tab = Render(several);
 
@@ -357,10 +456,11 @@ public sealed class WeatherTabTests
     [Fact]
     public async Task OverviewUpdatesFromTheSharedRefreshAndShowsOnlyTheHighestActiveSeverity()
     {
-        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, "Home", false));
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, "Home", false), new SavedWeatherPlace(Leeds, null, false));
         var clock = new FakeTimeProvider(Now);
         await using var context = CreateContext(inputs, clock);
         var tab = Render(context);
+        IElement Pin() => tab.FindAll(".weather-overview__pin").Single(pin => pin.GetAttribute("aria-label")!.StartsWith("Home", StringComparison.Ordinal));
         inputs.Latest[Oregon.Id] = PlaceReadings.None with
         {
             Weather = WeatherFakes.Report(Estimate with { Temperature = 0 }),
@@ -371,18 +471,18 @@ public sealed class WeatherTabTests
 
         SetJobs(tab, Job("refresh", WorkItemStatus.Completed));
 
-        Assert.EndsWith("0 °C, Severe alert", tab.Find(".weather-overview__pin").GetAttribute("aria-label"));
+        Assert.EndsWith("0 °C, Severe alert", Pin().GetAttribute("aria-label"));
         Assert.Contains("Severe alert", tab.Find(".weather-overview__place").TextContent);
         Assert.Empty(inputs.Reads);
 
         clock.Advance(TimeSpan.FromMinutes(2));
-        tab.WaitForAssertion(() => Assert.EndsWith("Minor alert", tab.Find(".weather-overview__pin").GetAttribute("aria-label")));
+        tab.WaitForAssertion(() => Assert.EndsWith("Minor alert", Pin().GetAttribute("aria-label")));
     }
 
     [Fact]
     public async Task MapAssetFailureLeavesTheAccessiblePlaceListUsable()
     {
-        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Leeds, "Family", false));
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Leeds, "Family", false), new SavedWeatherPlace(Oregon, null, false));
         await using var context = CreateContext(inputs);
         var tab = Render(context);
 
@@ -475,10 +575,32 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
+    public async Task ThePlaceStripKeepsTheCurrentTabInViewWhenTabsChangeWithoutANewSelection()
+    {
+        var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false), new(Leeds, null, false));
+        await using var context = CreateContext(inputs);
+        var strip = context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/tabs.js");
+        strip.SetupVoid("track", _ => true).SetVoidResult();
+        var reveal = strip.SetupVoid("reveal", _ => true);
+        reveal.SetVoidResult();
+        var tab = Render(context);
+        tab.WaitForAssertion(() => Assert.NotEmpty(reveal.Invocations));
+        var count = reveal.Invocations.Count;
+
+        await SelectTab(tab, "Leeds");
+        tab.WaitForAssertion(() => Assert.Equal(count + 1, reveal.Invocations.Count));
+
+        // Renaming a place can widen or reorder tabs without changing the selection or the number of places.
+        await inputs.RenameAsync(Maine.Id, "A much longer name for the second Portland", default);
+        await ReloadAsync(tab, context, WeatherPaneView.SavedPlacesChanged);
+        tab.WaitForAssertion(() => Assert.Equal(count + 2, reveal.Invocations.Count));
+    }
+
+    [Fact]
     public async Task ALongPlaceNameIsTruncatedWithItsFullNameAvailable()
     {
         var label = new string('L', SavedWeatherPlace.MaxLabelLength);
-        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, label, true));
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, label, true), new SavedWeatherPlace(Maine, null, false));
         await using var context = CreateContext(inputs);
         var button = Render(context).Find(".weather-tabs__tab[aria-current=true]");
 
@@ -745,7 +867,7 @@ public sealed class WeatherTabTests
 
         var settings = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
         Assert.True(settings.Find("input[value=Fahrenheit]").HasAttribute("checked"));
-        await settings.Find("input[value=Celsius]").ChangeAsync(new() { Value = "Celsius" });
+        await settings.Find("input[value=Celsius]").ClickAsync(new());
         await ReloadAsync(tab, context, WeatherPaneView.PreferencesChanged);
 
         Assert.Equal([TemperatureUnit.Celsius], inputs.UnitWrites);
@@ -878,7 +1000,7 @@ public sealed class WeatherTabTests
 
         await inputs.RenameAsync(Oregon.Id, "West coast", default);
         await ReloadAsync(tab, context, WeatherPaneView.SavedPlacesChanged);
-        Assert.Equal("West coast", TabNames(tab)[1]);
+        Assert.Contains("West coast", tab.Find("[aria-labelledby=weather-conditions-title]").TextContent);
         Assert.Equal("Play", PlaybackButton(tab).TextContent.Trim());
         clock.Advance(RadarLatestHold * 3);
         Assert.Equal("/weather/radar/images/frame2", ShownFrame(tab));
@@ -1013,7 +1135,6 @@ public sealed class WeatherTabTests
         Assert.Empty(tab.FindAll("[data-state=weather-radar-no-coverage], [data-state=weather-alerts-no-coverage]"));
         Assert.Empty(tab.FindAll("[aria-labelledby=weather-radar-title], [aria-labelledby=weather-alerts-title], .weather-alerts-none"));
         Assert.NotEmpty(tab.FindAll("[aria-labelledby=weather-forecast-title]"));
-        Assert.Equal("Leeds, England, United Kingdom, default place", tab.Find(".weather-tabs__tab[aria-current=true]").GetAttribute("aria-label"));
         Assert.Empty(inputs.AlertReads);
         Assert.Empty(inputs.RadarReads);
     }
@@ -1045,7 +1166,7 @@ public sealed class WeatherTabTests
     [Fact]
     public async Task ActiveAlertsSitAboveConditionsByMostSevereWithPlainTimesAndDetailsBehindADisclosure()
     {
-        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true))
+        var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true), new SavedWeatherPlace(Leeds, null, false))
         {
             Alerts = WeatherFakes.Alerts(
                 WeatherFakes.Alert("minor", AlertSeverity.Minor, Now.AddHours(4)),
@@ -1065,13 +1186,13 @@ public sealed class WeatherTabTests
         var items = alerts().QuerySelectorAll("li.weather-alerts__alert");
         Assert.Equal(["Extreme", "Severe", "Moderate", "Minor", "Unknown"], items.Select(item => item.GetAttribute("data-severity")));
         Assert.Contains("Extreme Test Warning", items[0].QuerySelector("h4")!.TextContent);
-        Assert.Equal("In effect until Tue 22 Dec 11:00", items[0].QuerySelector(".weather-alerts__when")!.TextContent);
+        Assert.Equal("Until Tue 22 Dec 11:00", items[0].QuerySelector(".weather-alerts__when")!.TextContent);
         Assert.Equal("From Tue 22 Dec 10:00 until Tue 22 Dec 14:00", items[1].QuerySelector(".weather-alerts__when")!.TextContent);
-        Assert.Equal("In effect until Tue 22 Dec 08:30", items[2].QuerySelector(".weather-alerts__when")!.TextContent);
-        Assert.Equal("In effect until further notice", items[4].QuerySelector(".weather-alerts__when")!.TextContent);
+        Assert.Equal("Until Tue 22 Dec 08:30", items[2].QuerySelector(".weather-alerts__when")!.TextContent);
+        Assert.Equal("Until further notice", items[4].QuerySelector(".weather-alerts__when")!.TextContent);
         Assert.Contains("Severity unknown", items[4].TextContent);
-        Assert.Contains("extreme headline", items[0].QuerySelector(".weather-alerts__headline")!.TextContent);
         var details = items[0].QuerySelector("details")!;
+        Assert.Contains("extreme headline", details.QuerySelector(".weather-alerts__headline")!.TextContent);
         Assert.Null(details.GetAttribute("open"));
         Assert.Contains("Multnomah County", details.TextContent);
         Assert.Contains("Avoid travel.", details.TextContent);
@@ -1098,8 +1219,6 @@ public sealed class WeatherTabTests
 
         Assert.Contains("Active alert for Portland, Oregon", tab.Find("#weather-alerts-title").TextContent);
         Assert.Equal("Minor", tab.Find("li.weather-alerts__alert").GetAttribute("data-severity"));
-        Assert.Equal("Minor", tab.Find(".weather-tabs__tab[aria-current=true]").GetAttribute("data-alert-severity"));
-        Assert.NotNull(tab.Find(".weather-tabs__alert"));
     }
 
     [Fact]

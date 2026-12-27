@@ -43,7 +43,8 @@ public interface IWeatherPlaces
     Task<bool> RenameAsync(long id, string label, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
     Task<bool> SetDefaultAsync(long id, CancellationToken ct);
-    Task<TemperatureUnit> ReadUnitAsync(CancellationToken ct);
+    /// <summary>The owner's chosen units, or null when they haven't chosen.</summary>
+    Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct);
 
     /// <summary>Saves <paramref name="unit"/>, returning whether it changed.</summary>
     Task<bool> SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
