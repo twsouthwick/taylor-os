@@ -26,10 +26,7 @@
     <div class="app-body">
         @Body
     </div>
-    @if (GitRevision is { Length: 40 or 64 } revision && revision.All(char.IsAsciiHexDigit))
-    {
-        <footer class="app-footer">Git revision: <code>@revision</code></footer>
-    }
+    <DeploymentFooter Revision="@GitRevision" />
 </div>
 
 <SectionOutlet SectionName="@nameof(DashboardToasts)" />

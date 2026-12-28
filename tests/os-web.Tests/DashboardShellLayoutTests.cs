@@ -33,11 +33,7 @@ public sealed class DashboardShellLayoutTests
             builder => builder.AddMarkupContent(0, "<main><h1>Sign in</h1></main>")));
         var revision = typeof(MainLayout).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .SingleOrDefault(attribute => attribute.Key == "GitRevision")?.Value;
-        if (revision is null)
-        {
-            Assert.Empty(layout.FindAll(".app-footer"));
-            return;
-        }
+        Assert.NotNull(revision);
 
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(
