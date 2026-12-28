@@ -141,7 +141,7 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
                 }
                 var unavailable = account is null && grant.LocalProvider is null
                     ? new AccountProviderUnavailable(alias, grant.Provider, grant.DisplayName ?? grant.Provider, grant.Access)
-                        { DisabledProviderName = disabledProvider }
+                        { DisabledProviderName = disabledProvider, ResumeRequired = grant.ResumeRequired }
                     : null;
                 next.Add(alias, new(grant.Revision, accountChanged, account, unavailable, disabledProvider is not null));
             }

@@ -94,7 +94,7 @@ Turning Sample Weather off hides it without changing your real places or prefere
 
 ### Try News without an external feed
 
-In Development, enable **Test provider** and **Sample News** under **Settings → Providers**.
+In Development, turn on **Sample News** in the **Test provider** section under **Settings → Providers**.
 **Sample News (Test provider)** appears alongside your other News sources. In **News**, select
 **Refresh** to load three fictional stories and select any story to read its local excerpt.
 Sample stories have no external links, are not sent to AI summaries, and require no URL, login,

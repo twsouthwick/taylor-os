@@ -27,6 +27,11 @@
                     {
                         <span class="news-opml-error">Last sync: @list.SyncError</span>
                     }
+                    @if (list.ResumeRequired)
+                    {
+                        <span>Paused</span>
+                        <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnResume.InvokeAsync(list)">Resume list</button>
+                    }
                     @if (Model.Unfollowing == list.Id)
                     {
                         <span class="news-opml-confirm" role="group" aria-label="Confirm unfollowing the list">

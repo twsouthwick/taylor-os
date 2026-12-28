@@ -21,8 +21,13 @@ public sealed record ProviderGroupRow(string Id, string Name, string Description
     /// configuring their accounts, sources or places in the group's sections.
     /// </summary>
     public PaneButton? Setup { get; init; }
+    public PaneButton? Configure { get; init; }
+    public string? SetupNotice { get; init; }
 
     public bool SetUp { get; init; }
 }
 
-public sealed record ProviderToggle(string Id, string Name, bool Enabled, EventCallback Change);
+public sealed record ProviderToggle(string Id, string Name, bool Enabled, EventCallback Change)
+{
+    public bool ResumeRequired { get; init; }
+}

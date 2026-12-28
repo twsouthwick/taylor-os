@@ -16,7 +16,7 @@ partial class TestProviderMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225203518_InitialCreate";
+    public override string LastMigrationId => "20261228210043_PreservePausedTestProviderSetup";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -49,6 +49,9 @@ partial class TestProviderMigrationsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text");
 
+                b.Property<bool>("ResumeRequired")
+                    .HasColumnType("boolean");
+
                 b.HasKey("OwnerId", "Alias");
 
                 b.ToTable("account_connections", t =>
@@ -66,6 +69,9 @@ partial class TestProviderMigrationsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)")
                     .UseCollation("C");
+
+                b.Property<bool>("ResumeRequired")
+                    .HasColumnType("boolean");
 
                 b.HasKey("OwnerId", "FeatureId");
 

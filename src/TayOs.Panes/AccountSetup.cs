@@ -45,6 +45,9 @@ public static class AccountSetupLinks
             ["account"] = account,
         });
 
+    public static string ForProvider(string providerId) =>
+        QueryHelpers.AddQueryString("./" + AddPath, "provider", providerId);
+
     public static PaneButton Action(string intent, string? returnTo = null) =>
         new("Connect an account", default) { Href = Open(intent, returnTo ?? intent), SameTab = true };
 }

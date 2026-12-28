@@ -17,6 +17,8 @@ public sealed class NewsSourcesSection : SettingsSectionView<NewsSourcesSettings
         public bool Claims(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
             capability == typeof(IFeedEntriesFeature) || capability == typeof(IFeedListFeature));
         public PaneButton NextStep => FollowFeed;
+        public PaneButton Configure(IntegrationProvider provider) =>
+            new("Manage feeds and lists", default) { Href = Href, SameTab = true };
     }
 
     private static PaneButton FollowFeed { get; } = new("Follow a feed", default) { Href = Href, SameTab = true };
@@ -40,7 +42,6 @@ public sealed class NewsSourcesSection : SettingsSectionView<NewsSourcesSettings
         return new(feeds.Count, OnboardingCard.ForProviders("follow-feed", "Follow a news feed",
             "Keep up with updates from a site you trust. No account connection needed.",
             new("Follow a feed", default) { Href = Href, SameTab = true },
-            providers.Where(choice => choice.Provider.SetupCapabilities.Contains(typeof(IFeedEntriesFeature))),
-            "Enable a feed provider so Taylor OS can read feeds you choose to follow."));
+            providers.Where(choice => choice.Provider.SetupCapabilities.Contains(typeof(IFeedEntriesFeature)))));
     }
 }

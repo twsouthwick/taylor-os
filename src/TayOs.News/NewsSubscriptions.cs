@@ -183,6 +183,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
     }
 
     public Task<bool> UnfollowOpmlAsync(Guid id, CancellationToken ct = default) => lists.RemoveAsync(id, ct);
+    public Task<bool> ResumeOpmlAsync(Guid id, CancellationToken ct = default) => lists.ResumeAsync(id, ct);
 
     private Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct) =>
         binder.ValidateFeedInputAsync(uri, ct);

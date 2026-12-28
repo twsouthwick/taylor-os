@@ -11,7 +11,8 @@ public static class NoaaExtensions
     internal static IntegrationProvider Registration { get; } = new("noaa", "NOAA / National Weather Service")
     {
         Description = "Alerts and radar for US places.",
-        Capabilities = [typeof(IAlertFeature), typeof(IRadarFeature)]
+        Capabilities = [typeof(IAlertFeature), typeof(IRadarFeature)],
+        RequiresSetup = true
     };
 
     extension(ITayOsBuilder builder)

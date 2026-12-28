@@ -17,9 +17,7 @@ public sealed class OnboardingTab : ControlPane
     private IReadOnlyList<OnboardingContribution>? _contributions;
     private string _returnPath = "";
     private int _loadVersion;
-    private int _noticeVersion;
-    private bool _loadFailed, _saving;
-    private string? _notice, _saveError;
+    private bool _loadFailed;
 
     protected override Task OnInitializedAsync()
     {
@@ -37,13 +35,11 @@ public sealed class OnboardingTab : ControlPane
                 { Href = href, SameTab = true, Kind = PaneActionKind.Primary } : null;
         var count = _loadFailed ? null : _contributions?.Sum(contribution => contribution.SourceCount);
         yield return PaneControl.For<OnboardingProgress, OnboardingProgress.Data>("setup-progress", PaneRegion.Intro,
-            new(count, ready, _notice, _noticeVersion));
+            new(count, ready));
 
         if (_loadFailed)
             yield return new PaneStateControl("setup-read-error", PaneRegion.Top, PaneStateKind.Notice,
                 "Some setup options couldn't be loaded.", new("Try again", Handle(LoadAsync)));
-        if (_saveError is { } error)
-            yield return new PaneStateControl("setup-save-error", PaneRegion.Top, PaneStateKind.Error, error);
         if (_contributions is null)
         {
             if (!_loadFailed && User is not null)
@@ -58,10 +54,10 @@ public sealed class OnboardingTab : ControlPane
                 "No setup options are available on this server.");
         if (recovery.Length != 0)
             yield return PaneControl.For<OnboardingCards, OnboardingCards.Data>("setup-recovery", PaneRegion.Main,
-                new(recovery, ready is null, _saving, Handle<IntegrationProvider>(EnableAsync)));
+                new(recovery, ready is null));
         if (setup.Length != 0)
             yield return PaneControl.For<OnboardingCards, OnboardingCards.Data>("setup-options", PaneRegion.Main,
-                new(setup, ready is null && recovery.Length == 0, _saving, Handle<IntegrationProvider>(EnableAsync)));
+                new(setup, ready is null && recovery.Length == 0));
     }
 
     private async Task LoadAsync()
@@ -100,36 +96,6 @@ public sealed class OnboardingTab : ControlPane
         {
             _contributions = contributions;
             _loadFailed = failed;
-        }
-    }
-
-    private async Task EnableAsync(IntegrationProvider provider)
-    {
-        if (_saving || User is not { } user)
-            return;
-        _saving = true;
-        _saveError = null;
-        try
-        {
-            await user.Providers.SetEnabledAsync(provider.Id, true, Lifetime);
-            await LoadAsync();
-            if (!Lifetime.IsCancellationRequested)
-            {
-                _notice = $"{provider.DisplayName} is set up.";
-                _noticeVersion++;
-            }
-        }
-        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception) when (IsUnavailable(exception))
-        {
-            Logger.LogWarning("Could not save the setup provider choice ({FailureType}).", exception.GetType().Name);
-            _saveError = $"Couldn't set up {provider.DisplayName}. Try again.";
-        }
-        finally
-        {
-            _saving = false;
         }
     }
 

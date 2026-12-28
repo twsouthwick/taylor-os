@@ -33,7 +33,7 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
     public async Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        return await NewsLocalFeeds.WebSubscriptions(db).Where(feed => feed.Id == id && !feed.IsPaused)
+        return await NewsLocalFeeds.ActiveWebSubscriptions(db).Where(feed => feed.Id == id)
             .Select(feed => new NewsRefreshState(feed.LastRefreshExecutionId, feed.LastRefreshJobId, feed.LastRefreshChangedEntries, feed.RefreshError,
                 feed.RefreshErrorIsTransient, feed.CredentialRevision, feed.FeedSignInRequired,
                 Credential(db, id, NewsCredentialUse.Feed).FirstOrDefault(),
@@ -97,7 +97,8 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
         // Lock the feed before the job lease so a subscription edit cannot race the paused check.
         var row = await db.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(db, id, ct);
         if (row is not { IsPaused: false, FeedSignInRequired: false } feed
-            || feed.CredentialRevision != (access?.Revision ?? Guid.Empty))
+            || feed.CredentialRevision != (access?.Revision ?? Guid.Empty)
+            || (feed.OpmlListId is { } listId && await db.NewsOpmlLists.AnyAsync(list => list.Id == listId && list.ResumeRequired, ct)))
         {
             return null;
         }
@@ -161,6 +162,8 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
         IReadOnlyCollection<FeedItem>? items, Func<string?, bool> usesPublisherExcerpt, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
+        if (!await NewsLocalFeeds.ActiveWebSubscriptions(db).AnyAsync(feed => feed.Id == subscription, ct))
+            return [];
         var entries = db.NewsEntries.Where(entry => entry.SubscriptionId == subscription);
         var now = time.GetUtcNow();
         var candidates = new Dictionary<string, ArticleCandidate>();

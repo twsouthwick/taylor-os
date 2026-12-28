@@ -60,18 +60,25 @@ public sealed class TodaySetupBrowserTests
     ];
 
     [BrowserTheory]
-    [InlineData(360)]
-    [InlineData(390)]
-    [InlineData(1280)]
-    public async Task ProviderSetupAndSettingsNavigationWorkWithKeyboard(int width)
+    [InlineData(360, "taylor")]
+    [InlineData(390, "material")]
+    [InlineData(1280, "material")]
+    [InlineData(390, "fluent")]
+    [InlineData(1280, "fluent")]
+    [InlineData(390, "cupertino")]
+    [InlineData(1280, "cupertino")]
+    public async Task ProviderSetupAndSettingsNavigationWorkWithKeyboard(int width, string style)
     {
-        await using var app = await StartAsync(new Fixture { ShowProviderSettings = true });
+        var designs = new FakeDesignStyles();
+        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
+        await using var app = await StartAsync(new Fixture { ShowProviderSettings = true, Designs = designs });
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
         await page.GotoAsync(new Uri(origin, "/settings/providers").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
         var current = sections.GetByRole(AriaRole.Link, new() { Name = "Providers" });
         if (width <= 896)
@@ -110,7 +117,7 @@ public sealed class TodaySetupBrowserTests
         }
 
         var weatherGroup = page.GetByRole(AriaRole.Region, new() { Name = "Weather", Exact = true });
-        var addPlace = weatherGroup.GetByRole(AriaRole.Link, new() { Name = "Add a place" });
+        var addPlace = weatherGroup.GetByRole(AriaRole.Link, new() { Name = "Manage weather places" });
         await addPlace.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
 
@@ -135,7 +142,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(page).ToHaveURLAsync(weatherGroupHref);
         await Expect(page.GetByRole(AriaRole.Region, new() { Name = "News", Exact = true })
             .GetByRole(AriaRole.Link, new() { Name = "News sources" })).ToHaveAttributeAsync("href", "./settings/news");
-        var places = weatherGroup.GetByRole(AriaRole.Link, new() { Name = "Weather places" });
+        var places = weatherGroup.GetByRole(AriaRole.Link, new() { Name = "Weather places", Exact = true });
         Assert.True((await places.BoundingBoxAsync())!.Height >= 44);
         await places.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/weather").AbsoluteUri);
@@ -486,6 +493,7 @@ public sealed class TodaySetupBrowserTests
         private CancellationTokenSource _placeChanges = new();
 
         public bool ShowProviderSettings { get; init; }
+        public FakeDesignStyles? Designs { get; init; }
         public FixtureAccounts Accounts { get; } = new() { Providers = [Provider] };
         public CalendarAccount[] Calendars { get; set; } = [];
         public PaneInboxToday Inbox { get; set; } = new([], new(PaneInboxGroup.NeedsYou, 0, []));
@@ -503,6 +511,8 @@ public sealed class TodaySetupBrowserTests
         public ITayOsUser CreateUser()
         {
             var user = Infrastructure.TestUsers.Features(Guid.Parse(FixtureAuthentication.Owner));
+            if (Designs is not null)
+                user.Features.Set(Designs.For(user.Id));
             user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _placeChanges).Token));
             var ownerChanges = Substitute.For<IUserChanges>();
             ownerChanges.Watch(Arg.Any<ChangeTopic>()).Returns(call => call.Arg<ChangeTopic>() == WeatherPaneView.SavedPlacesChanged

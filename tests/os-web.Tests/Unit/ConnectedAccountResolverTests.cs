@@ -332,22 +332,27 @@ public sealed class ConnectedAccountResolverTests
         await refresher.DidNotReceiveWithAnyArgs().RefreshAsync(default!, default!, default!, default, default);
     }
 
-    [Fact]
-    public async Task APreviouslyBoundMailFeatureCannotSendAfterTheOwnerDisablesItsProvider()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APreviouslyBoundMailFeatureCannotSendForAPausedOrRemovedAccount(bool paused)
     {
         var provider = ConnectedAccountProviders.Google;
-        Seed(Owner, "alias-1", provider, Mail, cleanupEnabled: true);
+        const string alias = "alias-1";
+        Seed(Owner, alias, provider, Mail, cleanupEnabled: true);
         var resolver = CreateResolver();
-        await resolver.User.Providers.SetEnabledAsync(provider, false, default);
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => resolver.GetAsync("alias-1", default));
-
-        await resolver.User.Providers.SetEnabledAsync(provider, true, default);
-        var account = Assert.IsAssignableFrom<IConnectedAccount>(await resolver.GetAsync("alias-1", default));
+        var account = Assert.IsAssignableFrom<IConnectedAccount>(await resolver.GetAsync(alias, default));
         var move = account.Features.GetRequiredFeature<IMailMoveFeature>();
 
-        await resolver.User.Providers.SetEnabledAsync(provider, false, default);
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => move.MoveAsync("message-1", GmailCleanupDestination.Archive,
+        var store = _accounts[Owner];
+        var grant = (await store.GetGrantAsync(alias, default))!;
+        store.GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(paused ? grant with { ResumeRequired = true } : null);
+        store.GetReconnectTargetAsync(alias, Arg.Any<CancellationToken>())
+            .Returns(paused ? new ReconnectTarget(alias, grant.Revision) { ResumeRequired = true } : null);
+        Assert.Null(await resolver.GetAsync(alias, default));
+        var failure = await Assert.ThrowsAsync<AccountProviderException>(() => move.MoveAsync("message-1", GmailCleanupDestination.Archive,
             (_, _) => Task.FromResult(true), default));
+        Assert.Equal(AccountProviderFailure.NotFound, failure.Failure);
         await _writer.DidNotReceiveWithAnyArgs().MoveAsync(default!, default!, default!, default, default!, default!, default);
     }
 
@@ -431,9 +436,12 @@ public sealed class ConnectedAccountResolverTests
         return refresher;
     }
 
-    private void Seed(Guid owner, string alias, string provider, ConnectedAccountAccess access, bool cleanupEnabled = false) =>
-        _accounts[owner].GetGrantAsync(alias, Arg.Any<CancellationToken>())
-            .Returns(Grant(alias, provider, access | (cleanupEnabled ? ConnectedAccountAccess.MailWrite : 0)));
+    private void Seed(Guid owner, string alias, string provider, ConnectedAccountAccess access, bool cleanupEnabled = false)
+    {
+        var grant = Grant(alias, provider, access | (cleanupEnabled ? ConnectedAccountAccess.MailWrite : 0));
+        _accounts[owner].GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(grant);
+        _accounts[owner].GetReconnectTargetAsync(alias, Arg.Any<CancellationToken>()).Returns(new ReconnectTarget(alias, grant.Revision));
+    }
 
     private AccountGrant Grant(string alias, string provider, ConnectedAccountAccess capabilities) =>
         new(alias, provider, "synthetic-subject", Guid.NewGuid(),

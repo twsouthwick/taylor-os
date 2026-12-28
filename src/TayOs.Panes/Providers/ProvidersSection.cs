@@ -64,7 +64,7 @@ public sealed class ProvidersTab : ControlPane
             var anchor = SettingsPaneView.ProviderGroupAnchor(group.Id);
             if (GroupControl(anchor, group.Title, group.Description, claimed[group], group.NextStep,
                     [.. nested[group].Select(section => new ProviderGroupLink(section.Id, section.Title, section.Icon, section.Summary,
-                        SettingsPaneView.SectionHref(section.Id)))], anchor) is { } control)
+                        SettingsPaneView.SectionHref(section.Id)))], anchor, group) is { } control)
                 yield return control;
         }
         if (GroupControl("provider-other", "Other providers", null, claimed[null]) is { } other)
@@ -77,7 +77,8 @@ public sealed class ProvidersTab : ControlPane
 
     private PaneControl? GroupControl(string id, string title, string? description,
         IEnumerable<IntegrationProviderChoice> choices, PaneButton? nextStep = null,
-        IReadOnlyList<ProviderGroupLink>? links = null, string? anchor = null)
+        IReadOnlyList<ProviderGroupLink>? links = null, string? anchor = null,
+        IProviderGroup? group = null)
     {
         var rows = new List<ProviderGroupRow>();
         string? confirmation = null;
@@ -89,12 +90,15 @@ public sealed class ProvidersTab : ControlPane
             ProviderToggle[] features = choice.Enabled && _features.TryGetValue(provider.Id, out var settings)
                 ? [.. settings.Select(feature => new ProviderToggle(feature.Id, feature.DisplayName, feature.Enabled,
                     Handle(() => SaveAsync((user, ct) => Settings(user, provider.Id)
-                        .SetEnabledAsync(feature.Id, !feature.Enabled, ct)))))]
+                        .SetEnabledAsync(feature.Id, !feature.Enabled, ct))))
+                    { ResumeRequired = feature.ResumeRequired })]
                 : [];
             rows.Add(new(provider.Id, provider.DisplayName, provider.Description, features)
             {
                 SetUp = choice.Enabled,
-                Setup = provider.RequiresSetup
+                Configure = group?.Configure(provider),
+                SetupNotice = group?.SetupNotice(provider),
+                Setup = provider.RequiresSetup && group?.ManagesSetup(provider) != true
                     ? new(choice.Enabled ? $"Remove {provider.DisplayName}" : $"Set up {provider.DisplayName}",
                         Handle(() => SaveAsync((user, ct) => user.Providers.SetEnabledAsync(provider.Id, !choice.Enabled, ct),
                             enabledProvider: choice.Enabled ? null : provider.Id)))

@@ -4,7 +4,10 @@ using TayOs.Services;
 
 namespace TayOs.Components.Panes.Accounts;
 
-public sealed record AccountPaneProviders(IReadOnlyDictionary<string, AccountProvider> ById);
+public sealed record AccountPaneProviders(IReadOnlyDictionary<string, AccountProvider> ById)
+{
+    public IReadOnlySet<string>? Registered { get; init; }
+}
 
 public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSectionView<AccountsTab>, IOnboardingSource
 {
@@ -13,8 +16,13 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
         public string Id => AccountSetupLinks.Section;
         public string Title => "Accounts";
         public string Description => "Bring in mail, calendars, and tasks from your accounts.";
-        public bool Claims(IntegrationProvider provider) => providers.ById.ContainsKey(provider.Id);
+        public bool Claims(IntegrationProvider provider) =>
+            providers.Registered?.Contains(provider.Id) ?? providers.ById.ContainsKey(provider.Id);
         public PaneButton NextStep => ConnectAccount;
+        public PaneButton Configure(IntegrationProvider provider) =>
+            new("Manage accounts", default) { Href = AccountSetupLinks.ForProvider(provider.Id), SameTab = true };
+        public string? SetupNotice(IntegrationProvider provider) => providers.ById.ContainsKey(provider.Id)
+            ? null : "New connections are not configured on this server.";
     }
 
     private static PaneButton ConnectAccount { get; } = new("Connect an account", default)
@@ -44,23 +52,17 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
         var setup = OnboardingCard.ForProviders("connect-account", "Connect an account",
             "Bring in mail, calendars or tasks. You decide what Taylor OS can access.",
             new("Add account", default) { Href = AccountSetupLinks.Open(returnTo: returnPath), SameTab = true },
-            choices.Where(choice => providers.ById.ContainsKey(choice.Provider.Id)),
-            "Enable a provider before connecting. This does not sign you in or grant access.");
+            choices.Where(choice => providers.ById.ContainsKey(choice.Provider.Id)));
 
         var accounts = await user.ReadAccountsAsync(ct);
         var unavailable = user.Features.GetAll<AccountProviderUnavailable>().Where(account => user.Account(account.Alias) is null);
         var recovery = new List<OnboardingCard>();
         foreach (var account in unavailable)
         {
-            var disabled = account.DisabledProviderName is not null
-                ? choices.FirstOrDefault(choice => choice.Provider.Id == account.ProviderId && !choice.Enabled)?.Provider
-                : null;
             recovery.Add(new($"recover-{account.Alias}", account.DisplayName,
-                disabled is { } provider
-                    ? $"{provider.DisplayName} is disabled. Your saved account is still here."
+                account.ResumeRequired ? "This saved account is paused. Manage it to resume access."
                     : "This saved account's provider is unavailable.",
-                Manage(account.Alias), disabled is null ? [] : [disabled],
-                disabled is null ? null : "Enable the provider to use this account again."));
+                Manage(account.Alias)));
         }
 
         var connected = accounts.Where(account => providers.ById.ContainsKey(account.Provider.Id))
@@ -73,7 +75,7 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
                 .Select(account => new OnboardingCard($"recover-{account.Alias}", account.DisplayName,
                     account.Credentials ? "Update the saved credentials to use this account again."
                         : "Sign in again to restore access to this account.",
-                    Manage(account.Alias, "Repair account"), []))));
+                    Manage(account.Alias, "Repair account")))));
 
         static PaneButton Manage(string alias, string label = "Manage account") => new(label, default)
         {

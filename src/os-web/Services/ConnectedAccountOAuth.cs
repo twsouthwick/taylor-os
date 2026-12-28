@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Components.Panes;
@@ -146,6 +147,27 @@ internal static class ConnectedAccountOAuth
             routes.MapPost("/{provider}/enable-cleanup/{id:guid}", RetiredAsync);
             routes.MapPost("/{provider}/connect-mail", RetiredAsync);
             routes.MapPost("/{provider}/reconnect-mail/{id:guid}", RetiredAsync);
+            routes.MapPost("/resume/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery,
+                IOwnerChangePublisher changes) =>
+            {
+                if (!await antiforgery.IsRequestValidAsync(context))
+                    return Results.BadRequest();
+
+                var user = context.GetTayOsUser();
+                var alias = id.ToString("N");
+                var ct = context.RequestAborted;
+                await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
+                var connection = await locked.Db.AccountConnections.SingleOrDefaultAsync(account => account.Alias == alias, ct);
+                if (connection is not { ResumeRequired: true }
+                    || !await user.Providers.IsEnabledAsync(connection.Provider, ct))
+                    return Results.NotFound();
+
+                connection.ResumeRequired = false;
+                await locked.Db.SaveChangesAsync(ct);
+                await locked.CommitAsync(ct);
+                changes.Publish(user.Id, ChangeTopic.Account(alias));
+                return Results.LocalRedirect(AccountsUrl(context, "resumed"));
+            });
             routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery,
                 IEnumerable<AccountProviderDefinition> providers) =>
             {

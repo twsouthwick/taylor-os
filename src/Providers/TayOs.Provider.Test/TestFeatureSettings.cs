@@ -28,7 +28,7 @@ internal sealed record TestFeature(string Id, string DisplayName)
     internal async Task<bool> HasChoiceAsync(ITayOsUser user, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await db.Set<TestFeatureChoice>().AnyAsync(choice => choice.FeatureId == Id, ct);
+        return await db.Set<TestFeatureChoice>().AnyAsync(choice => choice.FeatureId == Id && !choice.ResumeRequired, ct);
     }
 }
 
@@ -36,6 +36,7 @@ internal sealed class TestFeatureChoice : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public required string FeatureId { get; init; }
+    public bool ResumeRequired { get; set; }
 }
 
 internal sealed class TestFeatureModel : IDbModelBuilderPlugin
@@ -72,8 +73,10 @@ internal sealed class TestFeatureSettings(ITayOsUser user, IOwnerChangePublisher
     {
         await user.Providers.RequireEnabledAsync(TestAccounts.Provider, ct);
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        var enabled = await db.Set<TestFeatureChoice>().Select(choice => choice.FeatureId).ToHashSetAsync(ct);
-        return [.. TestFeature.All.Select(feature => new IntegrationFeatureChoice(feature.Id, feature.DisplayName, enabled.Contains(feature.Id)))];
+        var saved = await db.Set<TestFeatureChoice>().ToDictionaryAsync(choice => choice.FeatureId, ct);
+        return [.. TestFeature.All.Select(feature => new IntegrationFeatureChoice(feature.Id, feature.DisplayName,
+            saved.GetValueOrDefault(feature.Id) is { ResumeRequired: false })
+            { ResumeRequired = saved.GetValueOrDefault(feature.Id) is { ResumeRequired: true } })];
     }
 
     public async Task SetEnabledAsync(string featureId, bool enabled, CancellationToken ct)
@@ -85,12 +88,15 @@ internal sealed class TestFeatureSettings(ITayOsUser user, IOwnerChangePublisher
         await db.LockOwnerAsync(ct);
         await user.Providers.RequireEnabledAsync(TestAccounts.Provider, ct);
         var choice = await db.Set<TestFeatureChoice>().SingleOrDefaultAsync(choice => choice.FeatureId == feature.Id, ct);
-        if (enabled == (choice is not null))
+        if (enabled == (choice is not null) && choice is not { ResumeRequired: true })
             return;
 
         if (enabled)
         {
-            db.Set<TestFeatureChoice>().Add(new TestFeatureChoice { OwnerId = user.Id, FeatureId = feature.Id });
+            if (choice is null)
+                db.Set<TestFeatureChoice>().Add(new TestFeatureChoice { OwnerId = user.Id, FeatureId = feature.Id });
+            else
+                choice.ResumeRequired = false;
             if (feature.UsesAccount)
                 await TestAccounts.EnsureConnectionAsync(db, user.Id, clock, ct);
         }

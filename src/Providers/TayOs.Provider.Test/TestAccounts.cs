@@ -26,9 +26,9 @@ internal sealed class TestAccounts : ILocalAccountSource
 
     internal static IQueryable<ConnectedAccountState> Query(TayOsDbContextBase db)
     {
-        var choices = db.Set<TestFeatureChoice>();
+        var choices = db.Set<TestFeatureChoice>().Where(choice => !choice.ResumeRequired);
         return from connection in db.Set<AccountConnection>()
-               where connection.Alias == Alias && connection.Provider == Kind.Id
+               where connection.Alias == Alias && connection.Provider == Kind.Id && !connection.ResumeRequired
                let tasks = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Tasks.Id)
                let mail = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Mail.Id)
                let calendar = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Calendar.Id)
@@ -59,8 +59,7 @@ internal sealed class TestAccounts : ILocalAccountSource
     internal static async Task RequireAvailableAsync(ITayOsUser user, TestFeature feature, CancellationToken ct)
     {
         await user.Providers.RequireEnabledAsync(Provider, ct);
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        if (!await db.Set<TestFeatureChoice>().AnyAsync(choice => choice.FeatureId == feature.Id, ct))
+        if (!await feature.HasChoiceAsync(user, ct))
             throw new AccountProviderException(AccountProviderFailure.NotFound);
     }
 
@@ -78,6 +77,10 @@ internal sealed class TestAccounts : ILocalAccountSource
         else if (connection.Provider != Kind.Id)
         {
             throw new InvalidOperationException("The sample account alias is already in use.");
+        }
+        else
+        {
+            connection.ResumeRequired = false;
         }
     }
 }

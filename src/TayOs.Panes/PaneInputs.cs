@@ -15,6 +15,7 @@ public sealed record AccountAccessArea(ConnectedAccountAccess Access, IReadOnlyL
 public sealed record AccountProvider(string Label, string ConnectAction, IReadOnlyList<AccountAccessArea> Areas,
     IReadOnlyList<string> SignInScopes, string? PermissionsUrl = null)
 {
+    public string? ProviderId { get; init; }
     public string? PersonalPermissionsUrl { get; init; }
     public string SignInService { get; init; } = Label;
     public string? AccountTypeHint { get; init; }
@@ -23,6 +24,9 @@ public sealed record AccountProvider(string Label, string ConnectAction, IReadOn
 public sealed record PaneAccount(string Alias, string DisplayName, string ProviderLabel, string? ChangeAccessAction, string RemoveAction,
     ConnectedAccountAccess Access, AccountProvider? Provider = null)
 {
+    public string? ProviderId { get; init; }
+    public string? ResumeAction { get; init; }
+    public bool ResumeRequired { get; init; }
     public ConnectedAccountAccess? AddAccess { get; init; }
     public AccountSetupContext? Setup { get; init; }
 

@@ -7,8 +7,7 @@ namespace TayOs.Components.Panes.Traffic;
 public interface ITrafficSettingsInputs
 {
     /// <summary>
-    /// The saved cameras and whether the catalog can be searched. Saved cameras are checked against the catalog only while
-    /// its provider is enabled.
+    /// The saved cameras and whether the catalog can be searched, without reading the provider.
     /// </summary>
     Task<TrafficSettingsData> ReadAsync(CancellationToken ct);
 
@@ -18,6 +17,7 @@ public interface ITrafficSettingsInputs
 
     Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
+    Task<bool> ResumeAsync(long id, CancellationToken ct);
 }
 
 /// <summary>
@@ -30,7 +30,10 @@ public sealed record TrafficSettingsData(string? ProviderName, bool Enabled, IRe
 /// A saved camera. <paramref name="CatalogId"/> is its ID in the registered catalog, or null when it came from another source.
 /// <paramref name="NoLongerListed"/> is true only when the catalog was read and doesn't list it.
 /// </summary>
-public sealed record TrafficCameraRow(long Id, string? CatalogId, string Name, bool NoLongerListed);
+public sealed record TrafficCameraRow(long Id, string? CatalogId, string Name, bool NoLongerListed)
+{
+    public bool ResumeRequired { get; init; }
+}
 
 public sealed record TrafficSearchControl(string Query, bool Busy, string ProviderName, EventCallback<string> QueryChanged,
     EventCallback Submit);

@@ -38,6 +38,9 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
 
     public IntegrationProvider Provider => Registration;
 
+    public bool? IsListedInCache(string cameraId) => Volatile.Read(ref _current) is { } current && IsFresh(current)
+        ? current.ById.ContainsKey(cameraId) : null;
+
     public async Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(ITayOsUser user, string query, CancellationToken ct)
     {
         await user.Providers.RequireEnabledAsync(Registration, ct);

@@ -15,6 +15,7 @@ public static class AccountsOutcomes
     {
         "connected" => $"Account connected. {SyncPending}",
         "reconnected" => "Account access updated. New data may take until the next sync. Prepare a new preview before confirming any changes.",
+        "resumed" => "Account resumed.",
         "cleanup-enabled" => "Account access updated.",
         "option-moved" => "This option moved. Use Change access.",
         "provider-disabled" => "This provider isn't set up. Set it up in Settings under Providers before connecting an account.",

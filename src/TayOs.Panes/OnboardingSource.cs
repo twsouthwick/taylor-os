@@ -14,17 +14,9 @@ public interface IOnboardingSource
 public sealed record OnboardingContribution(int SourceCount, OnboardingCard? Setup,
     Func<IReadOnlyList<WorkItemProgress>, IEnumerable<OnboardingCard>>? Recovery = null);
 
-public sealed record OnboardingCard(string Id, string Title, string Description, PaneButton? Action,
-    IReadOnlyList<IntegrationProvider> OptIns, string? OptInHelp = null)
+public sealed record OnboardingCard(string Id, string Title, string Description, PaneButton Action)
 {
     public static OnboardingCard? ForProviders(string id, string title, string description, PaneButton action,
-        IEnumerable<IntegrationProviderChoice> providers, string optInHelp)
-    {
-        var choices = providers.ToArray();
-        if (choices.Length == 0)
-            return null;
-        if (choices.Any(choice => choice.Enabled))
-            return new(id, title, description, action, []);
-        return new(id, title, description, null, [.. choices.Select(choice => choice.Provider)], optInHelp);
-    }
+        IEnumerable<IntegrationProviderChoice> providers) =>
+        providers.Any(choice => !choice.Provider.RequiresSetup) ? new(id, title, description, action) : null;
 }

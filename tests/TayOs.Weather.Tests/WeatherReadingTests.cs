@@ -99,7 +99,7 @@ public sealed class WeatherReadingTests
         await using var root = Build(providers, places, owner: owner);
         await using var user = await WeatherTestUser.OpenAsync(root);
         var refresh = RunAsync(user, new TestJobContext(user));
-        await started.Task;
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         places.Places = [.. places.Places, new(Leeds, null, false)];
         owner.PlacesChanged();
@@ -126,7 +126,7 @@ public sealed class WeatherReadingTests
     }
 
     [Fact]
-    public async Task ARefreshSkipsATurnedOffProviderWithoutFailing()
+    public async Task ARefreshSkipsUnconfiguredCompanionReadingsWithoutFailing()
     {
         var providers = new FakeProviders { DisableNoaa = true };
         var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
@@ -135,7 +135,7 @@ public sealed class WeatherReadingTests
         var outcome = await RunAsync(user, new TestJobContext(user));
 
         Assert.Equal((1, 0), (outcome.Result.SuccessfulSteps, outcome.Result.FailedSteps));
-        Assert.Equal("Refreshed weather for 1 place. NOAA is turned off in Settings under Providers, so its readings were skipped.",
+        Assert.Equal("Refreshed weather for 1 place. NOAA is not configured in Weather places, so its readings were skipped.",
             outcome.Message);
         var latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
         Assert.NotNull(latest.Weather);
@@ -173,6 +173,23 @@ public sealed class WeatherReadingTests
         var outcome = await RunAsync(user, new TestJobContext(user));
 
         Assert.Equal("No saved places to refresh.", outcome.Message);
+        Assert.Empty(providers.Reads);
+    }
+
+    [Fact]
+    public async Task APreviouslyBoundPlaceCannotReadAfterItsSavedConfigurationIsRemoved()
+    {
+        var providers = new FakeProviders();
+        var places = new FakePlaces([new(Oregon, null, true)]);
+        await using var root = Build(providers, places);
+        await using var user = await WeatherTestUser.OpenAsync(root);
+        var place = Assert.Single(await user.WeatherPlaces.ListAsync(default));
+        var features = place.Features;
+        places.Places = [];
+
+        await Assert.ThrowsAsync<WeatherUnavailableException>(() => features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default));
+        await Assert.ThrowsAsync<AlertsUnavailableException>(() => features.GetRequiredFeature<IAlertFeature>().ReadAlertsAsync(default));
+        await Assert.ThrowsAsync<RadarUnavailableException>(() => features.GetRequiredFeature<IRadarFeature>().ReadRadarAsync(default));
         Assert.Empty(providers.Reads);
     }
 

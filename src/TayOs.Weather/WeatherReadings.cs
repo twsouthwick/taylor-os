@@ -57,7 +57,7 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
     public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         var features = context.Host.Features;
-        var reading = new Reading(store, context.OwnerId, context.Host.Id);
+        var reading = new Reading(store, context.OwnerId, context.Host.Id, features.Get<SavedPlaceReadFence>());
         if (features.Get<IForecastFeature>() is { } forecast)
             features.Set<IForecastFeature>(new Forecast(forecast, reading));
         if (features.Get<IAlertFeature>() is { } alerts)
@@ -68,9 +68,17 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
         return next();
     }
 
-    private sealed class Reading(WeatherReadingStore store, Guid owner, long place) : ILatestWeatherFeature
+    private sealed class Reading(WeatherReadingStore store, Guid owner, long place, SavedPlaceReadFence? fence) : ILatestWeatherFeature
     {
         public LatestWeather Read() => store.Read(owner, place);
+
+        public async Task<T> ReadCurrentAsync<T>(Func<CancellationToken, Task<T>> read, Func<Exception> unavailable,
+            CancellationToken ct, bool forecast = false)
+        {
+            if (fence is not null && !await fence.CanReadAsync(forecast, ct))
+                throw unavailable();
+            return await read(ct);
+        }
 
         public async Task<T> RecordAsync<T, TFailure>(Func<Task<T>> read, Func<LatestWeather, T, LatestWeather> succeeded,
             Func<LatestWeather, LatestWeather> failed, Func<LatestWeather, string, LatestWeather>? disabled = null)
@@ -101,7 +109,8 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
         public WeatherCredit Credit => inner.Credit;
 
         public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct) =>
-            reading.RecordAsync<WeatherReport, WeatherUnavailableException>(() => inner.ReadWeatherAsync(ct),
+            reading.RecordAsync<WeatherReport, WeatherUnavailableException>(
+                () => reading.ReadCurrentAsync(inner.ReadWeatherAsync, static () => new WeatherUnavailableException(), ct, forecast: true),
                 (latest, report) => latest with { Weather = report, WeatherFailed = false },
                 latest => latest with { WeatherFailed = true });
     }
@@ -109,7 +118,8 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
     private sealed class Alerts(IAlertFeature inner, Reading reading) : IAlertFeature
     {
         public Task<AlertReport> ReadAlertsAsync(CancellationToken ct) =>
-            reading.RecordAsync<AlertReport, AlertsUnavailableException>(() => inner.ReadAlertsAsync(ct),
+            reading.RecordAsync<AlertReport, AlertsUnavailableException>(
+                () => reading.ReadCurrentAsync(inner.ReadAlertsAsync, static () => new AlertsUnavailableException(), ct),
                 (latest, report) => latest with { Alerts = report, AlertsFailed = false, AlertsDisabled = null },
                 latest => latest with { AlertsFailed = true },
                 (latest, provider) => latest with { Alerts = null, AlertsFailed = false, AlertsDisabled = provider });
@@ -118,7 +128,8 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
     private sealed class Radar(IRadarFeature inner, Reading reading) : IRadarFeature
     {
         public Task<RadarReport> ReadRadarAsync(CancellationToken ct) =>
-            reading.RecordAsync<RadarReport, RadarUnavailableException>(() => inner.ReadRadarAsync(ct),
+            reading.RecordAsync<RadarReport, RadarUnavailableException>(
+                () => reading.ReadCurrentAsync(inner.ReadRadarAsync, static () => new RadarUnavailableException(), ct),
                 (latest, report) => latest with { Radar = report, RadarFailed = false, RadarDisabled = null },
                 latest => latest with { RadarFailed = true },
                 (latest, provider) => latest with { Radar = null, RadarFailed = false, RadarDisabled = provider });
@@ -175,19 +186,21 @@ internal sealed class WeatherRefreshJobHandler(IOwnerChangePublisher changes) : 
                     $"Refreshed {index + 1} of {places.Count} places.", result, ct);
         }
 
-        // Every reading was skipped because its provider is turned off, so nothing was refreshed.
         if (result.SuccessfulSteps == 0 && result.FailedSteps == 0 && disabled is not null)
             throw disabled;
 
         if (result.SuccessfulSteps == 0 && result.FailedSteps > 0)
             throw new TransientJobException("Weather providers are temporarily unavailable. Try again shortly.");
 
+        if (result.SuccessfulSteps == 0)
+            return new(result, "No active weather readings to refresh.");
+
         var count = places.Count == 1 ? "1 place" : $"{places.Count} places";
         var message = result.FailedSteps == 0
             ? $"Refreshed weather for {count}."
             : $"Refreshed weather for {count}; {result.FailedSteps} {(result.FailedSteps == 1 ? "reading" : "readings")} couldn't be updated.";
         return new(result, disabled is null ? message
-            : $"{message} {disabled.ProviderName} is turned off in Settings under Providers, so its readings were skipped.");
+            : $"{message} {disabled.ProviderName} is not configured in Weather places, so its readings were skipped.");
     }
 
     /// <summary>

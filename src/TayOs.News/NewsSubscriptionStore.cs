@@ -10,12 +10,17 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
     public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default, Guid[]? localIds = null)
     {
         var authorized = localIds ?? [];
-        return WithDatabaseAsync<IReadOnlyList<NewsSubscriptionView>>(ct, async db => await db.NewsSubscriptions.AsNoTracking()
-            .Where(feed => !feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix) || authorized.Contains(feed.Id))
-            .OrderBy(feed => feed.Group).ThenBy(feed => feed.Title).ThenBy(feed => feed.Id)
-            .Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix) ? "" : feed.FeedUrl, feed.Title, feed.SiteUrl,
-                feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version,
-                feed.FeedSignInRequired, feed.OpmlListId)).ToListAsync(ct));
+        return WithDatabaseAsync<IReadOnlyList<NewsSubscriptionView>>(ct, async db =>
+        {
+            var lists = db.NewsOpmlLists;
+            return await db.NewsSubscriptions.AsNoTracking()
+                .Where(feed => !feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix) || authorized.Contains(feed.Id))
+                .OrderBy(feed => feed.Group).ThenBy(feed => feed.Title).ThenBy(feed => feed.Id)
+                .Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix) ? "" : feed.FeedUrl, feed.Title, feed.SiteUrl,
+                    feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version,
+                    feed.FeedSignInRequired, feed.OpmlListId)
+                    { ListResumeRequired = lists.Any(list => list.Id == feed.OpmlListId && list.ResumeRequired) }).ToListAsync(ct);
+        });
     }
 
     public Task<bool> AnyAsync(CancellationToken ct) => WithDatabaseAsync(ct, db => NewsLocalFeeds.WebSubscriptions(db).AnyAsync(ct));
@@ -54,7 +59,7 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
                 entry.PublishedAtUtc ?? entry.FirstSeenAtUtc, entry.Url)).ToListAsync(ct));
 
     private static IQueryable<NewsSubscription> ModelFeeds(TayOsDbContextBase db) =>
-        NewsLocalFeeds.WebSubscriptions(db).AsNoTracking().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired
+        NewsLocalFeeds.ActiveWebSubscriptions(db).AsNoTracking().Where(feed => !feed.FeedSignInRequired
             && !db.Set<NewsCredential>().Any(credential => credential.SubscriptionId == feed.Id
                 && credential.Use == NewsCredentialUse.Feed && credential.Status == NewsCredentialStatus.Connected));
 

@@ -104,7 +104,8 @@ internal sealed record TestWeatherPlace(IFeatureCollection Features, IChangeToke
     internal static async Task<bool> HasChoiceAsync(ITayOsUser user, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await db.Set<TestFeatureChoice>().AnyAsync(choice => choice.FeatureId == TestFeature.Weather.Id, ct);
+        return await db.Set<TestFeatureChoice>().AnyAsync(choice =>
+            choice.FeatureId == TestFeature.Weather.Id && !choice.ResumeRequired, ct);
     }
 }
 

@@ -173,6 +173,13 @@ or camera stops it again. There is no separate opt-in step. GitHub Copilot and e
 nothing to add, so each owner sets them up separately with **Set up** in their section; they stay
 off until then.
 
+Previously working sources keep working after an upgrade. Sources saved while their provider was
+off stay listed, but do not run until the owner resumes the account, feed, list, place or camera.
+Resume affects only that item. Optional NOAA radar and alerts are configured separately in
+**Weather places**; saving a place does not add them. A saved NOAA choice carries over even if
+forecasts for a place need to be resumed.
+Searching for a place or camera and previewing a feed do not save a source or start recurring work.
+
 ### Design style
 
 Each signed-in owner picks a design style in **Settings → Appearance**. It's saved in the

@@ -6,7 +6,6 @@ namespace TayOs.Components.Panes.Weather;
 
 public sealed record WeatherSearchControl(string Query, bool Busy, int FocusVersion, EventCallback<string> QueryChanged, EventCallback Submit);
 
-public sealed record WeatherSearchSetupControl(string ProviderName, PaneButton Enable, PaneButton Providers);
 
 public sealed record WeatherSearchResult(long Id, string City, string Detail, bool Saved);
 

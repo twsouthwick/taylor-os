@@ -23,7 +23,9 @@
 - **Check availability at dispatch.** Call [`user.Providers.RequireEnabledAsync(registration, ct)`](../../src/TayOs.Core/Services/IntegrationProviders.cs)
   immediately before dispatching to a provider, even from a previously bound feature. Registered providers
   are available by default and act only on what the owner configured; a `RequiresSetup` provider stays
-  off until the owner sets it up, and the check makes that choice take effect without rebinding. See [Open-Meteo's forecast feature](../../src/Providers/TayOs.Provider.OpenMeteo/OpenMeteoProvider.cs)
+  off until the owner sets it up. Availability isn't permission to use a saved source: also recheck that
+  the item is still present, active and eligible immediately before using it. Keep interactive search and
+  preview separate from saves and recurring work. See [Open-Meteo's forecast feature](../../src/Providers/TayOs.Provider.OpenMeteo/OpenMeteoProvider.cs)
   and [registering integrations](development.md#registering-integrations).
 
 | Core context → host | Binding and lookup | Working example |
