@@ -1,0 +1,317 @@
+# Dashboard
+
+[Developer guide](../../DEVELOPER.md) · [Guide index](README.md)
+
+## Dashboard panes
+
+The shell remembers the browser's compact pane list preference. On narrow screens, one sticky bar
+holds the active-pane picker and a compact job-status link. The dashboard H1 stays available to
+assistive technology and receives navigation focus, while the pane supplies the visible content
+heading. The pane that supplies the work queue sets `ShowsWorkQueue` on its descriptor to make
+the shell's job status a link.
+For transient action feedback, inject the circuit-scoped
+`PaneNotifications` service and call `ShowAsync` with a `PaneNotification`. A notification can
+include one `NotificationAction` targeting a `PaneDestination`. Toasts are docked below the
+workspace scrollport so they don't cover pane controls. Keep loading, empty and persistent
+error states in the pane rather than publishing them as toasts.
+
+1. Put the controller, descriptor, and any pane-specific renderers, styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Inherit `ControlPane` for the controller and `ControlPaneView<YourController>, IPaneView` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](../../src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace. Pane styles use the [design and palette tokens](#dashboard-themes) only: no literal radii, shadows, font stacks, control heights or focus and hover treatments.
+2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](../../src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order controls navigation order within each group. Descriptors in `PaneGroup.Manage` appear below the divider in dashboard navigation. Descriptors with the same `TabGroup` within a pane group share one navigation entry and an in-pane switcher. If the pane needs services or feature gating, put both in `Add<Pane>PaneInputs()` in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and register the descriptor from there. The host composes panes after module registration. Descriptors supply metadata and typed `Content`, implemented by `ControlPaneView<TPane>`; they don't register services. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
+3. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Add the new namespace segment to the `Panes` set and the descriptor/component pair to the colocation theory in [`PaneNamespaceBoundaryTests`](../../tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs). Update the host's [`PaneViewRegistrationTests`](../../tests/os-web.Tests/PaneViewRegistrationTests.cs) for the new tab and its position. No route, `Home.razor`, project, solution, or container changes are needed just to add a pane.
+
+### Settings and visibility
+
+Register a Settings section with `AddSettingsSection<TSection>()` from the owning
+`Add<Pane>PaneInputs()` extension. Derive its descriptor from `SettingsSectionView<TControl>`
+and its controller from `ControlPane`, just like a reader. `/settings` lists sections in
+registration order using each section's icon, title and optional `Summary`. The index stays
+beside the section on desktop; at widths up to 56rem or on a coarse pointer, the section shows
+a back link instead. Section controls still render in `PaneControlShell`. Each section has a
+`/settings/{section}` route; `DetailRoutes` are relative to that route and bind detail IDs to
+`PaneDestination.ItemId`. Use `SettingsPaneView.Destination` with `PaneRoutes.Href` or
+`PaneNavigation.Navigate` to link to a section or detail.
+
+A section that belongs to a provider goal sets `ProviderGroup` to that `IProviderGroup.Id`, in the
+owning pane's own section class (Weather places uses Weather, News sources uses News, and Traffic
+cameras uses Traffic). While that group and the Providers section are registered, the section leaves
+the index and appears as a link row (icon, title and summary) in the group's card on Providers, even
+when all of the group's providers are off; a group with nested sections but no providers still shows its card.
+The nested page's phone back link reads "‹ Providers" and points at the group's card
+(`SettingsPaneView.ProviderGroupHref`), the desktop index marks Providers as current, and a
+breadcrumb reads Settings › Providers › *section*. A section whose group isn't registered stays
+top-level. Nesting only changes placement: the section keeps its `/settings/{section}` route.
+
+`IPaneView.Visibility` defaults to `PaneVisibility.Always`. For a source-dependent reader, declare
+`PaneVisibility.WhenUserHas<T>()` or `WhenUserHas<THost, TFeature>()` and supply the existing
+owner-scoped refresh accessor when the entries can be invalidated or load lazily. The requirement
+checks feature presence, not results from a provider or counts from a pane's read model. The dashboard
+rechecks on `ITayOsUser.ChangeToken` and leaves unreadable panes visible. A user link can call
+`IUserFeatureContext.Watch(topic)` for the owner topic that invalidates its entries.
+
+Today is selected at `/` only when a registered `ITodaySourceRequirement` confirms a useful source.
+If none does, including when a read fails, `/` opens the pane that declares `IPaneView.IsSetupLanding`
+(Get started). It stays there when the first source appears and offers an explicit Go to Today link.
+Global links back to the dashboard use the root path rather than a specific pane URL. The dashboard
+doesn't render the active pane until the owner's first visibility read finishes.
+
+A destination without a natural source feature gets a marker from its owning module. Derive a
+`UserPresenceLink<TMarker>` (`TayOs.Plugins`) that names the owner topics and an owner-scoped
+`HasAsync` query, and register it with `AddUserPresence<TMarker, TLink>()` from the module's `Add<Area>()`.
+Binding only watches the topics; the marker is read on the first `user.ReadPresenceAsync<TMarker>(ct)`
+and again after a topic changes, and a failed read keeps the previous marker. Queue uses `OwnerJobs`
+(Jobs), Copilot sessions `OwnerCopilotSessions` (AI), and Agent runs `OwnerAgentWork` (Agents) or
+any configured Settings section, so an owner with sources can start a first agent.
+
+At a hidden pane's route, the shell shows a labeled unavailable state. It links to the pane's
+`IPaneView.SetupDestination`, or to Get started when the pane has none, and back to the default pane
+only while that pane is visible.
+
+A section's `ConfiguredWhen` uses the same `UserFeatureRequirement` type and `SetupActions`
+contributes the commands shown on Today. An unreadable requirement is not evidence that an
+owner has no sources. Use `UserFeatureRequirement.Never` for sections that don't configure a source.
+
+To contribute to Get started, implement `IOnboardingSource` on the owning Settings section. Return
+the existing setup and recovery destinations, any per-owner provider opt-ins needed to use them,
+and a count from saved state. Provider metadata can advertise setup capabilities without opening
+a connection. The landing owns the presentation and does not fetch content or grant account access.
+
+### Registering controls
+
+- Override `DescribeControls()` on the controller. Return application-authored `PaneControl` records with pane-unique, stable IDs, a `PaneRegion`, and typed data. `DashboardShell` mounts the registered controller for either a dashboard tab or a Settings view; `PaneControlShell` renders its definitions without feature-specific branches or a whole-pane `RenderFragment`. Within each region it uses `Order`, breaking ties by declaration order. Use `Visible` to omit a control. Stable IDs preserve mounted control state on data refresh; changing owner remounts the pane.
+- Use `PaneTextControl` for text and live status, `PaneStateControl` for loading, empty, notice and error states, `PaneButtonControl` for commands and `PaneListControl` for card lists with status and actions. For behavior those don't cover, use `PaneControl.For<YourRenderer, YourModel>(id, region, model)` and inherit `PaneControlComponent<YourModel>`. Keep that renderer scoped to one control, not the pane's layout. `PaneControl.For<YourRenderer>(id, region)` is for self-contained controls with their own scoped inputs.
+- Use `PaneButton.Kind` to express intent, not a feature-specific CSS class. Command and list action groups put `Primary` first (use one task or a related group), keep declaration order among refresh and secondary actions, and put destructive actions last. Keep `Refresh` beside the title of the data it updates: use `PaneListControl.HeaderActions` or a scoped card's `HeaderActions`, and give it a name that identifies the source. Set `Busy` and announce progress in the same view. Put item actions in `PaneListRow.Actions` or the selected item's detail, not the command bar. A `Destructive` style is not confirmation: open the existing review, or use `PaneActionConfirmation` keyed to the subject. Keep grants, approval checks and HTTP antiforgery in their existing handlers and forms.
+- On phones or coarse pointers, shared actions and disclosures use at least 44×44 CSS px. Verify narrow wrapping, keyboard focus and larger text when adding custom controls. Use visible text when icons are ambiguous, an explicit accessible name for icon-only controls, and announce loading or failure without hiding the recovery action.
+- For a list with a selected-item `Detail`, call `ShowDetail()` from the handler for an explicit selection. On a narrow pane the detail then replaces the list, takes focus and shows a back button (`DetailBackLabel`, "Back to list" by default) that restores the list's scroll, the focused or selected row and the controller's filters; wide panes keep both columns and focus stays put. Override `RailSummary` to name the current view or filter on the narrow rail toggle. Don't call `ShowDetail()` for automatic or data-driven selection, and don't branch on pane IDs; Queue is the reference.
+- Use `Handle` for typed callbacks or `Bind(input, handler)` for a button with a typed input. Keep handlers and state in the controller or self-contained control, use the existing scoped inputs and approval paths, and pass the controller's `Lifetime` (or a shorter, linked token) to pending operations. Actions do not select an owner. To open another pane, use the cascaded `PaneNavigation` callback with a `PaneDestination`.
+
+Each pane's canonical URL is `/{RouteSegment}` (`Id` by default). Today is the default at `/`,
+and its links use `/today`. Declare detail paths in `IPaneView.DetailRoutes`, relative to the pane
+segment, and bind each placeholder with a typed `PaneRouteParameter`. For example,
+[`TasksPaneView`](../../src/TayOs.Panes/Workstreams/TasksPaneView.cs) binds `jobs/{jobId}` to a GUID in
+`PaneDestination.ItemId`, [`WeatherPaneView`](../../src/TayOs.Panes/Weather/WeatherPaneView.cs) binds
+`places/{placeId}` to a saved place's canonical numeric ID, and
+[`AgentRunsPaneView`](../../src/TayOs.Panes/AgentRuns/AgentRunsPaneView.cs) binds `runs/{runId}` to a
+run's GUID. Bind provider IDs that can contain `/`, `+` or `=` as an opaque key:
+[`MailPaneView`](../../src/TayOs.Panes/Mail/MailPaneView.cs) binds
+`accounts/{accountAlias}/messages/{messageKey}`, where the key is the message ID as unpadded base64url
+and only the canonical key matches. Bind free text such as an account alias with `PaneRouteParameter.Text`: a
+route-safe value (letters, digits, `-`, `_` and `~`, not starting with `~`) stays readable, and any other value, such as
+the test provider's `sample:test-provider`, is written as `~` and its unpadded base64url, so every alias has one path.
+Mail also binds its Analysis tab as a `{tab}` parameter that accepts only
+`analysis`, both alone and in front of the message route, and binds Briefing as `analysis/{view}`, with an optional
+`accounts/{accountAlias}`, so a tab, its briefing and a triage message link each have one path. A destination without an `ItemId`, such as a view or section,
+links to the pane's own path. Use `PaneNavigation.Navigate` for interactive selection or
+`PaneRoutes.Href` for an app-relative anchor; don't build detail URLs by concatenation or use
+query parameters for selection. Route shapes may not overlap each other or host endpoints.
+Resolve selections independently of filters and list pages through the pane's owner-scoped read
+inputs. Treat a missing or inaccessible item identically, cancel obsolete reads, and never run
+actions from a route.
+
+Weather and News register their management sections separately from their reader visibility.
+Their search, place editing, subscription, credential, publisher and OPML controls stay in
+Settings even when their readers have no source and are absent from the rail.
+
+  ```csharp
+  protected override IEnumerable<PaneControl> DescribeControls()
+  {
+      yield return new PaneButtonControl("refresh", PaneRegion.CommandActions,
+          new("Refresh sources", Handle(RefreshAsync)) { Kind = PaneActionKind.Refresh });
+      yield return new PaneTextControl("status", PaneRegion.Main, Status);
+  }
+  ```
+
+- Queue puts its counted filters, virtualized job list and selected job detail in the shell's `Rail`, `Main` and `Detail` regions. Accounts puts its connect forms in `CommandActions`, connection outcomes in `Intro`, and its account cards and permission disclosure in `Main`. Each account card puts per-account settings, such as Change access and Calendars, in an `AccountCardSection`: a collapsed-by-default section with a summary header whose open state is remembered per account and section, and which opens itself when its `Attention` flag turns on. Keep HTTP forms in narrow renderers that use the existing antiforgery token and server endpoint; don't replace them with interactive callbacks.
+- Calendar puts loading and errors in `Primary` and its schedule with calendar drawer in `Main`. Messages puts view selection in `Rail`, progress and notices in `Top`, its virtualized conversation or digest content in `Main`, and the selected conversation in `Detail`. The controllers own draft and selection state; leaf renderers dispatch typed callbacks.
+- News puts view and feed filters in `Rail`, stories or the grouped digest in `Main`, and the selected story in `Detail`. When every story from a source is a feed excerpt, the story list says so once for that source instead of on each row; the story detail still explains it. Refresh digest belongs to the grouped digest, whose state reloads on each visit. News sources Settings owns the separate subscription selection, forms, publishers, and Refresh feeds. Messages similarly puts digest refresh in its Digest view, not over the conversation list.
+- In Agent activity, Agent runs puts its view navigation in `Rail`, queued, busy and outcome notices in `Top`, and run history, built-in agents, private agents or schedules in `Main`. The selected run goes in `Detail`, only for run history. The controller owns the selected run, each view's loaded data and unsaved drafts, so switching views keeps drafts and pending actions; it loads each management view when first opened. Copilot sessions puts status filters in `Rail`, its virtualized list in `Main` and the selected session in `Detail`. That detail control is keyed by session, and it stays a narrow renderer that streams output and shows the JSON viewer for tool data and for JSON in prompts and replies.
+- Mail puts Inbox filters in `CommandInfo`, folders and mailbox commands in `Rail`, notices in `Top`, and the open view in `Main`. The Inbox list is keyed by folder and refreshes its visible rows without remounting on a data reload. Its selected message is shown in `Detail` only while browsing folders. Cleanup renders a separate control per mailbox; cleanup and briefing still require explicit approval through the existing owner-scoped job handlers.
+- Tasks groups saved task lists and refresh actions by connected account in `Rail`, shows the selected list in `Main`, and renders task notes as plain text in `Detail`. The list heading is the only place that names the account and list. Each row is the task title, which opens its notes, and one status or due line such as "Overdue · Dec 20"; Edit, Complete and Reopen live in the notes detail. It reloads from the Tasks change topic; refresh-job progress updates account status without re-reading snapshots.
+- Tasks contributes a read-only `TasksTodayCard` to Today's `Side` region. It lists up to eight incomplete tasks that are overdue or due today in the device time zone, overdue first, grouped under one label per account and list, with each account's stale, unavailable or reconnect state. It says nothing is due only when every source is fresh. Tasks and lists open the Tasks tab through a `PaneDestination` (list ID in `Section`, account alias in `Account`, task ID in `ItemId`), which the Tasks tab applies once.
+- Today's [Now / Next control](../../src/TayOs.Panes/Today/TodayNowNextItem.razor) shows today's agenda, the current or next event, and the next free block in the device time zone. It links to Needs you and opens Calendar for later days.
+- To contribute a control to Today, return it from the descriptor's `IPaneView.TodayControls`, for example `PaneControl.For<YourCard>("your-card", PaneRegion.Side)`. Contributions with equal `Order` follow pane registration order and then declaration order. `Top` spans the overview, `Primary` is the action area, `Main` is the schedule column, and `Side` follows primary on wide screens and main on narrow screens. Today doesn't reference other pane namespaces.
+- Today's setup area uses Settings sections' `ConfiguredWhen` and `SetupActions`. Paused, syncing or broken sources still count when their feature is present. When every section's requirement reports no source, Today leads with **Get started**, headed by the primary choice or else the first available one. Otherwise, including when a requirement can't be read, it shows **Add sources**. Today promotes The Today Paper only once a requirement confirms a source exists. Contributed Today cards render nothing when their owner has no source of their kind; keep recovery, error and access-gap states visible.
+- Settings → Providers reads each integration's `Description`, `Capabilities`, and `DevelopmentOnly` from its provider registration. Capabilities describe what a provider contributes, not consent or availability; keep `SetupCapabilities` for source setup and describe any server restrictions in the provider's description. Register goal groups in their owning pane inputs with `TryAddEnumerable<IProviderGroup>` service descriptors. The first matching group in registration order wins; unclaimed providers appear under Other providers and development samples stay separate. A group card also links the Settings sections that name it in `ISettingsSection.ProviderGroup` (see [Settings and visibility](#settings-and-visibility)).
+- **The Today Paper** is a separate owner-only route (`/today/paper`). Its curation lives in the `TayOs.Today` module; the host page reads it through Core's `ITodayPaperSource`, `ITodayPaperCurations` and `ITodayPaperSchedule` (`TayOs.Today` namespace). `TodayPaperSource` assembles one typed edition from selected saved calendars, saved Needs you and version-matched briefing summaries, and the saved News digest with current News preferences and statement-level citations. The masthead also carries the day's forecast at the owner's default weather place, read through `IDailyWeather` from the forecast provider; it is never a story or a curation candidate. The forecast provider's required credit (`IForecastFeature.Credit`) is shown in the Weather pane, not in the Paper. Without the Weather module or a default place the masthead leaves it out, and a failed forecast shows a note instead. The edition loads after the browser supplies its time zone; both layouts render the same snapshot. Do not use Today’s refresh paths or fetch full content while reading. The reader can queue curation with the explicit **Curate with Copilot** action, or turn on a **Daily edition** schedule (`TodayPaperSchedule.cs`) with a local time and time zone. The schedule is stored per owner in `today.paper_schedules`; `TodayPaperScheduler` checks every minute for due owners in the system scope, then, in each owner's scope, queues the same job for today's local edition date with request ID `today-paper-daily:<date>`. That per-owner idempotency key keeps restarts, repeated ticks and other instances from queueing a day twice. A `TodayPaperDailyAdmission` policy rechecks the schedule under the queue's owner lock, locks any active curation so the queue acknowledges the scheduled request as that run, and skips the day if a completed curation's saved edition date matches. Missed days aren't backfilled, and a time skipped by daylight saving runs at the first valid minute after it. Both paths run a `CurateTodayPaper` job (`TodayPaperCuration.cs`), which sends bounded candidates (calendar facts, Needs you metadata and saved summaries, attributed News statements, never full bodies) to Copilot, validates its references, lead, priorities, layout and standfirst, then reads any nominated email through `IMessageBodyFeature` only after rechecking its owner-scoped mailbox and content version. Source access is rechecked before the prompt is sent and before the result is saved, and the run keeps no Copilot session files; its Copilot session is journaled like other jobs'. The selected stories, full text and forecast are saved as the job result's `todayPaper` section, and the page rebuilds the curated edition from that snapshot. A failed or unavailable run leaves the last curated edition for the day, or the saved-source edition, in place. A recommended layout applies until the reader picks one. **Legal print preview** shows the selected edition on one sheet of US Legal paper (8.5 × 14 in, portrait) with a **Print this edition** action. `TodayPaperSheet` renders the print composition, and `today-paper.js` clones it into a sheet laid out at print size and fonts (`today-paper.css`), then measures each column. In Desk Edition, the feed and Inbox sections can move under either column first. While a column still overflows, it removes the lowest-priority optional matter in that column: feed stories, then Needs you items, then calendar names and locations. Only then does it replace the lowest-priority full message with its labeled saved summary or subject. A full message taller than a whole column is shortened first. The lead, each event's time and title, and nominated messages are never removed, and nothing is clipped, scaled or split. The sheet and the preview list what was left out or isn't in full. If required content still doesn't fit, the preview explains why, **Print this edition** stays disabled and printing produces only that explanation. Switching layouts measures the same snapshot again without curating. `TodayPaperPrintTests` prints both layouts with Chromium and checks the PDF itself.
+- Exercise the controller through the shared shell in bUnit using fake inputs. Assert the rendered regions and order, drive actions through the rendered controls, and verify the relevant state across refresh. For composition, see [`PaneViewCompositionTests`](../../tests/os-web.Tests/PaneViewCompositionTests.cs), which registers a fake Settings view and checks its custom control, action routing, error isolation and owner remount. [`TodayTabTests`](../../tests/TayOs.Panes.Tests/Today/TodayTabTests.cs) shows how to register fake contributors and verify their placement and order without changes to Today.
+
+### Adaptive Cards
+
+Use a `PaneCardControl` for read-only, structured output whose shape comes from an agent, job, or module. Keep typed controls for app-owned UI, stateful interactions, high-volume lists, and anything involving permissions or approvals.
+
+```csharp
+using TayOs.Cards;
+
+var card = Card.Create().Text("**Daily briefing**", heading: true)
+    .Facts(new Fact("Unread", "12")).Build(fallbackText: "Daily briefing: 12 unread");
+var control = new PaneCardControl("briefing", PaneRegion.Main, card);
+```
+
+For a module-owned Today card, implement `ITodayCardContributor` from Core and register it with
+`builder.TayOs.AddTodayCardContributor<T>()` from `TayOs.Plugins`. Each scoped contributor describes
+its stable, app-unique ID, `TodayCardPlacement`, order, refresh topics and fallback text, then returns
+a `Card` from `GetCardAsync` with that fallback passed to `Build`. Today reloads that card only for
+its declared topics, isolates a failed contribution with its fallback text, and clears cached cards
+when the pane owner changes. The contributor uses the handed user, not an owner ID from the caller.
+Existing Razor Today cards do not need to be converted.
+
+For incoming JSON, use only `CardParser.Parse(json)`. On `CardParseResult.Success`, use the returned `Card`; on `CardParseResult.Failure`, use the typed `Reason` and show the source's plain-text result or an explicit unavailable state. For generated output, put `<CardView Model="card" />` inside `CopilotOutput` in the presenting control to preserve the provenance label. Each `CardView` has its own error boundary and shows the card's fallback text (or an unavailable message) if rendering fails.
+
+The supported Adaptive Cards subset accepts versions 1.0–1.5 and these elements:
+
+| Element | Supported | Builder |
+|---|---|---|
+| `TextBlock` | `text`, heading `style`, `isSubtle` | `Text(…)` |
+| `FactSet` | `facts` with `title` and `value` | `Facts(…)` |
+| `Container` | nested `items`, `style` | `Container(…)` |
+| `ColumnSet` | `columns` with `items`, `style`, and `width` of `auto`, `stretch` or a weight (pixel widths render as `auto`) | `Columns(…)` |
+| `Table` | `rows` of `cells` with `items`, `firstRowAsHeader`, `showGridLines` (column widths are left to the browser) | `Table(headers, rows…)` |
+| `RichTextBlock` | `inlines` of strings or `TextRun`s with `weight: "bolder"`, `italic`, `strikethrough`, `underline`, `fontType: "monospace"`, `isSubtle` | `RichText(…)` |
+| `Image` | `https` `url`, required `altText`, `size` | `Image(…)` |
+| `ActionSet` | see [Card actions](#card-actions); card-level `actions` render as a trailing action set | `ActionSet(…)` |
+
+Text, facts and text runs support non-nested `**bold**`, `*italic*`, and `` `code` ``; all text is encoded. HTML in renderable fields is rejected. Other inline Markdown isn't rendered. Container and column styles use dashboard theme tokens and status tones; card-supplied colors, highlights, background images and pixel sizes are ignored. Columns stack when the card is narrower than 30rem, and tables scroll horizontally in a focusable, labeled region with `th scope="col"` headers.
+
+Images load only from approved sources, so a card can't load tracking pixels. An `Image` without `altText` fails with `CardFailure.MissingAltText`, and a source that isn't an absolute `https` URL without credentials fails with `UnsafeUrl`. `CardImagePolicy` approves a source only when its host is listed in `Cards:Images:AllowedHosts` (`images.example.com` or `*.example.com`), and fetches approved sources through `Cards:Images:ProxyUrl` as its `url` query parameter when a proxy is configured. A proxy never makes an unlisted source eligible, and nothing is allowed by default. The browser never contacts the source or the proxy: the host's `ICardImageStore` fetches approved images on the server, without cookies, credentials or redirects, only from public addresses (the configured proxy may be private), within 10 seconds including queue time, 5 MB and 32 pending downloads. It keeps PNG, JPEG, GIF and WebP images (checked by signature, never SVG) in a bounded 64 MB memory cache for the source's `max-age` or `Expires`, at most 1 hour, and doesn't keep `no-store`, `no-cache` or already-stale responses. Cache entries and keys belong to the owner who loaded them, so a signed or owner-specific source is never readable by another owner. The card renders the cached copy from the owner-authorized `/cards/images/{key}` endpoint under a random key; an unknown, expired or other owner's key returns 404. If a lazy image's entry expired before the browser requested it, the card asks once for a fresh URL. Blocked images, images that can't be fetched and images that fail to load show their alt text, and failed fetches aren't retried for a minute.
+
+#### Card actions
+
+Cards support `Action.OpenUrl`, `Action.Submit` and `Action.Execute`, with `title`, `isEnabled`, and `positive` or `destructive` style. Both render as `PaneButton`s. Other action types use their `fallback` action or are dropped.
+
+- `Action.OpenUrl` accepts only absolute `https` URLs without credentials; anything else fails with `CardFailure.UnsafeUrl`. Links open in a new tab with `rel="noopener noreferrer"`.
+- `Action.Submit` and `Action.Execute` carry only a `verb` (lowercase dot- or dash-separated, such as `mail.archive`) and an optional flat `data` object of up to 16 string, number or boolean values. Invalid verbs fail with `InvalidAction` and other payloads with `InvalidActionData`. Limits are in `CardActionRules`. A submit action without a verb uses its fallback.
+- Build actions with `CardAction.OpenUrl(…)` and `CardAction.Submit(…)` in `Card.Create().ActionSet(…)`; the builder applies the same rules.
+
+A pane enables submit actions by passing its dispatch to the control: `new PaneCardControl(id, region, card) { Actions = CardActions }`. `ControlPane.CardActions` runs each action through the pane's `Handle(...)`, in the circuit's user scope, with the pane's `Lifetime` token, so actions are cancelled when the pane is disposed. Actions captured for a previous owner are refused. A verb with no registered handler, or a card without `Actions`, renders its submit buttons disabled. Links don't need a handler.
+
+Register one scoped handler per verb, next to the feature that owns it. A module uses
+`builder.TayOs.AddCardActionHandler<T>()` from `TayOs.Plugins`:
+
+```csharp
+internal sealed class ArchiveCardAction(IMailArchive archive) : ICardActionHandler
+{
+    public string Verb => "mail.archive";
+
+    public async Task<CardActionResult> RunAsync(ITayOsUser user, CardActionRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.Data.TryGetValue("messageId", out var id))
+            return CardActionResult.Failed("This card is missing its message.");
+        return await archive.ArchiveAsync(user, id, cancellationToken)
+            ? CardActionResult.Done("Archived.")
+            : CardActionResult.Failed("The message couldn't be archived.");
+    }
+}
+
+builder.TayOs.AddCardActionHandler<ArchiveCardAction>();
+```
+
+A handler must treat the request as untrusted input. Validate the data, use the `ITayOsUser` handed to `RunAsync` (never an owner from the card or DI), and keep every server-side capability, connected-account grant and explicit-approval check the typed path already has. A card can request an action but can never approve one: a mailbox or calendar change that needs approval must still go through its approval flow. The returned message is shown as plain text below the actions.
+
+Test action validation in `CardParserTests` and dispatch through a fake pane with a fake handler in `AdaptiveCardTests`.
+
+JSON input is limited to 64 KiB of UTF-8, 40 levels of JSON nesting, 16 levels of rendered elements, and 128 typed nodes excluding the outer card (including fallback candidates, typed nodes in ignored fields, and columns, rows, cells and inlines that omit their type). An unsupported element or unmet `requires` uses its replacement, honors `"fallback": "drop"`, or propagates to its parent; at the card root it uses plain `fallbackText` or fails. A column or table cell with unsupported content uses its own `fallback` (a replacement or `"drop"`) before its `ColumnSet` or `Table` falls back, and every child is still validated first. A newer card version uses plain `fallbackText` if present. Invalid JSON, HTML in supported text, and exceeded input bounds aren't recovered with fallback.
+
+Test validation in `tests/TayOs.Core.Tests/CardParserTests.cs` and rendering through a fake shared-shell contribution in `tests/TayOs.Panes.Tests/AdaptiveCardTests.cs`.
+
+#### Job result cards
+
+A job handler, including one in a module, can attach a card to its result and to each recommendation. Build it with `Card.Create()` and save it with `JobResult.WithCard(card)` or `RecommendationItem.WithCard(card)`, which write the card's Adaptive Card JSON with `CardWriter.Write`:
+
+```csharp
+var recommendation = new RecommendationItem(id, "Archive newsletters", "Five weekly digests")
+    .WithCard(Card.Create().Text("Archive newsletters", heading: true)
+        .ActionSet(CardAction.Submit("Archive", "mail.archive", new Dictionary<string, string> { ["messageId"] = messageId }))
+        .Build("Archive newsletters: five weekly digests"));
+var result = new JobResult(summaries, [recommendation], 1, 0).WithCard(resultCard);
+```
+
+The optional `CardJson` fields are saved in `Jobs.Result` only when set, so results saved before cards load and show as they did. `WorkItemProgress.ResultCardJson` carries the result's card to panes. The Queue job detail shows the result card in place of its summaries and each recommendation's card in place of its title and description. Today's Recommended actions and Mail's Copilot summary do the same. `CardWriter.Write` refuses a card whose JSON exceeds the parser's 64 KiB limit. Each pane reads the JSON with one `StoredCards` per pane or component, calling `NextRender()` before each render's reads so shown cards keep their action state; it uses `CardParser.Parse`, and a missing or invalid card shows the plain list instead and doesn't affect the rest of the view. Today keeps its shared list when no recommendation has a valid card. Submit actions run only through the pane's `CardActions` and a registered `ICardActionHandler`; unregistered verbs render disabled. Keep the title, description and summaries meaningful, because they're the fallback.
+
+Mail's selected-message summary saves a card with the summary and facts for who's asking, what and when it's due, and the Copilot cleanup chat saves its reply as a card with what Copilot looked up and proposed. Neither card has actions; cleanup changes still go only through the typed preview and its approval. The Copilot sessions pane shows a tool result as a card only when the result itself is a valid Adaptive Card, without action dispatch, and keeps the JSON tree for everything else.
+
+### Pane layout components
+
+Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace `TayOs.Components.Panes.Layout`), so every pane looks and behaves the same:
+
+| Component | Use |
+|---|---|
+| `PaneLayout` | Underlying shell with `CommandBar`, `Rail`, main content and `Detail` slots. It responds to the pane's own width (a `pane` container query), not the viewport: under 56rem a pane with both a rail and a detail folds the rail behind a labeled toggle above side-by-side list and detail, and under 48rem the regions stack, the rail sits behind its toggle before the content and opens as a sheet over the list with a Done button (Escape or a tap outside also closes it, focus stays inside while it's open and returns to the toggle), an unselected placeholder detail is hidden and selection switches between the list and its detail. `PaneControlShell` fills these slots and owns the control layout. |
+| `PaneCommandBar` | `role="toolbar"` header with a title, an optional badge, filters (child content) and `Actions`. |
+| `PaneRail`, `PaneRailSection`, `PaneRailItem` | Navigation between views or filters, with `aria-current`, counts and an optional footer. |
+| `PaneDetail` | Detail or reading pane for the selected item, with a placeholder when nothing is selected and an actions toolbar. Set `EmptyState` to `loading` or `notice` when `EmptyText` reports progress or a failure, so narrow panes don't hide it as an idle placeholder. |
+| `PaneState` | Empty, loading, notice and error messages with the right ARIA role, a `data-state` value and an optional retry action. |
+| `PaneCard` | Card landmark with a labelled, focusable fragment destination, optional count, and opt-in body collapse. Use a stable `HeadingId` to remember its state in the browser. |
+| `PaneCardList` | Renders the first five items by default (override with `Limit`) and offers Show all / Show fewer when needed. Give it a stable `ListId` for its separate browser preference. |
+| `PaneTree` | Keyboard-navigable, filterable `PaneTreeNode` hierarchy with independent optional checkboxes. Give nodes stable keys unique within the tree. Own `CheckedKeys` in the caller and update them in `OnCheckChanged`. Supply eager `Children` or mark a node `HasUnloadedChildren` and provide `LoadChildren`; filtering and checked-descendant indicators use known nodes. Use `@key` on the component when switching datasets to reset cached children and expansion. |
+| `CopilotOutput` | Container that marks content as generated by Copilot. |
+| `StatusChip`, `StatusTones` | Status pills, plus one tone per job status. |
+
+Keep components small and single-purpose. The controller owns feature data and lifecycle; the shared control shell owns composition, layout, and per-control error boundaries. Presentational components take parameters and `EventCallback`s. Put async workflow state in a plain class owned by the controller or component (for example [`InboxBriefingState`](../../src/TayOs.Panes/Mail/InboxBriefingState.cs)); track selection changes and cancel obsolete work on input changes or disposal. Use CSS isolation per renderer and `Virtualize` for long lists.
+
+`JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot. It watches only the Jobs topic and re-renders the dashboard only when the snapshot changes. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
+
+Panes reload their own saved data by watching the topics it comes from. In the controller, call `Watch(topic, reload)` during initialization, or pass several topics to reload once for any of them. The watch follows the cascaded user's changes through `User.Changes`, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Queue and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. Override `DisposeControls()` for additional controller cleanup; `ControlPane` cancels `Lifetime` automatically.
+
+Stores publish through `IOwnerChangePublisher` after the write commits. `ChangeTopic` is a
+case-sensitive name, optionally narrowed to one connection alias. Consumers use the scoped
+`IOwnerChanges.Watch(topic)` before reading, then get a fresh one-shot token after each
+invalidation. An alias-specific publish also wakes the owner's broad topic, but not another
+alias or user. Signals are local to the process; tokens also expire after five seconds so reads
+catch changes from other replicas. For example, Mail watches Inbox and Account to refresh its
+saved Inbox and the available connections. A bound `IConnectedAccount` carries its account
+topic's `ChangeToken`; discard it on invalidation and resolve it again. The job worker and Inbox
+triage scheduler keep separate wake-up signals.
+
+`TayOs.Panes` ships its scoped CSS as static web assets. [`App.razor`](../../src/os-web/Components/App.razor)
+loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `_content/`, alongside
+`theme.js` and `themes.css`. Today serves its time-zone module at `_content/TayOs.Panes/today.js`.
+
+## Dashboard themes
+
+The web app uses standard CSS custom properties in two stylesheets, loaded from `App.razor`:
+
+- `src/os-web/wwwroot/themes.css` holds the color palettes (`data-theme` on `<html>`): semantic
+  color tokens such as `--surface`, `--text`, `--accent` and the `--shadow` color. Palettes hold
+  colors only.
+- `src/os-web/wwwroot/designs.css` holds the design style (`data-design` on `<html>`): shape,
+  elevation, typography, density, strokes, focus and interaction states. Taylor is defined on
+  `:root` and `:root[data-design="taylor"]`, so it's the fallback when there is no attribute.
+  Each other style overrides the tokens in its own `:root[data-design="..."]` rule.
+
+Shared form controls live in `app.css`; Blazor's isolated styles handle component layout and
+consume the same tokens. Any style works with any palette, so design tokens reference palette
+colors rather than defining their own.
+
+| Group | Tokens |
+|---|---|
+| Shape | `--radius-xsmall`, `--radius-small`, `--radius`, `--radius-large`, `--radius-pill`; component shapes `--radius-button`, `--radius-field` (text fields and selects) and `--radius-card` |
+| Surfaces | `--surface-card`, derived from palette colors |
+| Elevation | `--elevation-1` (raised controls), `--elevation-2` (dialogs), `--elevation-3` (popovers and toasts), `--elevation-bar` and `--elevation-sheet` (bottom-docked surfaces) |
+| Typography | `--font-body`, `--font-heading`, `--font-mono`, `--heading-weight` (H1), `--subheading-weight` (H2–H5) |
+| Density | `--control-height-small`, `--control-height`, `--control-height-large`, `--field-min-height`, `--control-padding`, `--touch-target`, `--space-1`…`--space-6`, `--workspace-width`, `--gutter`, `--panel-padding` |
+| Strokes and focus | `--control-border-width`, `--focus-ring`, `--focus-ring-width`, `--focus-ring-offset`, `--focus-ring-inner` (optional inner stroke for shared controls) |
+| Selection | `--selected-indicator-width` (inset bar on the current row), `--selected-ring-width` (inset ring on the selected item) |
+| States | `--state-hover` and `--state-pressed` (neutral controls), `--state-hover-accent` (accent-tinted controls), `--state-hover-filled`, `--state-hover-filled-text` and `--state-hover-filled-button` (filled primary links and pane actions, their text, and native filled buttons) |
+
+**Panes use tokens only.** Pane and shell styles take radii, shadows, font stacks, control
+heights, focus rings and hover backgrounds from these tokens, never literal values; `0`, `none`,
+`inherit` and `50%` circles are fine. No pane, controller or renderer switches on the design
+style or palette. `DesignTokenStyleTests` fails when a stylesheet adds a literal `border-radius`,
+`box-shadow` or `font-family`. The printable Today Paper, the weather radar map and calendar
+swatch colors keep their own styling and are excluded.
+
+The color theme is browser-local (`theme.js`, `taylor-os.theme`). The design style is an owner
+preference saved to the account. `wwwroot/designs.json` is the static, data-only catalog of styles:
+each entry's stable `id` and `displayName`, in picker order, with the default first. The host embeds it
+(it isn't served) and registers it as `DesignStyleCatalog`. `user.Design` (`IUserDesign`) reads the
+owner's effective style and saves a new one through `user.Data`, rejecting IDs the catalog doesn't list;
+the platform stores it in `dashboard_preferences` and publishes `IUserDesign.Changed` after the
+commit. `App.razor` renders the signed-in owner's style as `data-design` before first paint; a missing
+or unrecognized value renders the default, and signed-out pages render none. `DesignStyleSync` in the
+layout applies later changes to an open dashboard. Browser storage is never read for the design.
+To add a style, add a `:root[data-design="..."]` rule to `designs.css` that sets only tokens and an
+entry to `designs.json`; no C# or pane changes are needed.
+
+Keep literal palette colors out of pane styles. To add a theme, add a `:root[data-theme="..."]`
+rule in `themes.css` and a matching picker entry in `theme.js`. Set `color-scheme` for native
+form controls and check text, controls, and focus contrast on every surface. Fonts come from
+local system font stacks only; don't add web fonts or external requests.

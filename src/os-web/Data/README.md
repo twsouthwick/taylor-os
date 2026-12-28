@@ -41,7 +41,7 @@ reads `TAYOS_DESIGN_CONNECTION_STRING`; plugin contexts use the startup host's `
 
 The platform and each plugin start from their own `InitialCreate` migration and append migrations
 for later changes. Drop and recreate any database created before these baselines; there is no
-in-place upgrade. See [adding migrations](../../../DEVELOPER.md#adding-migrations). The web app never
+in-place upgrade. See [adding migrations](../../../docs/developer/data-and-persistence.md#adding-migrations). The web app never
 reads or migrates the canvas DPAPI/SQLite database. Reconnect in the web
 Accounts tab: hosted connections never import old device-code or MSAL caches. A mailbox choice
 explicitly saved in the web app is restored for that owner on the next sign-in.
@@ -54,7 +54,7 @@ cosine index for 1536-dimensional vectors. Other dimensions use exact search. A 
 embedding model and its dimensions are stored with each row; changing either triggers
 regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messages are also
 regenerated so a provider-side dimension change cannot leave stale vectors. See
-[embedding configuration](../../../DEVELOPER.md#configure-optional-integrations).
+[embedding configuration](../../../docs/developer/development.md#configure-optional-integrations).
 
 Automatic Inbox triage stores versioned consent and sweep progress per owner, mailbox and grant
 in `mail.inbox_triage_states`. When the disclosure changes, automatic triage pauses until the
@@ -382,7 +382,7 @@ messages) that replaces the old one only if it completes. Provider
 throttling and outages retry with the job backoff; a rejected grant shows Reconnect and pauses
 scheduled sync until the account is reconnected.
 
-The [account sync scheduler](../../../DEVELOPER.md#module-primitives) only enqueues jobs: every
+The [account sync scheduler](../../../docs/developer/modules-and-jobs.md#module-primitives) only enqueues jobs: every
 `InboxSync:Interval` (default 15 minutes, at least one minute) it queues one idempotent job for each
 connection that has Inbox changes, no active sync and no attempt within the interval.
 `InboxTriageScheduler` queues automatic triage after a sync. Set `InboxSync:ScheduleEnabled` to
@@ -452,7 +452,7 @@ mailbox's rules; neither changes provider mail.
 
 ### Grouping and protecting by meaning
 
-When the [semantic Inbox index](../../../DEVELOPER.md#configure-optional-integrations) is configured, `BuildCleanupPreview` also reads the
+When the [semantic Inbox index](../../../docs/developer/development.md#configure-optional-integrations) is configured, `BuildCleanupPreview` also reads the
 vectors already saved in `message_embeddings` (it never calls the embedding service). Exact-pattern groups with
 the same destination are joined when any message is at least `EMBEDDINGS_SIMILARITY_THRESHOLD` (default 0.85)
 cosine-similar to an item of the larger, anchoring group; joins never chain through another joined group. Each

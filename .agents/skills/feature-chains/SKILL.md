@@ -5,9 +5,9 @@ description: Add or change feature-host contexts, provider and decorator links, 
 
 # Feature chains
 
-Start with the [provider feature API quick reference](../../../DEVELOPER.md#provider-feature-api-quick-reference)
+Start with the [provider feature API quick reference](../../../docs/developer/features-and-chains.md#provider-feature-api-quick-reference)
 for Core contracts, Plugins registration, the host-only APIs, and source examples. See
-[ordering and lifetime](../../../DEVELOPER.md#ordering-and-lifetime) for chain behavior.
+[ordering and lifetime](../../../docs/developer/features-and-chains.md#ordering-and-lifetime) for chain behavior.
 
 ## Pick the context
 
@@ -174,7 +174,8 @@ Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>
 3. Add owner-scope, cancellation and change-token tests in `tests/TayOs.<Area>.Tests/` with
    fake links (see `WeatherPlaceTests.cs`). For shared ordering and scope mechanics, use
    `tests/os-web.Tests/Unit/FeatureChainTests.cs`. Preserve negative tests for grant checks,
-   approvals and feed SSRF policy. Update the central guidance in `DEVELOPER.md` and this skill.
+   approvals and feed SSRF policy. Update the [feature-chain guide](../../../docs/developer/features-and-chains.md)
+   and this skill.
 
 ## Add keyed entries on the user
 

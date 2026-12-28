@@ -1,0 +1,378 @@
+# Modules and jobs
+
+[Developer guide](../../DEVELOPER.md) · [Guide index](README.md)
+
+## Adding a module
+
+A provider binds capabilities to a connected account and handles its external API and authentication.
+A module uses those typed features regardless of which provider binds them. It owns the workflow:
+jobs, settings, saved data, retention, and notifications. Adding or omitting a module does not
+require a provider change, and a module never assumes that a provider is configured.
+
+1. Create a `TayOs.<Area>` module project that references only Core and `TayOs.Plugins` plus its own
+   allowlisted packages, and add it to `TayOsModuleProjects` with its package allowlist in
+   `Directory.Build.targets` (see [assembly layering](architecture.md#assembly-layering)). Expose a public `AddX()` extension on `ITayOsBuilder` and compose the module from
+   internal registrations next to the classes they configure. The host calls `AddX()`; Core,
+   Plugins, Data, Panes, providers and other modules must not reference the assembly. Do not
+   grant friend access, including to tests. The standard dashboard composes every module;
+   a dashboard host omitting one also excludes its dependent panes via `AddDashboard()`.
+2. For persisted state, give the module its own schema, internal entities and
+   [model plugin and migrations](data-and-persistence.md#database-model-plugins). Keep settings out of platform
+   entities. `DatabaseMigrator` applies the platform first, then the module's migrations;
+   include the module's migrations context in the pending-model check. Keep generated migration
+   classes internal.
+3. Define job kinds and change topics with the feature's contracts, not in the platform
+   catalogs. Register the module's jobs, account sync, feature policies and retention with the
+   primitives below. Publish the owner's change topic only after saving data.
+4. Expose narrow, owner-scoped read APIs. Put contracts panes consume in Core so Panes can
+   use them without referencing the module. Keep stores, job handlers, entities and payload
+   implementation details internal. Review any new public module type (options or read APIs)
+   explicitly in `ProviderBoundaryTests`. Test through `AddX()` in a host with fake provider
+   features and verify it also starts without a provider.
+5. To contribute a Today card, implement Core's scoped `ITodayCardContributor` and register it
+   with `builder.TayOs.AddTodayCardContributor<T>()`. Give it a stable, app-unique ID, a
+   `TodayCardPlacement`, an order, the change topics that refresh it and plain-text fallback.
+   Build a `Card` with `Card.Create()` in `GetCardAsync` and pass the fallback to `Build`; the
+   host renders it with the shared `PaneCardControl`, without a module-specific pane or Razor
+   component. The contributor runs in the signed-in user's scope and receives no caller-supplied
+   owner ID. Register submit-action handlers with
+   `builder.TayOs.AddCardActionHandler<T>()`; keep capability, grant and approval checks in the
+   `ICardActionHandler`.
+6. To contribute a section to The Today Paper, implement `ITodayPaperContributor` and register it
+   with `builder.TayOs.AddTodayPaperContributor<T>()` from the owning module. Keep the section ID
+   stable: saved editions use it to locate the lead without loading the module. Supply the section's
+   order, notices and display stories separately from bounded model candidates. Recheck current
+   source access before the model call and before saving. If a candidate supports enrichment, the
+   owner authorizes the additional read; enriched text is never part of the model prompt. The masthead
+   weather strip is a display-only exception through `IDailyWeather`, not a curation source.
+
+## Module primitives
+
+A module (such as `TayOs.Mail` or `TayOs.Calendar`) references only Core and `TayOs.Plugins` and
+registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
+
+- **Jobs.** `AddJob<TPayload, THandler>` as above. A handler gets a `JobContext` with the
+  owner's `User`, the job's details and lease in `Job`, its `Connection`, and `ReportAsync` for progress, and
+  returns a `JobOutcome` with a `JobResult`. Module-specific results go in a named section with
+  `JobResult.WithSection` and `GetSection`. Throw `TransientJobException`, `JobReconnectException`
+  or `JobFailedException` for the outcomes the worker maps.
+- **Transactional job admission.** A scoped `IJobAdmissionPolicy` checks a kind's request under
+  the queue's owner lock. It can select the connection from a confirmed preview and initialize
+  progress. Modules use `IJobStateStore` to check completed jobs and fence their writes on the
+  active lease. A kind registered for write receipts may report an in-flight write's outcome
+  after cancellation, but only while the original attempt holds the lease.
+- **Account sync.** `AddAccountSync<TFeature>(kind, interval, source, title)` queues `kind` every
+  `interval` (at least a minute) for each account, of every owner, whose bound features include
+  `TFeature`. `AccountSyncScheduler` lists due connections in a system scope, binds each account
+  in its owner's scope and queues one request per account and interval slot. It skips an account
+  while a job of the kind is queued or running, when one was queued within the interval, and when
+  the latest one asked for a reconnect, until the owner reconnects. Register the kind with
+  `JobCoalescing.SameKindAndConnection` so a manual refresh and the scheduled one are the same job.
+  The scheduler never depends on a provider: it reads only the bound features.
+- **Change topics.** Define a module's topics next to its kinds, as `MailChangeTopics.Inbox(alias)`
+  and `CalendarChangeTopics.Calendar(alias)` do, and publish with `IOwnerChangePublisher` only
+  after the write commits.
+- **Feature denials.** To deny an account feature from the module's own state, register an
+  `IFeatureProvider<IAccountFeatureContext>` link at a positive order with
+  `AddFeatureProvider<IAccountFeatureContext, T>(order)` and call `context.Deny<TFeature>()`. A denied
+  feature isn't bound, so `Features.Get<T>()` returns null and `GetRequiredFeature<T>()` throws.
+  `account.IsNotAllowed<T>()` tells a denial apart from a provider or grant that doesn't offer the
+  feature, so a handler can say it isn't allowed rather than ask for a reconnect. Links are scoped and
+  run in the account owner's scope.
+- **Retention.** An `IRetentionPolicy` registered with `AddRetentionPolicy<T>()` prunes the
+  module's expired rows each hour, after the platform's own retention, in a system scope. A
+  transient failure is logged and retried on the next run.
+- **Structured AI replies.** `TayOs.Ai.StructuredAiReply` parses and validates a model's JSON
+  reply for application workflows.
+- **Cached images.** A provider that shows fetched images registers an `ICachedImageReader` with
+  `AddCachedImageReader<T>()`. The host maps each reader once at `<RoutePrefix>/{key}` (lowercase
+  segments, unique per reader) for signed-in owners, with `nosniff`, `private, no-cache` and a sandboxed
+  CSP, and serves only bytes whose `ImageSignature.Sniff` type matches. Reads never fetch: the provider
+  fetches with `PublicDestinationPolicy`, `BoundedContent` and no redirects, then hands out unguessable
+  keys. `TayOs.Provider.Wsdot` serves traffic camera snapshots this way.
+
+Modules that own tables add an `IDbModelBuilderPlugin`, as described in
+[database model plugins](data-and-persistence.md#database-model-plugins).
+
+## Collections and memory
+
+Public and cross-assembly APIs use one rule for collections, so a caller can tell from the type
+whether a result is a snapshot, single-pass or streamed:
+
+| Callers need to… | Use |
+|---|---|
+| Enumerate once, synchronously | `IEnumerable<T>` |
+| Enumerate and read the count | `IReadOnlyCollection<T>` |
+| Index, revisit or rely on the order of a snapshot | `IReadOnlyList<T>` |
+| Add to or remove from the caller's collection | `ICollection<T>` |
+| Process items as a producer yields them | `IAsyncEnumerable<T>` |
+
+- Arrays and `List<T>` are fine as internal storage and as the instance behind a read-only
+  contract. Don't cast a returned read-only collection back to its concrete type to mutate it.
+  Replace the snapshot on reload rather than mutating a list already handed to callers.
+- Return `IAsyncEnumerable<T>` only when the producer can yield incrementally (a paged provider
+  read or `AsAsyncEnumerable()` over a query) **and** the consumer doesn't buffer everything. When a
+  caller needs a full snapshot anyway, such as `CalendarSync`'s atomic write, stream internally and
+  return the list. Changing a return type alone isn't an improvement.
+- Don't add `ToArray()` or `ToList()` to an already materialized result or to pass a sequence that
+  is enumerated once.
+
+Reduce allocations in this order:
+
+1. **Don't buffer.** Read responses and files as streams under an explicit size cap. Keep paging
+   in SQL with `Take`, project only the columns a read needs, use `AsNoTracking()` for read-only
+   queries, and enumerate large reads with `AsAsyncEnumerable()` while building only the final
+   result (as `NewsGroupedDigestStore` does).
+2. **Don't copy.** Open a stream or decode text over the bytes you already hold. For
+   `ReadOnlyMemory<byte>`, use `MemoryMarshal.TryGetArray` to wrap the exact segment and copy only
+   when it isn't array-backed. Hash or measure serialized JSON by writing through a
+   `Utf8JsonWriter` instead of materializing a byte array or string.
+3. **Pool short-lived scratch storage only.** Rent from `ArrayPool<T>.Shared` and return in
+   `finally`, as `PublicHttpFetcher` does. Pass `clearArray: true` when the buffer may have held
+   private content: mail, tokens or provider payloads. Never pool data that is cached, returned to
+   a caller or stored, and avoid scratch buffers over 85 KB, which land on the large object heap.
+4. **Pool `StringBuilder` only on measured hot paths,** through an `ObjectPool<StringBuilder>`
+   with a retained-capacity limit.
+
+A memory change preserves behavior: size limits, validation failures, owner scoping,
+transactions, retry and failure semantics, hashes and persisted shapes. Add a focused test where
+one could regress.
+
+## Durable jobs
+
+Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `TayOs.Jobs` registers its owner link,
+the job state and log stores and `JobWorker` through `builder.TayOs.AddJobs()`. The owner link creates each
+user's `JobQueue` and `AgentOrchestrator`, which use the user's ID and `user.Data` for enqueue, reads,
+cancellation and retry. Read the work items with `user.Jobs` (Core), and the owner's latest jobs and job
+logs with `user.JobStates` and `user.JobLogs` (`TayOs.Plugins`). Until each module and the host take
+their user, the shared `IAgentOrchestratorService`, `IJobStateStore` and `IJobLogReader` registrations
+forward to the scope's user when called; the rest of `IJobStateStore` works on the caller's context and
+binds no owner. Claims, leases and `AccountSyncScheduler`'s due-account listing are owner-agnostic and take
+owner IDs explicitly; the scheduler then opens each owner's user to queue its jobs. `JobWorker`
+claims work in a system scope, then opens the claimed owner's user around the handler and disposes
+it afterwards. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
+context, ct)`. `context.User` is that opened `ITayOsUser`, not an identity from the
+payload, so `context.User.Accounts`, `context.User.Feeds` and the other user features read only
+the job owner's data. `context.Job` has the job's ID, execution ID, kind, attempt, connection
+alias and lease. `context.Connection` resolves the job's connected account from its alias in the
+user's scope with `GetAsync` or `ResolveAsync`. It is null for kinds registered with
+`JobConnection.None`, and its account is null when the connection is missing or its provider is
+unavailable; the handler maps that to its reconnect or failure outcome. Don't inject
+`ITayOsUser` into a handler, or check the owner yourself: the worker resolves
+the handler from the scope of the user it opened for the job's owner, and a host that calls
+`AddJobs()` without registering the user features fails at startup. `TayOs.Jobs` models the `jobs`
+schema using EF Core; `TayOs.Data.Postgres` owns its PostgreSQL migrations. The worker keeps
+lease maintenance separate, and progress checkpoints and results are fenced by the lease so an
+expired attempt cannot overwrite a newer one. The SDK context's `IJobDatabaseOperations` uses the
+caller's connection and transaction. `TayOs.Data.Postgres` implements it with PostgreSQL's database clock,
+capacity lock, `SKIP LOCKED` and conditional lease updates. For owner-scoped read-modify-write,
+`IOwnedRowLockStore` locks and returns a tracked row in the caller's transaction, including any
+mapped concurrency token such as PostgreSQL's `xmin`.
+
+To add a job:
+
+1. Name its `JobKind` next to the feature, as `MailJobKinds`, `CalendarJobKinds` and
+   `NewsJobKinds` do. A kind is an open, case-sensitive name of at most 32 ASCII letters, digits,
+   `.`, `-` or `_`, stored as text, so a module needs no Core or schema change for a new kind.
+   Reuse the public `DashboardJobPayload` if it carries the inputs you need. Otherwise pass
+   `createPayload` to validate and build your own typed payload from the request on the server;
+   only the value it returns is saved. For typed pane input, put it in `TabWorkRequest.Input` and
+   declare its `requestInputType` on the registration. For a changed saved shape, pass a
+   module-owned `readPayload` fallback. Progress shows the payload's `Source` and `Title`, or the kind's name, unless
+   the registration sets fixed `labels`.
+2. Register it with `AddJob<TPayload, THandler>(kind, ...)` on `ITayOsBuilder` or
+   `IServiceCollection`, in the feature's `Add…`. The registration also tells the queue how to
+   admit the kind: its `lane` (null runs on the job's connection), its `coalescing` (which active
+   job a new request is acknowledged as), its `idempotencyKey` (null uses the request ID) and its
+   `connection` (`Required`; `None` for owner-wide jobs that must not name one, with an optional
+   `connectionNotUsedMessage`; or `Optional`). Mark it replay-safe only if it's safe to resume or
+   retry, and keep approval and grant rechecks at the point of an external write.
+3. Declare the rest of the kind's policy on the same call. The Copilot sessions an attempt runs are
+   recorded for the owner unless the kind passes `recordCopilotSessions: false`, as automatic Inbox
+   triage does because its consent promises that prompts aren't saved. Pass `progress` to
+   add the kind's own `WorkItemProgress` fields from its payload and result, as Calendar's preview
+   and apply jobs do. `TayOs.Jobs` doesn't name module kinds.
+4. The queue checks that a named connection belongs to the owner. Kinds with extra request rules
+   register an `IJobAdmissionPolicy`. A module that schedules its own requests sets
+   `TabWorkRequest.ScheduledDueBeforeUtc` to the slot's due time, as the News refresh scheduler does.
+5. Save module output with `JobResult.WithSection` under a stable module-owned name. Read it with
+   `GetSection` in the owning module, including any fallback for older saved results. Other modules
+   and panes use the owner's read API rather than decoding the result themselves.
+
+See [dashboard jobs](../../src/os-web/Data/README.md#dashboard-jobs) for the queue contract and
+[Copilot job handlers](../../src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.
+
+## On-demand agent runs
+
+Agent runs live in `TayOs.Agents`, registered with `builder.TayOs.AddAgents()`. The dashboard reaches them only through the
+Core contracts in `TayOs.Services.Agents`; a module's entry point starts its agent workflow through
+`IAgentWorkflowEntryPoints` (the News digest's host adapter does). Mail, Calendar and News register their own read tools and
+scope providers. The runner checks the selected source through its provider; Mail and Calendar fence against the host's
+`IConnectedAccountRevisions`, Calendar also checks the inclusion revision, and News checks the public feed's access revision.
+Without one of those modules, its optional tools appear unavailable and runs can start with the other sources.
+
+The module's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable
+request ID, definition revision, instructions and typed tool targets. Each start is limited to the sources
+selected for it; there is no separate owner opt-in.
+Manual starts, scheduler slots and other entry points use this same path; it does not itself schedule work
+or discover definitions. A replay that passes admission returns the first run without replacing its configuration.
+When an owner approves a schedule, capture `AgentRunService.AuthorizeAsync` with its selected sources and
+save that approval with the schedule. Cron starts must supply it; never recapture it when a slot fires.
+
+The job row is the run record. Its protected input holds the immutable snapshot; the dispatch
+payload has only its reference. Automatic retries and lease recovery use that same row and snapshot.
+An explicit retry of a terminal job creates a new job row with the original snapshot. The worker
+publishes the final result only through its lease- and cancellation-checked finish.
+
+The handler binds only selected tool IDs and their exact typed job targets in the claimed owner's scope.
+Each selection binds one tool to one resource. Model arguments have no authority to choose an owner,
+account, calendar or feed. Agent runs check the owner and current grants before dispatch, before
+each tool retrieval and again before disclosing a result. Reconnecting an account, pausing a feed or excluding a calendar
+invalidates prior approvals for that source even after access is restored.
+No tool is implicitly available.
+
+## Agent tools
+
+Register a trusted plugin handler with `builder.AddAgentTool<THandler, TResource, TArguments, TResult>(
+id, description, validateArguments, validateResult)` inside the module's `extension(ITayOsBuilder)` block.
+The stable ID uses lowercase namespaced segments (`example.recent-items`); duplicate IDs are rejected.
+The catalog exposes the description, resource type and JSON contracts for definition editors to present as
+declarative choices. New typed handlers need no worker, Copilot factory or dashboard code. For an example
+outside the web host, see [`TestAgentTools`](../../tests/TayOs.Testing.Plugin/TestAgentTools.cs).
+
+Implement `IAgentToolHandler<TResource, TArguments, TResult>` and read only `context.Resource`, using
+`context.User` for owner-bound features and stores. DI activates the handler with user-independent
+dependencies. Agents provides `AgentOwnerResource` as an explicit scope, not a fallback for a
+missing account, calendar or feed. Mail, Calendar and News provide `AgentAccountResource`, `AgentCalendarResource`
+and `AgentFeedResource`, respectively. A scope provider supplies picker labels, missing-source guidance,
+selectable options (including disabled options), attribution and the resource's current grant revision.
+For another resource, derive a typed record from `AgentToolResource`. In the module's `IUserFeatureContext`
+owner link, use `context.Host.SetAgentToolScope<TResource>(() => ...)` to supply the scope as a keyed
+user feature. Its factory runs on first lookup and should use the user from the link, not DI. Set `IsNamed` for a scope
+that accepts a key instead of listing options. Both picker values and entered keys for custom resources use the
+existing `named` target format. Resolve only the exact host-selected value for that owner,
+return null when denied and change the grant revision whenever authorization or the resolved resource identity changes.
+
+A tool may supply a typed `readBriefing` callback to `AddAgentTool`. Share retrieval with the handler;
+return bounded `AgentReadItem` excerpts and separate citation links. The runner checks the same binding before and
+after retrieval and sends only excerpts to the model. Taylor OS renders the citation links.
+
+Arguments are JSON objects with strict member binding; supply validation for values and result shape.
+Don't accept target IDs or authorization in either contract. Return bounded excerpts, timestamps and references,
+not raw bodies. These are trusted in-process **read-only** handlers, not a sandbox for uploaded code. Don't
+register writes, shell, file access, arbitrary network or MCP, and don't log prompts, arguments or results.
+The bundled `tayos.mail`, `tayos.news` and `tayos.calendar` tools only read the chosen saved Inbox, public feed
+excerpts, or included calendar, respectively. Each returns at most ten items.
+
+## Built-in agents
+
+Register a shared definition in the plugin's `extension(ITayOsBuilder)` block with
+`builder.AddBuiltInAgent(new("example.summary", "1", "Summary", "Summarize a saved source.",
+"Summarize only the selected records.", [new("example.recent-items", Required: true)]))`.
+The ID is namespaced, and `(ID, version)` must be unique. Definitions and tools may register in either order;
+the host rejects unknown required tools at startup. Missing optional tools appear unavailable, and installed optional
+tools are only available to a run if the owner selects a source.
+
+Publish a new version when metadata, instructions or requirements change. A durable run stores its exact
+definition version and selected sources in the encrypted job snapshot. The worker will not substitute
+another version, and removing a version doesn't alter earlier results. Shared definitions aren't editable in
+the dashboard.
+
+In **Agent runs → My agents**, owners can create a private definition or copy a built-in's instructions,
+tool requirements and selected sources into an editable draft. The picker uses the host's registered tools;
+custom plugin scopes use an owner-authorized source key. An optional tool without a source isn't exposed
+to the model. Instructions are plain text, and a saved source is a typed reference, not a credential or endpoint.
+Copying preserves the declarative definition, not any built-in entry point or its implicit source selection.
+
+Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
+same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
+from every trigger, including cron and explicit retry, but leaves queued runs and history intact. The worker still checks
+current grants for each run and read. Archiving also pauses the agent's schedules in the
+same owner-locked transaction instead of leaving them active to retry rejected starts.
+
+The **Agent runs** tab shows the status, timing, definition revision and trigger for each retained
+run. Selecting a failed or cancelled run shows the latest retained success for the same definition
+separately. Only successfully used, host-bound sources are attributed; labels and stable,
+credential-free links come from the tool binding, never the model. Cancellation uses the job queue's
+existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.
+See [retention and deletion](../../src/os-web/Data/README.md#retention-and-deletion).
+
+### Pre-read mode
+
+A built-in definition can set `Mode = BuiltInAgentMode.PreRead` in its object initializer. Before the model turn,
+the run reads every selected source through its tool's briefing reader (the optional `readBriefing` argument of
+`AddAgentTool`), behind the same owner, resource and grant checks as tool calls. The prompt holds one section per
+tool, in definition order, labeled with the tool's display label: its scope provider's `ToolLabel`, else the
+definition tool's `UnavailableLabel`, else its ID. The model gets the excerpts as untrusted data and no tools.
+Taylor OS records a status for each section and the citation links from the briefing readers, independently of the
+model response. An empty read is reported separately from an omitted source; revoked access stops the run instead of
+silently replacing the selected source. When no section has records, the run returns "No records were available to
+summarize." without calling the model. The host rejects a pre-read definition at startup when one of its installed
+tools has no briefing reader, and pre-read runs ignore `CardOutput`.
+
+`MinimumSources` sets how many sources a run must select, and `FeaturedOrder` lists the definition first in
+**Agent runs → Built-in agents**, by ascending order. `Mode`, `MinimumSources` and `FeaturedOrder` aren't part of the
+definition fingerprint, so adding them kept existing fingerprints; still publish a new version to change them.
+
+Daily Briefing is a pre-read definition with a minimum of one source, featured first. It reads up to five saved
+records each from the selected Inbox, public feed and included calendar, using the `tayos.mail`, `tayos.news` and
+`tayos.calendar` briefing readers.
+
+### Card output
+
+A definition can show its result as an [Adaptive Card](dashboard.md#adaptive-cards) instead of plain text. A built-in
+definition opts in with `CardOutput = true` in an object initializer on its `BuiltInAgentDefinition`, which is
+part of its version, so publish a new version to change it. A private definition opts in with **Show the result
+as a card** in its draft, which saves a new revision. When a definition opts in, `AgentRunJobHandler` sends the
+card schema as `AgentRequest.ResponseSchema`. It allows only the supported `TextBlock`, `FactSet` and one level
+of `Container`, and requires a plain-text `fallbackText`. The worker validates the reply with
+`CardParser.Parse` and saves the card JSON in the run result's optional `AgentRunCard` section, next to the
+text. The run detail parses it again and shows it inside `CopilotOutput`. Sources and source statuses show as
+they do for text results.
+
+If the reply is malformed, oversized, uses HTML, actions or only unsupported elements, nests a `Container` in another
+`Container`, has no visible text or facts, or needs card-level fallback, the run saves `fallbackText` (or the
+cleaned raw reply) as its text. The run detail shows that text with a short notice that the card couldn't be
+shown. The detail applies the same checks when it reads a saved card. A reply over four times the card size
+limit isn't parsed; the run saves a bounded excerpt of it. Definitions that don't opt in, and runs saved before card output, have no card
+section and show exactly as before. [Pre-read](#pre-read-mode) definitions such as Daily Briefing ignore card output
+because they build their own prompt.
+
+### Scheduled runs
+
+In **Agent runs → Schedules**, owners schedule a built-in agent (with its sources) or a private agent using
+standard five-field cron (minute, hour, day of month, month, day of week) and an explicit time zone.
+`CronSchedule` validates the expression and previews upcoming local times with their offsets. Lists, ranges,
+steps and month and day names are supported; when both day fields are restricted a day matches either, as in
+Vixie cron. A local time skipped when clocks move forward doesn't run, and a repeated local time runs once, at
+its first instant.
+
+A new or edited schedule is saved paused. Enabling it captures the current definition snapshot and
+`AgentRunService.AuthorizeAsync` approval, encrypted with the `agents.agent_schedules` row. Every edit, pause,
+enable, archive or failure changes the row's revision under the owner lock that queue admission also takes.
+
+`AgentScheduleScheduler` lists due schedule IDs across owners every 30 seconds and calls
+`AgentScheduleDispatcher` in each owner's scope. The dispatcher queues only the latest due tick, so missed
+ticks after downtime coalesce into one run, through `AgentRunService` with the `Cron` trigger and a schedule
+slot (schedule, revision, due instant). Admission rejects a slot for an earlier revision, a paused or removed
+schedule, or a tick already handled, and skips a tick while the schedule's previous run is still queued or
+running. The run and the schedule's next due tick commit in one transaction, so several schedulers, restarts
+and replays queue each tick at most once. A rejected approval, source, definition or inference setting pauses
+the schedule with an actionable error; the owner re-approves by enabling it again. Pausing, editing or removing
+a schedule doesn't cancel runs it already started; cancel them in run history.
+
+### Moving an existing AI job to an agent run
+
+Move an AI job when it needs owner-visible run history and can snapshot a versioned definition and
+explicit authorization without changing what it reads or publishes. Keep deterministic feed refresh,
+Inbox and calendar sync, and maintenance on the job infrastructure. Leave the Inbox triage trigger
+on its existing event-driven path.
+
+The News digest keeps its existing dashboard action, job kind, owner-wide queue lane and coalescing
+key. The new action uses shared agent admission and a protected versioned snapshot. The News entry
+point discloses its fixed, owner-scoped public-article policy; it doesn't expose other tools or let the
+model choose sources. Recheck that policy and the operator setting before sending data and before
+returning the result. Keep the existing structured result and publish only at the worker's fenced
+finish so failures and cancellations cannot replace the last good digest. Do not infer schedule
+consent from the existing action. For a cutover that reuses a job kind, document how workers hand off
+legacy payloads and test both payloads against the same queue.

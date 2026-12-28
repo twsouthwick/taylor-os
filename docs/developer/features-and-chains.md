@@ -1,0 +1,194 @@
+# Features and chains
+
+[Developer guide](../../DEVELOPER.md) · [Guide index](README.md)
+
+## Feature hosts and feature chains
+
+### Provider feature API quick reference
+
+- **Implement a link.** In [`TayOs.Core`](../../src/TayOs.Core/Services/FeatureContext.cs),
+  `IFeatureProvider<in TContext>` defines `ValueTask AddFeaturesAsync(TContext context, Func<ValueTask> next, CancellationToken ct)`.
+  `IFeatureContext<out THost>` exposes `Host`, the owning scope's `Services`, and
+  `RegisterForDispose(IAsyncDisposable resource)`.
+- **Register it.** In [`TayOs.Plugins`](../../src/TayOs.Plugins/FeatureChain.cs), call
+  `tayOs.AddFeatureProvider<TContext, TProvider>(order: 0)` on the
+  [`ITayOsBuilder`](../../src/TayOs.Plugins/TayOsBuilder.cs) from your `Add<Provider>()` extension.
+  Make the link internal; registration makes it a singleton. Stand aside if the host doesn't apply
+  and call `next()` once on both the applicable and inapplicable paths. See [ordering and lifetime](#ordering-and-lifetime).
+- **Publish and read by type.** The [`IFeatureHost`](../../src/TayOs.Core/Services/ConnectedAccounts.cs) exposes
+  `Features`. Publish ordinary features with `context.Host.Features.Set<T>(feature)` and read them with
+  `host.Features.Get<T>()` (`null` if absent). Use the grant-aware account binding below for
+  provider account capabilities. **Feature presence is not authorization:** check the grant,
+  revision and required approval when committing a write.
+- **Check opt-in at dispatch.** Call [`user.Providers.RequireEnabledAsync(registration, ct)`](../../src/TayOs.Core/Services/IntegrationProviders.cs)
+  immediately before dispatching to a provider, even from a previously bound feature. This makes
+  Settings changes take effect without rebinding. See [Open-Meteo's forecast feature](../../src/Providers/TayOs.Provider.OpenMeteo/OpenMeteoProvider.cs)
+  and [registering integrations](development.md#registering-integrations).
+
+| Core context → host | Binding and lookup | Working example |
+| --- | --- | --- |
+| [`IUserFeatureContext`](../../src/TayOs.Core/Services/ITayOsUser.cs) → `ITayOsUser` | Publish owner-bound features on `Host.Features`; use `Watch(ChangeTopic)` to include an owner topic in the user's change token. | [News user link](../../src/TayOs.News/UserFeedsLink.cs) and [registration](../../src/TayOs.News/FeedSourceBinder.cs) |
+| [`IAccountFeatureContext`](../../src/TayOs.Core/Accounts/AccountProviders.cs) → [`IConnectedAccount`](../../src/TayOs.Core/Services/ConnectedAccounts.cs) | Match your exact row with `ProviderRow<TRow>()`, then use `Bind<T>(create)` to publish only when allowed and the factory returns a feature. Map each capability with [`AddAccountScopes` or `AddCredentialAccountAccess`](../../src/TayOs.Plugins/TayOsBuilder.cs). A decorator can use `Deny<T>()` to remove a bound feature and record the denial for `account.IsNotAllowed<T>()`. | [Google binding](../../src/Providers/TayOs.Provider.Google/GoogleAccountProvider.cs) and [OAuth scopes](../../src/Providers/TayOs.Provider.Google/GoogleExtensions.cs); [CalDAV binding](../../src/Providers/TayOs.Provider.CalDav/CalDavAccountProvider.cs) and [credential access](../../src/Providers/TayOs.Provider.CalDav/CalDavExtensions.cs) |
+| [`IFeedFeatureContext`](../../src/TayOs.Core/Feeds/FeedSources.cs) → `IFeedSource` | Publish features only for supported kinds and when any required credential is present. Fetch through the host-provided `FetchAsync(FeedValidators? validators, CancellationToken ct)` to preserve its SSRF and credential checks. When `IsPreview` is true, do not read or write stored provider state. | [RSS/OPML binding](../../src/Providers/TayOs.Provider.Rss/RssFeedProvider.cs) and [registration](../../src/Providers/TayOs.Provider.Rss/RssExtensions.cs) |
+| [`IWeatherPlaceFeatureContext`](../../src/TayOs.Core/Weather/WeatherProviders.cs) → `IWeatherPlace` | Use `Host.Latitude` and `Host.Longitude` to publish features only where supported. Look up capabilities on the place's `Features`. | [NOAA radar and alert links](../../src/Providers/TayOs.Provider.Noaa/NoaaPlaceLinks.cs) and [registration](../../src/Providers/TayOs.Provider.Noaa/NoaaExtensions.cs) |
+
+**Host infrastructure, not provider authoring:** Host creators use
+[`IFeatureChain<TContext>.AddFeaturesAsync(context, ct)`](../../src/TayOs.Plugins/FeatureChain.cs) before
+handing out the host. `AddFeaturePolicy<TContext, TProvider>()` in the same file is for host-owned
+invariants such as the [account grant filter](../../src/os-web/Services/ConnectedAccountResolver.cs).
+
+### Ordering and lifetime
+
+The host exposes its `Features` and `ChangeToken`, not its setup context. Account grants and token
+sources and feed credentials stay in their contexts; features capture only what they need.
+
+Each host gets one fixed context:
+
+| Context | Host | Additional read-only setup |
+| --- | --- | --- |
+| `IUserFeatureContext` | `ITayOsUser` | `Watch(ChangeTopic)` |
+| `IAccountFeatureContext` | `IConnectedAccount` | `Access`, `Revision`, `Tokens`, `Http`, `IsCurrentClient`, `Allows(Type)`, `ProviderRow<TRow>()` |
+| `IFeedFeatureContext` | `IFeedSource` | `User`, `OwnerId`, `IsPreview`, `CredentialRevision`, `CredentialRequired`, `Credential`, `FetchAsync` |
+| `IWeatherPlaceFeatureContext` | `IWeatherPlace` | `User`, `OwnerId` |
+
+Register an internal link from its owning module or provider's `Add<Area>()` or
+`Add<Provider>()` extension: `tayOs.AddFeatureProvider<TContext, TProvider>(order: 0)`.
+Provider links decide whether the host applies to them; shared code does not branch on
+provider, module or feature IDs. Links are singletons: don't keep per-host state on the link or
+inject scoped dependencies into it. Resolve scoped dependencies from `context.Services`.
+Compatible base-context links also run, including links for `IFeatureContext<IFeatureHost>`.
+Links run in ascending order, preserving registration order for ties. The first registration
+of a context/provider pair wins. At order `0` the owner binds before calling `next()`. A positive-order
+decorator reads the earlier feature with `Features.Get<T>()`, wraps, replaces or removes it, then
+calls `next()`. A negative-order wrapper can act before and after `await next()` to wrap the
+remaining links. Call `next()` once even when the link doesn't apply, and don't store it.
+Host-owned invariant policies use `AddFeaturePolicy<TContext, TProvider>()` to wrap even the
+outermost ordinary links. Feature hosts keep writable collections; read-only provider metadata
+is not a feature host.
+
+Create a host's feature collection with the scope's
+[`FeatureHostLifetime.CreateFeatures()`](../../src/TayOs.Core/Services/FeatureHostLifetime.cs).
+Links transfer ownership of resources created for that host with `context.RegisterForDispose(resource)`;
+don't register DI-owned services or share the host's feature collection with a different host.
+Resources are released in reverse registration order on failed binding, keyed replacement or removal,
+or at scope disposal for hosts still alive. Disposal errors are logged without skipping other resources.
+
+`AddKeyed<T>(key, item)` adds an entry by feature type and ordinal string key and rejects
+duplicates. Use `TryAddKeyed<T>` to leave an existing entry alone, `RemoveKeyed<T>` to remove
+one, `GetKeyed<T>` to look one up (null if missing), and `GetAll<T>()` for an insertion-order
+snapshot. `SetKeyed<T>` replaces an entry without moving it. Different types may use the same key.
+Removing and re-adding puts the entry last. Prefer `SetKeyedAsync<T>` and `RemoveKeyedAsync<T>`
+in asynchronous host code so resource disposal can be awaited without blocking. Expose typed accessors and refresh the owning entries,
+not the entire user, when their change tokens invalidate a read.
+
+### User scopes
+
+`TayOsUsers.OpenAsync` runs the user chain (`TayOsUserHost` in `TayOs.Data`) for requests,
+interactive circuits and job handlers. The owner-bound `IUserData` and `IUserChanges` features are
+set before the first link runs. DI supplies owner-independent dependencies only; user links
+construct user-bound features from `context.Host`. User links can resolve optional dependencies only
+when needed. In particular, the account link doesn't resolve the binder or its OAuth settings if
+there are no readable grants, and weather places aren't loaded until a place read.
+
+### Feed hosts and keyed entries
+
+News binds followed `IFeedSource` hosts and adds them to the user by ID. Read them with
+`user.Feeds` or `user.Feed(id)` (null if not followed). In long-lived scopes, use
+`await user.ReadFeedsAsync(ct)` or `await user.ReadFeedAsync(id, ct)`: the `IUserFeedRefresh`
+adapter reconciles feed entries after `ChangeTopic.FeedSources` fires.
+
+An order-zero link such as `RssFeedProvider` binds only the kinds it reads (`IFeedEntriesFeature`
+for feeds, `IFeedListFeature` for OPML lists) and stands aside if a required credential is missing.
+Use `context.FetchAsync` to preserve SSRF, credential and login-page checks. The chain also
+binds previews for URL validation and uploaded OPML (`IsPreview` is true, `Id` is empty);
+previews aren't keyed entries and must not read or write stored provider state. News's read policy
+awaits `next()`, then adds `PausedFeedSource` or `FeedSignInRequired` as appropriate and removes
+read features, so a decorator or wrapper cannot make those sources readable.
+
+### Weather place links
+
+The Weather Overview lists all saved places and maps their latest recorded temperatures and alerts
+without a separate refresh or a map service. Its [bundled world outline](../../src/TayOs.Panes/wwwroot/weather/world-outline.svg)
+comes from [Natural Earth 1:110m Land, v5.1.2](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson)
+([public domain](https://www.naturalearthdata.com/about/terms-of-use/)). The SVG uses the equirectangular
+projection (`longitude + 180`, `90 - latitude`) with coordinates rounded to 0.1 degrees. Places whose pins would overlap
+on a phone share one cluster pin, which expands into a list of those places below the map.
+
+Each saved weather place is an `IWeatherPlace` host (`Id`, `Name`, `Latitude` and `Longitude`) built by
+the `IWeatherPlaceFeatureContext` chain, whose `OwnerId` is the owner who saved it. The Weather module's
+`IUserFeatureContext` owner link creates the user's store with `ActivatorUtilities`, opening contexts through
+`user.Data`, and adds it as `user.SavedWeatherPlaces`, with `user.DailyWeather` and `IUserWeatherPlaces`, read as
+`user.WeatherPlaces`. Places load on its first `ListAsync` or `GetAsync`, not when the user opens, so requests, jobs
+and hosts that never read weather don't query the weather store. Each place is then added to the user's features with
+`AddKeyed(id, place)`, in list order. The store publishes an owner change when a place is saved, renamed, removed or
+made the default; the places' `ChangeToken`, watched through `user.Changes`, fires and the next read rebuilds them
+all. Replacing a place releases the resources its links registered, and disposing the user releases the rest.
+
+`TayOs.Provider.OpenMeteo` binds `IForecastFeature`, which carries its `WeatherCredit`, everywhere.
+`TayOs.Provider.Noaa` binds `IRadarFeature` and
+`IAlertFeature` only inside NOAA/NWS coverage. Coverage is the provider's own check on the coordinates
+and makes no network call; a covered point the service rejects still reads as not covered. Readers
+treat a missing radar or alert feature as not covered and a missing forecast as unavailable. A module
+can override a provider with a positive-order link; the Weather module's `LatestWeatherLink` at order
+100 records reads this way. Place search isn't tied to a place, so it
+stays a module service, `IWeatherPlaceSearch`.
+
+### Worked examples
+
+**Provider link.** In [OpenMeteoProvider.cs](../../src/Providers/TayOs.Provider.OpenMeteo/OpenMeteoProvider.cs),
+the internal `OpenMeteoForecastLink` implements `IFeatureProvider<IWeatherPlaceFeatureContext>`.
+It uses the injected provider, the user's provider choices and the host's coordinates without
+retaining the context:
+
+```csharp
+public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+{
+    var place = context.Host;
+    place.Features.Set<IForecastFeature>(new Forecast(provider, context.User.Providers, place.Latitude, place.Longitude));
+    return next();
+}
+```
+
+Register it from `AddOpenMeteo()` with
+`builder.AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>()`.
+
+**Override link.** A Weather module decorator implements the same context contract. Register
+`builder.AddFeatureProvider<IWeatherPlaceFeatureContext, ForecastDecorator>(order: 10)` from
+the owning `Add<Area>()`. In `AddFeaturesAsync`, wrap only an existing forecast:
+
+```csharp
+var features = context.Host.Features;
+if (features.Get<IForecastFeature>() is { } forecast)
+    features.Set<IForecastFeature>(new DecoratedForecast(forecast));
+return next();
+```
+
+`DecoratedForecast` implements `IForecastFeature`, forwarding attribution and cancellation to the
+wrapped feature. To deny an account feature instead, use `context.Deny<T>()` in an account link
+to remove it and record the denial for `account.IsNotAllowed<T>()`.
+
+**New host.** For a new per-entity capability, follow the saved-place implementation end to end:
+declare `IWeatherPlace : IFeatureHost` and `IWeatherPlaceFeatureContext :
+IFeatureContext<IWeatherPlace>` in Core. In the owning module, define the host and its context:
+
+```csharp
+private sealed record WeatherPlace(long Id, string Name, double Latitude, double Longitude,
+    IFeatureCollection Features, IChangeToken ChangeToken) : IWeatherPlace;
+
+private sealed record Context(IWeatherPlace Host, IServiceProvider Services, ITayOsUser User) : IWeatherPlaceFeatureContext;
+```
+
+In [UserWeatherPlaces.cs](../../src/TayOs.Weather/UserWeatherPlaces.cs), watch for owner changes before reading saved rows.
+Construct each host with `FeatureHostLifetime.CreateFeatures()` and that change token. If a chain is registered, await
+`chain.AddFeaturesAsync(new Context(host, services, user), ct)` with the owning scope's services and opened user before
+publishing the host. Publish the completed places as keyed entries on `user.Features`.
+To add another host, repeat that pattern with the new entity's own typed context, owner-scoped
+store and change lifetime.
+
+Test a link with a fake context, a fresh `FeatureCollection` and a real test DI scope. Seed
+the earlier feature when testing an override. For behavior that depends on multiple links,
+register them on a test `ITayOsBuilder`, run the chain, and assert the resulting features.
+Cover missing or inapplicable features and use fake grants, tokens and HTTP dependencies;
+do not use a real mailbox.
+
+See the [feature-chains skill](../../.agents/skills/feature-chains/SKILL.md) for file and test checklists.
