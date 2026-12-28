@@ -5,10 +5,9 @@ description: Add or change feature-host contexts, provider and decorator links, 
 
 # Feature chains
 
-Read [Feature hosts and feature chains](../../../DEVELOPER.md#feature-hosts-and-feature-chains).
-Core defines `IFeatureContext<out THost>` (`Host`, `Services`, `RegisterForDispose`) and
-`IFeatureProvider<in TContext>` (`AddFeaturesAsync(context, next, ct)`). Plugins exposes
-`IFeatureChain<TContext>.AddFeaturesAsync(context, ct)` and `tayOs.AddFeatureProvider<TContext, TProvider>(order: 0)`.
+Start with the [provider feature API quick reference](../../../DEVELOPER.md#provider-feature-api-quick-reference)
+for Core contracts, Plugins registration, the host-only APIs, and source examples. See
+[ordering and lifetime](../../../DEVELOPER.md#ordering-and-lifetime) for chain behavior.
 
 ## Pick the context
 
@@ -113,7 +112,8 @@ Cover the absent prior feature and confirm neither replacement nor denial bypass
 
 Put the link in the provider (see `src/Providers/TayOs.Provider.Noaa/NoaaPlaceLinks.cs`) and register it at
 order 0 from `Add<Provider>()`. Bind a place feature (`IForecastFeature`, `IRadarFeature`, `IAlertFeature`) from the provider's
-`IFeatureProvider<IWeatherPlaceFeatureContext>`, capturing only `Host.Latitude` and `Host.Longitude`.
+`IFeatureProvider<IWeatherPlaceFeatureContext>`, capturing the host's coordinates and any required
+dependencies (such as `context.User.Providers`), not the context itself.
 Bind only where the provider can serve the place, using its own coverage check without a network
 call; readers treat a missing radar or alert feature as not covered. Keep attribution on the feature,
 as `IForecastFeature.Credit`. Place search stays `IWeatherPlaceSearch`. Read places through
