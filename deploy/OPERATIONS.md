@@ -342,6 +342,9 @@ After completing the backup and, if required, the reset, pin the new `TAYLOR_OS_
 digest in `.env`. From `deploy/`, run `docker compose pull taylor-os && docker compose up -d taylor-os`
 and watch the logs until startup finishes. Run one replica while migrations are applied.
 
+The footer shows the full Git commit built into the running Taylor OS app, even before sign-in.
+Retagging the image doesn't change that value. Builds without a usable Git revision omit the footer.
+
 ### Reviewing EF migrations
 
 The platform and each plugin start from separate `InitialCreate` migrations and histories.

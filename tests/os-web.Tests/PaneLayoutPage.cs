@@ -5,9 +5,9 @@ namespace TayOs.Tests;
 /// <summary>Serves bUnit-rendered pane markup to Chromium with the app's style sheets and the scoped pane styles.</summary>
 internal static class PaneLayoutPage
 {
-    public static string Html(string body, bool includeHostStyles = false) => $$"""
+    public static string Html(string body, bool includeHostStyles = false, string? design = null) => $$"""
         <!DOCTYPE html>
-        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="/">
+        <html lang="en"{{(design is null ? "" : $" data-design=\"{design}\"")}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="/">
         <link rel="stylesheet" href="themes.css"><link rel="stylesheet" href="designs.css"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="panes.css">
         {{(includeHostStyles ? """<link rel="stylesheet" href="host.css">""" : "")}}
         </head><body>{{body}}</body></html>
