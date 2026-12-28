@@ -248,7 +248,7 @@ public sealed class TodaySetupBrowserTests
         fixture.Places = [Place];
         fixture.Feeds = [Feed];
         fixture.Calendars = [new("fixture", "Fixture account", new CalendarSnapshot(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(8),
-            [new ProviderCalendar("work", "Work", [new("Review", null, "Review", DateTimeOffset.UtcNow.AddHours(1), DateTimeOffset.UtcNow.AddHours(2),
+            [new ProviderCalendar("work", "Work", [new("Review", null, "Review", DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(5),
                 null, null, "busy", "accepted", false)])]), [], DateTimeOffset.UtcNow)];
         await OpenTodayAsync(page, origin);
         await AssertConfiguredAsync(page, width, expectAgenda: true);
