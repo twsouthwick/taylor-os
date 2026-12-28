@@ -79,6 +79,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         Assert.DoesNotContain(Squash("Sign out"), all);
         Assert.DoesNotContain(Squash("Legal print preview"), all);
         Assert.DoesNotContain(Squash("Curate with Copilot"), all);
+        Assert.DoesNotContain(Squash("Git revision:"), all);
         Assert.Equal(Squash(PaperPrint.Weather(edition)!), Assert.Single(await PrintedAsync(page, sheet, ".print-weather")));
         Assert.DoesNotContain(Squash("Weather data by"), all);
         Assert.DoesNotContain(Squash("CC BY"), all);

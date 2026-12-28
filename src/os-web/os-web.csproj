@@ -12,6 +12,12 @@
     <ContainerUser>1654</ContainerUser>
   </PropertyGroup>
 
+  <Target Name="AddGitRevisionMetadata" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="InitializeSourceControlInformation">
+    <ItemGroup>
+      <AssemblyMetadata Include="GitRevision" Value="$(SourceRevisionId)" Condition="'$(SourceRevisionId)' != ''" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
     <!-- Pin OIDC's transitive cryptography dependency to the patched .NET 10 release (GHSA-jhxf-6qff-p2jg). -->

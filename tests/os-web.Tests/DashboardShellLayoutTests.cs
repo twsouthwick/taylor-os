@@ -1,3 +1,4 @@
+using System.Reflection;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
@@ -15,6 +16,43 @@ namespace TayOs.Tests;
 [Trait("Browser", "Chromium")]
 public sealed class DashboardShellLayoutTests
 {
+    [BrowserTheory]
+    [InlineData("material", 320)]
+    [InlineData("material", 1280)]
+    [InlineData("fluent", 320)]
+    [InlineData("fluent", 1280)]
+    [InlineData("cupertino", 320)]
+    [InlineData("cupertino", 1280)]
+    public async Task SignedOutFooterShowsTheFullRevisionWithoutOverflow(string design, int width)
+    {
+        await using var ui = new BunitContext();
+        ui.AddDashboardShell(narrow: width < 1280);
+        ui.Services.AddPaneViews();
+        ui.AddAuthorization();
+        var layout = ui.Render<MainLayout>(parameters => parameters.Add(component => component.Body,
+            builder => builder.AddMarkupContent(0, "<main><h1>Sign in</h1></main>")));
+        var revision = typeof(MainLayout).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .SingleOrDefault(attribute => attribute.Key == "GitRevision")?.Value;
+        Assert.NotNull(revision);
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(
+            new() { ExecutablePath = BrowserTheoryAttribute.Executable, Headless = true });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 780 } });
+        var html = PaneLayoutPage.Html(layout.Markup, includeHostStyles: true, design: design);
+        await page.RouteAsync("https://shell.test/**", route => PaneLayoutPage.Serve(route, html));
+        await page.GotoAsync("https://shell.test/");
+
+        var footer = page.GetByRole(AriaRole.Contentinfo);
+        await Assertions.Expect(footer).ToBeVisibleAsync();
+        await Assertions.Expect(footer.Locator("code")).ToHaveTextAsync(revision);
+        await Assertions.Expect(footer.Locator("code")).ToHaveCSSAsync("user-select", "text");
+        Assert.True(await footer.EvaluateAsync<bool>("footer => footer.scrollWidth <= footer.clientWidth"));
+        Assert.Equal(width, await page.EvaluateAsync<int>("document.documentElement.scrollWidth"));
+        if (width == 320)
+            Assert.True(await footer.EvaluateAsync<bool>("footer => footer.clientHeight > parseFloat(getComputedStyle(footer).paddingBottom) + parseFloat(getComputedStyle(footer).lineHeight)"));
+    }
+
     [BrowserTheory]
     [InlineData(360, 780)]
     [InlineData(390, 844)]
