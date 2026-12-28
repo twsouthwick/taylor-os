@@ -248,12 +248,14 @@ public sealed class TodaySetupBrowserTests
         fixture.Places = [Place];
         fixture.Feeds = [Feed];
         fixture.Calendars = [new("fixture", "Fixture account", new CalendarSnapshot(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(8),
-            [new ProviderCalendar("work", "Work", [new("Review", null, "Review", DateTimeOffset.UtcNow.AddHours(1), DateTimeOffset.UtcNow.AddHours(2),
+            [new ProviderCalendar("work", "Work", [new("Review", null, "Review", DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(5),
                 null, null, "busy", "accepted", false)])]), [], DateTimeOffset.UtcNow)];
         await OpenTodayAsync(page, origin);
         await AssertConfiguredAsync(page, width, expectAgenda: true);
         await Expect(page.Locator("#today-needs-you-heading, #weather-today-title")).ToHaveCountAsync(2);
-        await Expect(page.Locator(".now-next__links a")).ToHaveCountAsync(3);
+        await Expect(page.Locator(".now-next__links a")).ToHaveCountAsync(1);
+        await Expect(page.Locator(".today-highlights .now-next__agenda")).ToContainTextAsync("Review");
+        await Expect(page.Locator(".now-next__links").GetByRole(AriaRole.Button, new() { Name = "Open Calendar" })).ToBeVisibleAsync();
 
         foreach (var (path, title) in new[] { ("/weather", "Weather"), ("/news", "News"), ("/settings/accounts", "Accounts") })
         {
@@ -333,7 +335,8 @@ public sealed class TodaySetupBrowserTests
         await page.Keyboard.PressAsync("Tab");
         await Expect(entry.GetByRole(AriaRole.Link, new() { Name = "Connect an account" })).ToBeFocusedAsync();
         await Expect(page.Locator("a[href='today/paper']")).ToHaveCountAsync(1);
-        await Expect(page.Locator("#today-now-next-heading, #today-agenda-heading, #today-week-heading")).ToHaveCountAsync(expectAgenda ? 3 : 0);
+        await Expect(page.Locator("#today-now-next-heading")).ToHaveCountAsync(expectAgenda ? 1 : 0);
+        await Expect(page.Locator("#today-agenda-heading, #today-week-heading")).ToHaveCountAsync(0);
         await AssertNoGapsAsync(page, width);
     }
 

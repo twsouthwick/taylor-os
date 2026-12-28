@@ -152,7 +152,8 @@ public sealed class TodayTab : ControlPane
             yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-setup", PaneRegion.Top, new(true, _setup.Choices()));
         if (showHighlights)
             yield return PaneControl.For<TodayNowNextItem, TodayHighlights>("today-now-next", PaneRegion.Top,
-                new(agenda, now, State.Time, loadingAgenda, showNeedsYou, inbox?.NeedsYou.Total));
+                new(agenda, now, State.Time, loadingAgenda, showNeedsYou, inbox?.NeedsYou.Total, State.AgendaPlaceholder(work),
+                    State.CalendarWarning(work), State.MissingCalendarAccess, Bind(new PaneDestination("calendar"), NavigateAsync)));
         if (showNeedsYou)
             yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>("today-needs-you", showHighlights ? PaneRegion.Primary : PaneRegion.Top,
                 new(inbox, State.Working, now, State.InboxError, State.DismissalError, State.UndoLabel, Handle(State.UndoDismissalAsync),
@@ -206,11 +207,12 @@ public sealed class TodayTab : ControlPane
             yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
                 "No jobs need attention and there are no recommendations.");
 
-        if (showAgenda)
+        // Now / Next carries today's agenda; without it, calendar errors and access gaps still get their own card.
+        if (showAgenda && !showHighlights)
         {
             yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>("today-agenda", PaneRegion.Main,
                 new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work), State.CalendarWarning(work),
-                    Bind(new PaneDestination("calendar"), NavigateAsync), State.MissingCalendarAccess, showHighlights));
+                    State.MissingCalendarAccess));
         }
 
         if (jobs.Attention.Count > 0)

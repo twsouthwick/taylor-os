@@ -15,34 +15,20 @@ public sealed class TodayComponentTests
     private static readonly PaneInboxMailbox Gmail = new("gmail-1", "Alice Gmail", "Gmail", Now.AddMinutes(-5), null, false, false);
 
     [Fact]
-    public async Task WeekMarksBusyTimeAndConflictsAndExpandsOnlySelectedDay()
+    public async Task DayAgendaShowsOnlyToday()
     {
         await using var ui = new BunitContext();
         PaneCardTests.SetupPreferences(ui);
-        var standup = Event("Standup", 10, 11);
         var tomorrow = Event("Planning", 10, 11) with { Start = Now.AddDays(1).AddHours(2), End = Now.AddDays(1).AddHours(3) };
         var agenda = CalendarAgenda.Create([new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
-            [new ProviderCalendar("work", "Work", [standup, Event("Design", 10.5, 11.5), tomorrow])])], Now, TimeZoneInfo.Utc);
-        var opened = false;
-        var card = ui.Render<TodayWeek>(parameters => parameters.Add(a => a.Agenda, agenda).Add(a => a.Time, Utc)
-            .Add(a => a.OnCalendar, () => opened = true));
+            [new ProviderCalendar("work", "Work", [Event("Standup", 10, 11), tomorrow])])], Now, TimeZoneInfo.Utc);
 
-        Assert.Equal(5, card.FindAll(".week-strip button").Count);
-        await card.Find("#today-week-days + div button").ClickAsync(new());
-        Assert.Equal(7, card.FindAll(".week-strip button").Count);
-        Assert.Equal("6", card.Find("meter").GetAttribute("value"));
-        Assert.Contains("2 events", card.Find(".week-strip button").TextContent);
-        Assert.Single(card.FindAll(".week-conflict"));
-        Assert.Empty(card.FindAll(".agenda-day"));
-        await card.FindAll(".week-strip button")[1].ClickAsync(new());
-        Assert.Contains("Planning", card.Find("#today-week-detail").TextContent);
-        Assert.DoesNotContain("Standup", card.Find("#today-week-detail").TextContent);
-        await card.FindAll("button").Last().ClickAsync(new());
-        Assert.True(opened);
+        var timeline = ui.Render<TodayDayAgenda>(parameters => parameters.Add(a => a.Agenda, agenda).Add(a => a.Time, Utc).Add(a => a.Now, Now));
 
-        var timeline = ui.Render<TodayAgenda>(parameters => parameters.Add(a => a.Agenda, agenda).Add(a => a.Time, Utc).Add(a => a.Now, Now));
         Assert.Single(timeline.FindAll(".agenda-day"));
-        Assert.Contains("Tomorrow · 1 event · First: Planning", timeline.Find(".today-agenda__tomorrow").TextContent);
+        Assert.Contains("Standup", timeline.Markup);
+        Assert.DoesNotContain("Planning", timeline.Markup);
+        Assert.DoesNotContain("Tomorrow", timeline.Markup);
     }
 
     [Fact]

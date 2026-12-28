@@ -5,10 +5,11 @@ using TayOs.Services;
 namespace TayOs.Components.Panes.Today;
 
 public sealed record TodayHighlights(CalendarAgenda? Agenda, DateTimeOffset Now, TodayTime Time, bool Loading,
-    bool ShowNeedsYou, int? NeedsYouCount);
+    bool ShowNeedsYou, int? NeedsYouCount, string? Placeholder, string? Warning, IReadOnlyList<PaneAccessGap> MissingAccess,
+    EventCallback OpenCalendar);
 
 public sealed record TodayAgendaData(CalendarAgenda? Agenda, DateTimeOffset Now, TodayTime Time, bool Loading, string? Placeholder,
-    string? Warning, EventCallback OpenCalendar, IReadOnlyList<PaneAccessGap> MissingAccess, bool ShowWeek = true);
+    string? Warning, IReadOnlyList<PaneAccessGap> MissingAccess);
 
 public sealed record TodayNeedsYouData(PaneInboxToday? Inbox, bool Busy, DateTimeOffset Now, string? Error,
     string? DismissalError, string? UndoLabel, EventCallback Undo, EventCallback<(PaneInboxMessage, PaneInboxDismissal)> Dismiss,
