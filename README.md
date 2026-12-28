@@ -17,11 +17,11 @@ Choose where to run Taylor OS:
 > requires a separate reviewed confirmation; task edits require explicit write access. See
 > [OPERATIONS.md](deploy/OPERATIONS.md) for what to enable and how to run a shared server.
 
-Open **Today** for your current or next meeting, next free block, and the Inbox messages that need
-you. **Handled**, **Not for me**, and **Undo** change only Taylor OS state. Open a message directly
-in Mail, or view the full Needs you folder there. Today's timeline and seven-day strip use your
-device's time zone, show overlaps, and show free time from selected calendars during weekday
-working hours (9 AM–5 PM). Today doesn't book or change events.
+Open **Today** for your current or next meeting, next free block, today's agenda, and the Inbox
+messages that need you. **Handled**, **Not for me**, and **Undo** change only Taylor OS state. Open a
+message directly in Mail, or view the full Needs you folder there. Now / Next shows today's agenda in
+your device's time zone, with overlaps and free time from selected calendars during weekday working
+hours (9 AM–5 PM). Choose **Open Calendar** to look ahead. Today doesn't book or change events.
 
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.

@@ -23,14 +23,4 @@ internal static class TodaySchedule
         }
         if (group.Count > 0) yield return group.ToArray();
     }
-
-    internal static (int Busy, bool Conflict) Load(AgendaDay day)
-    {
-        var groups = BusyGroups(day.Events).ToArray();
-        var minutes = groups.Sum(group => (Clamp(group.Max(entry => entry.End), day.Bounds) - Clamp(group[0].Start, day.Bounds)).TotalMinutes);
-        return ((int)Math.Round(100 * minutes / (day.Bounds.End - day.Bounds.Start).TotalMinutes), groups.Any(group => group.Length > 1));
-    }
-
-    private static DateTimeOffset Clamp(DateTimeOffset time, CalendarSlot bounds) =>
-        time < bounds.Start ? bounds.Start : time > bounds.End ? bounds.End : time;
 }

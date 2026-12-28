@@ -128,8 +128,8 @@ provider ID.
 
 ### Adding a provider assembly
 
-Use the [provider feature API quick reference](#provider-feature-api-quick-reference) to choose and
-register a link for your host.
+Use the [provider feature API quick reference](features-and-chains.md#provider-feature-api-quick-reference)
+to choose and register a link for your host.
 
 Create the provider as a class library referencing `TayOs.Core` and `TayOs.Plugins`
 (plus any necessary provider SDK packages). Put it in `src/Providers/` and name it `TayOs.Provider.<Source>` when it serves one module,

@@ -50,12 +50,12 @@ public sealed class TodayTabTests
         Assert.Empty(tab.FindAll("[role=toolbar] a[href='today/paper']"));
         Assert.Empty(tab.FindAll("[role=toolbar] .today-sources-toggle, .today-refresh"));
         Assert.Equal(calendar, tab.FindAll("#today-now-next-heading").Count > 0);
-        Assert.Equal(calendar, tab.FindAll("#today-agenda-heading").Count > 0);
-        Assert.Equal(calendar, tab.FindAll("#today-week-heading").Count > 0);
+        Assert.Equal(calendar, tab.FindAll("#today-now-next-heading ~ * .now-next__agenda, .today-highlights .now-next__agenda").Count > 0);
+        Assert.Empty(tab.FindAll("#today-agenda-heading, #today-week-heading, a[href='#today-agenda-heading'], a[href='#today-week-heading']"));
         Assert.Equal(mail, tab.FindAll("#today-needs-you-heading").Count > 0);
         Assert.Equal(mail, tab.FindAll("#inbox-digest-title").Count > 0);
         Assert.Equal(mail && calendar, tab.FindAll("a[href='#today-needs-you-heading']").Count > 0);
-        Assert.Equal(calendar, tab.FindAll("a[href='#today-agenda-heading']").Count > 0);
+        Assert.Equal(calendar, tab.FindAll(".now-next__links button").Any(button => button.TextContent == "Open Calendar"));
         Assert.Equal(calendar ? 1 : 0, calendars.Reads.Count);
         Assert.Equal(mail ? 1 : 0, inbox.Reads.Count);
 
@@ -303,13 +303,33 @@ public sealed class TodayTabTests
         Assert.Contains("Standup · in 2 h", tab.Find(".now-next").TextContent);
         Assert.Contains("Overlaps Design review", tab.Find(".now-next").TextContent);
         Assert.Contains(Now.AddHours(1).ToString("t"), tab.Find(".now-next").TextContent);
-        Assert.EndsWith("1", tab.Find("a[href='#today-week-heading']").TextContent);
         Assert.Equal("Mon, Mar 9", tab.Find(".pane-command-bar__badge").TextContent);
-        var today = tab.Find(".agenda-day");
+        var today = tab.Find(".today-highlights .now-next__agenda .agenda-day");
         Assert.Contains("Early call", today.QuerySelector(".agenda-event[data-past]")!.TextContent);
         Assert.Contains("Now", today.QuerySelector(".agenda-now")!.TextContent);
         Assert.Equal(2, today.QuerySelector(".agenda-overlap")!.QuerySelectorAll(".agenda-event").Length);
         Assert.Contains("Free", today.QuerySelector(".agenda-free")!.TextContent);
+    }
+
+    [Fact]
+    public async Task AfterTodaysLastEventNowNextDoesNotPromoteALaterDayAndOpensCalendar()
+    {
+        var calendars = new FakeCalendars(Account(("work", "Work", [Event("Early call", 6, 7), Event("Tomorrow planning", 32, 33)])));
+        await using var context = CreateContext(calendars);
+        PaneDestination? destination = null;
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
+
+        var tab = Render(context);
+
+        var card = tab.Find(".today-highlights");
+        Assert.Equal("No more events today.", card.QuerySelector("[data-state=no-events]")!.TextContent);
+        Assert.Contains(Now.AddHours(1).ToString("t"), card.QuerySelector(".now-next")!.TextContent);
+        Assert.Contains("Early call", card.QuerySelector(".now-next__agenda .agenda-day")!.TextContent);
+        Assert.DoesNotContain("Tomorrow planning", tab.Markup);
+        Assert.Single(tab.FindAll(".agenda-day"));
+        await card.QuerySelectorAll(".now-next__links button").Single(button => button.TextContent == "Open Calendar").ClickAsync(new());
+        Assert.Equal("calendar", destination?.PaneId);
     }
 
     [Fact]
@@ -320,7 +340,7 @@ public sealed class TodayTabTests
 
         var tab = Render(context);
 
-        Assert.Equal(["today-now-next-heading", "today-needs-you-heading", "today-agenda-heading", "today-week-heading"],
+        Assert.Equal(["today-now-next-heading", "today-needs-you-heading"],
             tab.FindAll(".pane-controls h3").Select(heading => heading.Id));
         Assert.Equal(["First contribution", "Second contribution", "Third contribution"],
             tab.FindAll(".pane-controls__side .control-text").Select(control => control.TextContent));
@@ -498,8 +518,8 @@ public sealed class TodayTabTests
         var tab = Render(context);
 
         Assert.Equal("This control couldn't be shown.", tab.Find(".pane-controls__side [role=alert] p").TextContent);
+        Assert.Single(tab.FindAll(".pane-controls__top #today-now-next-heading"));
         Assert.Single(tab.FindAll(".pane-controls__primary h3"));
-        Assert.Equal(2, tab.FindAll(".pane-controls__main h3").Count);
     }
 
     [Fact]

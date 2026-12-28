@@ -11,7 +11,7 @@ require a provider change, and a module never assumes that a provider is configu
 
 1. Create a `TayOs.<Area>` module project that references only Core and `TayOs.Plugins` plus its own
    allowlisted packages, and add it to `TayOsModuleProjects` with its package allowlist in
-   `Directory.Build.targets` (see [assembly layering](#assembly-layering)). Expose a public `AddX()` extension on `ITayOsBuilder` and compose the module from
+   `Directory.Build.targets` (see [assembly layering](architecture.md#assembly-layering)). Expose a public `AddX()` extension on `ITayOsBuilder` and compose the module from
    internal registrations next to the classes they configure. The host calls `AddX()`; Core,
    Plugins, Data, Panes, providers and other modules must not reference the assembly. Do not
    grant friend access, including to tests. The standard dashboard composes every module;

@@ -62,7 +62,7 @@ Every new feature or plugin starts as its own `TayOs.<Area>` module, with any so
 `TayOs.Provider.<Source>` providers, and one `Add<Area>()` call on `ITayOsBuilder`. Add the project to
 its layer and package allowlist in `Directory.Build.targets` and its entry point to `ProviderBoundaryTests`.
 The host only adds a pane input adapter in `Components/Panes/<Pane>/<Pane>PaneInputs.cs` and the
-registration call in `Program.cs`. See [adding a module](#adding-a-module) and
+registration call in `Program.cs`. See [adding a module](modules-and-jobs.md#adding-a-module) and
 [adding a provider assembly](connected-accounts-and-providers.md#adding-a-provider-assembly).
 
 Modules are named `TayOs.<Area>` and providers `TayOs.Provider.<Name>`, in `src/Providers/`:
@@ -103,7 +103,7 @@ Good examples:
 - Today controls: each pane descriptor returns its own `IPaneView.TodayControls`, and Today composes them
   without referencing other panes.
 - Agent tools: a module calls `AddAgentTool` in its `Add<Area>()` and Agents discovers the keyed
-  `AgentToolRegistration`. See [agent tools](#agent-tools).
+  `AgentToolRegistration`. See [agent tools](modules-and-jobs.md#agent-tools).
 
 `ProviderBoundaryTests.SharedCodeDoesNotNameModulesOrVendors` enforces the rule as a ratchet. It reads
 signatures and resolved IL in `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`, `TayOs.Plugins`,
