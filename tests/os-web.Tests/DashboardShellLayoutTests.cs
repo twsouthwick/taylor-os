@@ -82,8 +82,13 @@ public sealed class DashboardShellLayoutTests
 
         Assert.InRange(content.Y, sidebar.Y + sidebar.Height, 140);
         await Assertions.Expect(page.Locator(".dashboard-header")).ToHaveCSSAsync("clip-path", "inset(50%)");
-        await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Today Switch pane" })).ToBeVisibleAsync();
-        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Queue Live workspace" }))
+        var chip = page.GetByRole(AriaRole.Button, new() { Name = "Today Switch pane" });
+        await Assertions.Expect(chip).ToBeVisibleAsync();
+        await Assertions.Expect(chip.Locator(".pane-chip-title")).ToHaveCSSAsync("clip-path", "inset(50%)");
+        var chipBox = (await chip.BoundingBoxAsync())!;
+        Assert.InRange(chipBox.Width, 44, 72);
+        Assert.InRange(chipBox.Height, 44, 56);
+        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Queue: 1 running / 0 queued" }))
             .ToHaveAttributeAsync("href", "./queue");
         await Assertions.Expect(page.Locator(".dashboard-header a")).ToBeHiddenAsync();
 
@@ -122,6 +127,10 @@ public sealed class DashboardShellLayoutTests
         {
             builder.OpenComponent<DashboardShell>(0);
             builder.AddComponentParameter(1, nameof(DashboardShell.Tabs), tabs);
+            builder.AddComponentParameter(2, nameof(DashboardShell.WorkItems), new WorkItemProgress[]
+            {
+                new("job-1", "test", "Test job", WorkItemStatus.Running, 0, "Running", DateTimeOffset.UnixEpoch, [], []),
+            });
             builder.CloseComponent();
         }));
         return PaneLayoutPage.Html(layout.Markup, includeHostStyles: true);

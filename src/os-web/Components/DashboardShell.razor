@@ -24,7 +24,7 @@ else
         <header class="dashboard-header">
             <h1 id="dashboard-heading" tabindex="-1" @ref="_heading"
                 aria-label="@HeadingLabel">Dashboard</h1>
-            @if (queue is not null)
+            @if (HasActiveWork && queue is not null)
             {
                 <a class="header-status" href="@GetPaneHref(queue)">
                     <span class="status-dot" aria-hidden="true"></span>
@@ -32,7 +32,7 @@ else
                     <span class="status-destination">View @queue.Title</span>
                 </a>
             }
-            else
+            else if (HasActiveWork)
             {
                 <span class="header-status"><span class="status-dot" aria-hidden="true"></span>@StatusText</span>
             }
@@ -60,12 +60,12 @@ else
                         <path d="@(_compact ? "m13 9 3 3-3 3" : "m16 9-3 3 3 3")" />
                     </svg>
                 </button>
-                @if (queue is not null)
+                @if (HasActiveWork && queue is not null)
                 {
-                    <a class="picker-status" href="@GetPaneHref(queue)"
+                    <a class="picker-status" href="@GetPaneHref(queue)" aria-label="@queue.Title: @StatusText"
                        @onclick="CloseDrawerForNavigation" @onclick:preventDefault="IsCurrentLocation(GetPaneHref(queue))">
-                        <span>@queue.Title</span>
-                        <span class="picker-status-detail">@StatusText</span>
+                        <span class="status-dot" aria-hidden="true"></span>
+                        <span class="picker-status-detail" aria-hidden="true">@StatusText</span>
                     </a>
                 }
             </div>
@@ -213,9 +213,10 @@ else
         ? $"Dashboard: {title}"
         : "Dashboard";
 
-    private string StatusText => WorkItems.Count == 0
-        ? "Live workspace"
-        : $"{WorkItems.Count(x => x.Status == WorkItemStatus.Running)} running / {WorkItems.Count(x => x.Status == WorkItemStatus.Queued)} queued";
+    private bool HasActiveWork => WorkItems.Any(x => x.Status is WorkItemStatus.Running or WorkItemStatus.Queued);
+
+    private string StatusText =>
+        $"{WorkItems.Count(x => x.Status == WorkItemStatus.Running)} running / {WorkItems.Count(x => x.Status == WorkItemStatus.Queued)} queued";
 
     protected override void OnInitialized() => Navigation.LocationChanged += LocationChanged;
 
