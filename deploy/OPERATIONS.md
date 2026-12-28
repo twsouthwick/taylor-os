@@ -27,7 +27,7 @@ unset.
 | Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Settings → Accounts**: selectable mail, calendar and Microsoft To Do read/write access | Outlook can't be connected; existing connections can still be removed. |
 | Gmail, Google Calendar and Google Tasks | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Gmail: selectable mail read/move, calendar read and tasks read/change access | Gmail can't be connected. |
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
-| Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../DEVELOPER.md#configure-optional-integrations). |
+| Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../docs/developer/development.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
 
 The Compose file passes the optional Outlook, Gmail, Copilot and embedding settings through from
@@ -346,7 +346,7 @@ and watch the logs until startup finishes. Run one replica while migrations are 
 
 The platform and each plugin start from separate `InitialCreate` migrations and histories.
 Later builds append migrations to these new baselines. Taylor OS connects before migrating,
-so the database must already exist. See [adding migrations](../DEVELOPER.md#adding-migrations).
+so the database must already exist. See [adding migrations](../docs/developer/data-and-persistence.md#adding-migrations).
 
 For every change to the schema:
 

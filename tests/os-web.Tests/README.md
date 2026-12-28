@@ -70,7 +70,7 @@ Prefer a separate unit class when the tests don't need the fixture, as in
 [`NewsSubscriptionUnitTests`](../TayOs.News.Tests/Unit/NewsSubscriptionUnitTests.cs) in `TayOs.News.Tests`.
 
 `os-web.Tests` and `TayOs.Data.IntegrationTests` reference the AppHost, so install the matching
-[Aspire CLI](../../DEVELOPER.md#prerequisites) before building the solution or running tests.
+[Aspire CLI](../../docs/developer/development.md#prerequisites) before building the solution or running tests.
 
 Run the unit tests without a container runtime, credentials or a local database:
 
@@ -85,9 +85,9 @@ dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj
 To run just one pane's tests, add a namespace filter such as
 `--filter 'FullyQualifiedName~TayOs.Panes.Tests.Calendar'`. To run just the boundary checks,
 use `--filter 'FullyQualifiedName~PaneNamespaceBoundaryTests'` in the same project.
-For the [assembly layering](../../DEVELOPER.md#assembly-layering) checks, run
+For the [assembly layering](../../docs/developer/architecture.md#assembly-layering) checks, run
 `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~ProviderBoundaryTests'`.
-For the [design token](../../DEVELOPER.md#dashboard-themes) check on pane and shell styles, use
+For the [design token](../../docs/developer/dashboard.md#dashboard-themes) check on pane and shell styles, use
 `--filter 'FullyQualifiedName~DesignTokenStyleTests'` in the same project.
 
 ## Aspire end-to-end set

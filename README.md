@@ -9,7 +9,7 @@ Choose where to run Taylor OS:
 |---|---|
 | Local development | [Developer quick start](DEVELOPER.md#developer-quick-start). The Aspire AppHost starts the dashboard, a development sign-in provider and its dependencies. You can open the dashboard without connecting a mailbox or enabling Copilot. |
 | Hosted on your own server | [Docker Compose setup](#set-up). The checked-in stack runs the web image with [Authelia](https://www.authelia.com/) for sign-in and [Caddy](https://caddyserver.com/) for HTTPS. |
-| Hosted on an existing container platform | [Web image and runtime requirements](DEVELOPER.md#hosted-container-platforms). Bring your own HTTPS ingress, OIDC provider and database; the local Aspire stack is not a production deployment recipe. |
+| Hosted on an existing container platform | [Operations guide](deploy/OPERATIONS.md). Bring your own HTTPS ingress, OIDC provider and database; the local Aspire stack is not a production deployment recipe. |
 
 > [!NOTE]
 > Taylor OS is early. Connected accounts, Copilot, and Weather are optional and off until configured.
