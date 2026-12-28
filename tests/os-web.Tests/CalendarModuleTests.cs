@@ -416,7 +416,6 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
 
         internal async Task<string> ConnectAsync(ITayOsUser user, string account)
         {
-            await user.Providers.SetEnabledAsync(Provider.Kind.Id, true, default);
             var store = user.AccountConnections();
             Assert.Equal("connected", await store.SaveAsync(Provider.Kind.Id, null, new(account, account),
                 new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default,

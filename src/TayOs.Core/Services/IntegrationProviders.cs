@@ -14,6 +14,13 @@ public sealed record IntegrationProvider(string Id, string DisplayName)
 
     /// <summary>Capabilities this provider supplies for adding a source, not proof of the owner's consent.</summary>
     public IReadOnlyList<Type> SetupCapabilities { get; init; } = [];
+
+    /// <summary>
+    /// Whether the owner must set the provider up in Settings before it runs. Leave it off for providers that act only on
+    /// what the owner configures (accounts, followed sources, saved places or cameras): adding one is the setup. Turn it on
+    /// for providers with nothing of their own to configure, such as AI services that would otherwise read owner data.
+    /// </summary>
+    public bool RequiresSetup { get; init; }
 }
 
 public sealed record IntegrationProviderChoice(IntegrationProvider Provider, bool Enabled);
@@ -29,7 +36,11 @@ public interface IIntegrationProviderFeatures
     Task SetEnabledAsync(string featureId, bool enabled, CancellationToken ct);
 }
 
-/// <summary>One owner's choices for the registered integration providers. Missing choices are off.</summary>
+/// <summary>
+/// One owner's view of the registered integration providers. A provider is available as soon as it is registered and works
+/// on whatever the owner configures for it; only <see cref="IntegrationProvider.RequiresSetup"/> providers stay off until
+/// the owner sets them up.
+/// </summary>
 public interface IUserProviders
 {
     static ChangeTopic Changed { get; } = new("integration-providers");
@@ -40,7 +51,7 @@ public interface IUserProviders
 }
 
 public sealed class ProviderDisabledException(string providerName)
-    : Exception($"{providerName} is disabled. Enable it in Settings under Providers before trying again.")
+    : Exception($"{providerName} isn't set up. Set it up in Settings under Providers before trying again.")
 {
     public string ProviderName { get; } = providerName;
 }
@@ -55,7 +66,7 @@ public static class UserProviderExtensions
 
     extension(IUserProviders providers)
     {
-        /// <summary>Checks the current owner's persisted opt-in immediately before provider dispatch.</summary>
+        /// <summary>Checks that the provider is available to the current owner immediately before provider dispatch.</summary>
         public async Task RequireEnabledAsync(IntegrationProvider provider, CancellationToken ct)
         {
             if (!await providers.IsEnabledAsync(provider.Id, ct))

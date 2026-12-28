@@ -163,12 +163,15 @@ The News digest starts from **News → Grouped digest** and appears in **Agent r
 the same hosted-inference settings, but keeps its existing public News source policy and does not
 enable a schedule.
 
-### Provider opt-in
+### Provider setup
 
-Provider configuration is separate from consent. After configuration, each signed-in owner uses
-**Settings → Providers** to opt in. All providers start off for existing and new users. Opting out
-does not remove saved accounts, feeds, or places. GitHub Copilot and embeddings have independent
-choices.
+Server configuration makes a provider available; it doesn't make it run for anyone. Each provider
+has a section under **Settings → Providers**, and a signed-in owner sets it up there by adding what
+it uses: connecting an account, following a feed, saving a weather place or choosing a traffic
+camera. A provider does nothing for an owner until then, and removing the last account, feed, place
+or camera stops it again. There is no separate opt-in step. GitHub Copilot and embeddings have
+nothing to add, so each owner sets them up separately with **Set up** in their section; they stay
+off until then.
 
 ### Design style
 

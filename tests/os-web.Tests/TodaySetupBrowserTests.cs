@@ -63,7 +63,7 @@ public sealed class TodaySetupBrowserTests
     [InlineData(360)]
     [InlineData(390)]
     [InlineData(1280)]
-    public async Task ProviderSwitchesAndSettingsNavigationWorkWithKeyboard(int width)
+    public async Task ProviderSetupAndSettingsNavigationWorkWithKeyboard(int width)
     {
         await using var app = await StartAsync(new Fixture { ShowProviderSettings = true });
         using var playwright = await Playwright.CreateAsync();
@@ -80,18 +80,16 @@ public sealed class TodaySetupBrowserTests
             await Expect(current).ToHaveAttributeAsync("aria-current", "page");
 
         var samples = page.GetByRole(AriaRole.Region, new() { Name = "Development samples" });
-        var sample = samples.GetByRole(AriaRole.Switch, new() { Name = "Fixture samples" });
-        var row = sample.Locator("..");
-        await Expect(samples.GetByRole(AriaRole.Switch)).ToHaveCountAsync(1);
-        await sample.FocusAsync();
-        await page.Keyboard.PressAsync("Space");
-        await Expect(sample).ToBeCheckedAsync();
-        await Expect(sample).ToHaveAttributeAsync("aria-checked", "true");
-        await Expect(sample).ToBeFocusedAsync();
+        var row = samples.Locator(".provider-row");
+        await Expect(row).ToContainTextAsync("Fixture samples");
+        // Providers have no on/off switch; the sample choices are the provider's setup.
+        await Expect(samples.GetByRole(AriaRole.Switch)).ToHaveCountAsync(5);
+        await Expect(page.GetByRole(AriaRole.Switch, new() { Name = "Fixture samples" })).ToHaveCountAsync(0);
         var firstFeature = samples.GetByRole(AriaRole.Switch, new() { Name = "Sample tasks" });
-        await Expect(samples.GetByRole(AriaRole.Switch)).ToHaveCountAsync(6);
-        await page.Keyboard.PressAsync("Tab");
+        await firstFeature.FocusAsync();
         await Expect(firstFeature).ToBeFocusedAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(samples.GetByRole(AriaRole.Switch, new() { Name = "Sample mail" })).ToBeFocusedAsync();
         var bounds = (await row.BoundingBoxAsync())!;
         Assert.True(bounds.Width >= 44 && bounds.Height >= 44);
         Assert.True((await firstFeature.Locator("..").BoundingBoxAsync())!.X > bounds.X);
@@ -515,13 +513,8 @@ public sealed class TodaySetupBrowserTests
             if (ShowProviderSettings)
             {
                 choices.AddRange(Enumerable.Range(1, 6).Select(i => new IntegrationProviderChoice(
-                    new($"example-{i}", $"Example provider {i}") { Description = "Reads a source you select." }, false)));
-                choices.Add(new(Samples, false));
-                providers.SetEnabledAsync(Samples.Id, true, Arg.Any<CancellationToken>()).Returns(_ =>
-                {
-                    choices[^1] = new(Samples, true);
-                    return Task.CompletedTask;
-                });
+                    new($"example-{i}", $"Example provider {i}") { Description = "Reads a source you select." }, true)));
+                choices.Add(new(Samples, true));
                 var features = Substitute.For<IIntegrationProviderFeatures>();
                 features.ListAsync(Arg.Any<CancellationToken>()).Returns(new[] { "tasks", "mail", "calendar", "news", "weather" }
                     .Select(name => new IntegrationFeatureChoice(name, $"Sample {name}", false)).ToArray());

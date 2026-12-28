@@ -14,7 +14,8 @@ internal sealed class CopilotChatClient(IAgentFactory agents, IOptions<CopilotOp
     internal static IntegrationProvider Provider { get; } = new("copilot", "GitHub Copilot")
     {
         Description = "AI assistance for agent runs and briefs.",
-        Capabilities = [typeof(IChatClient)]
+        Capabilities = [typeof(IChatClient)],
+        RequiresSetup = true
     };
 
     private volatile bool _disposed;

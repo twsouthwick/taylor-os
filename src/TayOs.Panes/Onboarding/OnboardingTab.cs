@@ -115,7 +115,7 @@ public sealed class OnboardingTab : ControlPane
             await LoadAsync();
             if (!Lifetime.IsCancellationRequested)
             {
-                _notice = $"{provider.DisplayName} is enabled.";
+                _notice = $"{provider.DisplayName} is set up.";
                 _noticeVersion++;
             }
         }
@@ -125,7 +125,7 @@ public sealed class OnboardingTab : ControlPane
         catch (Exception exception) when (IsUnavailable(exception))
         {
             Logger.LogWarning("Could not save the setup provider choice ({FailureType}).", exception.GetType().Name);
-            _saveError = $"Couldn't enable {provider.DisplayName}. Try again.";
+            _saveError = $"Couldn't set up {provider.DisplayName}. Try again.";
         }
         finally
         {

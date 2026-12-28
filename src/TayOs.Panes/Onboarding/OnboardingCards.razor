@@ -19,7 +19,7 @@
                 }
                 @foreach (var provider in card.OptIns)
                 {
-                    <PaneControlButton @key="provider.Id" Button="@(new($"Enable {provider.DisplayName}", Bind(provider))
+                    <PaneControlButton @key="provider.Id" Button="@(new($"Set up {provider.DisplayName}", Bind(provider))
                     {
                         Kind = primary && provider == card.OptIns[0] ? PaneActionKind.Primary : PaneActionKind.Secondary,
                         Busy = Model.Saving

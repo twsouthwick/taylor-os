@@ -72,26 +72,25 @@ imply consent. GitHub Copilot and embeddings are separate choices.
 
 ### Try Tasks, Mail, and Calendar without connecting an account
 
-In Development (including local Aspire), open **Settings → Providers**, select **Enable Test provider**,
-then enable **Sample Tasks**, **Sample Mail**, or **Sample Calendar** independently. In the corresponding
+In Development (including local Aspire), open **Settings → Providers** and, under **Test provider**, turn on
+**Sample Tasks**, **Sample Mail**, or **Sample Calendar** independently. In the corresponding
 pane, refresh **Test provider (sample account)**. Tasks includes open and completed examples with
 date-only and timed deadlines. Mail includes a populated Inbox with synthetic message details.
 Calendar includes upcoming timed and all-day events; its selected calendar also appears in the live
 Today agenda. These fixtures are read-only. Refreshes need no OAuth, credentials, additional resource,
 or AI call, and samples are not copied into saved Today Paper editions.
 
-The provider and each feature start off and are saved per user. Disabling a feature hides its data
-without affecting the other features. Disabling the provider hides all samples without resetting
-the feature settings. The provider and its data are unavailable outside Development, even if the
-database was previously used in Development.
+Each sample starts off and is saved per user; choosing one is the provider's setup. Turning a sample
+off hides its data without affecting the others. The provider and its data are unavailable outside
+Development, even if the database was previously used in Development.
 
 ### Try Weather without a live forecast service
 
-In Development, enable **Test provider** and **Sample Weather** under **Settings → Providers**.
+In Development, turn on **Sample Weather** under **Test provider** in **Settings → Providers**.
 Open **Weather** and choose **Sample Weather Place**. It shows synthetic current conditions and
 hourly and daily forecasts in your preferred units, located in Seattle with times in Pacific time. No live provider configuration or calls are
 needed. Radar and alerts are not covered. The read-only sample is not a saved place or a default.
-Disabling Sample Weather or the Test provider hides it without changing your real places or preferences.
+Turning Sample Weather off hides it without changing your real places or preferences.
 
 ### Try News without an external feed
 
@@ -108,9 +107,12 @@ feeds. Re-enabling restores the same source and stories. They're never shown out
 ### Registering integrations
 
 Account registrations declare provider identity automatically. Other provider registrations call
-`AddIntegrationProvider` with a stable ID and display name. Check `user.Providers.RequireEnabledAsync`
+`AddIntegrationProvider` with a stable ID and display name. A registered provider is set up by what the
+owner configures for it (accounts, feeds, places, cameras), so it must not act for an owner who hasn't
+configured anything. Set `RequiresSetup` only for providers with nothing of their own to configure, such
+as AI services; those stay off until the owner chooses **Set up**. Check `user.Providers.RequireEnabledAsync`
 with that metadata just before dispatch, including from jobs and previously bound features. Read the
-handed user; never infer consent from credentials, grants, or saved provider state. Preserve the
+handed user; never infer consent for a `RequiresSetup` provider from credentials or grants. Preserve the
 usual configuration, grant, approval, and revision checks.
 
 - **Connected accounts:** Development Authelia signs you into Taylor OS; it does not grant mailbox

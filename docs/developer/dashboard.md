@@ -34,8 +34,11 @@ a back link instead. Section controls still render in `PaneControlShell`. Each s
 A section that belongs to a provider goal sets `ProviderGroup` to that `IProviderGroup.Id`, in the
 owning pane's own section class (Weather places uses Weather, News sources uses News, and Traffic
 cameras uses Traffic). While that group and the Providers section are registered, the section leaves
-the index and appears as a link row (icon, title and summary) in the group's card on Providers, even
-when all of the group's providers are off; a group with nested sections but no providers still shows its card.
+the index and appears as a link row (icon, title and summary) in the group's card on Providers, where
+owners set up the group's providers; a group with nested sections but no providers still shows its card.
+Provider rows show the provider's name and description, with no on/off switch: configuring something in
+the group's sections is the setup. Only providers registered with `IntegrationProvider.RequiresSetup`
+(GitHub Copilot and embeddings) get a **Set up** or **Remove** action in their row.
 The nested page's phone back link reads "‹ Providers" and points at the group's card
 (`SettingsPaneView.ProviderGroupHref`), the desktop index marks Providers as current, and a
 breadcrumb reads Settings › Providers › *section*. A section whose group isn't registered stays
@@ -71,7 +74,7 @@ contributes the commands shown on Today. An unreadable requirement is not eviden
 owner has no sources. Use `UserFeatureRequirement.Never` for sections that don't configure a source.
 
 To contribute to Get started, implement `IOnboardingSource` on the owning Settings section. Return
-the existing setup and recovery destinations, any per-owner provider opt-ins needed to use them,
+the existing setup and recovery destinations, any providers that still need **Set up** to use them,
 and a count from saved state. Provider metadata can advertise setup capabilities without opening
 a connection. The landing owns the presentation and does not fetch content or grant account access.
 

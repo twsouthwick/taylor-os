@@ -57,7 +57,7 @@ public sealed class OnboardingTabTests
 
         await fixture.Providers.Received(1).SetEnabledAsync(FeedIntegration.Id, true, Arg.Any<CancellationToken>());
         Assert.Equal("./settings/news", pane.Find(".onboarding-cards a").GetAttribute("href"));
-        Assert.Contains("Fixture feeds is enabled.", pane.Find(".onboarding-progress").TextContent);
+        Assert.Contains("Fixture feeds is set up.", pane.Find(".onboarding-progress").TextContent);
         Assert.Contains("0 sources added", pane.Find(".onboarding-progress").TextContent);
         Assert.Empty(pane.FindAll(".onboarding-welcome a"));
     }
@@ -77,7 +77,7 @@ public sealed class OnboardingTabTests
         Assert.Equal("2 sources added", pane.Find(".onboarding-progress").TextContent.Trim());
         var offline = pane.Find("section[aria-labelledby=onboarding-recover-offline]");
         Assert.Contains("Your saved account is still here", offline.TextContent);
-        Assert.Equal("Enable Fixture connections", offline.QuerySelector("button")!.TextContent.Trim());
+        Assert.Equal("Set up Fixture connections", offline.QuerySelector("button")!.TextContent.Trim());
         Assert.Equal("./settings/accounts#account-offline", offline.QuerySelector("a")!.GetAttribute("href"));
         Assert.Equal("./settings/accounts#account-repair",
             pane.Find("section[aria-labelledby=onboarding-recover-repair] a").GetAttribute("href"));

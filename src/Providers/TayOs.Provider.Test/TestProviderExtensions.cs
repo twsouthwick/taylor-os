@@ -39,7 +39,7 @@ public static class TestProviderExtensions
                 .AddFeatureProvider<IAccountFeatureContext, TestMailLink>()
                 .AddFeatureProvider<IAccountFeatureContext, TestCalendarLink>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ILocalAccountSource, TestAccounts>());
-            services.AddSingleton(new ProviderAccountStateQuery(TestAccounts.Query) { RequiredProviderOptIn = TestAccounts.Kind.Id });
+            services.AddSingleton(new ProviderAccountStateQuery(TestAccounts.Query));
             return builder;
         }
     }

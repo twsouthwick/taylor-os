@@ -6,7 +6,8 @@ internal sealed class UserEmbeddingGenerator(ITayOsUser user, IEmbeddingGenerato
     internal static IntegrationProvider Provider { get; } = new("embeddings", "Embeddings")
     {
         Description = "Search saved content by meaning, not just keywords.",
-        Capabilities = [typeof(IEmbeddingGenerator<string, Embedding<float>>)]
+        Capabilities = [typeof(IEmbeddingGenerator<string, Embedding<float>>)],
+        RequiresSetup = true
     };
 
     public async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> values,

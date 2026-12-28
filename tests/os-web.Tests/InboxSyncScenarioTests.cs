@@ -192,7 +192,6 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
 
         // A calendar-only grant binds no Inbox feature.
         var user = test.Alice;
-        await user.Providers.SetEnabledAsync(ConnectedAccountProviders.Graph, true, default);
         var accounts = test.Alice.AccountConnections();
         Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,

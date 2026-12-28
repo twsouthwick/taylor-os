@@ -70,3 +70,24 @@
     flex: none;
     color: var(--text-muted);
 }
+
+.provider-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    min-block-size: var(--touch-target);
+    padding: .2rem .5rem;
+    border-block-end: 1px solid var(--control-border, GrayText);
+}
+
+.provider-row__copy {
+    display: grid;
+    flex: 1 1 16rem;
+    overflow-wrap: anywhere;
+}
+
+.provider-row__description, .provider-row__status {
+    font-size: .875rem;
+}

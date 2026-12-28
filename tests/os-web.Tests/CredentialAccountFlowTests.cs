@@ -74,9 +74,6 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
         using (var denied = await PostAsync(aliceBrowser, Connect, Address, OldSecret, antiforgery: false))
             Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
-        await AssertOutcomeAsync(aliceBrowser, Connect, Address, OldSecret, "provider-disabled");
-        Assert.Equal(0, server.Requests);
-        await user.Providers.SetEnabledAsync(ProviderId, true, default);
         await AssertOutcomeAsync(aliceBrowser, Connect, "https://127.0.0.1/hidden", OldSecret, "credential-invalid");
         Assert.Equal(0, server.Requests);
         await AssertOutcomeAsync(aliceBrowser, Connect, Address, "rejected", "credential-verification-failed");
