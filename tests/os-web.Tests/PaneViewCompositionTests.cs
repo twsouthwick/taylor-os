@@ -223,7 +223,8 @@ public sealed class PaneViewCompositionTests
         Assert.Equal("Switch pane", trigger.QuerySelector(".visually-hidden")!.TextContent.Trim());
         Assert.Equal("◷", trigger.QuerySelector(".pane-chip-icon[aria-hidden=true]")!.TextContent);
         Assert.NotNull(trigger.QuerySelector("svg.pane-chip-chevron[aria-hidden=true]"));
-        Assert.Empty(shell.FindAll("a.header-status"));
+        Assert.Empty(shell.FindAll(".header-status"));
+        Assert.Empty(shell.FindAll(".picker-status"));
 
         await trigger.ClickAsync(new());
         Assert.Equal("true", shell.Find(".pane-list-toggle").GetAttribute("aria-expanded"));
@@ -287,7 +288,7 @@ public sealed class PaneViewCompositionTests
         Assert.Equal("./queue", status.GetAttribute("href"));
         var pickerStatus = shell.Find(".pane-picker a.picker-status");
         Assert.Equal("./queue", pickerStatus.GetAttribute("href"));
-        Assert.Equal("Queue", pickerStatus.FirstElementChild!.TextContent);
+        Assert.Equal("Queue: 0 running / 1 queued", pickerStatus.GetAttribute("aria-label"));
         Assert.Equal("0 running / 1 queued", pickerStatus.QuerySelector(".picker-status-detail")!.TextContent);
 
         await shell.Find(".pane-list-toggle").ClickAsync(new());
@@ -303,6 +304,11 @@ public sealed class PaneViewCompositionTests
         Assert.True(shell.Find(".picker-status").HasAttribute("blazor:onclick:preventDefault"));
         await shell.Find(".picker-status").ClickAsync(new());
         Assert.True(shell.Find("#pane-list").HasAttribute("hidden"));
+
+        shell.Render(p => p.Add(c => c.WorkItems, [item with { Status = WorkItemStatus.Completed }]));
+        Assert.Empty(shell.FindAll(".header-status"));
+        Assert.Empty(shell.FindAll(".picker-status"));
+        Assert.Contains(shell.FindAll("#pane-list a"), link => link.GetAttribute("href") == "./queue");
     }
 
     [Fact]
