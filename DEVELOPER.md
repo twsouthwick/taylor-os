@@ -1515,11 +1515,15 @@ Outside Development, the app also requires `DataProtection__CertificatePath` (an
   `host.Features.Get<T>()` (`null` if absent). Use the grant-aware account binding below for
   provider account capabilities. **Feature presence is not authorization:** check the grant,
   revision and required approval when committing a write.
+- **Check opt-in at dispatch.** Call [`user.Providers.RequireEnabledAsync(registration, ct)`](src/TayOs.Core/Services/IntegrationProviders.cs)
+  immediately before dispatching to a provider, even from a previously bound feature. This makes
+  Settings changes take effect without rebinding. See [Open-Meteo's forecast feature](src/Providers/TayOs.Provider.OpenMeteo/OpenMeteoProvider.cs)
+  and [registering integrations](#registering-integrations).
 
 | Core context → host | Binding and lookup | Working example |
 | --- | --- | --- |
 | [`IUserFeatureContext`](src/TayOs.Core/Services/ITayOsUser.cs) → `ITayOsUser` | Publish owner-bound features on `Host.Features`; use `Watch(ChangeTopic)` to include an owner topic in the user's change token. | [News user link](src/TayOs.News/UserFeedsLink.cs) and [registration](src/TayOs.News/FeedSourceBinder.cs) |
-| [`IAccountFeatureContext`](src/TayOs.Core/Accounts/AccountProviders.cs) → [`IConnectedAccount`](src/TayOs.Core/Services/ConnectedAccounts.cs) | Match your exact row with `ProviderRow<TRow>()`, then use `Bind<T>(create)` to publish only when allowed and the factory returns a feature. Map each capability with [`AddAccountScopes` or `AddCredentialAccountAccess`](src/TayOs.Plugins/TayOsBuilder.cs); readers use `account.Features.Get<T>()`. | [Google binding](src/Providers/TayOs.Provider.Google/GoogleAccountProvider.cs) and [OAuth scopes](src/Providers/TayOs.Provider.Google/GoogleExtensions.cs); [CalDAV binding](src/Providers/TayOs.Provider.CalDav/CalDavAccountProvider.cs) and [credential access](src/Providers/TayOs.Provider.CalDav/CalDavExtensions.cs) |
+| [`IAccountFeatureContext`](src/TayOs.Core/Accounts/AccountProviders.cs) → [`IConnectedAccount`](src/TayOs.Core/Services/ConnectedAccounts.cs) | Match your exact row with `ProviderRow<TRow>()`, then use `Bind<T>(create)` to publish only when allowed and the factory returns a feature. Map each capability with [`AddAccountScopes` or `AddCredentialAccountAccess`](src/TayOs.Plugins/TayOsBuilder.cs). A decorator can use `Deny<T>()` to remove a bound feature and record the denial for `account.IsNotAllowed<T>()`. | [Google binding](src/Providers/TayOs.Provider.Google/GoogleAccountProvider.cs) and [OAuth scopes](src/Providers/TayOs.Provider.Google/GoogleExtensions.cs); [CalDAV binding](src/Providers/TayOs.Provider.CalDav/CalDavAccountProvider.cs) and [credential access](src/Providers/TayOs.Provider.CalDav/CalDavExtensions.cs) |
 | [`IFeedFeatureContext`](src/TayOs.Core/Feeds/FeedSources.cs) → `IFeedSource` | Publish features only for supported kinds and when any required credential is present. Fetch through the host-provided `FetchAsync(FeedValidators? validators, CancellationToken ct)` to preserve its SSRF and credential checks. When `IsPreview` is true, do not read or write stored provider state. | [RSS/OPML binding](src/Providers/TayOs.Provider.Rss/RssFeedProvider.cs) and [registration](src/Providers/TayOs.Provider.Rss/RssExtensions.cs) |
 | [`IWeatherPlaceFeatureContext`](src/TayOs.Core/Weather/WeatherProviders.cs) → `IWeatherPlace` | Use `Host.Latitude` and `Host.Longitude` to publish features only where supported. Look up capabilities on the place's `Features`. | [NOAA radar and alert links](src/Providers/TayOs.Provider.Noaa/NoaaPlaceLinks.cs) and [registration](src/Providers/TayOs.Provider.Noaa/NoaaExtensions.cs) |
 
@@ -1810,9 +1814,8 @@ provider ID.
 
 ### Adding a provider assembly
 
-Add a provider link as described in
-[Feature hosts and feature chains](#feature-hosts-and-feature-chains). Connected accounts use the
-`IAccountFeatureContext` chain and feed sources the `IFeedFeatureContext` chain.
+Use the [provider feature API quick reference](#provider-feature-api-quick-reference) to choose and
+register a link for your host.
 
 Create the provider as a class library referencing `TayOs.Core` and `TayOs.Plugins`
 (plus any necessary provider SDK packages). Put it in `src/Providers/` and name it `TayOs.Provider.<Source>` when it serves one module,
