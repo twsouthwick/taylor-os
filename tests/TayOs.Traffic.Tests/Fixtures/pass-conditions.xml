@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:a10="http://www.w3.org/2005/Atom" version="2.0"><channel>
+  <item><guid>2</guid><title>Second Pass</title><link>https://wsdot.com/travel/real-time/mountainpasses/second</link>
+    <pubDate>Tue, 29 Dec 2026 01:03:56 -0800</pubDate>
+    <description><![CDATA[<strong>Second Pass</strong><br/>12/29/2026 1:03 AM<br/><br/><strong>Eastbound</strong><br/>Closed for the season<br/><br/><strong>Westbound</strong><br/>No restrictions.<br/><br/>]]></description></item>
+  <item><guid>1</guid><title>First Pass</title><link>https://wsdot.com/travel/real-time/mountainpasses/first</link>
+    <a10:updated>2026-12-29T01:00:00-08:00</a10:updated>
+    <description><![CDATA[<strong>First Pass</strong><br/>12/29/2026 1:00 AM<br/><br/><strong>Temperature:</strong>&nbsp;23&deg;F<br/><br/><strong>Northbound</strong><br/>Chains required<br/><br/><strong>Southbound</strong><br/>No restrictions<br/><br/><strong>Conditions:</strong><br/>Packed <em>snow</em> &amp; ice.<br/><br/><strong>Weather:</strong><br/>Overcast.<br/><br/>]]></description></item>
+  <item><guid>3</guid><title>Third Pass</title><link>https://wsdot.com/travel/real-time/mountainpasses/third</link>
+    <a10:updated>2026-12-29T01:00:00-08:00</a10:updated><description><![CDATA[<strong>Conditions:</strong><br/>Snow.]]></description></item>
+  <item><guid>5</guid><title>Fourth Pass</title><link>https://wsdot.com/travel/real-time/mountainpasses/fourth</link>
+    <a10:updated>2026-12-29T01:00:00-08:00</a10:updated><description><![CDATA[<strong>Conditions:</strong><br/>Wet.]]></description></item>
+  <item><guid>6</guid><title>Beyond 60 km</title><link>https://wsdot.com/travel/real-time/mountainpasses/fifth</link>
+    <a10:updated>2026-12-29T01:00:00-08:00</a10:updated><description><![CDATA[<strong>Conditions:</strong><br/>Wet.]]></description></item>
+  <item><guid>7</guid><title>Invalid Coordinates</title><link>https://wsdot.com/travel/real-time/mountainpasses/invalid</link>
+    <a10:updated>2026-12-29T01:00:00-08:00</a10:updated><description><![CDATA[<strong>Conditions:</strong><br/>Wet.]]></description></item>
+</channel></rss>

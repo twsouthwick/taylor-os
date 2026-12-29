@@ -15,6 +15,7 @@ public sealed class SkiPaneView : ControlPaneView<SkiTab>, IPaneView
 
     public PaneVisibility Visibility => PaneVisibility.WhenUserHas<ISkiResort>(RefreshResortsAsync);
     public PaneDestination? SetupDestination => SkiResortsSection.Destination();
+    public IEnumerable<PaneControl> TodayControls => [PaneControl.For<SkiTodayCard>("ski-today", PaneRegion.Side)];
 
     internal static Task RefreshResortsAsync(ITayOsUser user, CancellationToken ct) =>
         user.Features.Get<IUserSkiResorts>() is { } resorts ? resorts.ListAsync(ct) : Task.CompletedTask;

@@ -8,6 +8,8 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Layout;
+using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
 using TayOs.Services;
@@ -19,6 +21,203 @@ namespace TayOs.Panes.Tests.Ski;
 public sealed class SkiTabTests
 {
     private static readonly Guid OwnerId = Guid.NewGuid();
+    private static readonly DateTimeOffset Today = new(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("forecast", "15 cm new snow in the next 24 h")]
+    [InlineData("depth", "24 h snow depth gain: 15 cm")]
+    [InlineData("avalanche", "Avalanche danger considerable")]
+    [InlineData("restriction", "Stevens Pass restricted (Eastbound)")]
+    [InlineData("closure", "Stevens Pass closed")]
+    public async Task TodayHighlightsEachNotableCondition(string trigger, string expected)
+    {
+        var resort = Resort(1, "Crystal Mountain", null, null);
+        AddTodayTrigger(resort, trigger);
+        var inputs = new SkiInputsFake { Unit = SkiElevationUnit.Metres, Resorts = { resort } };
+        await using var context = CreateContext(inputs);
+
+        var today = RenderTodayContribution(context);
+
+        var link = Assert.Single(today.FindAll(".ski-today li a"));
+        Assert.Equal($"Crystal Mountain: {expected}", link.TextContent);
+        Assert.Equal("./ski", link.GetAttribute("href"));
+    }
+
+    [Fact]
+    public async Task TodayCombinesTriggersIntoOneLinePerResortInOwnerUnits()
+    {
+        var resort = Resort(1, "Crystal Mountain", null, null);
+        foreach (var trigger in new[] { "forecast", "depth", "avalanche", "closure" })
+            AddTodayTrigger(resort, trigger);
+        var second = Resort(3, "Whistler", null, null);
+        AddTodayTrigger(second, "forecast");
+        var inputs = new SkiInputsFake
+        {
+            Unit = SkiElevationUnit.Feet,
+            Resorts = { resort, Resort(2, "No report", null, null), second },
+        };
+        await using var context = CreateContext(inputs);
+
+        var today = RenderTodayContribution(context);
+
+        Assert.Equal([
+            "Crystal Mountain: 6 in new snow in the next 24 h · 24 h snow depth gain: 6 in · Avalanche danger considerable · Stevens Pass closed",
+            "Whistler: 6 in new snow in the next 24 h",
+        ], today.FindAll(".ski-today li").Select(line => line.TextContent));
+    }
+
+    [Fact]
+    public async Task TodayOmitsMissingBelowThresholdAndNonCurrentReports()
+    {
+        var calm = Resort(1, "Calm", null, null);
+        calm.Features.Set<ISnowForecastFeature>(new Forecast(new(Today, Today, Today.AddDays(1), 14.99, 50, [], null)));
+        var depth = Substitute.For<ISnowDepthFeature>();
+        depth.ReadSnowDepthAsync(Arg.Any<CancellationToken>()).Returns(new SnowDepthReport(new(2026, 12, 28), 100, null, 14.99, 40));
+        calm.Features.Set(depth);
+        calm.Features.AddKeyed<IAvalancheDangerFeature>("moderate", TodayDanger(AvalancheDangerLevel.Moderate));
+        calm.Features.AddKeyed<IAvalancheDangerFeature>("expired", TodayDanger(AvalancheDangerLevel.High, end: Today));
+        calm.Features.AddKeyed<IAvalancheDangerFeature>("future", TodayDanger(AvalancheDangerLevel.Extreme, start: Today.AddHours(1)));
+        var roads = Substitute.For<IPassConditionsFeature>();
+        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([
+            TodayPass(PassRestrictionKind.None), TodayPass(PassRestrictionKind.Closed) with { IsStale = true },
+        ]));
+        calm.Features.Set(roads);
+        var expired = Resort(2, "Expired", null, null);
+        expired.Features.Set<ISnowForecastFeature>(new Forecast(new(Today.AddDays(-1), Today.AddDays(-1), Today, 50, null, [], null)));
+        await using var context = CreateContext(new SkiInputsFake { Resorts = { calm, expired, Resort(3, "No features", null, null) } });
+
+        var today = RenderTodayContribution(context);
+
+        Assert.Empty(today.FindAll(".ski-today"));
+    }
+
+    [Fact]
+    public async Task TodayIgnoresOffAndUnavailableFeaturesWithoutHidingAnIndependentTrigger()
+    {
+        var resort = Resort(1, "Crystal Mountain", null, null);
+        var forecast = Substitute.For<ISnowForecastFeature>();
+        forecast.ReadAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<SnowForecast?>(new SnowForecastUnavailableException()));
+        resort.Features.Set(forecast);
+        var depth = Substitute.For<ISnowDepthFeature>();
+        depth.ReadSnowDepthAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<SnowDepthReport>(new ProviderDisabledException("Station")));
+        resort.Features.Set(depth);
+        var roads = Substitute.For<IPassConditionsFeature>();
+        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([], NeedsSetup: true));
+        resort.Features.Set(roads);
+        AddTodayTrigger(resort, "avalanche");
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("high", TodayDanger(AvalancheDangerLevel.High));
+        await using var context = CreateContext(new SkiInputsFake { Resorts = { resort } });
+
+        var today = RenderTodayContribution(context);
+
+        Assert.Equal("Crystal Mountain: Avalanche danger high", today.Find(".ski-today li").TextContent);
+    }
+
+    [Fact]
+    public async Task TodayExpiresAnAvalancheRatingAndRefreshesPassesWithoutLeavingThePage()
+    {
+        var resort = Resort(1, "Crystal Mountain", null, null);
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", TodayDanger(AvalancheDangerLevel.High, end: Today.AddMinutes(2)));
+        var roads = Substitute.For<IPassConditionsFeature>();
+        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([]));
+        resort.Features.Set(roads);
+        await using var context = CreateContext(new SkiInputsFake { Resorts = { resort } });
+        var clock = (FakeTimeProvider)context.Services.GetRequiredService<TimeProvider>();
+
+        var today = RenderTodayContribution(context);
+        Assert.Contains("Avalanche danger high", today.Find(".ski-today li").TextContent);
+        await today.InvokeAsync(() => clock.Advance(TimeSpan.FromMinutes(2)));
+        today.WaitForAssertion(() => Assert.Empty(today.FindAll(".ski-today")));
+
+        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([TodayPass(PassRestrictionKind.Closed)]));
+        await today.InvokeAsync(() => clock.Advance(TimeSpan.FromMinutes(8)));
+        today.WaitForAssertion(() => Assert.Equal("Crystal Mountain: Stevens Pass closed", today.Find(".ski-today li").TextContent));
+    }
+
+    [Theory]
+    [InlineData(22)]
+    [InlineData(null)]
+    public async Task TodayDoesNotHighlightOldOrUndatedSnowDepthGains(int? day)
+    {
+        var resort = Resort(1, "Crystal Mountain", null, null);
+        var depth = Substitute.For<ISnowDepthFeature>();
+        depth.ReadSnowDepthAsync(Arg.Any<CancellationToken>())
+            .Returns(new SnowDepthReport(day is { } date ? new(2026, 12, date) : null, 120, null, 40, null));
+        resort.Features.Set(depth);
+        await using var context = CreateContext(new SkiInputsFake { Resorts = { resort } });
+
+        Assert.Empty(RenderTodayContribution(context).FindAll(".ski-today"));
+    }
+
+    [Fact]
+    public async Task TodayDoesNotRestoreARemovedResortWhenTheInitialReadFinishesLate()
+    {
+        var resort = Resort(1, "Removed", null, null);
+        var pending = new TaskCompletionSource<SnowForecast?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var forecast = Substitute.For<ISnowForecastFeature>();
+        forecast.ReadAsync(Arg.Any<CancellationToken>()).Returns(pending.Task);
+        resort.Features.Set(forecast);
+        var inputs = new SkiInputsFake { Resorts = { resort } };
+        await using var context = CreateContext(inputs);
+
+        var today = RenderTodayContribution(context);
+        Assert.Single(forecast.ReceivedCalls());
+        var retained = Resort(2, "Retained", null, null);
+        AddTodayTrigger(retained, "forecast");
+        inputs.Resorts.Clear();
+        inputs.Resorts.Add(retained);
+        var changes = context.Services.GetRequiredService<FakeOwnerChanges>();
+        await today.InvokeAsync(() => changes.Publish(OwnerId, ISkiResorts.Resort(1)));
+        today.WaitForAssertion(() => Assert.Contains("Retained", today.Find(".ski-today li").TextContent));
+        var renders = today.FindComponent<SkiTodayCard>().RenderCount;
+        pending.SetResult(new(Today, Today, Today.AddDays(1), 50, null, [], null));
+        today.WaitForAssertion(() =>
+        {
+            Assert.True(today.FindComponent<SkiTodayCard>().RenderCount > renders);
+            Assert.Contains("Retained", today.Find(".ski-today li").TextContent);
+        });
+    }
+
+    private static IRenderedComponent<PaneControlShell> RenderTodayContribution(BunitContext context) =>
+        context.Render<PaneControlShell>(p => p.Add(x => x.Title, "Today")
+            .Add(x => x.Context, new PaneViewContext([], null, default, default, OwnerId: OwnerId))
+            .Add(x => x.Controls, ((IPaneView)new SkiPaneView()).TodayControls.ToArray()));
+
+    private static void AddTodayTrigger(ISkiResort resort, string trigger)
+    {
+        switch (trigger)
+        {
+            case "forecast":
+                resort.Features.Set<ISnowForecastFeature>(new Forecast(new(Today, Today, Today.AddDays(1), 15, null, [], null)));
+                break;
+            case "depth":
+                var depth = Substitute.For<ISnowDepthFeature>();
+                depth.ReadSnowDepthAsync(Arg.Any<CancellationToken>()).Returns(new SnowDepthReport(new(2026, 12, 28), 100, null, 15, null));
+                resort.Features.Set(depth);
+                break;
+            case "avalanche":
+                resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", TodayDanger(AvalancheDangerLevel.Considerable));
+                break;
+            case "closure" or "restriction":
+                var roads = Substitute.For<IPassConditionsFeature>();
+                roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([
+                    TodayPass(trigger == "closure" ? PassRestrictionKind.Closed : PassRestrictionKind.Restricted),
+                ]));
+                resort.Features.Set(roads);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(trigger));
+        }
+    }
+
+    private static Danger TodayDanger(AvalancheDangerLevel level, DateTimeOffset? start = null, DateTimeOffset? end = null) =>
+        new(new("Summit", "Fixture Center", level, start ?? Today.AddHours(-1), end ?? Today.AddHours(3), null,
+            new("https://avalanche.example.test/"), new("Fixture Center", new("https://avalanche.example.test/"))));
+
+    private static MountainPassCondition TodayPass(PassRestrictionKind kind) =>
+        new("Stevens Pass", 5, null, null, [new("Eastbound", "Fixture", kind),
+            new("Westbound", "Fixture", kind == PassRestrictionKind.Closed ? kind : PassRestrictionKind.None)],
+            null, Today, new("https://roads.example.test/"), new("Fixture DOT"));
 
     [Fact]
     public async Task WithoutResortsThePaneShowsAnEmptyStateThatOpensSettings()
@@ -177,6 +376,151 @@ public sealed class SkiTabTests
         tab.WaitForAssertion(() => Assert.Equal("Stevens Pass", tab.Find(".ski-resort h3").TextContent.Trim()));
     }
 
+    [Theory]
+    [InlineData(SkiElevationUnit.Feet, new[] { "88 in", "23.8 in", "\u22124 in", "+12 in" }, "Morse Lake station · 5,400 ft · 2.1 mi away · Dec 28")]
+    [InlineData(SkiElevationUnit.Metres, new[] { "224 cm", "605 mm", "\u221210 cm", "+30 cm" }, "Morse Lake station · 1,646 m · 3.3 km away · Dec 28")]
+    public async Task SnowDepthShowsTheStationsMeasurementsInTheOwnersUnitsWithItsSourceCredit(SkiElevationUnit unit, string[] facts,
+        string station)
+    {
+        var report = new SnowDepthReport(new(2026, 12, 28), 88 * 2.54, 23.8 * 25.4, -4 * 2.54, 12 * 2.54);
+        var tab = await RenderSnowDepthAsync(new SnowDepthFake(report), unit);
+
+        var region = tab.Find(".ski-resort__region[data-region=snow-depth]");
+        Assert.Equal("Snow depth", region.QuerySelector("h4")!.TextContent);
+        Assert.Equal(["On the ground", "Snow water equivalent", "Past 24 hours", "Past 7 days"],
+            region.QuerySelectorAll("dt").Select(term => term.TextContent));
+        Assert.Equal(facts, region.QuerySelectorAll("dd").Select(value => value.TextContent));
+        Assert.Equal(station, Normalize(region.QuerySelector(".ski-snow__station")!.TextContent));
+        var credit = region.QuerySelector(".ski-snow__credit a")!;
+        Assert.Equal("Data: USDA NRCS SNOTEL (opens the Morse Lake station's page)", Normalize(region.QuerySelector(".ski-snow__credit")!.TextContent));
+        Assert.Equal("https://wcc.sc.egov.usda.gov/nwcc/site?sitenum=642", credit.GetAttribute("href"));
+        Assert.Equal("noopener noreferrer", credit.GetAttribute("rel"));
+    }
+
+    [Fact]
+    public async Task MissingSnowMeasurementsShowAsUnavailableNotZero()
+    {
+        var tab = await RenderSnowDepthAsync(new SnowDepthFake(new SnowDepthReport(new(2026, 12, 28), null, 0, null, null)), SkiElevationUnit.Metres);
+
+        Assert.Equal(["Unavailable", "0 mm", "Unavailable", "Unavailable"],
+            tab.FindAll("[data-region=snow-depth] dd").Select(value => value.TextContent));
+    }
+
+    [Fact]
+    public async Task ASnowDepthReadThatFailsKeepsTheStationAndCreditAndSaysItsUnavailable()
+    {
+        var tab = await RenderSnowDepthAsync(new SnowDepthFake(new SnowDepthUnavailableException()), SkiElevationUnit.Metres);
+
+        var region = tab.Find("[data-region=snow-depth]");
+        Assert.Equal("Snow depth is unavailable right now.", region.QuerySelector("[data-state=snow-depth-unavailable]")!.TextContent);
+        Assert.Empty(region.QuerySelectorAll("dd"));
+        Assert.StartsWith("Morse Lake station · 1,646 m · 3.3 km away", Normalize(region.QuerySelector(".ski-snow__station")!.TextContent));
+        Assert.NotNull(region.QuerySelector(".ski-snow__credit a"));
+    }
+
+    [Fact]
+    public async Task ASnowDepthProviderTurnedOffAfterLoadingSaysSo()
+    {
+        var tab = await RenderSnowDepthAsync(new SnowDepthFake(new ProviderDisabledException("USDA NRCS SNOTEL")), SkiElevationUnit.Feet);
+
+        Assert.Equal("USDA NRCS SNOTEL isn't set up. Set it up in Settings under Providers before trying again.",
+            tab.Find("[data-state=snow-depth-unavailable]").TextContent);
+    }
+
+    [Fact]
+    public async Task AResortWhoseSnowDepthProviderIsOffLinksToTurnItOn()
+    {
+        var inputs = new SkiInputsFake();
+        var crystal = Resort(1, "Crystal Mountain", 1341, null);
+        crystal.Features.Set<ISnowDepthSetup>(new SnowDepthSetupFake());
+        inputs.Resorts.AddRange([crystal, Resort(2, "Whistler", null, null)]);
+        await using var context = CreateContext(inputs, new SkiSnowDepthCardRegion(), new SkiSnowDepthSetupCardRegion());
+
+        var tab = context.Render<SkiTab>();
+
+        var cards = tab.FindAll(".ski-resort");
+        var region = Assert.Single(cards[0].QuerySelectorAll(".ski-resort__region"));
+        Assert.Equal("snow-depth-setup", region.GetAttribute("data-region"));
+        Assert.Equal("Turn on USDA NRCS SNOTEL to see measured snow depth near this resort.",
+            region.QuerySelector(".ski-snow-setup__text")!.TextContent);
+        var link = region.QuerySelector("a")!;
+        Assert.Equal("./settings/providers", link.GetAttribute("href"));
+        Assert.Equal("Turn on in Settings › Providers", Normalize(link.TextContent));
+        Assert.Empty(cards[1].QuerySelectorAll(".ski-resort__region"));
+    }
+
+    private sealed class SnowDepthSetupFake : ISnowDepthSetup
+    {
+        public string ProviderName => "USDA NRCS SNOTEL";
+    }
+
+    private static async Task<IRenderedComponent<SkiTab>> RenderSnowDepthAsync(SnowDepthFake feature, SkiElevationUnit unit)
+    {
+        var inputs = new SkiInputsFake { Unit = unit };
+        var crystal = Resort(1, "Crystal Mountain", 1341, null);
+        crystal.Features.Set<ISnowDepthFeature>(feature);
+        inputs.Resorts.Add(crystal);
+        var context = CreateContext(inputs, new SkiSnowDepthCardRegion());
+        var tab = context.Render<SkiTab>();
+        await Task.Yield();
+        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll("[data-state=snow-depth-loading]")));
+        return tab;
+    }
+
+    private static string Normalize(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private sealed class SnowDepthFake : ISnowDepthFeature
+    {
+        private readonly SnowDepthReport? _report;
+        private readonly Exception? _failure;
+
+        public SnowDepthFake(SnowDepthReport report) => _report = report;
+        public SnowDepthFake(Exception failure) => _failure = failure;
+
+        public SnowStation Station { get; } = new("Morse Lake", 5400 * 0.3048, 3308, new("https://wcc.sc.egov.usda.gov/nwcc/site?sitenum=642"));
+        public string Attribution => "USDA NRCS SNOTEL";
+
+        public Task<SnowDepthReport> ReadSnowDepthAsync(CancellationToken ct) =>
+            _failure is null ? Task.FromResult(_report!) : Task.FromException<SnowDepthReport>(_failure);
+    }
+
+    [Fact]
+    public async Task AvalancheRatingExpiresWhileThePaneIsOpenAndKeepsTheAuthoritativeLink()
+    {
+        var inputs = new SkiInputsFake();
+        var resort = Resort(1, "Stevens Pass", null, null);
+        var now = new DateTimeOffset(2026, 12, 29, 20, 0, 0, TimeSpan.Zero);
+        var forecast = new Uri("https://center.example/forecasts/#/summit");
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", new Danger(new("Summit Zone", "Fixture Center",
+            AvalancheDangerLevel.Considerable, now.AddHours(-2), now.AddMinutes(1), new(null, null),
+            forecast, new("Fixture Service", new("https://source.example/")))));
+        inputs.Resorts.Add(resort);
+        var clock = new FakeTimeProvider(now);
+        await using var context = CreateContext(inputs, new AvalancheDangerRegion());
+        context.Services.AddSingleton<TimeProvider>(clock);
+
+        var tab = context.Render<SkiTab>();
+        var region = tab.Find("[data-region=avalanche-danger]");
+        Assert.Contains("3 - Considerable", region.TextContent);
+        Assert.Contains("Summit Zone · Fixture Center", region.TextContent);
+        Assert.Contains("Avalanche warning", region.TextContent);
+        Assert.Equal(2, region.QuerySelectorAll("time").Length);
+        Assert.NotNull(region.QuerySelector(".avalanche-danger__swatch"));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        tab.WaitForAssertion(() =>
+        {
+            var expired = tab.Find("[data-region=avalanche-danger]");
+            Assert.Contains("Last rating: 3 - Considerable", expired.TextContent);
+            Assert.Contains("Stale forecast", expired.TextContent);
+            Assert.DoesNotContain("Avalanche warning", expired.TextContent);
+            Assert.Null(expired.QuerySelector(".avalanche-danger__swatch"));
+            Assert.Equal(forecast.AbsoluteUri, expired.QuerySelector("a")!.GetAttribute("href"));
+            Assert.Contains("Fixture Service", expired.TextContent);
+        });
+    }
+
     private static TestResort Resort(long id, string name, double? elevation, Uri? link) =>
         new(id, name, 47, -121, elevation, link, new FeatureCollection(), NullChangeToken.Singleton);
 
@@ -188,8 +532,8 @@ public sealed class SkiTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         context.Services.AddLogging().AddSingleton<ISkiPaneInputs>(inputs)
             .AddSingleton(failures)
-            .AddSingleton<TimeProvider>(new FakeTimeProvider())
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
+            .AddSingleton<TimeProvider>(new FakeTimeProvider(Today))
+            .AddSingleton(new PaneRoutes([new SkiPaneView(), new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection(), new ProvidersSection()])]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);
         foreach (var region in regions)
@@ -201,7 +545,61 @@ public sealed class SkiTabTests
     private sealed record TestResort(long Id, string Name, double Latitude, double Longitude, double? Elevation, Uri? Link,
         IFeatureCollection Features, IChangeToken ChangeToken) : ISkiResort;
 
+    [Fact]
+    public async Task AWarningFollowsItsOwnDatesAndAHomepageFallbackIsNotCalledTheForecast()
+    {
+        var inputs = new SkiInputsFake();
+        var resort = Resort(1, "Stevens Pass", null, null);
+        var now = new DateTimeOffset(2026, 12, 29, 20, 0, 0, TimeSpan.Zero);
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", new Danger(new("Summit Zone", "Fixture Center",
+            AvalancheDangerLevel.NoRating, now.AddHours(-2), now.AddHours(10), new(now.AddMinutes(30), now.AddHours(2)),
+            new("https://center.example/"), new("Fixture Service", new("https://source.example/"))) { LinksToCenterSite = true }));
+        inputs.Resorts.Add(resort);
+        var clock = new FakeTimeProvider(now);
+        await using var context = CreateContext(inputs, new AvalancheDangerRegion());
+        context.Services.AddSingleton<TimeProvider>(clock);
+
+        var tab = context.Render<SkiTab>();
+        var region = tab.Find("[data-region=avalanche-danger]");
+        Assert.DoesNotContain("Avalanche warning", region.TextContent);
+        var link = region.QuerySelector("a")!;
+        Assert.Equal("Avalanche center site", link.TextContent.Trim());
+        Assert.Equal("Fixture Center site for Summit Zone", link.GetAttribute("aria-label"));
+
+        clock.Advance(TimeSpan.FromMinutes(30));
+        tab.WaitForAssertion(() => Assert.Contains("Avalanche warning", tab.Find("[data-region=avalanche-danger]").TextContent));
+        clock.Advance(TimeSpan.FromMinutes(90));
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Avalanche warning", tab.Find("[data-region=avalanche-danger]").TextContent));
+    }
+
+    [Fact]
+    public async Task AnOptInStoreFailureShowsTheForecastAsUnavailableAndKeepsTheCard()
+    {
+        var inputs = new SkiInputsFake();
+        var resort = Resort(1, "Stevens Pass", null, null);
+        var failing = Substitute.For<IAvalancheDangerFeature>();
+        failing.ReadAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<IReadOnlyList<AvalancheDanger>>(new TimeoutException()));
+        resort.Features.AddKeyed("fixture", failing);
+        inputs.Resorts.Add(resort);
+        await using var context = CreateContext(inputs, new AvalancheDangerRegion());
+        context.Services.AddSingleton(TimeProvider.System);
+        context.Services.GetRequiredService<IPaneFailures>().IsTransient(Arg.Any<Exception>())
+            .Returns(call => call.Arg<Exception>() is TimeoutException);
+
+        var tab = context.Render<SkiTab>();
+
+        tab.WaitForAssertion(() => Assert.Contains("Avalanche forecast data is temporarily unavailable.",
+            tab.Find("[data-region=avalanche-danger]").TextContent));
+        Assert.Equal("Stevens Pass", tab.Find(".ski-resort h3").TextContent.Trim());
+    }
+
     private sealed record SnowFeature(int Centimetres);
+
+    private sealed record Danger(AvalancheDanger Forecast) : IAvalancheDangerFeature
+    {
+        public Task<IReadOnlyList<AvalancheDanger>> ReadAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<AvalancheDanger>>([Forecast]);
+    }
 
     private sealed class Forecast(SnowForecast? report) : ISnowForecastFeature
     {

@@ -1,0 +1,93 @@
+.ski-cameras__title {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.ski-cameras__state {
+    margin: 0.5rem 0 0;
+}
+
+.ski-cameras__retry {
+    min-height: var(--touch-target);
+    margin-left: 0.5rem;
+}
+
+.ski-cameras__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+    gap: 0.75rem;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ski-camera {
+    min-width: 0;
+}
+
+.ski-camera__snapshot {
+    margin: 0;
+}
+
+.ski-camera__snapshot img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+}
+
+.ski-camera__age {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.3rem;
+    font-size: 0.85rem;
+}
+
+.ski-camera__missing {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 4 / 3;
+    margin: 0;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-small);
+}
+
+.ski-camera__name {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 0.5rem;
+    margin: 0.3rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.ski-camera__distance {
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.ski-camera__credit,
+.ski-cameras__settings {
+    margin: 0.25rem 0 0;
+    font-size: 0.85rem;
+}
+
+.ski-cameras__settings a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
