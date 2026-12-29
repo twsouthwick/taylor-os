@@ -54,17 +54,20 @@ public sealed class TodayPaperCurationTests
 
         var edition = await ReadAsync(services, user);
 
-        Assert.Equal("Today in Pacific", Assert.Single(edition.Agenda.Items).Event.Title);
-        Assert.Contains(edition.Agenda.Notices, notice => notice.State == PaperSourceState.Stale);
-        Assert.Contains(edition.Agenda.Notices, notice => notice.State == PaperSourceState.Failed);
-        Assert.Equal(["Current summary", null, null], edition.Correspondence.Items.Select(story => story.SavedSummary));
-        Assert.Same(edition.Correspondence.Items[0], edition.Lead);
-        Assert.Contains(edition.Correspondence.Notices, notice => notice.State == PaperSourceState.Stale);
-        Assert.Equal(PaperSourceState.Failed, Assert.Single(edition.Reports.Notices).State);
+        Assert.Equal(["agenda", "mail", "news"], edition.Sections.Select(section => section.Descriptor.Id));
+        var agenda = edition.Sections[0].Content;
+        var inboxSection = edition.Sections[1].Content;
+        Assert.Equal("Today in Pacific", Assert.IsType<PaperAppointment>(Assert.Single(agenda.Items)).Event.Title);
+        Assert.Contains(agenda.Notices, notice => notice.State == PaperSourceState.Stale);
+        Assert.Contains(agenda.Notices, notice => notice.State == PaperSourceState.Failed);
+        Assert.Equal(["Current summary", null, null], inboxSection.Items.Cast<PaperCorrespondence>().Select(story => story.SavedSummary));
+        Assert.Same(inboxSection.Items[0], edition.Lead);
+        Assert.Contains(inboxSection.Notices, notice => notice.State == PaperSourceState.Stale);
+        Assert.Equal(PaperSourceState.Failed, Assert.Single(edition.Sections[2].Content.Notices).State);
     }
 
     [Fact]
-    public async Task SourcesFromModulesThatArentInstalledAreDisabledAndCalendarAccessGapsComeFromTheHost()
+    public async Task OnlyRegisteredSectionsAreIncludedAndCalendarAccessGapsComeFromTheHost()
     {
         var calendar = Substitute.For<ICalendarAgenda>();
         calendar.ReadAsync(default).Returns([]);
@@ -80,14 +83,13 @@ public sealed class TodayPaperCurationTests
         var empty = await ReadAsync(none);
         var agenda = await ReadAsync(calendarOnly, user);
 
-        Assert.Equal(PaperSourceState.Disabled, Assert.Single(empty.Agenda.Notices).State);
-        Assert.Equal(PaperSourceState.Disabled, Assert.Single(empty.Correspondence.Notices).State);
-        Assert.Equal(PaperSourceState.Disabled, Assert.Single(empty.Reports.Notices).State);
+        Assert.Empty(empty.Sections);
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Weather is disabled."), Assert.Single(empty.Weather.Notices));
         Assert.Null(empty.Lead);
+        var section = Assert.Single(agenda.Sections);
+        Assert.Equal("agenda", section.Descriptor.Id);
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "Calendar access is missing for Mail only."),
-            Assert.Single(agenda.Agenda.Notices));
-        Assert.Equal(PaperSourceState.Disabled, Assert.Single(agenda.Correspondence.Notices).State);
+            Assert.Single(section.Content.Notices));
     }
 
     [Fact]
@@ -118,7 +120,6 @@ public sealed class TodayPaperCurationTests
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "No default weather place is saved."), Assert.Single(missing.Weather.Notices));
         Assert.Empty(failed.Weather.Items);
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Failed, "The weather forecast could not be loaded."), Assert.Single(failed.Weather.Notices));
-        Assert.Equal(PaperSourceState.Disabled, Assert.Single(failed.Correspondence.Notices).State);
     }
 
     [Fact]
@@ -160,59 +161,6 @@ public sealed class TodayPaperCurationTests
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
     }
 
-    [Theory]
-    [InlineData(1, "Saved email")]
-    [InlineData(2, "Saved report")]
-    public void ReadsLegacyStoryShapesAndNumericLeadWithoutContributors(int section, string title)
-    {
-        var result = JsonSerializer.Deserialize<JobResult>($$$"""
-            {"todayPaper":{
-              "PreparedAt":"2026-12-22T01:30:00Z","ZoneId":"UTC","ZoneNotice":null,
-              "Agenda":{"Items":[],"Notices":[]},
-              "Mail":{"Items":[{
-                "Facts":{"MailboxAlias":"office","MailboxName":"Office","MessageId":"id","ContentVersion":2,
-                  "Sender":"Sam","Subject":"Saved email","ReceivedAt":"2026-12-21T20:00:00Z","WebLink":null},
-                "SavedSummary":"Saved summary","FullText":{"State":0,"Text":"Saved body"}}],"Notices":[]},
-              "News":{"Items":[{"Statements":[{"Text":"Saved report","ArticleIds":["article"]}],
-                "Sources":[{"Id":"article","Url":"https://example.com/report","Publisher":"Ledger","ExcerptOnly":true,
-                  "ContentHash":"hash","RetrievedAtUtc":"2026-12-21T20:00:00Z"}],"ConflictingReports":false}],"Notices":[]},
-              "Lead":{"Section":{{{section}}},"Index":0},
-              "Curation":{"CuratedAt":"2026-12-22T01:40:00Z","Standfirst":"Saved edition","Layout":1}
-            }}
-            """);
-
-        var edition = TodayPaperSnapshot.ReadEdition(result)!;
-        var correspondence = Assert.Single(edition.Correspondence.Items);
-        var report = Assert.Single(edition.Reports.Items);
-        Assert.Equal("Saved body", correspondence.FullText!.Text);
-        Assert.Equal("Ledger", Assert.Single(report.Sources).Publisher);
-        Assert.Equal(PaperLayout.DeskEdition, edition.Curation!.Layout);
-        Assert.Equal(title, edition.Lead switch
-        {
-            PaperCorrespondence story => story.Facts.Subject,
-            PaperReport story => Assert.Single(story.Statements).Text,
-            _ => null,
-        });
-    }
-
-    [Fact]
-    public void ReadsPaneIdsFromSectionLinksInEditionsSavedBeforeCanonicalPaths()
-    {
-        var result = JsonSerializer.Deserialize<JobResult>("""
-            {"todayPaper":{
-              "PreparedAt":"2026-12-22T01:30:00Z","ZoneId":"UTC","ZoneNotice":null,"Lead":null,
-              "Curation":{"CuratedAt":"2026-12-22T01:40:00Z","Standfirst":"Saved edition","Layout":0},
-              "Sections":[{"Descriptor":{"Id":"agenda","Label":"Calendar","Order":10,"Presentation":1,"KeepAll":true,
-                "Display":{"Heading":"Today at a glance","Kicker":"On the calendar","LeadLabel":"Calendar","Empty":"None.",
-                  "Link":"./?pane=calendar","LinkLabel":"Open Calendar"}},
-                "Content":{"Items":[],"Notices":[]}}]
-            }}
-            """);
-
-        var section = Assert.Single(TodayPaperSnapshot.ReadEdition(result)!.Sections);
-        Assert.Equal("calendar", section.Descriptor.Display!.PaneId);
-    }
-
     [Fact]
     public async Task CurationLoadsOnlyCurrentNominatedMessagesAndSavesARebuildableSnapshot()
     {
@@ -231,17 +179,18 @@ public sealed class TodayPaperCurationTests
         var outcome = await curation.RunAsync();
 
         var json = System.Text.Json.JsonSerializer.Serialize(outcome.Result);
-        var saved = System.Text.Json.JsonSerializer.Deserialize<JobResult>(json)!.GetSection<TodayPaperSnapshot>(TodayPaperSnapshot.SectionName)!;
-        var curated = saved.ToEdition();
+        var curated = TodayPaperSnapshot.ReadEdition(JsonSerializer.Deserialize<JobResult>(json))!;
         Assert.Equal(Pacific.Id, curated.Zone.Id);
         Assert.Equal(PaperLayout.FrontPage, curated.Curation!.Layout);
-        Assert.Equal(["Review the proofs", "Invoice"], curated.Correspondence.Items.Select(story => story.Facts.Subject));
-        Assert.Same(curated.Correspondence.Items[0], curated.Lead);
-        Assert.Equal(new PaperFullText(PaperFullTextState.Loaded, "Line one\n<b>Line two</b>"), curated.Correspondence.Items[0].FullText);
-        Assert.Equal(PaperFullTextState.Unavailable, curated.Correspondence.Items[1].FullText!.State);
-        Assert.Empty(curated.Reports.Items);
-        Assert.Single(curated.Agenda.Items);
-        Assert.Equal(edition.Agenda.Items[0].Event.Start, curated.Agenda.Items[0].Event.Start);
+        Assert.Equal(edition.Sections.Select(section => section.Descriptor), curated.Sections.Select(section => section.Descriptor));
+        var correspondence = curated.Sections.Single(section => section.Descriptor.Id == "mail").Content.Items.Cast<PaperCorrespondence>().ToArray();
+        Assert.Equal(["Review the proofs", "Invoice"], correspondence.Select(story => story.Facts.Subject));
+        Assert.Same(correspondence[0], curated.Lead);
+        Assert.Equal(new PaperFullText(PaperFullTextState.Loaded, "Line one\n<b>Line two</b>"), correspondence[0].FullText);
+        Assert.Equal(PaperFullTextState.Unavailable, correspondence[1].FullText!.State);
+        Assert.Empty(curated.Sections.Single(section => section.Descriptor.Id == "news").Content.Items);
+        var appointment = Assert.IsType<PaperAppointment>(Assert.Single(curated.Sections.Single(section => section.Descriptor.Id == "agenda").Content.Items));
+        Assert.Equal(Assert.IsType<PaperAppointment>(edition.Sections.Single(section => section.Descriptor.Id == "agenda").Content.Items[0]).Event.Start, appointment.Event.Start);
         Assert.Equal(Forecast, Assert.Single(curated.Weather.Items));
         await curation.Bodies.DidNotReceive().ReadBodyAsync(invoice.Facts.MessageId, Arg.Any<ProviderRequestCheck>(), Arg.Any<CancellationToken>());
         var (prompt, options) = Assert.Single(curation.Chat.Sent);
@@ -290,7 +239,8 @@ public sealed class TodayPaperCurationTests
             _ => throw new AccountProviderException(AccountProviderFailure.Incomplete));
 
         var outcome = await curation.RunAsync();
-        var story = Assert.Single(TodayPaperSnapshot.ReadEdition(outcome.Result)!.Correspondence.Items);
+        var story = Assert.IsType<PaperCorrespondence>(Assert.Single(
+            TodayPaperSnapshot.ReadEdition(outcome.Result)!.Sections.Single(section => section.Descriptor.Id == "mail").Content.Items));
         Assert.Equal(new PaperFullText(PaperFullTextState.Unavailable, "The mail provider couldn't return the full message."), story.FullText);
 
         var invalid = new CurationHost(edition, """{"lead":"x","layout":"frontPage","standfirst":"","standfirstIds":[],"stories":[]}""", [proofs]);

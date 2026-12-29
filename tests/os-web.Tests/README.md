@@ -54,8 +54,9 @@ must not need PostgreSQL or Aspire:
   `SharedCacheRedisTests` and `PostgresFixtureTests`.
 - `TodayPaperPrintTests` also carries `Category=Integration` (and `Browser=Chromium`). It prints The Today Paper
   through headless Chromium with Playwright and reads the PDF with PdfPig. It uses `TAYOS_CHROMIUM`, an installed
-  Chrome or Chromium, or a Playwright browser download; without one it skips locally and fails in CI. PDFs and preview
-  screenshots go to `TAYOS_PRINT_ARTIFACTS`, or `today-paper-print` under the test output.
+  Chrome or Chromium, or a Playwright browser download; without one it skips locally and fails in CI. Its fixtures
+  block external browser requests and exercise Material, Fluent and Cupertino at phone and desktop widths.
+  PDFs and screenshots go to `TAYOS_PRINT_ARTIFACTS`, or `today-paper-print` under the test output.
 - The Weather layout tests (`WeatherOverviewLayoutTests`, `WeatherConditionsLayoutTests`,
   `WeatherHourlyGraphLayoutTests`, `WeatherDailyOutlookLayoutTests` and `WeatherTodayCardLayoutTests`)
   carry the same traits and find Chromium the same way. They lay out bUnit-rendered markup at
