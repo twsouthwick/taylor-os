@@ -192,7 +192,7 @@ public sealed class AgentRunsTab : ControlPane
         }
 
         var draftTree = state.LoadError is null && state is { Page: { } page, Draft: { } draft }
-            ? DraftSubagents.ForDraft(page, draft) : null;
+            ? DraftSubagents.ForDraft(page, draft, state.PriorDraftCards) : null;
 
         yield return PaneControl.For<PrivateAgents, PrivateAgentsData>("private-agents", PaneRegion.Main,
             new(state.LoadError is null ? state.Page : null, state.Draft, state.Selected, state.Approved, state.ConfirmArchive, state.Busy,

@@ -25,9 +25,11 @@ internal static class DraftSubagents
             && current.Draft.Revision > pinnedRevision ? target : null;
     }
 
-    internal static AgentTreeData ForDraft(PrivateAgentsPage page, PrivateAgentDraft draft)
+    internal static AgentTreeData ForDraft(PrivateAgentsPage page, PrivateAgentDraft draft,
+        IReadOnlyList<PrivateAgentCard>? priorCards = null)
     {
-        var saved = page.Agents.FirstOrDefault(card => card.Draft.Id == draft.Id && card.Draft.Revision == draft.Revision);
+        var retained = priorCards ?? [];
+        var saved = page.Agents.Concat(retained).FirstOrDefault(card => card.Draft.Id == draft.Id && card.Draft.Revision == draft.Revision);
         var savedCards = page.Agents.OrderByDescending(card => card == saved).ToArray();
         var trees = new Dictionary<PrivateAgentCard, AgentTreeNode>();
         var uniqueNames = draft.Subagents.GroupBy(pin => pin.FunctionName, StringComparer.Ordinal)
@@ -75,12 +77,43 @@ internal static class DraftSubagents
             }
             var previous = savedCards.Where(card => ContainsPin(card.Subagents, pin))
                 .Select(card => Match(pin, card.Subagents, TreeFor(card).Children)).FirstOrDefault(node => node is not null);
+            if (previous is null && !builtIn
+                && retained.FirstOrDefault(card => PrivateTarget(card) is { } target && SameRevision(target, pin)) is { } exact)
+            {
+                var tree = TreeFor(exact);
+                previous = Refresh(tree, pin, exact.Subagents);
+            }
+            if (previous is null && saved is not null && retained.Contains(saved)
+                && Match(pin, saved.Subagents, TreeFor(saved).Children) is { } old
+                && FindState(pin, saved.Subagents) is { } state)
+            {
+                previous = Refresh(old, pin, state.Subagents, state.Unavailable);
+            }
             return previous is not null ? Rebase(previous, key) with { Editor = draft.Id }
                 : new(key, "Unavailable agent", builtIn, $"{(builtIn ? "Version" : "Revision")} {pin.Revision}", AgentSubagentStatus.NeedsReview)
                 {
                     Reason = "This pin is no longer available. Replace or remove it.",
                     Editor = draft.Id
                 };
+        }
+
+        AgentTreeNode Refresh(AgentTreeNode node, AgentSubagentDraft reference, IReadOnlyList<AgentSubagentState> states,
+            bool wasUnavailable = false)
+        {
+            var available = reference.BuiltInFingerprint is { } fingerprint
+                ? page.BuiltInAgents.Any(card => card.Id == reference.AgentId && card.Version == reference.Revision
+                    && card.Fingerprint == fingerprint)
+                : !wasUnavailable && FindPrivate(page, reference) is not null;
+            var children = node.Children.Select((child, index) =>
+                Refresh(child, states[index].Reference, states[index].Subagents, states[index].Unavailable)).ToArray();
+            var (status, reason) = !available ? (AgentSubagentStatus.NeedsReview, "This pin is no longer available. Replace or remove it.")
+                : children.Any(child => child.Status == AgentSubagentStatus.NeedsReview)
+                    ? (AgentSubagentStatus.NeedsReview, "A subagent needs review.")
+                    : FindUpdate(page, reference, page.BuiltInAgents.FirstOrDefault(card =>
+                        card.Id == reference.AgentId && card.Version == reference.Revision)) is not null
+                        ? (AgentSubagentStatus.UpdateAvailable, "A newer revision or version is available. The draft keeps the pinned one until updated.")
+                        : (AgentSubagentStatus.Current, null);
+            return node with { Children = children, Status = status, Reason = reason };
         }
 
         AgentTreeNode TreeFor(PrivateAgentCard card)
@@ -110,7 +143,11 @@ internal static class DraftSubagents
     };
 
     private static bool ContainsPin(IReadOnlyList<AgentSubagentState> states, AgentSubagentDraft pin) =>
-        states.Any(state => SameRevision(state.Reference, pin) || ContainsPin(state.Subagents, pin));
+        FindState(pin, states) is not null;
+
+    private static AgentSubagentState? FindState(AgentSubagentDraft pin, IReadOnlyList<AgentSubagentState> states) =>
+        states.Select(state => SameRevision(state.Reference, pin) ? state : FindState(pin, state.Subagents))
+            .FirstOrDefault(state => state is not null);
 
     private static bool SameRevision(AgentSubagentDraft previous, AgentSubagentDraft draft) =>
         previous.AgentId == draft.AgentId && previous.Revision == draft.Revision && previous.BuiltInFingerprint == draft.BuiltInFingerprint;

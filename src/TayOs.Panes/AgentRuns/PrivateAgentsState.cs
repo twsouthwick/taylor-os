@@ -24,6 +24,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public bool ConfirmArchive { get; private set; }
     public bool Busy { get; private set; }
     public PrivateAgentException? SubagentError { get; private set; }
+    public IReadOnlyList<PrivateAgentCard> PriorDraftCards { get; private set; } = [];
 
     /// <summary>The latest requested review. It's kept while the draft changes and while other views are open.</summary>
     public PrivateAgentReview? Review { get; private set; }
@@ -42,6 +43,14 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
             {
                 var previous = Selected;
                 var priorBlocker = Page?.RunBlocked;
+                if (Draft is { } draft && Page is { } prior)
+                {
+                    PriorDraftCards = [.. PriorDraftCards.Concat(prior.Agents)
+                        .Where(card => (card.Draft.Id == draft.Id && card.Draft.Revision == draft.Revision)
+                            || (DraftSubagents.PrivateTarget(card) is { } target
+                                && draft.Subagents.Any(pin => pin.AgentId == target.AgentId && pin.Revision == target.Revision)))
+                        .DistinctBy(card => (card.Draft.Id, card.Draft.Revision))];
+                }
                 Page = page;
                 LoadError = null;
                 if (previous?.Draft.Revision != Selected?.Draft.Revision || Selected is { Archived: true })
@@ -100,6 +109,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public void Edit(PrivateAgentDraft draft)
     {
         Draft = draft;
+        PriorDraftCards = [];
         SubagentError = null;
         Approved = ConfirmArchive = ReviewApproved = false;
         Notice = null;
@@ -127,6 +137,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public void CancelEdit()
     {
         Draft = null;
+        PriorDraftCards = [];
         SubagentError = null;
         Notice = null;
     }
@@ -280,6 +291,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         SubagentError = null;
         await agents.SaveAsync(draft, ct);
         Draft = null;
+        PriorDraftCards = [];
         Notice = "Private agent revision saved.";
         await LoadAsync();
     });

@@ -790,6 +790,38 @@ public sealed class AgentRunsTabTests
     }
 
     [Fact]
+    public async Task ReloadKeepsExactUnsavedPinMetadataButReflectsNewRevisionsAndArchive()
+    {
+        var fixture = new SubagentFixture();
+        var helper = new PrivateAgentDraft(Guid.NewGuid(), 1, "Fixture helper", "Help.", []);
+        var card = new PrivateAgentCard(helper, false, [])
+        {
+            ApprovalNodes = [new("root", helper.Title, "1", [new("fixture.tool", "Fixture reader", "Fixture source")])]
+        };
+        fixture.Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([card], [], null));
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out var changes, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        Show(tab, "My agents");
+        var section = () => tab.Find("section[aria-label='My agents']");
+        Button(section(), "New private agent").Click();
+        Button(section(), "Add subagent").Click();
+        var row = () => tab.Find(".private-subagent");
+        row().QuerySelector("select")!.Change(Option(row(), "Fixture helper (private, revision 1)"));
+        Assert.Contains("Fixture reader: Fixture source", tab.Find("[role=tree]").TextContent);
+
+        card = card with { Draft = helper with { Revision = 2, Title = "Renamed helper" }, ApprovalNodes = [] };
+        changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
+        tab.WaitForAssertion(() => Assert.Contains("Update available", row().TextContent));
+        Assert.Contains("Fixture helper", tab.Find("[role=tree]").TextContent);
+        Assert.Contains("Fixture reader: Fixture source", tab.Find("[role=tree]").TextContent);
+
+        card = card with { Archived = true };
+        changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
+        tab.WaitForAssertion(() => Assert.Contains("Needs review", row().TextContent));
+        Assert.DoesNotContain(row().QuerySelectorAll("button"), button => button.TextContent.Trim() == "Update");
+    }
+
+    [Fact]
     public async Task ApprovalsShowSourcesByAgentAndArchiveShowsTransitiveDependents()
     {
         var fixture = new SubagentFixture();
