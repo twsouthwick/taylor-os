@@ -169,7 +169,7 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
             if (location.IsValid)
                 locations.TryAdd(id, location);
         }
-        return locations;
+        return locations.Count > 0 ? locations : throw new InvalidDataException("The WSDOT locations feed lists no valid locations.");
 
         static bool TryReadNumber(string text, out double value) =>
             double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);

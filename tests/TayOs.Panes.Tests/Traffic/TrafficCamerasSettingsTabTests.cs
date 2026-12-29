@@ -239,6 +239,32 @@ public sealed class TrafficCamerasSettingsTabTests
     }
 
     [Fact]
+    public async Task SearchAndSavedCamerasRenderWhileTheNearbyRequestIsPending()
+    {
+        var savedReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nearbyReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inputs = new TrafficInputsFake { SupportsBrowsing = true, SavedReady = savedReady.Task, NearbyReady = nearbyReady.Task };
+        inputs.Saved.Add(new(1, Summit.CameraId, Summit.Name, false));
+        inputs.Catalog.Add(EastSummit);
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+        Assert.NotEmpty(tab.FindAll("[data-state=traffic-loading]"));
+
+        savedReady.SetResult();
+        await inputs.NearbyStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(tab.Find($"button[aria-label='Remove {Summit.Name}']"));
+        Assert.Contains("Browse by route", tab.Markup);
+        await tab.Find("#traffic-query").InputAsync("Snoqualmie");
+        await tab.Find("form").SubmitAsync();
+        Assert.NotNull(tab.Find($"button[aria-label='Add {EastSummit.Name}']"));
+        Assert.False(nearbyReady.Task.IsCompleted);
+
+        inputs.Nearby = [new(1, "Home", [new(EastSummit, 4.5)])];
+        nearbyReady.SetResult();
+        tab.WaitForAssertion(() => Assert.Contains("Near my saved places", tab.Markup));
+    }
+
+    [Fact]
     public async Task EmptyQueriesNoMatchesAndAnUnavailableCatalogEachExplainThemselves()
     {
         var inputs = new TrafficInputsFake();
@@ -339,6 +365,9 @@ public sealed class TrafficCamerasSettingsTabTests
         public int GroupReads { get; private set; }
         public int LocationReads { get; private set; }
         public int NearbyReads { get; private set; }
+        public Task SavedReady { get; init; } = Task.CompletedTask;
+        public Task NearbyReady { get; init; } = Task.CompletedTask;
+        public TaskCompletionSource NearbyStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<TrafficNearbyPlace> Nearby { get; set; } = [];
         public bool CatalogUnavailable { get; set; }
         public Exception? SearchFailure { get; set; }
@@ -348,8 +377,11 @@ public sealed class TrafficCamerasSettingsTabTests
         public List<string> Queries { get; } = [];
         public List<long> Removed { get; } = [];
 
-        public Task<TrafficSettingsData> ReadAsync(CancellationToken ct) =>
-            Task.FromResult(new TrafficSettingsData(ProviderName, Enabled, [.. Saved]) { SupportsBrowsing = SupportsBrowsing });
+        public async Task<TrafficSettingsData> ReadAsync(CancellationToken ct)
+        {
+            await SavedReady.WaitAsync(ct);
+            return new(ProviderName, Enabled, [.. Saved]) { SupportsBrowsing = SupportsBrowsing };
+        }
 
         public Task<IReadOnlyList<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct)
         {
@@ -368,10 +400,12 @@ public sealed class TrafficCamerasSettingsTabTests
             return Task.FromResult<IReadOnlyList<TrafficCameraListing>>(Catalog);
         }
 
-        public Task<IReadOnlyList<TrafficNearbyPlace>> ListNearbyAsync(CancellationToken ct)
+        public async Task<IReadOnlyList<TrafficNearbyPlace>> ListNearbyAsync(CancellationToken ct)
         {
             NearbyReads++;
-            return Task.FromResult(Nearby);
+            NearbyStarted.TrySetResult();
+            await NearbyReady.WaitAsync(ct);
+            return Nearby;
         }
 
         public Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct)

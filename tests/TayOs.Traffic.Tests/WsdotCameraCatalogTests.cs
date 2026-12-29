@@ -61,6 +61,7 @@ public sealed class WsdotCameraCatalogTests
     [InlineData(HttpStatusCode.ServiceUnavailable, "")]
     [InlineData(HttpStatusCode.Found, "")]
     [InlineData(HttpStatusCode.OK, "<html/>")]
+    [InlineData(HttpStatusCode.OK, "<kml/>")]
     [InlineData(HttpStatusCode.OK, "<!DOCTYPE kml [<!ENTITY x '-121,47'>]><kml><Placemark id='ID 8205'><Point><coordinates>&x;</coordinates></Point></Placemark></kml>")]
     public async Task AnUnavailableKmlDoesNotBreakSearchOrBrowse(HttpStatusCode status, string body)
     {
@@ -72,15 +73,18 @@ public sealed class WsdotCameraCatalogTests
         Assert.Equal(2, (await catalog.ListGroupAsync(user, "i-90", default)).Count);
     }
 
-    [Fact]
-    public async Task LocationsAreSharedForADayAndKeepTheLastGoodCopyOnFailure()
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "")]
+    [InlineData(HttpStatusCode.OK, "<kml><Placemark id='ID 8205'><Point><coordinates>-121,92</coordinates></Point></Placemark></kml>")]
+    public async Task LocationsAreSharedForADayAndKeepTheLastGoodCopyOnFailure(HttpStatusCode status, string body)
     {
         var clock = new FakeTimeProvider();
         var feed = new FakeFeed(Fixture);
         var catalog = Catalog(feed, clock);
         var initial = await catalog.ListLocatedAsync(new TestUser(), default);
 
-        feed.LocationsStatus = HttpStatusCode.ServiceUnavailable;
+        feed.LocationsStatus = status;
+        feed.LocationsBody = body;
         clock.Advance(TimeSpan.FromHours(24) - TimeSpan.FromSeconds(1));
         Assert.Equal(initial, await catalog.ListLocatedAsync(new TestUser(), default));
         Assert.Single(feed.Requests, url => url == LocationsUrl);

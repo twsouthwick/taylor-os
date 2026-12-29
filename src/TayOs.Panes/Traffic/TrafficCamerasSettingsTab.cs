@@ -27,7 +27,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
     private int _mapVersion, _nearbyVersion;
     private bool _loadFailed, _searching, _searchFailed, _writing;
     private bool _browsing, _browseBusy, _browseFailed;
-    private bool _mapping, _mapBusy, _nearbyFailed;
+    private bool _mapping, _mapBusy, _nearbyFailed, _loadNearbyAfterRender;
     private string _query = "", _searched = "";
     private string? _searchNotice, _writeError, _notice;
 
@@ -38,6 +38,15 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         Watch([ITrafficCameras.Changed, IUserProviders.Changed], LoadAsync);
         Watch(IUserWeatherPlaces.Changed, LoadNearbyAsync);
         return LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_loadNearbyAfterRender) return;
+        _loadNearbyAfterRender = false;
+        await LoadNearbyAsync();
+        if (!Lifetime.IsCancellationRequested)
+            StateHasChanged();
     }
 
     protected override IEnumerable<PaneControl> DescribeControls()
@@ -375,7 +384,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         {
             var data = await Inputs.ReadAsync(Lifetime);
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
-            var loadNearby = data.Enabled && (_data?.Enabled != true || _loadFailed);
+            _loadNearbyAfterRender = data.Enabled && (_loadNearbyAfterRender || _data?.Enabled != true || _loadFailed);
             _data = data;
             _loadFailed = false;
             if (!data.Enabled || !data.SupportsBrowsing)
@@ -390,8 +399,6 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
                 _searchFailed = false;
                 _searchNotice = null;
             }
-            else if (loadNearby)
-                await LoadNearbyAsync();
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (IsStoreFailure(ex))
