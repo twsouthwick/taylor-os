@@ -124,7 +124,8 @@ requests. There are no per-owner keys.
 
 - **TripCheck:** Set the AppHost secret `Parameters:tripcheck-api-key` to a subscription key from
   the [ODOT TripCheck Data portal](https://apiportal.odot.state.or.us/product#product=tripcheck-api-data).
-  Owners then opt in under **Settings → Connections** before browsing or saving cameras in **Settings → Traffic cameras**.
+  Owners then opt in under **Settings → Connections** before browsing or saving cameras with
+  **Add connection → Choose traffic cameras**.
 - **Connected accounts:** Development Authelia signs you into Taylor OS; it does not grant mailbox
   or calendar access. To try those integrations locally, configure the Microsoft or Google OAuth
   parameters in the [connected-account setup](../../src/os-web/Data/README.md#connected-outlook-and-gmail-accounts).
