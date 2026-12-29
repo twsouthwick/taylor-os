@@ -1,0 +1,22 @@
+.activity-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.activity-filter button {
+    min-block-size: var(--touch-target);
+    min-inline-size: var(--touch-target);
+    padding: 0.3rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.activity-filter button[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+}
