@@ -52,7 +52,7 @@
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Nrcs'">Microsoft.Extensions.Http</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Noaa'">Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.OpenMeteo'">Microsoft.Extensions.Http</TayOsAllowedPackages>
-    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Wsdot'">Microsoft.Extensions.Http;Microsoft.Extensions.Caching.Memory</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Wsdot'">Microsoft.Extensions.Http</TayOsAllowedPackages>
     <!-- Platform services may also use ASP.NET Core; modules and providers stay on the base framework. -->
     <TayOsAllowedFrameworks>Microsoft.NETCore.App</TayOsAllowedFrameworks>
     <TayOsAllowedFrameworks Condition="'$(TayOsLayer)' == 'Platform'">Microsoft.NETCore.App;Microsoft.AspNetCore.App</TayOsAllowedFrameworks>
