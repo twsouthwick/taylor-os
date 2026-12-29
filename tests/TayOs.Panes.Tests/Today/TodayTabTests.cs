@@ -20,7 +20,7 @@ using Xunit;
 namespace TayOs.Panes.Tests.Today;
 
 [Trait("Category", "Unit")]
-public sealed class TodayTabTests
+public sealed partial class TodayTabTests
 {
     private const string ModulePath = "./_content/TayOs.Panes/today.js";
     private static readonly Guid OwnerId = Guid.NewGuid();
@@ -433,10 +433,30 @@ public sealed class TodayTabTests
     {
         public PageLayout? Today { get; set; }
         public Exception? ReadFailure { get; set; }
+        public Exception? WriteFailure { get; set; }
+        public List<(string PageId, PageLayout? Layout)> Writes { get; } = [];
         public Task<PageLayout?> GetAsync(string pageId, CancellationToken ct) => ReadFailure is { } failure
             ? Task.FromException<PageLayout?>(failure) : Task.FromResult(pageId == "today" ? Today : null);
-        public Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct) => throw new NotSupportedException();
-        public Task ResetAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct)
+        {
+            if (WriteFailure is { } failure)
+                return Task.FromException(failure);
+            Writes.Add((pageId, layout));
+            if (pageId == "today")
+                Today = layout;
+            return Task.CompletedTask;
+        }
+
+        public Task ResetAsync(string pageId, CancellationToken ct)
+        {
+            if (WriteFailure is { } failure)
+                return Task.FromException(failure);
+            Writes.Add((pageId, null));
+            if (pageId == "today")
+                Today = null;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class TestPageBlock(string id, Card? card) : IPageBlock

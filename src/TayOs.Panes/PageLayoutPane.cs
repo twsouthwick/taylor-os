@@ -7,7 +7,11 @@ using TayOs.Services;
 
 namespace TayOs.Components.Panes;
 
-/// <summary>Loads an owner's saved layout and only the card blocks placed on that page.</summary>
+/// <summary>
+/// Loads an owner's saved layout and only the card blocks placed on that page, and edits that layout. Editing starts from
+/// the saved layout or, for an uncustomized page, <see cref="DefaultLayout"/>. Save stores the draft for the page, and
+/// Reset removes the saved layout so the page shows its default presentation again.
+/// </summary>
 public abstract class PageLayoutPane : ControlPane
 {
     [Inject] private PageBlockCatalog Catalog { get; set; } = default!;
@@ -19,11 +23,22 @@ public abstract class PageLayoutPane : ControlPane
     private Guid? _owner;
     private int _layoutRead;
     private bool _layoutUnavailable;
+    private PageLayout? _draft;
+    private string? _announcement;
+    private string? _editFocus;
+    private int _editFocusRequest;
+    private int _commandFocusRequest;
+    private string? _editError;
+    private string? _commandStatus;
+    private bool _saving;
 
     protected abstract string PageId { get; }
     protected abstract PageLayout DefaultLayout { get; }
     protected PageLayout? SavedLayout { get; private set; }
     protected IReadOnlyList<PageBlockEntry> PageBlocks => Catalog.Blocks;
+
+    /// <summary>Whether the owner is editing this page's layout. The page shows the editor instead of its blocks.</summary>
+    protected bool IsEditingLayout => _draft is not null;
 
     protected override Task OnParametersSetAsync()
     {
@@ -36,6 +51,10 @@ public abstract class PageLayoutPane : ControlPane
         _owner = owner;
         SavedLayout = null;
         _layoutUnavailable = false;
+        _draft = null;
+        _editError = null;
+        _commandStatus = null;
+        _saving = false;
         _cards.Clear();
         if (user is null || owner is not { } currentOwner || currentOwner != user.Id)
             return Task.CompletedTask;
@@ -72,11 +91,23 @@ public abstract class PageLayoutPane : ControlPane
             return;
         SavedLayout = layout;
         _layoutUnavailable = unavailable;
-        var selected = (SavedLayout ?? DefaultLayout).BlockIds.ToHashSet(StringComparer.Ordinal);
+        await LoadSelectedCardsAsync(user, owner);
+    }
+
+    // The page's layout and, while editing, the draft decide which card blocks load.
+    private bool IsSelected(string id) => (SavedLayout ?? DefaultLayout).Contains(id) || _draft?.Contains(id) == true;
+
+    private async Task LoadSelectedCardsAsync(ITayOsUser user, Guid owner, bool onlyNew = false)
+    {
+        var selected = (SavedLayout ?? DefaultLayout).BlockIds.Concat(_draft?.BlockIds ?? [])
+            .ToHashSet(StringComparer.Ordinal);
         foreach (var (id, read) in _cards)
         {
             if (!selected.Contains(id))
+            {
                 read.Control = null;
+                read.Loaded = false;
+            }
         }
 
         var loads = new List<Task>();
@@ -90,7 +121,7 @@ public abstract class PageLayoutPane : ControlPane
                 var watched = read;
                 Watch(entry.Block.RefreshTopics, () => ReadCardAsync(user, owner, entry, watched));
             }
-            if (read.Control is null)
+            if (read.Control is null && !(onlyNew && read.Loaded))
                 loads.Add(ReadCardAsync(user, owner, entry, read));
         }
         await Task.WhenAll(loads);
@@ -99,8 +130,7 @@ public abstract class PageLayoutPane : ControlPane
     private async Task ReadCardAsync(ITayOsUser user, Guid owner, CardPageBlock entry, CardRead read)
     {
         var id = entry.Info.Id;
-        bool CanRead() => IsCurrent(user, owner) && _cards.GetValueOrDefault(id) == read
-            && (SavedLayout ?? DefaultLayout).Contains(id);
+        bool CanRead() => IsCurrent(user, owner) && _cards.GetValueOrDefault(id) == read && IsSelected(id);
 
         if (!CanRead())
             return;
@@ -125,7 +155,10 @@ public abstract class PageLayoutPane : ControlPane
                 }
 
                 if (CanRead())
+                {
                     read.Control = control;
+                    read.Loaded = true;
+                }
             }
             finally
             {
@@ -160,9 +193,144 @@ public abstract class PageLayoutPane : ControlPane
                 ? ReloadLayoutAsync(user, owner)
                 : Task.CompletedTask)));
 
+    /// <summary>
+    /// The page's layout command (Edit layout, or Save, Cancel and Reset while editing) and, while editing, the editor in
+    /// <see cref="PaneRegion.Main"/>. <paramref name="typedBlocks"/> are the page's own blocks, used to mark unavailable ones.
+    /// </summary>
+    protected IEnumerable<PaneControl> DescribeLayoutEditing(IReadOnlyDictionary<string, PaneControl> typedBlocks)
+    {
+        var editable = !_layoutUnavailable && _user is { } user && _owner is { } owner && IsCurrent(user, owner);
+        yield return PaneControl.For<PageLayoutCommands, PageLayoutCommands.Content>("page-layout-commands", PaneRegion.CommandActions,
+            new(Title, _draft is not null, editable, SavedLayout is not null, _saving, _commandStatus, _commandFocusRequest,
+                Handle(StartEditing), Handle(SaveLayoutAsync), Handle(CancelEditing), Handle(ResetLayoutAsync)));
+
+        if (_draft is not { } draft)
+            yield break;
+        var blocks = PageBlocks.Select(block => new PageLayoutEditor.Block(block.Info.Id, block.Info.Title,
+            IsAvailable(block, typedBlocks))).ToArray();
+        yield return PaneControl.For<PageLayoutEditor, PageLayoutEditor.Content>("page-layout-editor", PaneRegion.Main,
+            new(Title, draft, blocks, _announcement, _editFocus, _editFocusRequest, _editError, Handle<PageLayoutEdit>(EditLayoutAsync)));
+    }
+
+    private bool IsAvailable(PageBlockEntry block, IReadOnlyDictionary<string, PaneControl> typedBlocks) => block switch
+    {
+        // A card that hasn't loaded yet counts as available until it reports otherwise.
+        CardPageBlock => _cards.GetValueOrDefault(block.Info.Id) is not { Loaded: true, Control: null },
+        _ => ResolvePageBlock(block.Info.Id, typedBlocks) is { Visible: true },
+    };
+
+    private Task StartEditing()
+    {
+        if (_layoutUnavailable || _user is not { } user || _owner is not { } owner || !IsCurrent(user, owner))
+            return Task.CompletedTask;
+        _draft = SavedLayout ?? DefaultLayout;
+        _editError = null;
+        _commandStatus = null;
+        _announcement = $"Editing the {Title} layout.";
+        _editFocus = PageLayoutEdits.HeadingFocus;
+        _editFocusRequest++;
+        return LoadSelectedCardsAsync(user, owner, onlyNew: true);
+    }
+
+    private Task EditLayoutAsync(PageLayoutEdit edit)
+    {
+        if (_draft is not { } draft || _saving || _user is not { } user || _owner is not { } owner || !IsCurrent(user, owner))
+            return Task.CompletedTask;
+        if (PageLayoutEdits.Apply(draft, edit, id => Catalog.Find(id)?.Info.Title ?? id) is not { } result)
+            return Task.CompletedTask;
+        _draft = result.Layout;
+        _announcement = result.Announcement;
+        _editFocus = result.Focus;
+        _editFocusRequest++;
+        _editError = null;
+        return edit.Kind == PageLayoutEditKind.AddBlock ? LoadSelectedCardsAsync(user, owner, onlyNew: true) : Task.CompletedTask;
+    }
+
+    private async Task SaveLayoutAsync()
+    {
+        if (_draft is not { } draft || _saving || _user is not { } user || _owner is not { } owner || !IsCurrent(user, owner))
+            return;
+        _saving = true;
+        _editError = null;
+        try
+        {
+            await user.PageLayouts.SaveAsync(PageId, draft, Lifetime);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Could not save the layout for {PageId} ({FailureType}).", PageId, ex.GetType().Name);
+            _editError = "The layout couldn't be saved. Your changes are still here, so try again.";
+            return;
+        }
+        finally
+        {
+            _saving = false;
+        }
+
+        if (!IsCurrent(user, owner))
+            return;
+        SavedLayout = draft;
+        FinishEditing("Layout saved.");
+        await LoadSelectedCardsAsync(user, owner);
+    }
+
+    private Task CancelEditing()
+    {
+        if (_draft is null || _saving)
+            return Task.CompletedTask;
+        FinishEditing("Layout changes discarded.");
+        return Task.CompletedTask;
+    }
+
+    private async Task ResetLayoutAsync()
+    {
+        if (_draft is null || _saving || SavedLayout is null || _user is not { } user || _owner is not { } owner || !IsCurrent(user, owner))
+            return;
+        _saving = true;
+        _editError = null;
+        try
+        {
+            await user.PageLayouts.ResetAsync(PageId, Lifetime);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Could not reset the layout for {PageId} ({FailureType}).", PageId, ex.GetType().Name);
+            _editError = "The layout couldn't be reset. Try again.";
+            return;
+        }
+        finally
+        {
+            _saving = false;
+        }
+
+        if (!IsCurrent(user, owner))
+            return;
+        SavedLayout = null;
+        FinishEditing("Layout reset to the default.");
+        await LoadSelectedCardsAsync(user, owner);
+    }
+
+    private void FinishEditing(string status)
+    {
+        _draft = null;
+        _editError = null;
+        _announcement = null;
+        _commandStatus = status;
+        _commandFocusRequest++;
+    }
+
     private sealed class CardRead
     {
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public PaneControl? Control { get; set; }
+        public bool Loaded { get; set; }
     }
 }

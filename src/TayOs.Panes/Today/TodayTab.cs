@@ -20,7 +20,7 @@ public sealed class TodayTab : TodayPagePane
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
     protected override string PageId => TodayPaneView.PaneId;
     protected override PageLayout DefaultLayout => _defaultLayout ??= CreateDefaultLayout();
-    protected override bool EmbedAgenda => SavedLayout is null;
+    protected override bool EmbedAgenda => SavedLayout is null && !IsEditingLayout;
 
     protected override void OnInitialized()
     {
@@ -70,7 +70,10 @@ public sealed class TodayTab : TodayPagePane
 
         var jobs = TodayJobSummary.From(work);
         var blocks = DescribeBlocks(work, jobs).ToDictionary(control => control.Id, StringComparer.Ordinal);
-        var legacy = SavedLayout is null;
+        foreach (var control in DescribeLayoutEditing(blocks))
+            yield return control;
+        var editing = IsEditingLayout;
+        var legacy = SavedLayout is null && !editing;
         if (legacy)
         {
             if (blocks.ContainsKey(TodayBlockInfo.NowNext) || _setup.Welcome || _setup.Loaded && _setup.Choices().Count > 0)
@@ -89,6 +92,9 @@ public sealed class TodayTab : TodayPagePane
 
         if (legacy && ResolvePageBlock(TodayBlockInfo.Sources, blocks) is { } sources)
             yield return sources;
+
+        if (editing)
+            yield break;
 
         if (!_setup.Welcome && _setup.Loaded && _setup.Choices() is { Count: > 0 } choices)
             yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-add-sources", PaneRegion.Top, new(false, choices));

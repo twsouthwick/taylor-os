@@ -1,0 +1,217 @@
+@using Microsoft.JSInterop
+@using TayOs.Pages
+@inherits PaneControlComponent<PageLayoutEditor.Content>
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<section class="layout-editor" aria-labelledby="layout-editor-heading" @ref="_root">
+    <div class="layout-editor__intro">
+        <h3 id="layout-editor-heading" tabindex="-1" data-focus-key="@(PageLayoutEdits.HeadingFocus)">Edit @Model.PageTitle layout</h3>
+        <p>Each row holds up to @PageLayout.MaxColumns equal-width columns. On small screens, rows stack and their columns follow in order.</p>
+    </div>
+    @if (Model.Error is { } error)
+    {
+        <p class="layout-editor__error" role="alert">@error</p>
+    }
+    <p class="layout-editor__status" role="status">@Model.Announcement</p>
+
+    @if (Model.Draft.Rows.Count == 0)
+    {
+        <p class="layout-editor__empty">This layout has no rows. Add a row to place blocks.</p>
+    }
+    <ol class="layout-editor__rows">
+        @for (var r = 0; r < Model.Draft.Rows.Count; r++)
+        {
+            var row = r;
+            var columns = Model.Draft.Rows[row].Columns;
+            var rowName = $"Row {row + 1}";
+            <li class="layout-editor__row" aria-labelledby="@RowId(row)">
+                <div class="layout-editor__header">
+                    <h4 id="@RowId(row)" tabindex="-1" data-focus-key="@(PageLayoutEdits.RowFocus(row))">@rowName</h4>
+                    <div class="layout-editor__actions" role="group" aria-label="@($"{rowName} actions")">
+                        <button type="button" disabled="@(row == 0)" aria-label="@($"Move {rowName.ToLowerInvariant()} up")"
+                                data-focus-key="@(PageLayoutEdits.RowMoveFocus(row, up: true))"
+                                @onclick="() => EditAsync(new(PageLayoutEditKind.MoveRowUp, row))">Move up</button>
+                        <button type="button" disabled="@(row == Model.Draft.Rows.Count - 1)" aria-label="@($"Move {rowName.ToLowerInvariant()} down")"
+                                data-focus-key="@(PageLayoutEdits.RowMoveFocus(row, up: false))"
+                                @onclick="() => EditAsync(new(PageLayoutEditKind.MoveRowDown, row))">Move down</button>
+                        <button type="button" disabled="@(columns.Count >= PageLayout.MaxColumns)" aria-label="@($"Add a column to {rowName.ToLowerInvariant()}")"
+                                @onclick="() => EditAsync(new(PageLayoutEditKind.AddColumn, row))">Add column</button>
+                        <button type="button" class="layout-editor__remove" aria-label="@($"Remove {rowName.ToLowerInvariant()}")"
+                                @onclick="() => EditAsync(new(PageLayoutEditKind.RemoveRow, row))">Remove row</button>
+                    </div>
+                </div>
+                <div class="layout-editor__columns" data-columns="@columns.Count">
+                    @for (var c = 0; c < columns.Count; c++)
+                    {
+                        var column = c;
+                        var blocks = columns[column].Blocks;
+                        var columnName = $"{rowName}, column {column + 1}";
+                        var picker = PageLayoutEdits.PickerFocus(row, column);
+                        var options = Model.Blocks.Where(block => !Model.Draft.Contains(block.Id)).ToArray();
+                        <section class="layout-editor__column" aria-labelledby="@ColumnId(row, column)">
+                            <div class="layout-editor__header">
+                                <h5 id="@ColumnId(row, column)" tabindex="-1" aria-label="@columnName"
+                                    data-focus-key="@(PageLayoutEdits.ColumnFocus(row, column))">Column @(column + 1)</h5>
+                                @if (columns.Count > 1)
+                                {
+                                    <div class="layout-editor__actions" role="group" aria-label="@($"{columnName} actions")">
+                                        <button type="button" disabled="@(column == 0)" aria-label="@($"Move {columnName.ToLowerInvariant()} left")"
+                                                data-focus-key="@(PageLayoutEdits.ColumnMoveFocus(row, column, left: true))"
+                                                @onclick="() => EditAsync(new(PageLayoutEditKind.MoveColumnLeft, row, column))">Move left</button>
+                                        <button type="button" disabled="@(column == columns.Count - 1)" aria-label="@($"Move {columnName.ToLowerInvariant()} right")"
+                                                data-focus-key="@(PageLayoutEdits.ColumnMoveFocus(row, column, left: false))"
+                                                @onclick="() => EditAsync(new(PageLayoutEditKind.MoveColumnRight, row, column))">Move right</button>
+                                        <button type="button" class="layout-editor__remove" aria-label="@($"Remove {columnName.ToLowerInvariant()}")"
+                                                @onclick="() => EditAsync(new(PageLayoutEditKind.RemoveColumn, row, column))">Remove column</button>
+                                    </div>
+                                }
+                            </div>
+                            @if (blocks.Count > 0)
+                            {
+                                <ul class="layout-editor__blocks">
+                                    @foreach (var id in blocks)
+                                    {
+                                        var block = Find(id);
+                                        <li @key="id" class="layout-editor__block" data-block="@id" data-unavailable="@(block.Available ? null : "true")">
+                                            <div class="layout-editor__block-name">
+                                                <strong tabindex="-1" data-focus-key="@(PageLayoutEdits.BlockFocus(id))">@block.Title</strong>
+                                                @if (!block.Available)
+                                                {
+                                                    <span class="layout-editor__badge">Unavailable</span>
+                                                }
+                                            </div>
+                                            @if (!block.Available)
+                                            {
+                                                <p class="layout-editor__note">Hidden until it's available again.</p>
+                                            }
+                                            <div class="layout-editor__actions" role="group" aria-label="@($"{block.Title} actions")">
+                                                @if (block.Available)
+                                                {
+                                                    @foreach (var (move, label) in Moves)
+                                                    {
+                                                        <button type="button" disabled="@(!PageLayoutEdits.CanMove(Model.Draft, id, move))"
+                                                                aria-label="@($"Move {block.Title} {label.ToLowerInvariant()}")"
+                                                                data-focus-key="@(PageLayoutEdits.BlockMoveFocus(id, move))"
+                                                                @onclick="() => EditAsync(new(move, BlockId: id))">@label</button>
+                                                    }
+                                                }
+                                                <button type="button" class="layout-editor__remove" aria-label="@($"Remove {block.Title}")"
+                                                        @onclick="() => EditAsync(new(PageLayoutEditKind.RemoveBlock, BlockId: id))">Remove</button>
+                                            </div>
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                            else
+                            {
+                                <p class="layout-editor__empty">No blocks yet.</p>
+                            }
+                            <div class="layout-editor__picker">
+                                <label for="@PickerId(row, column)">Add block</label>
+                                <select id="@PickerId(row, column)" value="@Choice(picker, options)" disabled="@(options.Length == 0 || !PageLayoutEdits.CanAddBlock(Model.Draft))"
+                                        aria-label="@($"Add a block to {columnName.ToLowerInvariant()}")"
+                                        data-focus-key="@(picker)" @onchange="args => _choices[picker] = args.Value?.ToString()">
+                                    <option value="">@(options.Length == 0 ? "Every block is placed" : "Choose a block")</option>
+                                    @foreach (var option in options)
+                                    {
+                                        <option value="@option.Id">@(option.Available ? option.Title : $"{option.Title} (unavailable)")</option>
+                                    }
+                                </select>
+                                <button type="button" disabled="@(Choice(picker, options) is null)"
+                                        aria-label="@($"Add the chosen block to {columnName.ToLowerInvariant()}")"
+                                        @onclick="() => AddAsync(row, column, picker, options)">Add</button>
+                            </div>
+                        </section>
+                    }
+                </div>
+            </li>
+        }
+    </ol>
+    <button type="button" class="layout-editor__add-row" disabled="@(!PageLayoutEdits.CanAddRow(Model.Draft))"
+            data-focus-key="@(PageLayoutEdits.AddRowFocus)" @onclick="() => EditAsync(new(PageLayoutEditKind.AddRow))">Add row</button>
+</section>
+
+@code {
+    /// <param name="Blocks">Every block the page can place, in picker order.</param>
+    /// <param name="Focus">The <see cref="PageLayoutEdits"/> focus key to move focus to whenever <paramref name="FocusRequest"/> changes.</param>
+    public sealed record Content(string PageTitle, PageLayout Draft, IReadOnlyList<Block> Blocks, string? Announcement,
+        string? Focus, int FocusRequest, string? Error, EventCallback<PageLayoutEdit> Edit);
+
+    /// <summary>A block the editor can show or offer. An unavailable block is hidden on the page but keeps its placement.</summary>
+    public sealed record Block(string Id, string Title, bool Available);
+
+    private static readonly (PageLayoutEditKind Move, string Label)[] Moves =
+    [
+        (PageLayoutEditKind.MoveBlockUp, "Up"),
+        (PageLayoutEditKind.MoveBlockDown, "Down"),
+        (PageLayoutEditKind.MoveBlockLeft, "Left"),
+        (PageLayoutEditKind.MoveBlockRight, "Right"),
+    ];
+
+    private const string ModulePath = "./_content/TayOs.Panes/page-layout-editor.js";
+    private readonly Dictionary<string, string?> _choices = new(StringComparer.Ordinal);
+    private ElementReference _root;
+    private IJSObjectReference? _module;
+    private int _focused;
+    private bool _disposed;
+
+    private static string RowId(int row) => $"layout-editor-row-{row}";
+    private static string ColumnId(int row, int column) => $"layout-editor-column-{row}-{column}";
+    private static string PickerId(int row, int column) => $"layout-editor-add-{row}-{column}";
+
+    // An unknown ID keeps its placement but can only be removed.
+    private Block Find(string id) => Model.Blocks.FirstOrDefault(block => block.Id == id) ?? new(id, id, false);
+
+    private string? Choice(string picker, Block[] options) =>
+        _choices.GetValueOrDefault(picker) is { } id && options.Any(option => option.Id == id) ? id : null;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Model.FocusRequest == _focused || Model.Focus is not { } focus)
+            return;
+        _focused = Model.FocusRequest;
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            if (_disposed)
+            {
+                await _module.DisposeAsync();
+                return;
+            }
+            await _module.InvokeVoidAsync("focusKey", _root, focus);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException)
+        {
+            // Focus is a convenience; the status announcement still describes the change.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (_module is { } module)
+        {
+            try
+            {
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+    }
+
+    private Task EditAsync(PageLayoutEdit edit) => Model.Edit.InvokeAsync(edit);
+
+    private Task AddAsync(int row, int column, string picker, Block[] options)
+    {
+        if (Choice(picker, options) is not { } id)
+            return Task.CompletedTask;
+        _choices.Remove(picker);
+        return EditAsync(new(PageLayoutEditKind.AddBlock, row, column, id));
+    }
+}

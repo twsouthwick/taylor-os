@@ -1,0 +1,45 @@
+@inherits PaneControlComponent<PageLayoutCommands.Content>
+
+@if (Model.Editing)
+{
+    <div class="layout-commands" role="group" aria-label="@($"{Model.PageTitle} layout changes")">
+        <button type="button" class="button-primary" disabled="@Model.Saving" aria-busy="@(Model.Saving ? "true" : null)"
+                @onclick="() => Model.Save.InvokeAsync()">@(Model.Saving ? "Saving…" : "Save layout")</button>
+        <button type="button" disabled="@Model.Saving" @onclick="() => Model.Cancel.InvokeAsync()">Cancel</button>
+        <PaneActionConfirmation Label="Reset to default" AccessibleLabel="@($"Reset {Model.PageTitle} to its default layout")"
+                                Prompt="@($"Remove your saved {Model.PageTitle} layout and show the default?")"
+                                Disabled="@(!Model.CanReset || Model.Saving)">
+            <button type="button" class="layout-commands__reset" @onclick="() => Model.Reset.InvokeAsync()">Reset layout</button>
+        </PaneActionConfirmation>
+    </div>
+}
+else
+{
+    <button type="button" disabled="@(!Model.CanEdit)" @ref="_edit" @onclick="() => Model.Edit.InvokeAsync()">Edit layout</button>
+}
+<span class="layout-commands__status" role="status">@Model.Status</span>
+
+@code {
+    /// <param name="FocusRequest">Moves focus to Edit layout whenever it changes, such as after leaving the editor.</param>
+    public sealed record Content(string PageTitle, bool Editing, bool CanEdit, bool CanReset, bool Saving, string? Status,
+        int FocusRequest, EventCallback Edit, EventCallback Save, EventCallback Cancel, EventCallback Reset);
+
+    private ElementReference _edit;
+    private int _focused;
+
+    protected override void OnInitialized() => _focused = Model.FocusRequest;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Model.Editing || Model.FocusRequest == _focused)
+            return;
+        _focused = Model.FocusRequest;
+        try
+        {
+            await _edit.FocusAsync();
+        }
+        catch (Microsoft.JSInterop.JSException)
+        {
+        }
+    }
+}

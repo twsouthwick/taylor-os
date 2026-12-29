@@ -1,0 +1,139 @@
+.layout-editor {
+    container: layout-editor / inline-size;
+    display: grid;
+    gap: var(--space-4);
+    min-inline-size: 0;
+}
+
+.layout-editor__intro {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.layout-editor h3,
+.layout-editor h4,
+.layout-editor h5,
+.layout-editor p {
+    margin: 0;
+}
+
+.layout-editor__intro p,
+.layout-editor__empty,
+.layout-editor__note {
+    color: var(--text-muted);
+}
+
+.layout-editor__error {
+    color: var(--danger);
+}
+
+.layout-editor__status {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.layout-editor__rows,
+.layout-editor__blocks {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.layout-editor__row {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: var(--control-border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface-card);
+}
+
+.layout-editor__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.layout-editor__actions,
+.layout-editor__picker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.layout-editor__columns {
+    display: grid;
+    gap: var(--space-3);
+    min-inline-size: 0;
+}
+
+.layout-editor__column {
+    display: grid;
+    align-content: start;
+    gap: var(--space-3);
+    min-inline-size: 0;
+    padding: var(--space-3);
+    border: var(--control-border-width) dashed var(--control-border);
+    border-radius: var(--radius-small);
+}
+
+.layout-editor__block {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: var(--control-border-width) solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.layout-editor__block[data-unavailable="true"] {
+    border-style: dashed;
+    background: var(--surface-muted);
+}
+
+.layout-editor__block-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+}
+
+.layout-editor__badge {
+    padding: 0 var(--space-2);
+    border: var(--control-border-width) solid currentColor;
+    border-radius: var(--radius-pill);
+    color: var(--warning);
+    font-size: 0.8125rem;
+}
+
+.layout-editor__picker select {
+    flex: 1 1 10rem;
+    min-inline-size: 0;
+}
+
+.layout-editor__remove {
+    color: var(--danger);
+}
+
+.layout-editor__add-row {
+    justify-self: start;
+}
+
+/* Matches the saved grid: equal-width columns once the page is wide enough. */
+@container layout-editor (min-width: 53rem) {
+    .layout-editor__columns {
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+    }
+}
