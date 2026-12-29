@@ -977,11 +977,11 @@ public sealed class AgentRunsTabTests
         var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
         layout.Setup<bool>("openDetail", _ => true).SetResult(narrow);
         layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        layout.SetupVoid("focusDetail", _ => true);
-        layout.SetupVoid("restoreList", _ => true);
+        layout.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        layout.SetupVoid("restoreList", _ => true).SetVoidResult();
         var tree = ui.JSInterop.SetupModule("./_content/TayOs.Panes/agent-tree.js");
-        tree.SetupVoid("connect", _ => true);
-        tree.SetupVoid("focusActive", _ => true);
+        tree.SetupVoid("connect", _ => true).SetVoidResult();
+        tree.SetupVoid("focusActive", _ => true).SetVoidResult();
         changes = new FakeOwnerChanges(owner);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
         ui.AddCurrentUser();

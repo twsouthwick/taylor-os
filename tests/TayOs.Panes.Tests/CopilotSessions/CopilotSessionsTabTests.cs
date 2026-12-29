@@ -300,7 +300,7 @@ public sealed class CopilotSessionsTabTests
         var payload = $"[\"{longValue}\",{string.Join(",", Enumerable.Range(1, 30))}]";
         source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.ToolResult, payload, "search"));
         await using var ui = CreateContext(source, out _);
-        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
         var tab = Render(ui);
 
         tab.Find(".copilot-session-row").Click();
