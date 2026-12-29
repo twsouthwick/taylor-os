@@ -40,7 +40,13 @@
         <h4 id="agent-editor-tools" tabindex="-1" @ref="_toolsHeading">Tools &amp; sources</h4>
         @if (Draft.Tools.Count == 0)
         {
-            <p class="agent-hint" data-state="no-agent-tools">No tools added. An agent without tools has no access to your connected sources.</p>
+            <p class="agent-hint" data-state="no-agent-tools">
+                No tools added. Without tools, this agent has no direct access to your connected sources.
+                @if (Draft.Subagents.Count > 0)
+                {
+                    @(" Its subagents still read their own sources and return results to it.")
+                }
+            </p>
         }
         else
         {
@@ -66,10 +72,11 @@
                         {
                             var missing = !tool.IsNamed && !string.IsNullOrEmpty(saved.Source)
                                 && !tool.Options.Any(option => option.Value == saved.Source);
-                            // A saved source whose access was revoked still has its option, so the saved card says which are unavailable.
-                            var unavailable = missing || (!string.IsNullOrEmpty(saved.Source) && Draft.Id is not null
-                                && Model.Selected?.Draft.Id == Draft.Id && Model.Selected.UnavailableTools.Contains(saved.Id)
-                                && Model.Selected.Draft.Tools.Any(prior => prior.Id == saved.Id && prior.Source == saved.Source));
+                            // A revoked source can still be listed or be a named key, so the selected agent's card says which are
+                            // unavailable. It's matched by tool and source, so an edited or duplicated draft keeps the warning.
+                            var unavailable = missing || (!string.IsNullOrEmpty(saved.Source) && Model.Selected is { } selected
+                                && selected.UnavailableTools.Contains(saved.Id)
+                                && selected.Draft.Tools.Any(prior => prior.Id == saved.Id && prior.Source == saved.Source));
                             <fieldset>
                                 <legend>@tool.Label</legend>
                                 <p class="agent-hint">@tool.Description</p>

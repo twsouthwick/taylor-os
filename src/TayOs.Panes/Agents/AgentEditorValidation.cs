@@ -46,7 +46,8 @@ internal static class AgentEditorValidation
             {
                 errors.Add(new(Tool(tool.Id), $"Choose a source for {choice.Label}, or turn off Require a source to run."));
             }
-            else if (tool.Source is { Length: > MaxSource })
+            // Picker values can be longer serialized targets; only typed plugin source keys have this limit.
+            else if (choice.IsNamed && tool.Source is { Length: > MaxSource })
             {
                 errors.Add(new(Tool(tool.Id), $"Use at most {MaxSource} characters for the {choice.Label} source key."));
             }

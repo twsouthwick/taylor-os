@@ -26,7 +26,7 @@ public sealed partial class AgentsTabTests
         Assert.Equal(["Instructions", "Tools & sources"], rows);
         Assert.Contains("What should this agent do?", tab.Find(".agent-editor-row").TextContent);
         Assert.Contains("Don't include credentials or secrets", tab.Find(".agent-editor-row").TextContent);
-        Assert.Contains("has no access to your connected sources", tab.Find("[data-state='no-agent-tools']").TextContent);
+        Assert.Contains("this agent has no direct access to your connected sources", tab.Find("[data-state='no-agent-tools']").TextContent);
         Assert.Equal("No sources selected. Saving doesn't start a run.", Summary(tab));
         Assert.True(Button(Editor(tab), "Add tool").HasAttribute("disabled"));
         Assert.Equal(["", "plugin.feed", "plugin.notes"], PickerOptions(tab));
@@ -107,6 +107,27 @@ public sealed partial class AgentsTabTests
         Assert.Empty(tab.FindAll("[data-tool-id]"));
         AssertFocused(ui, picker);
         Assert.Equal(["", "plugin.feed"], PickerOptions(tab));
+    }
+
+    [Fact]
+    public async Task DuplicateKeepsTheRevokedSourceWarningAndLongPickerValuesSave()
+    {
+        var longValue = "{\"alias\":\"" + new string('a', 600) + "\"}";
+        var feed = FeedTool with { Options = [.. FeedTool.Options, new(longValue, "Long calendar")] };
+        var saved = new PrivateAgentDraft(Guid.NewGuid(), 1, "Brief", "Summarize.", [new("plugin.feed", false, "feed-1")]);
+        var (ui, tab, agents) = await EditorAsync([new(saved, false, ["plugin.feed"])], [feed]);
+        await using var _ = ui;
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        Button(Editor(tab), "Duplicate").Click();
+
+        Assert.Equal("New agent", tab.Find(".agent-editor legend").TextContent);
+        Assert.Single(tab.FindAll("[data-state='source-unavailable']"));
+        tab.Find("[data-tool-id='plugin.feed'] select").Change(longValue);
+        Assert.Empty(tab.FindAll("[data-state='source-unavailable']"));
+        Button(Editor(tab), "Save agent").Click();
+
+        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Id == null
+            && draft.Tools.Single().Source == longValue), Arg.Any<CancellationToken>());
     }
 
     [Fact]
