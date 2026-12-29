@@ -4,7 +4,7 @@ namespace TayOs.Ai;
 
 /// <summary>
 /// Gives modules one user's Copilot turns as an <see cref="IChatClient"/>. Each call is one short-lived Copilot session
-/// bounded by <see cref="CopilotOptions.RunTimeout"/>, with only the tools the caller passed; Copilot failures become
+/// bounded by <see cref="CopilotOptions.RunTimeout"/> or the host's explicit turn deadline, with only the caller's tools; Copilot failures become
 /// durable job failures. <see cref="UserCopilotLink"/> creates it for the user and the user's host disposes it, after
 /// which it starts no more turns.
 /// </summary>

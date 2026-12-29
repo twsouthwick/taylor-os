@@ -110,6 +110,10 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
             {
                 throw AgentRunTurns.NodeFailure(node.Path, exception);
             }
+            catch (Exception exception) when (node.Path != AgentSubagents.RootPath && failures.IsTransient(exception))
+            {
+                throw AgentRunTurns.NodeFailure(node.Path, AgentRunJobHandler.AccessUnavailable());
+            }
             nodes.Add(new(node.Path, authorization.OwnerId, [.. tools]));
         }
         return [.. nodes];

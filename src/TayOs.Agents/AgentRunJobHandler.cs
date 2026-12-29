@@ -24,19 +24,17 @@ internal sealed class AgentRunJobHandler(IOptionsMonitor<AgentRunOptions> option
     internal const string SourceStatusesSection = "AgentRunSourceStatuses";
 
     public Task<JobOutcome> RunAsync(AgentRunPayload payload, JobContext context, CancellationToken ct) =>
-        RunWithDeadlineAsync(payload.SnapshotId, context, null, ct);
+        RunWithDeadlineAsync(payload, context, null, ct);
 
     internal Task<JobOutcome> RunWorkflowAsync(AgentWorkflow workflow, Guid snapshotId, JobContext context,
-        AgentWorkflowStep step, CancellationToken ct) => RunWithDeadlineAsync(snapshotId, context, (workflow, step), ct);
+        AgentWorkflowStep step, CancellationToken ct) => RunWithDeadlineAsync(new(snapshotId), context, (workflow, step), ct);
 
-    private async Task<JobOutcome> RunWithDeadlineAsync(Guid snapshotId, JobContext context,
+    private async Task<JobOutcome> RunWithDeadlineAsync(AgentRunPayload payload, JobContext context,
         (AgentWorkflow Workflow, AgentWorkflowStep Step)? workflow, CancellationToken ct)
     {
         var limits = options.CurrentValue;
-        var started = time.GetTimestamp();
-        using var deadline = new CancellationTokenSource(limits.RunTimeout, time);
+        using var deadline = new CancellationTokenSource(payload.HasSubagents ? limits.TreeRunTimeout : limits.RunTimeout, time);
         using var run = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        var isTree = false;
         try
         {
             if (context.Job.ConnectionAlias is not null)
@@ -45,7 +43,7 @@ internal sealed class AgentRunJobHandler(IOptionsMonitor<AgentRunOptions> option
             }
             var agents = UserAgents.Of(context.User);
             if (await agents.RunStore.FindAsync(context.Job.Id, run.Token).WaitAsync(run.Token) is not { } saved
-                || saved.Input.SnapshotId != snapshotId)
+                || saved.Input.ToPayload() != payload)
             {
                 throw AgentRunStore.UnreadableConfiguration();
             }
@@ -55,32 +53,17 @@ internal sealed class AgentRunJobHandler(IOptionsMonitor<AgentRunOptions> option
             {
                 throw AgentRunToolBindings.AccessChanged();
             }
-            isTree = saved.Input.Definition.Subagents.Length > 0;
-            if (!isTree)
-            {
-                return await ExecuteAsync(saved.Input, agents.Tools, context, workflow, limits, run.Token);
-            }
-
-            var remaining = limits.TreeRunTimeout - time.GetElapsedTime(started);
-            ct.ThrowIfCancellationRequested();
-            if (remaining <= TimeSpan.Zero)
-            {
-                throw TreeTimeout();
-            }
-            using var treeDeadline = new CancellationTokenSource(remaining, time);
-            using var tree = CancellationTokenSource.CreateLinkedTokenSource(ct, treeDeadline.Token);
-            try
-            {
-                return await ExecuteAsync(saved.Input, agents.Tools, context, workflow, limits, tree.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested && treeDeadline.IsCancellationRequested)
-            {
-                throw TreeTimeout();
-            }
+            return await ExecuteAsync(saved.Input, agents.Tools, context, workflow, limits, run.Token);
         }
-        catch (OperationCanceledException) when (!isTree && !ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         {
-            throw new TransientJobException("Copilot didn't respond in time.", "copilot_timeout");
+            throw payload.HasSubagents
+                ? new JobFailedException("agent_tree_timeout", "The agent tree did not finish before its run deadline. Nothing was saved.")
+                : new TransientJobException("Copilot didn't respond in time.", "copilot_timeout");
+        }
+        catch (JobFailedException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
         }
         catch (Exception exception) when (failures.IsTransient(exception))
         {
@@ -177,7 +160,4 @@ internal sealed class AgentRunJobHandler(IOptionsMonitor<AgentRunOptions> option
 
     internal static TransientJobException AccessUnavailable() =>
         new("Taylor OS couldn't read the agent configuration or current access.", "agent_run_database");
-
-    private static JobFailedException TreeTimeout() =>
-        new("agent_tree_timeout", "The agent tree did not finish before its run deadline. Nothing was saved.");
 }

@@ -33,6 +33,7 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
     private readonly SemaphoreSlim _progressGate = new(1);
     private readonly List<AgentRunStepProgress> _progress = [];
     private readonly List<(int Index, AgentRunStep Step)> _steps = [];
+    private readonly CancellationTokenSource _execution = CancellationTokenSource.CreateLinkedTokenSource(runToken);
     private Exception? _failure;
     private int _calls;
 
@@ -40,12 +41,25 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
 
     internal async Task<JobOutcome> RunAsync(AgentDefinitionSnapshot definition)
     {
+        using var execution = _execution;
+        try
+        {
+            return await RunRootAsync(definition, execution.Token);
+        }
+        catch (Exception) when (Failure is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    private async Task<JobOutcome> RunRootAsync(AgentDefinitionSnapshot definition, CancellationToken ct)
+    {
         var path = AgentSubagents.RootPath;
         var isTree = definition.Subagents.Length > 0;
-        var root = tools.OpenSession(_bindings[path], requireInference, runToken, timeZone);
-        var turn = await RunTurnAsync(path, definition, root, null, isTree, runToken);
+        var root = tools.OpenSession(_bindings[path], requireInference, ct, timeZone);
+        var turn = await RunTurnAsync(path, definition, root, null, isTree, ct);
         // Only the worker's lease-fenced final save publishes output and source details.
-        await recheck(runToken);
+        await recheck(ct);
         var steps = _steps.OrderBy(step => step.Index).Select(step => step.Step).ToArray();
         var sources = turn.Sources.Concat(steps.SelectMany(step => step.Sources)).Distinct().ToArray();
         var result = new JobResult([new TabSummary(context.Job.Id.ToString(), "Agent result", turn.Output, Source: "agents")], [], 1, 0);
@@ -127,15 +141,17 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
         }
         finally
         {
+            // Fatal cancellation stops inference and reads, but must not drop the failing call's metadata checkpoint.
+            var closeToken = root || Failure is not null ? runToken : ct;
             try
             {
-                await session.CloseAsync(ct);
+                await session.CloseAsync(closeToken);
             }
             finally
             {
                 if (parent is not null)
                 {
-                    await parent.CloseAsync();
+                    await parent.CloseAsync(closeToken);
                 }
             }
         }
@@ -257,8 +273,22 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
         }
     }
 
-    private Exception RecordFailure(Exception failure) =>
-        Interlocked.CompareExchange(ref _failure, failure, null) ?? failure;
+    private Exception RecordFailure(Exception failure)
+    {
+        if (Interlocked.CompareExchange(ref _failure, failure, null) is { } first)
+        {
+            return first;
+        }
+        try
+        {
+            _execution.Cancel();
+        }
+        catch (AggregateException)
+        {
+            context.Log.LogWarning("An agent turn's cancellation callback failed.");
+        }
+        return failure;
+    }
 
     internal static JobFailedException NodeFailure(string path, Exception exception)
     {
@@ -328,10 +358,10 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
             }
         }
 
-        internal async Task CloseAsync()
+        internal async Task CloseAsync(CancellationToken ct)
         {
             _closed = true;
-            await _serial.WaitAsync(turnToken);
+            await _serial.WaitAsync(ct);
             _serial.Release();
             if (run.Failure is { } failure) throw failure;
         }

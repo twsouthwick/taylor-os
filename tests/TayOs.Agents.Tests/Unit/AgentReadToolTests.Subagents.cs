@@ -342,6 +342,30 @@ public sealed partial class AgentReadToolTests
         Assert.All(test.Checkpoints, saved => Assert.DoesNotContain(DelegatedOutput, JsonSerializer.Serialize(saved)));
     }
 
+    [Fact]
+    public async Task ATransientChildBindingErrorFailsClosedWithTheChildPathBeforeInference()
+    {
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
+        var root = PrivateNode("Root", [test.Selection], Link("child", PrivateNode("Child", [test.Selection with { Target = test.OtherTarget }])));
+        var dispatches = 0;
+        var chat = new FakeChatClient((_, _) =>
+        {
+            dispatches++;
+            return Task.FromResult(Reply(DelegatedOutput));
+        });
+
+        var error = await Assert.ThrowsAsync<JobFailedException>(() => test.ExecuteAsync(root, chat, approve: approval =>
+        {
+            test.OtherGrantError = new Npgsql.NpgsqlException(DelegatedOutput, new TimeoutException());
+            return approval;
+        }));
+
+        Assert.Equal("agent_subagent_access", error.ErrorCode);
+        Assert.Contains("'root/child'", error.Message);
+        Assert.DoesNotContain(DelegatedOutput, error.Message);
+        Assert.Equal(0, dispatches);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -369,13 +393,14 @@ public sealed partial class AgentReadToolTests
 
         try
         {
-            var run = test.ExecuteAsync(root, chat, clock, limits);
+            var run = test.ExecuteAsync(root, chat, clock, limits,
+                loadSnapshot: wholeTree ? () => clock.Advance(limits.RunTimeout) : null);
             var token = await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             clock.Advance(limits.RunTimeout);
             if (wholeTree)
             {
                 Assert.False(token.IsCancellationRequested);
-                clock.Advance(limits.TreeRunTimeout - limits.RunTimeout);
+                clock.Advance(limits.TreeRunTimeout - limits.RunTimeout * 2);
             }
             var error = await Assert.ThrowsAsync<JobFailedException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.Equal(wholeTree ? "agent_tree_timeout" : "agent_subagent_timeout", error.ErrorCode);
@@ -428,23 +453,62 @@ public sealed partial class AgentReadToolTests
         Assert.Contains("'root/child'", error.Message);
     }
 
-    [Fact]
-    public async Task RejectedProgressSaveStopsInferenceEvenIfTheParentHandlesTheCallbackError()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADelegateFailureStopsParentInferenceAndReadsEvenWhenTheModelDoesNotExit(bool leaseLost)
     {
         await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
-        test.AcceptCheckpoint = false;
-        var root = PrivateNode("Root", [], Link("child", PrivateNode("Child", [])));
-        var dispatches = 0;
-        var chat = new FakeChatClient(async (_, options) =>
+        test.AcceptCheckpoint = !leaseLost;
+        var root = PrivateNode("Root", [test.Selection], Link("child", PrivateNode("Child", [])));
+        var clock = new FakeTimeProvider();
+        var stop = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parentReadDenied = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chat = new FakeChatClient(async (_, options, ct) =>
         {
-            dispatches++;
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => InvokeAsync(Delegate(options!)).AsTask());
-            return Reply("The model tried to continue.");
+            if (options!.Tools!.Count == 0) return Reply("");
+            try
+            {
+                await InvokeAsync(Delegate(options), ct);
+            }
+            catch (Exception exception) when (exception is OperationCanceledException or JobFailedException)
+            {
+                var read = Delegate(options, "test_feed");
+                try
+                {
+                    await read.InvokeAsync(new()); // A misbehaving parent supplies no cancellation token.
+                    parentReadDenied.TrySetResult(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    parentReadDenied.TrySetResult(ct.IsCancellationRequested);
+                }
+            }
+            return await stop.Task;
         });
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => test.ExecuteAsync(root, chat));
-        Assert.Equal(1, dispatches);
-        Assert.Empty(test.Checkpoints);
+        try
+        {
+            var run = test.ExecuteAsync(root, chat, clock);
+            if (leaseLost)
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+                Assert.Empty(test.Checkpoints);
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<JobFailedException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+                Assert.Equal("agent_subagent_output", error.ErrorCode);
+                Assert.Contains("'root/child'", error.Message);
+                AssertFailedProgress(test);
+            }
+            Assert.True(await parentReadDenied.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Empty(test.Reads);
+        }
+        finally
+        {
+            stop.TrySetResult(Reply("The model tried to continue."));
+        }
     }
 
     private static AgentRunStepProgress AssertFailedProgress(Harness test)

@@ -366,6 +366,7 @@ public sealed partial class AgentReadToolTests
         public Guid Owner { get; } = Guid.NewGuid();
         public Guid? GrantRevision { get; set; } = Guid.NewGuid();
         public Guid? OtherGrantRevision { get; set; } = Guid.NewGuid();
+        public Exception? OtherGrantError { get; set; }
         public AgentRunTarget Target { get; }
         public AgentRunTarget OtherTarget { get; }
         public AgentToolResource Resource { get; }
@@ -404,7 +405,8 @@ public sealed partial class AgentReadToolTests
             source.ReadRevisionAsync(Owner, Resource, Arg.Any<CancellationToken>()).Returns(_ => GrantRevision);
             source.List(Owner, typeof(TestAgentTools.NamedResource)).Returns([new("a", "Available"), new("b", "Disabled", Disabled: true)]);
             OtherResource = AgentTargetValues.Resource(OtherTarget) ?? new TestAgentTools.NamedResource("b");
-            source.ReadRevisionAsync(Owner, OtherResource, Arg.Any<CancellationToken>()).Returns(_ => OtherGrantRevision);
+            source.ReadRevisionAsync(Owner, OtherResource, Arg.Any<CancellationToken>()).Returns(_ =>
+                OtherGrantError is { } error ? Task.FromException<Guid?>(error) : Task.FromResult(OtherGrantRevision));
             source.ReadAsync(Arg.Any<Guid>(), Arg.Any<AgentToolResource>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
                 Reads.Add((call.ArgAt<Guid>(0), call.ArgAt<AgentToolResource>(1)));
@@ -469,19 +471,24 @@ public sealed partial class AgentReadToolTests
             ExecuteAsync(new AgentDefinitionSnapshot(definitionId, "v1", "Summarize selected data.", [Selection]), chat);
 
         public async Task<JobOutcome> ExecuteAsync(AgentDefinitionSnapshot definition, IChatClient chat,
-            TimeProvider? time = null, TayOs.Agents.AgentRunOptions? limits = null, Func<AgentRunAuthorization, AgentRunAuthorization>? approve = null)
+            TimeProvider? time = null, TayOs.Agents.AgentRunOptions? limits = null,
+            Func<AgentRunAuthorization, AgentRunAuthorization>? approve = null, Action? loadSnapshot = null)
         {
             var approval = await Bindings.AuthorizeAsync(definition, default);
             if (approve is not null) approval = approve(approval);
             var input = new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Manual, true, approval);
-            var payload = new AgentRunPayload(input.SnapshotId);
+            var payload = input.ToPayload();
             var job = new JobSnapshot
             {
                 Id = Guid.NewGuid(), OwnerId = Owner, Attempts = 1, ReplaySafe = true,
                 Kind = AgentJobKinds.Run, Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(payload)
             };
             var store = Substitute.For<IAgentRunStore>();
-            store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = job.Id, OwnerId = job.OwnerId }, input));
+            store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns(_ =>
+            {
+                loadSnapshot?.Invoke();
+                return ((JobState Job, AgentRunInput Input)?)(new JobState { Id = job.Id, OwnerId = job.OwnerId }, input);
+            });
             var options = Substitute.For<IOptionsMonitor<TayOs.Agents.AgentRunOptions>>();
             options.CurrentValue.Returns(limits ?? new TayOs.Agents.AgentRunOptions { AllowHostedInference = true });
             User.Features.Set(store);

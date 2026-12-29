@@ -59,6 +59,8 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
 {
     public AgentScheduleSlot? Schedule { get; init; }
 
+    internal AgentRunPayload ToPayload() => new(SnapshotId, Definition.Subagents.Length > 0);
+
     internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
         && (Schedule is null || (Trigger == AgentRunTrigger.Cron && Schedule.ScheduleId != Guid.Empty && Schedule.Revision > 0))
         && IsValidTree(Definition);
@@ -130,7 +132,8 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
         !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Any(char.IsControl);
 }
 
-internal sealed record AgentRunPayload(Guid SnapshotId);
+internal sealed record AgentRunPayload(Guid SnapshotId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasSubagents = false);
 
 internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revision, AgentRunTrigger Trigger,
     WorkItemStatus Status, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt,
@@ -257,7 +260,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         return new(null)
         {
             ProtectedInput = JsonSerializer.Serialize(input),
-            Payload = JsonSerializer.Serialize(new AgentRunPayload(input.SnapshotId))
+            Payload = JsonSerializer.Serialize(input.ToPayload())
         };
     }
 
@@ -367,7 +370,7 @@ internal static class AgentRunRegistration
             return builder.AddUserAgents().AddAgentSourceAccess().AddBuiltInAgentCatalog()
                 .AddAgentSchedules().AddAgentDefinitionReviews()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentJobKinds.Run, replaySafe: true, lane: "agent-runs",
-                connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
+                connection: JobConnection.None, createPayload: request => AgentRunAdmission.Read(request).ToPayload());
         }
     }
 }
