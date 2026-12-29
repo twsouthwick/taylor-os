@@ -22,8 +22,9 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
         }).ToArray();
     }
 
+    /// <param name="previous">The owner's last snapshot, which a pane hidden once its requirement holds keeps after a failed read.</param>
     public async Task<PaneVisibilitySnapshot> ReadVisibilityAsync(ITayOsUser user, IPaneFailures failures, ILogger logger,
-        CancellationToken ct)
+        PaneVisibilitySnapshot? previous, CancellationToken ct)
     {
         var hidden = new HashSet<string>(StringComparer.Ordinal);
         var defaultConfirmed = false;
@@ -31,7 +32,9 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
         {
             var available = pane.Visibility.Requirement is { } requirement
                 ? await requirement.ReadAsync(user, failures, logger, ct) : true;
-            if (available is false)
+            if (pane.Visibility.HiddenWhenMet
+                    ? available ?? previous?.HiddenPanes.Contains(pane.Id) == true
+                    : available is false)
                 hidden.Add(pane.Id);
             if (pane.IsDefaultRoute)
                 defaultConfirmed = available is true;

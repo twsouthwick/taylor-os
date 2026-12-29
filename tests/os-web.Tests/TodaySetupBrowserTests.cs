@@ -198,12 +198,15 @@ public sealed class TodaySetupBrowserTests
         await Expect(followFeed).ToBeFocusedAsync();
         await AssertNoGapsAsync(page, width);
 
+        // The first saved source leaves onboarding for Today, and removing it brings Get started back.
+        var getStarted = page.Locator("#pane-list a[href='./get-started']");
         fixture.ChangePlaces([Place]);
-        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Go to Today", Exact = true })).ToBeVisibleAsync();
-        await Expect(page.Locator(".onboarding-progress")).ToHaveTextAsync("1 source added");
+        await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Today");
+        await Expect(getStarted).ToHaveCountAsync(0);
+        await Expect(page.Locator(".onboarding-progress")).ToHaveCountAsync(0);
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/").AbsoluteUri);
         fixture.ChangePlaces([]);
-        await Expect(page.Locator(".onboarding-progress")).ToHaveTextAsync("0 sources added");
+        await Expect(getStarted).ToHaveCountAsync(1);
 
         // A hidden reader's route explains itself and leads to its Settings section, without a link to the hidden Today.
         await page.GotoAsync(new Uri(origin, "/weather").AbsoluteUri);
