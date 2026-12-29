@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
+using TayOs.Pages;
 using Xunit;
 
 namespace TayOs.Panes.Tests;
@@ -12,6 +13,27 @@ namespace TayOs.Panes.Tests;
 [Trait("Category", "Unit")]
 public sealed class PaneCompositionTests
 {
+    [Fact]
+    public async Task PageLayoutAppliesTheCatalogStyleWhileKeepingTheSameBlocksInReadingOrder()
+    {
+        await using var ui = new BunitContext();
+        var layout = new PageLayout([new PageRow([new PageColumn(["first"]), new PageColumn(["second"])])]);
+        var blocks = new Dictionary<string, PaneControl>
+        {
+            ["first"] = new PaneTextControl("first", PaneRegion.Main, "First block"),
+            ["second"] = new PaneTextControl("second", PaneRegion.Main, "Second block"),
+        };
+        var content = new PageLayoutControl.Content(layout, blocks) { Style = PageLayoutStyles.Find("focus") };
+        var rendered = ui.Render<PaneControlShell>(p => p.Add(x => x.Title, "Example")
+            .Add(x => x.Context, new PaneViewContext([], null, default, default))
+            .Add(x => x.Controls, [PaneControl.For<PageLayoutControl, PageLayoutControl.Content>("layout", PaneRegion.Main, content)]));
+
+        var page = rendered.Find(".page-layout.page-style-focus");
+        Assert.Equal(["First block", "Second block"],
+            page.QuerySelectorAll(".page-layout__column").Select(column => column.TextContent.Trim()));
+        Assert.False(page.HasAttribute("style"));
+    }
+
     [Fact]
     public void RegistrationIsOrderedIdempotentAndScoped()
     {
