@@ -83,12 +83,12 @@ internal sealed class UserFeedEntries(ITayOsUser user) : IUserFeedRefresh
             .Select(feed => new
             {
                 feed.Id, feed.FeedUrl, feed.Title, feed.CredentialRevision, feed.FeedSignInRequired,
-                IsPaused = feed.IsPaused || opmlLists.Any(list => list.Id == feed.OpmlListId && list.ResumeRequired),
+                feed.IsPaused,
                 Origin = db.Set<NewsCredential>().Where(row => row.SubscriptionId == feed.Id && row.Use == NewsCredentialUse.Feed)
                     .Select(row => row.Origin).FirstOrDefault()
             }).ToListAsync(ct);
         var lists = await opmlLists.AsNoTracking().OrderBy(list => list.Id)
-            .Select(list => new { list.Id, list.Url, list.Title, list.ResumeRequired }).ToListAsync(ct);
+            .Select(list => new { list.Id, list.Url, list.Title }).ToListAsync(ct);
 
         if (feeds.Count + lists.Count == 0)
             return [];
@@ -116,7 +116,7 @@ internal sealed class UserFeedEntries(ITayOsUser user) : IUserFeedRefresh
             }
             foreach (var list in lists)
                 sources.Add(await binder.BindAsync(FeedSourceKind.Opml, FeedAddress.Parse(list.Url), list.Id, list.Title, changed, ct,
-                    paused: list.ResumeRequired, canRead: token => CanReadAsync(list.Id, null, token)));
+                    canRead: token => CanReadAsync(list.Id, null, token)));
             return sources;
         }
         catch
@@ -133,6 +133,6 @@ internal sealed class UserFeedEntries(ITayOsUser user) : IUserFeedRefresh
         return revision is { } current
             ? await NewsLocalFeeds.ActiveWebSubscriptions(db).AnyAsync(feed =>
                 feed.Id == id && !feed.FeedSignInRequired && feed.CredentialRevision == current, ct)
-            : await db.NewsOpmlLists.AnyAsync(list => list.Id == id && !list.ResumeRequired, ct);
+            : await db.NewsOpmlLists.AnyAsync(list => list.Id == id, ct);
     }
 }

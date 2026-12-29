@@ -33,7 +33,6 @@ public interface IUserAccountRefresh
 public sealed record AccountProviderUnavailable(string Alias, string ProviderId, string DisplayName, ConnectedAccountAccess Access)
 {
     public string? DisabledProviderName { get; init; }
-    public bool ResumeRequired { get; init; }
 }
 
 /// <summary>

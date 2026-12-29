@@ -23,14 +23,14 @@ public sealed class ConnectionsTabTests
 {
     private static readonly Guid OwnerId = Guid.NewGuid();
     private static readonly ConnectionAttention Expired = new("Reconnect needed", "Sign in again to restore access.");
-    private static readonly ConnectionAttention Paused = new("Forecast paused", "Resume forecasts for this place.");
+    private static readonly ConnectionAttention Unavailable = new("Source unavailable", "Manage the source to restore access.");
 
     [Fact]
     public async Task ListsNeedsAttentionFirstThenEachGroupInRegistrationOrder()
     {
         var accounts = new FakeGroup("accounts", "Accounts", "Connect an account",
             [new("work", "Work mail", "Outlook"), new("home", "Home", "Gmail", Expired)]) { HasSettings = true };
-        var places = new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth", Paused)]);
+        var places = new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth", Unavailable)]);
         await using var ui = CreateContext(accounts, places);
 
         var tab = Render(ui, ConnectionRoutes.List);
@@ -213,7 +213,7 @@ public sealed class ConnectionsTabTests
         var alerts = false;
         settings.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
             Task.FromResult<IReadOnlyList<IntegrationFeatureChoice>>([
-                new("summaries", "Summaries", alerts), new("triage", "Triage", false) { ResumeRequired = true }]));
+                new("summaries", "Summaries", alerts), new("triage", "Triage", false)]));
         settings.SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>()).Returns(_ =>
         {
             alerts = true;
@@ -233,9 +233,7 @@ public sealed class ConnectionsTabTests
         tab.WaitForAssertion(() => Assert.Contains("GitHub Copilot is set up.", tab.Find(".pane-layout__detail").TextContent));
         await tab.Find("[role=switch][aria-label=Summaries]").ChangeAsync(true);
         Assert.Equal("true", tab.Find("[role=switch][aria-label=Summaries]").GetAttribute("aria-checked"));
-        var resume = tab.Find(".pane-layout__detail button.pane-action");
-        Assert.Equal("Resume Triage", resume.TextContent.Trim());
-        await resume.ClickAsync(new());
+        await tab.Find("[role=switch][aria-label=Triage]").ChangeAsync(true);
         await settings.Received(1).SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>());
         await settings.Received(1).SetEnabledAsync("triage", true, Arg.Any<CancellationToken>());
         await choices.DidNotReceive().SetEnabledAsync(embeddings.Id, Arg.Any<bool>(), Arg.Any<CancellationToken>());

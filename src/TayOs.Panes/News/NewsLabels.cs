@@ -13,15 +13,13 @@ public static class NewsLabels
         + (preference.Kind == NewsPreferenceKind.Topic ? $"topic “{preference.Value}”" : $"source {preference.Value}");
 
     public static string FeedStatus(NewsSubscriptionView feed) =>
-        feed.ListResumeRequired ? "List paused" : feed.FeedSignInRequired ? "Sign-in required" : feed.IsPaused ? "Paused" : "Active";
+        feed.FeedSignInRequired ? "Sign-in required" : feed.IsPaused ? "Paused" : "Active";
 
     public static StatusTone FeedTone(NewsSubscriptionView feed) =>
-        feed.ListResumeRequired || feed.FeedSignInRequired ? StatusTone.Warning : feed.IsPaused ? StatusTone.Neutral : StatusTone.Success;
+        feed.FeedSignInRequired ? StatusTone.Warning : feed.IsPaused ? StatusTone.Neutral : StatusTone.Success;
 
     internal static ConnectionAttention? FeedAttention(NewsSubscriptionView feed) =>
-        feed.ListResumeRequired ? new(FeedStatus(feed), "Resume the followed list to use this feed again.")
-        : feed.FeedSignInRequired ? new(FeedStatus(feed), "Update the feed sign-in to restore access.")
-        : null;
+        feed.FeedSignInRequired ? new(FeedStatus(feed), "Update the feed sign-in to restore access.") : null;
 
     public static StatusTone ArticleTone(NewsDigestEntry entry) => entry.ArticleStatus switch
     {

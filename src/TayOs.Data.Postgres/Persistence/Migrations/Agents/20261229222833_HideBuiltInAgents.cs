@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Postgres.Persistence.Migrations.Agents;
 
 /// <inheritdoc />
-public partial class _20261229220949_HideBuiltInAgents : Migration
+public partial class _20261229222833_HideBuiltInAgents : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

@@ -106,9 +106,6 @@ internal static class AccountsPaneInputs
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null)
                 {
                     ProviderId = account.ProviderId,
-                    ResumeRequired = account.ResumeRequired,
-                    ResumeAction = account.ResumeRequired && providers.ById.ContainsKey(account.ProviderId)
-                        ? $"{ConnectedAccountOAuth.RoutePrefix}/resume/{account.Alias}" : null,
                 });
             return [.. bound, .. unavailable];
         }

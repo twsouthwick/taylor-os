@@ -58,8 +58,7 @@ public sealed class WeatherConnections : IConnectionGroup
             var location = saved is null ? "Saved place" : WeatherFormat.PlaceName(new(saved.Location.Id, saved.Location.City,
                 saved.Location.Region, saved.Location.Country, saved.Location.Latitude, saved.Location.Longitude));
             return new ConnectionRow(WeatherPaneView.FormatPlaceId(place.Id), place.Name,
-                saved?.IsDefault is true ? $"Default · {location}" : location,
-                saved?.ResumeRequired is true ? new("Forecast paused", "Resume forecasts for this saved place.") : null);
+                saved?.IsDefault is true ? $"Default · {location}" : location);
         })]);
     }
 }

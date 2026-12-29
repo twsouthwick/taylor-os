@@ -97,8 +97,7 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
         // Lock the feed before the job lease so a subscription edit cannot race the paused check.
         var row = await db.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(db, id, ct);
         if (row is not { IsPaused: false, FeedSignInRequired: false } feed
-            || feed.CredentialRevision != (access?.Revision ?? Guid.Empty)
-            || (feed.OpmlListId is { } listId && await db.NewsOpmlLists.AnyAsync(list => list.Id == listId && list.ResumeRequired, ct)))
+            || feed.CredentialRevision != (access?.Revision ?? Guid.Empty))
         {
             return null;
         }

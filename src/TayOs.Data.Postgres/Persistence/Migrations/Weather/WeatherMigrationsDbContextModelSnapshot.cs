@@ -16,7 +16,7 @@ partial class WeatherMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229072714_AddWeatherPlaceRevision";
+    public override string LastMigrationId => "20261229213946_DropSetupResumeFlags";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -48,9 +48,6 @@ partial class WeatherMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Provider")
                     .IsRequired()
                     .HasColumnType("text");
-
-                b.Property<bool>("ResumeRequired")
-                    .HasColumnType("boolean");
 
                 b.HasKey("OwnerId", "Alias");
 
@@ -93,9 +90,6 @@ partial class WeatherMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Region")
                     .HasMaxLength(200)
                     .HasColumnType("character varying(200)");
-
-                b.Property<bool>("ResumeRequired")
-                    .HasColumnType("boolean");
 
                 b.Property<Guid>("Revision")
                     .HasColumnType("uuid");

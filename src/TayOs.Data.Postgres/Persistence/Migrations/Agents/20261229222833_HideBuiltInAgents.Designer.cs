@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.Data.Postgres.Persistence.Migrations.Agents;
 
 [DbContext(typeof(AgentsMigrationsDbContext))]
-[Migration("20261229220949_HideBuiltInAgents")]
-partial class _20261229220949_HideBuiltInAgents
+[Migration("20261229222833_HideBuiltInAgents")]
+partial class _20261229222833_HideBuiltInAgents
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -176,9 +176,6 @@ partial class _20261229220949_HideBuiltInAgents
                 b.Property<string>("Provider")
                     .IsRequired()
                     .HasColumnType("text");
-
-                b.Property<bool>("ResumeRequired")
-                    .HasColumnType("boolean");
 
                 b.HasKey("OwnerId", "Alias");
 

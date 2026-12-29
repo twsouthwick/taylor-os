@@ -26,9 +26,6 @@ internal sealed class ConnectedAccountResolver(
 
     public async Task<IConnectedAccount?> BindAsync(ITayOsUser user, AccountGrant grant, IChangeToken changed, CancellationToken ct)
     {
-        if (grant.ResumeRequired)
-            return null;
-
         if ((grant.LocalProvider ?? settings.Kind(grant.Provider)) is not { } kind)
             return null;
 
@@ -40,7 +37,7 @@ internal sealed class ConnectedAccountResolver(
         {
             await policy.RequireEnabledAsync(registration, token);
             var target = await user.AccountStore(grant.Provider).GetReconnectTargetAsync(grant.ConnectionId, token);
-            if (target is not { ResumeRequired: false })
+            if (target is null)
                 throw new AccountProviderException(AccountProviderFailure.NotFound);
             if (target.Revision != grant.Revision)
                 throw new AccountProviderException(AccountProviderFailure.ConnectionChanged);

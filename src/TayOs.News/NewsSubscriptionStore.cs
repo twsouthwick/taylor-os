@@ -12,14 +12,12 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
         var authorized = localIds ?? [];
         return WithDatabaseAsync<IReadOnlyList<NewsSubscriptionView>>(ct, async db =>
         {
-            var lists = db.NewsOpmlLists;
             return await db.NewsSubscriptions.AsNoTracking()
                 .Where(feed => !feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix) || authorized.Contains(feed.Id))
                 .OrderBy(feed => feed.Group).ThenBy(feed => feed.Title).ThenBy(feed => feed.Id)
                 .Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix) ? "" : feed.FeedUrl, feed.Title, feed.SiteUrl,
                     feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version,
-                    feed.FeedSignInRequired, feed.OpmlListId)
-                    { ListResumeRequired = lists.Any(list => list.Id == feed.OpmlListId && list.ResumeRequired) }).ToListAsync(ct);
+                    feed.FeedSignInRequired, feed.OpmlListId)).ToListAsync(ct);
         });
     }
 

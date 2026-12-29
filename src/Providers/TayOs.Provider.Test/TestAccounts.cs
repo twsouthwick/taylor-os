@@ -26,9 +26,9 @@ internal sealed class TestAccounts : ILocalAccountSource
 
     internal static IQueryable<ConnectedAccountState> Query(TayOsDbContextBase db)
     {
-        var choices = db.Set<TestFeatureChoice>().Where(choice => !choice.ResumeRequired);
+        var choices = db.Set<TestFeatureChoice>();
         return from connection in db.Set<AccountConnection>()
-               where connection.Alias == Alias && connection.Provider == Kind.Id && !connection.ResumeRequired
+               where connection.Alias == Alias && connection.Provider == Kind.Id
                let tasks = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Tasks.Id)
                let mail = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Mail.Id)
                let calendar = choices.Any(choice => choice.OwnerId == connection.OwnerId && choice.FeatureId == TestFeature.Calendar.Id)
@@ -77,10 +77,6 @@ internal sealed class TestAccounts : ILocalAccountSource
         else if (connection.Provider != Kind.Id)
         {
             throw new InvalidOperationException("The sample account alias is already in use.");
-        }
-        else
-        {
-            connection.ResumeRequired = false;
         }
     }
 }
