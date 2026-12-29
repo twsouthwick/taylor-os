@@ -264,6 +264,25 @@ register writes, shell, file access, arbitrary network or MCP, and don't log pro
 The bundled `tayos.mail`, `tayos.news` and `tayos.calendar` tools only read the chosen saved Inbox, public feed
 excerpts, or included calendar, respectively. Each returns at most ten items.
 
+Weather and Traffic register their own read-only tools with module-owned resource types, so they use the `named`
+target format and list their choices in the agent editor:
+
+| Tool | Source the owner picks | Returns |
+|---|---|---|
+| `tayos.weather.forecast` | A saved place whose host has an `IForecastFeature` | Current conditions and 1-7 days in the owner's units, with the provider's credit |
+| `tayos.weather.alerts` | A saved place whose host has an `IAlertFeature` | Up to ten active alert summaries with each issuer's link; the status separates `active`, `none-active`, `not-covered` and `unavailable` |
+| `tayos.traffic.snapshot` | A saved camera whose source has a registered `ITrafficSnapshotReader` | Whether a validated snapshot is cached, its reported capture time and the provider's credit |
+
+The handlers read only the bound place or camera through the user's provider-neutral place features or the snapshot
+reader whose provider ID matches the camera's source. The snapshot tool never returns image bytes or image URLs and
+doesn't describe road conditions. None of these tools is added to existing agents or Daily Briefing.
+
+A place or camera is selectable only while it is saved, not waiting to be resumed, has the capability and a provider
+supplying it is set up. Otherwise the option is disabled and resolution returns null. A saved place's revision is
+stored and changes when the place is saved again or resumed. Camera IDs are never reused, so a camera's revision
+derives from its saved row. Turning a provider off fails resolution closed and makes reads throw
+`AgentToolAccessException`, but turning it back on doesn't change these revisions, so earlier approvals apply again.
+
 ## Built-in agents
 
 Register a shared definition in the plugin's `extension(ITayOsBuilder)` block with
