@@ -1,0 +1,32 @@
+@using System.Globalization
+@inherits PaneControlComponent<SkiResortCardControl>
+
+@{ var resort = Model.Resort; }
+
+<PaneCard Title="@resort.Name" HeadingId="@HeadingId" Class="ski-resort">
+    @if (resort.Elevation is not null || resort.Link is not null)
+    {
+        <p class="ski-resort__facts">
+            @if (resort.Elevation is { } metres)
+            {
+                <span class="ski-resort__elevation">Elevation @SkiUnits.Format(metres, Model.Unit)</span>
+            }
+            @if (resort.Link is { } link)
+            {
+                <a class="ski-resort__link" href="@link.AbsoluteUri" target="_blank" rel="noopener noreferrer">
+                    Resort conditions<span class="visually-hidden"> for @resort.Name (opens the resort's site)</span>
+                </a>
+            }
+        </p>
+    }
+    @foreach (var region in Model.Regions)
+    {
+        <div class="ski-resort__region" data-region="@region.Id" @key="region.Id">
+            @region.Render(new(resort, Model.Unit))
+        </div>
+    }
+</PaneCard>
+
+@code {
+    private string HeadingId => $"ski-resort-{Model.Resort.Id.ToString(CultureInfo.InvariantCulture)}-title";
+}

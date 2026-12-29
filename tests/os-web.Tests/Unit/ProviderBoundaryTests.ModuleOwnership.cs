@@ -30,6 +30,7 @@ public sealed partial class ProviderBoundaryTests
         ["Tasks"] = ["TayOs.Tasks"],
         ["Today"] = ["TayOs.Today", "TayOs.Models.TodayPaper*"],
         ["Traffic"] = ["TayOs.Traffic"],
+        ["Mountains"] = ["TayOs.Mountains"],
         ["Weather"] = ["TayOs.Weather", "TayOs.Services.Weather"],
     };
 

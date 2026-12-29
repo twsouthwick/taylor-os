@@ -18,7 +18,7 @@ public sealed class OpenMeteoProviderTests
     {
         var clients = new FakeClients("""
             {"results":[
-                {"id":1,"name":"Portland","admin1":"Oregon","country":"United States","latitude":45.52,"longitude":-122.68},
+                {"id":1,"name":"Portland","admin1":"Oregon","country":"United States","latitude":45.52,"longitude":-122.68,"elevation":15.0},
                 {"id":2,"name":"Portland","admin1":"Maine","country":"United States","latitude":43.66,"longitude":-70.26},
                 {"id":3,"name":"Invalid coordinates","longitude":10}
             ]}
@@ -32,8 +32,10 @@ public sealed class OpenMeteoProviderTests
         Assert.Equal(["name", "count"], query.Keys);
         Assert.Equal(input, query["name"]);
         Assert.Collection(matches,
-            place => Assert.Equal(("Portland", "Oregon", "United States", -122.68), (place.City, place.Region, place.Country, place.Longitude)),
-            place => Assert.Equal(("Portland", "Maine", "United States", -70.26), (place.City, place.Region, place.Country, place.Longitude)));
+            place => Assert.Equal(("Portland", "Oregon", "United States", -122.68, (double?)15.0),
+                (place.City, place.Region, place.Country, place.Longitude, place.Elevation)),
+            place => Assert.Equal(("Portland", "Maine", "United States", -70.26, (double?)null),
+                (place.City, place.Region, place.Country, place.Longitude, place.Elevation)));
     }
 
     [Fact]
