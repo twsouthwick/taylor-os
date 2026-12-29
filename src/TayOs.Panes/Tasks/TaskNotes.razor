@@ -1,7 +1,11 @@
 @inherits PaneControlComponent<TaskNotesData>
 
 <div class="task-notes-detail">
-    <PaneDetail Title="@Model.Title" Meta="@Meta" ActionsLabel="Task actions" Actions="@(ActionButtons.Length == 0 ? null : Actions)">
+    <PaneDetail Title="@Model.Title" Meta="@Meta">
+        @if (ActionButtons.Length > 0)
+        {
+            <div class="task-note-actions" role="group" aria-label="Task actions"><PaneActionGroup Actions="ActionButtons" /></div>
+        }
         <section class="task-notes-section" aria-labelledby="task-notes-heading">
             <h4 id="task-notes-heading" class="task-notes-section__heading">Notes</h4>
             @if (string.IsNullOrWhiteSpace(Model.Notes))
@@ -30,10 +34,5 @@
         {
             <StatusChip Tone="Model.Status.Tone">@Model.Status.Text</StatusChip>
         }
-    };
-
-    private RenderFragment Actions => __builder =>
-    {
-        <PaneActionGroup Actions="ActionButtons" />
     };
 }

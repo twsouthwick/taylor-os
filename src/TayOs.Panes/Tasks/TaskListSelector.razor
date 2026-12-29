@@ -16,7 +16,7 @@
                     {
                         var open = list.Items.Count(item => !item.IsCompleted);
                         <PaneRailItem @key="list.List.Key" Text="@list.List.Name" Selected="@(list.List.Key == Model.Selected)"
-                                      Count="@(open > 0 ? open : null)" CountLabel="@($"{open} incomplete")"
+                                      Count="@open" CountLabel="@($"{open} incomplete")"
                                       OnSelected="() => Model.Select.InvokeAsync(list.List.Key)" />
                     }
                 </PaneRailSection>

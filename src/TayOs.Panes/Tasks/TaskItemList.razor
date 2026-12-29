@@ -3,8 +3,9 @@
 <PaneCard Title="@Model.Title" HeadingId="task-items-title"
           HeaderActions="@(Model.HeaderActions.Count == 0 ? null : HeaderActions)">
     <ul class="task-items">
-        @foreach (var row in Model.Rows)
+        @foreach (var (row, index) in Model.Rows.Select((row, index) => (row, index)))
         {
+            var statusId = row.Status is null ? null : $"task-items-status-{index}";
             var selected = row.Key == Model.Selected;
             <li @key="row.Key" class="@RowClass(row, selected)">
                 <span class="task-items__check" aria-hidden="true">
@@ -19,17 +20,17 @@
                 </span>
                 <span class="task-items__body">
                     <button type="button" class="task-items__title" aria-label="@($"View notes for {row.Title}")"
-                            aria-current="@(selected ? "true" : null)"
+                            aria-current="@(selected ? "true" : null)" aria-describedby="@statusId"
                             @onclick="() => Model.Open.InvokeAsync(row.Key)">@row.Title</button>
                     @if (row.Status is { } status)
                     {
                         @if (status.Tone == StatusTone.Neutral)
                         {
-                            <span class="task-items__status">@status.Text</span>
+                            <span id="@statusId" class="task-items__status">@status.Text</span>
                         }
                         else
                         {
-                            <span class="task-items__status"><StatusChip Tone="status.Tone">@status.Text</StatusChip></span>
+                            <span id="@statusId" class="task-items__status"><StatusChip Tone="status.Tone">@status.Text</StatusChip></span>
                         }
                     }
                 </span>

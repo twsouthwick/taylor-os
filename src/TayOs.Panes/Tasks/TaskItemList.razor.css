@@ -105,3 +105,10 @@
     color: var(--text-muted);
     font-size: 0.8125rem;
 }
+
+/* Forced colors drop the inset shadow and row background, so selection needs a real border. */
+@media (forced-colors: active) {
+    .task-items__row--selected {
+        border-inline-start: var(--selected-indicator-width) solid Highlight;
+    }
+}

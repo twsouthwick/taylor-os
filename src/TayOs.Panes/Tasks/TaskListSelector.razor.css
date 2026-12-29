@@ -23,11 +23,11 @@
     overflow-wrap: anywhere;
 }
 
-/* The account name wraps instead of squeezing the refresh or reconnect command. */
+/* The account name wraps instead of squeezing the command; a long command wraps on its own row. */
 .task-account__header ::deep .pane-action {
     flex-shrink: 0;
+    max-inline-size: 100%;
     overflow-wrap: normal;
-    white-space: nowrap;
 }
 
 .task-account__status {

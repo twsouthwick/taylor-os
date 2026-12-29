@@ -44,6 +44,8 @@ public sealed class TasksTabTests
         Assert.Equal(["Past due", "Due today"], Titles(tab));
         var rows = tab.FindAll(".task-items__row");
         Assert.Equal("Overdue · Dec 22", rows[0].QuerySelector(".task-items__status")!.TextContent.Trim());
+        var describedBy = rows[0].QuerySelector("button")!.GetAttribute("aria-describedby");
+        Assert.Equal("Overdue · Dec 22", tab.Find($"#{describedBy}").TextContent.Trim());
         Assert.Equal("Due today", rows[1].QuerySelector(".task-items__status")!.TextContent.Trim());
         Assert.DoesNotContain("Incomplete", tab.Find(".task-items").TextContent);
         Assert.Single(tab.FindAll(".task-items__row:first-child button"));
@@ -55,6 +57,7 @@ public sealed class TasksTabTests
         Assert.Equal("<b>Not markup</b>\nSecond line", tab.Find(".task-notes").TextContent);
         Assert.Empty(tab.FindAll(".task-notes b"));
         Assert.Contains("Personal / Inbox", tab.Find(".task-notes-detail").TextContent);
+        Assert.Empty(tab.FindAll(".task-notes-detail [role=toolbar]"));
         Assert.Contains($"Overdue · Due {new DateOnly(2026, 12, 22):d}", tab.Find(".task-notes-detail").TextContent);
         Assert.DoesNotContain("Incomplete", tab.Find(".task-notes-detail").TextContent);
 
@@ -81,6 +84,7 @@ public sealed class TasksTabTests
 
         Assert.Contains("This list has no tasks.", tab.Find("[data-state=tasks-empty]").TextContent);
         Assert.Contains("Last refreshed just now.", tab.Find("[aria-label='Empty account'] [role=status]").TextContent);
+        Assert.Equal("0", tab.Find("[aria-label='Empty account'] .pane-rail-item__count").TextContent);
         Assert.Contains("Tasks are unavailable.", tab.Find("[aria-label='Failed account'] [role=status]").TextContent);
         Assert.Contains("Reconnect this account", tab.Find("[aria-label='Reconnect account'] [role=status]").TextContent);
         Assert.Equal("./settings/accounts", tab.Find("[aria-label='Reconnect account'] a").GetAttribute("href"));
