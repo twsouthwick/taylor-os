@@ -64,6 +64,8 @@ public sealed record PrivateAgentsData(PrivateAgentsPage? Page, PrivateAgentDraf
 {
     /// <summary>Focuses the editor's agent name when the editor opens from elsewhere, such as the agent tree.</summary>
     public FocusRequest? EditorFocus { get; init; }
+    public PrivateAgentException? SubagentError { get; init; }
+    public AgentTreeData? DraftTree { get; init; }
     public EventCallback OnCreate { get; init; }
     public EventCallback OnRefresh { get; init; }
     public EventCallback<Guid> OnSelect { get; init; }

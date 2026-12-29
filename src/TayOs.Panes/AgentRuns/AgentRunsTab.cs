@@ -191,11 +191,16 @@ public sealed class AgentRunsTab : ControlPane
             yield return new PaneStateControl("private-notice", PaneRegion.Top, state.NoticeKind, notice);
         }
 
+        var draftTree = state.LoadError is null && state is { Page: { } page, Draft: { } draft }
+            ? DraftSubagents.ForDraft(page, draft) : null;
+
         yield return PaneControl.For<PrivateAgents, PrivateAgentsData>("private-agents", PaneRegion.Main,
             new(state.LoadError is null ? state.Page : null, state.Draft, state.Selected, state.Approved, state.ConfirmArchive, state.Busy,
                 _privateFocus)
             {
                 EditorFocus = _privateEditorFocus,
+                SubagentError = state.SubagentError,
+                DraftTree = draftTree,
                 OnCreate = Handle(() => Run(state.Create)),
                 OnRefresh = Handle(async () =>
                 {
@@ -220,7 +225,11 @@ public sealed class AgentRunsTab : ControlPane
                 OnDismissProposal = Handle<int>(index => Run(() => state.DismissProposal(index))),
             });
 
-        if (state.LoadError is null && state.Draft is null && state.Selected is { Draft: { Id: not null, Revision: not null } } card)
+        if (draftTree is not null)
+        {
+            yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, draftTree);
+        }
+        else if (state.LoadError is null && state.Selected is { Draft: { Id: not null, Revision: not null } } card)
         {
             yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, AgentTrees.ForPrivate(card, state.Page!.Agents) with
             {
@@ -312,7 +321,7 @@ public sealed class AgentRunsTab : ControlPane
             case AgentRunsView.Private when _private is null:
                 _private = new(Agents.PrivateAgents, Failures, Logger,
                     run => FollowRunAsync(run, queued: true), Lifetime);
-                Watch(ChangeTopic.AgentDefinitions, _private.LoadAsync);
+                Watch([ChangeTopic.AgentDefinitions, ChangeTopic.AgentSchedules], _private.LoadAsync);
                 Watch(ChangeTopic.Jobs, _private.RefreshReviewAsync);
                 return _private.LoadAsync();
             case AgentRunsView.Schedules when _schedules is null:

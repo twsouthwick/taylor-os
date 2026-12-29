@@ -1,0 +1,206 @@
+<fieldset>
+    <legend>Subagents</legend>
+    <p class="agent-hint">Pin another agent to a revision or version. It uses its own instructions and sources.</p>
+    <ol class="private-subagents">
+        @for (var i = 0; i < Draft.Subagents.Count; i++)
+        {
+            var index = i;
+            var pin = Draft.Subagents[index];
+            var node = Nodes[index];
+            var builtIn = Page.BuiltInAgents.FirstOrDefault(agent => agent.Id == pin.AgentId && agent.Version == pin.Revision
+                && agent.Fingerprint == pin.BuiltInFingerprint);
+            var targetIndex = _targets.FindIndex(target => SamePin(target.Pin, pin));
+            var update = DraftSubagents.FindUpdate(Page, pin, node);
+            var error = Error?.SubagentIndex == index ? Error : null;
+            <li class="private-subagent">
+                <fieldset>
+                    <legend>@($"Subagent {index + 1}: {node.Title}")</legend>
+                    <label class="agent-field">
+                        Agent to pin
+                        <select value="@(targetIndex >= 0 ? targetIndex.ToString() : "")" @onchange="args => Choose(index, args.Value as string)">
+                            <option value="" disabled>@(pin.AgentId.Length == 0 ? "Choose an agent" : $"{node.Title} ({node.Revision})")</option>
+                            @for (var j = 0; j < _targets.Count; j++)
+                            {
+                                <option value="@j">@_targets[j].Label</option>
+                            }
+                        </select>
+                    </label>
+                    <label class="agent-field">
+                        Short name
+                        <input maxlength="64" value="@pin.FunctionName"
+                               @onchange="args => SetName(index, args.Value as string)" />
+                    </label>
+                    <p class="agent-hint">Start with a letter. Use letters, digits, underscores or hyphens.</p>
+                    <label class="agent-field">
+                        When to use this subagent
+                        <input maxlength="512" value="@pin.Description"
+                               @onchange="args => SetDescription(index, args.Value as string)" />
+                    </label>
+                    @if (pin.AgentId.Length > 0)
+                    {
+                        <p>@node.Revision
+                            @if (node.Status != AgentSubagentStatus.Current)
+                            {
+                                <strong> — @(node.Status == AgentSubagentStatus.NeedsReview ? "Needs review" : "Update available")</strong>
+                            }
+                        </p>
+                        @if (node.Reason is { } reason)
+                        {
+                            <p class="agent-hint">@reason</p>
+                        }
+                    }
+                    @if (builtIn is { Sources.Count: > 0 })
+                    {
+                        <fieldset>
+                            <legend>Sources for @builtIn.Title</legend>
+                            @if (builtIn.MinimumSources > builtIn.Sources.Count(source => source.Required))
+                            {
+                                <p class="agent-hint">Choose at least @builtIn.MinimumSources sources.</p>
+                            }
+                            @foreach (var source in builtIn.Sources)
+                            {
+                                var saved = pin.Sources.GetValueOrDefault(source.Id);
+                                <label class="agent-field" @key="source.Id">
+                                    @source.Label (@(source.Required ? "required" : "optional"))
+                                    @if (source.IsNamed)
+                                    {
+                                        <input maxlength="512" value="@saved" placeholder="Plugin source key"
+                                               @onchange="args => SetSource(index, source.Id, args.Value as string)" />
+                                    }
+                                    else
+                                    {
+                                        <select value="@(saved ?? "")" @onchange="args => SetSource(index, source.Id, args.Value as string)">
+                                            <option value="">Not selected</option>
+                                            @if (!string.IsNullOrEmpty(saved) && !source.Options.Any(option => option.Value == saved))
+                                            {
+                                                <option value="@saved">Saved source unavailable</option>
+                                            }
+                                            @foreach (var option in source.Options)
+                                            {
+                                                <option value="@option.Value" disabled="@option.Disabled">@option.Label</option>
+                                            }
+                                        </select>
+                                    }
+                                </label>
+                                @if (source.EmptyHint is { } hint)
+                                {
+                                    <p class="agent-hint">@hint</p>
+                                }
+                            }
+                        </fieldset>
+                    }
+                    @if (error is not null)
+                    {
+                        <PaneState Kind="PaneStateKind.Error">@error.Message</PaneState>
+                    }
+                    <div class="agent-actions">
+                        @if (update is not null)
+                        {
+                            <button type="button" @onclick="() => Set(index, current => WithTarget(current, update))">Update</button>
+                        }
+                        <button type="button" disabled="@(index == 0)" aria-label="@($"Move subagent {index + 1} up")"
+                                @onclick="() => Move(index, -1)">Move up</button>
+                        <button type="button" disabled="@(index == Draft.Subagents.Count - 1)" aria-label="@($"Move subagent {index + 1} down")"
+                                @onclick="() => Move(index, 1)">Move down</button>
+                        <button type="button" aria-label="@($"Remove subagent {index + 1}")" @onclick="() => Remove(index)">Remove</button>
+                    </div>
+                </fieldset>
+            </li>
+        }
+    </ol>
+    <div class="agent-actions">
+        <button type="button" disabled="@(Draft.Subagents.Count >= PrivateAgentDraft.MaxDirectSubagents || _targets.Count == 0)" @onclick="Add">Add subagent</button>
+    </div>
+    @if (Draft.Subagents.Count >= PrivateAgentDraft.MaxDirectSubagents)
+    {
+        <p class="agent-hint">An agent can have up to @PrivateAgentDraft.MaxDirectSubagents direct subagents.</p>
+    }
+    else if (_targets.Count == 0)
+    {
+        <p class="agent-hint">No other private agents or built-in agents are available.</p>
+    }
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public PrivateAgentsPage Page { get; set; } = default!;
+    [Parameter, EditorRequired] public PrivateAgentDraft Draft { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<AgentTreeNode> Nodes { get; set; } = [];
+    [Parameter] public PrivateAgentException? Error { get; set; }
+    [Parameter] public EventCallback<Func<PrivateAgentDraft, PrivateAgentDraft>> OnChanged { get; set; }
+
+    private readonly List<(string Label, AgentSubagentDraft Pin)> _targets = [];
+
+    protected override void OnParametersSet()
+    {
+        _targets.Clear();
+        foreach (var agent in Page.Agents.Where(agent => !agent.Archived && agent.Draft.Id != Draft.Id))
+        {
+            if (DraftSubagents.PrivateTarget(agent) is { } pin)
+            {
+                _targets.Add(($"{agent.Draft.Title} (private, revision {pin.Revision})", pin));
+            }
+        }
+        foreach (var agent in Page.BuiltInAgents)
+        {
+            if (DraftSubagents.BuiltInTarget(agent) is { } pin)
+            {
+                _targets.Add(($"{agent.Title} (built-in, version {pin.Revision})", pin));
+            }
+        }
+    }
+
+    private Task Add() => OnChanged.InvokeAsync(draft => draft.Subagents.Count < PrivateAgentDraft.MaxDirectSubagents
+        ? draft with { Subagents = [.. draft.Subagents, new("", "", "", "")] } : draft);
+
+    private Task Choose(int index, string? value) =>
+        int.TryParse(value, out var selected) && selected >= 0 && selected < _targets.Count
+            ? Set(index, current => WithTarget(current, _targets[selected].Pin)) : Task.CompletedTask;
+
+    private Task Set(int index, Func<AgentSubagentDraft, AgentSubagentDraft> change) =>
+        Apply(index, pins => pins[index] = change(pins[index]));
+
+    private Task SetName(int index, string? name) => Set(index, pin => pin with { FunctionName = name ?? "" });
+
+    private Task SetDescription(int index, string? description) => Set(index, pin => pin with { Description = description ?? "" });
+
+    private Task Move(int index, int offset) => Apply(index, pins =>
+    {
+        var next = index + offset;
+        if (next >= 0 && next < pins.Count) (pins[index], pins[next]) = (pins[next], pins[index]);
+    });
+
+    private Task Remove(int index) => Apply(index, pins => pins.RemoveAt(index));
+
+    private Task Apply(int index, Action<List<AgentSubagentDraft>> edit) => OnChanged.InvokeAsync(draft =>
+    {
+        if (index < 0 || index >= draft.Subagents.Count) return draft;
+        var pins = draft.Subagents.ToList();
+        edit(pins);
+        return draft with { Subagents = pins };
+    });
+
+    private Task SetSource(int index, string id, string? value) => Set(index, pin =>
+    {
+        var sources = new Dictionary<string, string>(pin.Sources);
+        if (string.IsNullOrEmpty(value)) sources.Remove(id);
+        else sources[id] = value;
+        return pin with { Sources = sources };
+    });
+
+    private AgentSubagentDraft WithTarget(AgentSubagentDraft current, AgentSubagentDraft target)
+    {
+        var sources = current.AgentId == target.AgentId && target.BuiltInFingerprint is not null
+            ? Page.BuiltInAgents.FirstOrDefault(agent => agent.Id == target.AgentId && agent.Version == target.Revision)?.Sources
+            : null;
+        return target with
+        {
+            FunctionName = current.FunctionName,
+            Description = current.Description,
+            Sources = current.Sources.Where(selection => sources?.Any(source => source.Id == selection.Key) == true)
+                .ToDictionary(StringComparer.Ordinal)
+        };
+    }
+
+    private static bool SamePin(AgentSubagentDraft left, AgentSubagentDraft right) =>
+        left.AgentId == right.AgentId && left.Revision == right.Revision && left.BuiltInFingerprint == right.BuiltInFingerprint;
+}

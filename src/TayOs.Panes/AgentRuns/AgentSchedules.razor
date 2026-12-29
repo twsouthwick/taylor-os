@@ -53,6 +53,8 @@
                         }
                         @if (Model.Enabling == schedule.Draft.Id)
                         {
+                            var agent = page.Agents.FirstOrDefault(agent => agent.Key == schedule.Draft.AgentKey);
+                            var blocked = Model.Busy || page.RunBlocked is not null || agent is null or { NeedsReview: true };
                             <fieldset class="schedule-enable" disabled="@Model.Busy">
                                 <legend>Review and enable</legend>
                                 <p class="agent-hint">Upcoming local times:</p>
@@ -66,17 +68,24 @@
                                 {
                                     <PaneState Kind="PaneStateKind.Notice">@reason</PaneState>
                                 }
+                                @if (agent is null or { NeedsReview: true })
+                                {
+                                    <PaneState Kind="PaneStateKind.Notice">This agent is unavailable or needs review before it can be scheduled.</PaneState>
+                                }
+                                <AgentApprovalSources Nodes="schedule.ApprovalNodes" />
                                 <label class="agent-choice">
-                                    <input type="checkbox" checked="@Model.Approved" disabled="@(Model.Busy || page.RunBlocked is not null)"
+                                    <input type="checkbox" checked="@Model.Approved" disabled="@blocked"
                                            @onchange="args => Model.OnApprove.InvokeAsync(args.Value is true)" />
-                                    <span>At each scheduled time, send this agent's instructions and the selected source data to hosted GitHub Copilot.</span>
+                                    <span>@(schedule.ApprovalNodes.Count > 1
+                                        ? "At each scheduled time, send the listed agents' instructions and selected source data to hosted GitHub Copilot."
+                                        : "At each scheduled time, send this agent's instructions and the selected source data to hosted GitHub Copilot.")</span>
                                 </label>
-                                @if (page.Agents.FirstOrDefault(agent => agent.Key == schedule.Draft.AgentKey) is { ViewsImages: true })
+                                @if (agent is { ViewsImages: true })
                                 {
                                     <p class="agent-hint" data-image-notice>This agent can view images. Each image it views is sent to hosted GitHub Copilot with the run.</p>
                                 }
                                 <div class="agent-actions">
-                                    <button type="button" class="button-primary" disabled="@(Model.Busy || !Model.Approved || page.RunBlocked is not null)"
+                                    <button type="button" class="button-primary" disabled="@(blocked || !Model.Approved)"
                                             @onclick="() => Model.OnEnable.InvokeAsync(schedule.Draft)">Enable schedule</button>
                                     <button type="button" disabled="@Model.Busy" @onclick="Model.OnCancelEnable">Not now</button>
                                 </div>
@@ -144,6 +153,7 @@
     private RenderFragment ScheduleEditor(AgentSchedulesPage page, AgentScheduleDraft draft) =>
         @<fieldset disabled="@Model.Busy" class="schedule-editor">
             <legend>@(draft.Id is null ? "New schedule" : "Edit schedule")</legend>
+            @{ var chosen = page.Agents.FirstOrDefault(agent => agent.Key == draft.AgentKey); }
             <p class="agent-hint">Saving pauses the schedule. Review its upcoming times and enable it afterwards.</p>
             <label class="agent-field">
                 Agent
@@ -152,11 +162,15 @@
                     <option value="">Choose an agent</option>
                     @foreach (var agent in page.Agents)
                     {
-                        <option value="@agent.Key">@agent.Title</option>
+                        <option value="@agent.Key" disabled="@agent.NeedsReview">@(agent.NeedsReview ? $"{agent.Title} (needs review)" : agent.Title)</option>
                     }
                 </select>
             </label>
-            @if (page.Agents.FirstOrDefault(agent => agent.Key == draft.AgentKey) is { Sources.Count: > 0 } chosen)
+            @if (chosen is { NeedsReview: true })
+            {
+                <PaneState Kind="PaneStateKind.Notice">This agent needs review before it can be scheduled.</PaneState>
+            }
+            @if (chosen is { Sources.Count: > 0 })
             {
                 <fieldset>
                     <legend>Sources for scheduled runs</legend>
@@ -227,7 +241,8 @@
                 }
             }
             <div class="agent-actions">
-                <button type="button" class="button-primary" disabled="@(string.IsNullOrEmpty(draft.AgentKey))" @onclick="Model.OnSave">Save schedule</button>
+                <button type="button" class="button-primary" disabled="@(string.IsNullOrEmpty(draft.AgentKey) || chosen is { NeedsReview: true })"
+                        @onclick="Model.OnSave">Save schedule</button>
                 <button type="button" @onclick="Model.OnPreview">Preview times</button>
                 <button type="button" @onclick="Model.OnCancelEdit">Cancel</button>
             </div>

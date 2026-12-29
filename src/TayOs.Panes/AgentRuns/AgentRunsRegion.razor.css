@@ -111,6 +111,10 @@
   font-size: .875rem;
 }
 
+.agent-runs-view ::deep .agent-approval-sources {
+  overflow-wrap: anywhere;
+}
+
 .agent-runs-view ::deep :is(.run-times, .schedule-times) {
   display: grid;
   grid-template-columns: fit-content(50%) minmax(0, 1fr);

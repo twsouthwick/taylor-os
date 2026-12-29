@@ -23,7 +23,7 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
         }
         var titles = agents.ToDictionary(agent => agent.Key, agent => agent.Title, StringComparer.Ordinal);
         var privateSources = new Dictionary<string, AgentSourceSelectionNode[]>(StringComparer.Ordinal);
-        foreach (var (agent, _, nodes) in await privateAgents.ListWithSubagentsAsync(ct))
+        foreach (var (agent, subagents, nodes) in await privateAgents.ListWithSubagentsAsync(ct))
         {
             var key = agent.Key;
             titles[key] = agent.Configuration.Title + (agent.Archived ? " (archived)" : "");
@@ -31,6 +31,7 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             {
                 agents.Add(new(key, agent.Configuration.Title, [])
                 {
+                    NeedsReview = subagents.Any(pin => pin.Status == AgentSubagentStatus.NeedsReview),
                     ViewsImages = nodes.Any(node => node.Tools.Any(tool => tool.AllowImages)),
                     Revision = agent.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 });

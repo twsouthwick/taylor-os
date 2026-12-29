@@ -78,11 +78,7 @@ internal sealed class PrivateAgentStore(ITayOsUser user, IDataProtectionProvider
 
         var version = definition.CurrentRevision + 1;
         var saved = new SavedPrivateAgent(definition.Id, version, false, configuration);
-        if (configuration.Subagents.Length > AgentSubagents.MaxDirect)
-        {
-            throw AgentSubagents.Invalid($"An agent can have at most {AgentSubagents.MaxDirect} direct subagents.");
-        }
-        (await LoadTreeAsync(db, [saved], ct)).Resolve(saved);
+        (await LoadTreeAsync(db, [saved], ct)).Resolve(saved, saving: true);
         definition.CurrentRevision = version;
         db.PrivateAgentRevisions.Add(new()
         {

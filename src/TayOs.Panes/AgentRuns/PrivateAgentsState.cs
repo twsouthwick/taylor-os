@@ -23,6 +23,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public bool Approved { get; private set; }
     public bool ConfirmArchive { get; private set; }
     public bool Busy { get; private set; }
+    public PrivateAgentException? SubagentError { get; private set; }
 
     /// <summary>The latest requested review. It's kept while the draft changes and while other views are open.</summary>
     public PrivateAgentReview? Review { get; private set; }
@@ -47,7 +48,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
                 {
                     Approved = ConfirmArchive = false;
                 }
-                if (priorBlocker != page.RunBlocked || Selected is { UnavailableTools.Count: > 0 })
+                if (priorBlocker != page.RunBlocked || Selected is { UnavailableTools.Count: > 0 } or { NeedsReview: true })
                 {
                     Approved = false;
                 }
@@ -99,6 +100,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public void Edit(PrivateAgentDraft draft)
     {
         Draft = draft;
+        SubagentError = null;
         Approved = ConfirmArchive = ReviewApproved = false;
         Notice = null;
         // Reopening the same agent keeps its review; any other draft starts without one.
@@ -115,12 +117,17 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
 
     public void Update(Func<PrivateAgentDraft, PrivateAgentDraft> change)
     {
-        if (Draft is { } draft) Draft = change(draft);
+        if (Draft is { } draft)
+        {
+            Draft = change(draft);
+            SubagentError = null;
+        }
     }
 
     public void CancelEdit()
     {
         Draft = null;
+        SubagentError = null;
         Notice = null;
     }
 
@@ -230,7 +237,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         PrivateAgentReviewField.Title => draft.Title,
         PrivateAgentReviewField.Instructions => draft.Instructions,
         PrivateAgentReviewField.SubagentDescription =>
-            draft.Subagents.SingleOrDefault(subagent => subagent.FunctionName == proposal.Subagent)?.Description,
+            UniqueSubagent(draft, proposal.Subagent)?.Description,
         _ => null
     };
 
@@ -239,7 +246,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     {
         PrivateAgentReviewField.Title => draft with { Title = proposal.After },
         PrivateAgentReviewField.Instructions => draft with { Instructions = proposal.After },
-        PrivateAgentReviewField.SubagentDescription when draft.Subagents.Any(subagent => subagent.FunctionName == proposal.Subagent) =>
+        PrivateAgentReviewField.SubagentDescription when UniqueSubagent(draft, proposal.Subagent) is not null =>
             draft with
             {
                 Subagents = [.. draft.Subagents.Select(subagent => subagent.FunctionName == proposal.Subagent
@@ -247,6 +254,12 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
             },
         _ => null
     };
+
+    private static AgentSubagentDraft? UniqueSubagent(PrivateAgentDraft draft, string? name)
+    {
+        var matches = draft.Subagents.Where(subagent => subagent.FunctionName == name).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
 
     private static bool SameText(PrivateAgentDraft draft, PrivateAgentDraft reviewed) =>
         draft.Title == reviewed.Title && draft.Instructions == reviewed.Instructions && draft.CardOutput == reviewed.CardOutput
@@ -264,6 +277,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public Task SaveAsync() => PerformAsync(async ct =>
     {
         if (Draft is not { } draft) return;
+        SubagentError = null;
         await agents.SaveAsync(draft, ct);
         Draft = null;
         Notice = "Private agent revision saved.";
@@ -303,8 +317,15 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         }
         catch (PrivateAgentException error)
         {
-            NoticeKind = PaneStateKind.Error;
-            Notice = error.Message;
+            if (Draft is { } draft && error.SubagentIndex is >= 0 && error.SubagentIndex < draft.Subagents.Count)
+            {
+                SubagentError = error;
+            }
+            else
+            {
+                NoticeKind = PaneStateKind.Error;
+                Notice = error.Message;
+            }
         }
         catch (Exception error) when (failures.IsTransient(error))
         {
