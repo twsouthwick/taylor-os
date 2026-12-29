@@ -10,19 +10,23 @@ internal sealed class ProviderOptIn : IOwnedEntity
 }
 
 internal sealed class UserProviders(ITayOsUser user, IReadOnlyDictionary<string, IntegrationProvider> registered,
-    IOwnerChangePublisher changes) : IUserProviders
+    IOwnerChangePublisher changes, IReadOnlySet<string>? unconfigured = null) : IUserProviders
 {
+    private bool IsConfigured(string providerId) => unconfigured?.Contains(providerId) != true;
+
     public async Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct)
     {
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
         var setUp = await db.ProviderOptIns.Select(choice => choice.ProviderId).ToHashSetAsync(ct);
         return [.. registered.Values.OrderBy(provider => provider.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .Select(provider => new IntegrationProviderChoice(provider, !provider.RequiresSetup || setUp.Contains(provider.Id)))];
+            .Select(provider => new IntegrationProviderChoice(provider,
+                IsConfigured(provider.Id) && (!provider.RequiresSetup || setUp.Contains(provider.Id)))
+                { Configured = IsConfigured(provider.Id) })];
     }
 
     public async Task<bool> IsEnabledAsync(string providerId, CancellationToken ct)
     {
-        if (!registered.TryGetValue(providerId, out var provider))
+        if (!registered.TryGetValue(providerId, out var provider) || !IsConfigured(providerId))
             return false;
         if (!provider.RequiresSetup)
             return true;

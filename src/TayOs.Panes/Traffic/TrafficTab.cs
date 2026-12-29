@@ -65,15 +65,21 @@ public sealed class TrafficTab : ControlPane
             yield break;
         }
 
-        if (!data.Enabled || data.Credit is not { } credit)
+        if (!data.Enabled)
         {
             yield return new PaneStateControl("traffic-provider-off", PaneRegion.Main, PaneStateKind.Notice,
-                data.ProviderName is { } provider
-                    ? $"The {provider} camera service isn't available on this server."
-                    : "No traffic camera provider is available. Choose cameras in Settings to see snapshots.",
+                data.Sources.Count switch
+                {
+                    0 => "No traffic camera provider is available. Choose cameras in Settings to see snapshots.",
+                    1 => $"The {data.Sources[0].Name} camera service isn't available on this server.",
+                    _ => $"The {TrafficSourceNames.Join([.. data.Sources.Select(source => source.Name)])} camera services aren't available on this server.",
+                },
                 SettingsLink());
             yield break;
         }
+        foreach (var source in data.Sources.Where(source => !source.Enabled))
+            yield return new PaneStateControl($"traffic-source-off-{source.Id}", PaneRegion.Main, PaneStateKind.Notice,
+                $"The {source.Name} camera service isn't available on this server, so its cameras aren't shown.");
         if (data.Cameras.Count == 0)
         {
             yield return new PaneStateControl("traffic-empty", PaneRegion.Main, PaneStateKind.Empty,
@@ -90,7 +96,7 @@ public sealed class TrafficTab : ControlPane
         });
         foreach (var camera in data.Cameras)
             yield return PaneControl.For<TrafficSnapshotCard, TrafficSnapshotControl>($"traffic-camera-{camera.Id}", PaneRegion.Main,
-                new(camera, data.ProviderName ?? "", credit, _readAt));
+                new(camera, _readAt));
     }
 
     private PaneButton SettingsLink() =>

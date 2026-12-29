@@ -12,6 +12,12 @@ public sealed record TrafficCameraListing(string CameraId, string Name)
 
     public TrafficCameraLocation? Location { get; init; }
 
+    /// <summary>
+    /// The provider ID of the catalog that listed the camera, set when results from several catalogs are combined. Catalogs
+    /// leave it empty.
+    /// </summary>
+    public string Source { get; init; } = "";
+
     public bool IsValid => !string.IsNullOrWhiteSpace(CameraId) && CameraId.Length <= MaxIdLength
         && !string.IsNullOrWhiteSpace(Name) && Name.Length <= MaxNameLength;
 }
@@ -33,7 +39,7 @@ public readonly record struct TrafficCameraLocation(double Latitude, double Long
     }
 }
 
-/// <summary>A catalog-defined group. Its ID is opaque to callers.</summary>
+/// <summary>A catalog-defined group. Its ID is opaque to callers and unique only within its catalog.</summary>
 public sealed record TrafficCameraGroup(string Id, string Name, int Count);
 
 /// <summary>
@@ -73,7 +79,8 @@ public interface ITrafficCameras
 }
 
 /// <summary>
-/// A shared traffic camera catalog. Reads check the owner's provider access before dispatch.
+/// A shared traffic camera catalog, one per camera provider, registered with <c>TryAddEnumerable</c>. Reads check the
+/// owner's provider access before dispatch.
 /// </summary>
 public interface ITrafficCameraCatalog
 {

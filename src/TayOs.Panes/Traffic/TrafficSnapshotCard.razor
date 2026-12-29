@@ -26,17 +26,24 @@
             </figcaption>
         </figure>
     }
+    else if (camera.SourceName is null)
+    {
+        <p class="traffic-camera__missing" data-state="traffic-snapshot-no-source">This camera's source is no longer available. Remove it in Settings.</p>
+    }
     else if (snapshot.State == TrafficSnapshotState.NotListed)
     {
-        <p class="traffic-camera__missing" data-state="traffic-snapshot-not-listed">No longer listed by @Model.ProviderName. Remove it in Settings.</p>
+        <p class="traffic-camera__missing" data-state="traffic-snapshot-not-listed">No longer listed by @camera.SourceName. Remove it in Settings.</p>
     }
     else
     {
         <p class="traffic-camera__missing" data-state="traffic-snapshot-unavailable">Snapshot unavailable</p>
     }
-    <p class="traffic-camera__credit">
-        <a href="@Model.Credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@Model.Credit.Text</a>
-    </p>
+    @if (camera.Credit is { } credit)
+    {
+        <p class="traffic-camera__credit">
+            <a href="@credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@credit.Text</a>
+        </p>
+    }
 </PaneCard>
 
 @code {

@@ -190,10 +190,16 @@ News also registers the `tayos.news` read tool and its feed scope. Feed provider
 `IDbFeedStateCleanup` in the transaction that removes a feed or list, so `TayOs.Provider.Rss` needs no
 foreign key to a News table.
 
-`TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. The host adapts
-`user.TrafficCameras` and the registered `ITrafficCameraCatalog` to `/settings/traffic-cameras` in
-`TrafficPaneSource`. The Traffic group in Settings › Providers links to **Traffic cameras** and claims
-providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read when the
+`TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. Camera providers
+register each `ITrafficCameraCatalog` and `ITrafficSnapshotReader` with `TryAddEnumerable`, and the host adapts
+`user.TrafficCameras` and every registered catalog to `/settings/traffic-cameras` in `TrafficPaneSource`. A saved
+camera's `Source` is its provider ID and selects its catalog and snapshot reader; a camera whose source is no longer
+registered shows as unavailable and can still be removed. Search, route browsing, the map and nearby results combine every
+catalog the owner can use, each checked on its own: a source that's off or can't be read gets its own notice and doesn't
+block the others. Every result and saved camera shows its source's name, route groups keep source-scoped opaque IDs, and
+groups are labeled with their source when more than one source lists them. Shared Traffic code never names a provider.
+The Traffic group in Settings › Providers links to **Traffic cameras** and claims
+providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. A catalog is read when the
 owner searches, browses, maps, or saves a camera there, or has saved places for nearby results. When the provider
 supports browsing, **Browse by route** lists its groups and counts from the same cached catalog as search. A selected
 group keeps catalog order and can be scrolled past the 25-result search limit. **Map** plots cameras with coordinates
@@ -202,18 +208,20 @@ clusters and no tile service or snapshots. The host also shows the ten nearest c
 weather place. All views use the same provider opt-in and 12-camera saved limit. WSDOT joins coordinates from its
 public KML feed by camera ID; the RSS still determines which cameras are listed. The feeds are shared, with independent
 24-hour refreshes and last-good copies, so unavailable locations don't prevent searching or browsing by route.
-Saved cameras the catalog no longer lists are marked and can still be removed.
+Saved cameras their catalog no longer lists are marked and can still be removed.
 
-The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through the
-registered `ITrafficSnapshotReader`, which the same `TrafficPaneSource` adapts. It's shown once the owner has saved a
+The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through its
+source's `ITrafficSnapshotReader`, which the same `TrafficPaneSource` adapts. Cameras from a source that's off are left
+out with a notice. It's shown once the owner has saved a
 camera. `TrafficTab` re-reads snapshots every two
-minutes on the injected `TimeProvider` and on **Refresh**. The provider decides whether a read reuses its cached copy:
+minutes on the injected `TimeProvider` and on **Refresh**. The provider decides whether a read reuses its cached copy. Providers build their snapshot
+cache on `TayOs.Plugins.PublicImageCache`, each with its own image host allowlist and route prefix, so
 WSDOT snapshots are reused for at most 60 seconds per image URL (less when `max-age` is shorter, never for `no-cache`),
 then revalidated with `If-None-Match` and `If-Modified-Since`. A `no-store` response, a blocked or failed fetch, a
 non-image or SVG body, or one over 2 MB is unavailable and remembered for 60 seconds. Downloads have a 10-second deadline,
 at most four run at once, and the shared cache holds about 32 MB. Capture time is the snapshot's `Last-Modified`, never the
 RSS `updated` stamp; the pane marks a snapshot stale after 10 minutes or when the capture time is unknown. Each card shows
-the provider's `TrafficImageCredit`, linking to WSDOT's camera page, and only snapshots, never video.
+its own source's `TrafficImageCredit` (for WSDOT, a link to its camera page) and only snapshots, never video.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.

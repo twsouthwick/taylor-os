@@ -89,7 +89,10 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   segments, unique per reader) for signed-in owners, with `nosniff`, `private, no-cache` and a sandboxed
   CSP, and serves only bytes whose `ImageSignature.Sniff` type matches. Reads never fetch: the provider
   fetches with `PublicDestinationPolicy`, `BoundedContent` and no redirects, then hands out unguessable
-  keys. `TayOs.Provider.Wsdot` serves traffic camera snapshots this way.
+  keys. `PublicImageCache` packages this for public images: a bounded memory cache under unguessable keys,
+  `ETag` and `Last-Modified` revalidation with a 60-second reuse cap, failure memory, signature sniffing and a
+  per-provider host allowlist and route prefix, fetched through `PublicImageCache.CreateHandler()`.
+  `TayOs.Provider.Wsdot` serves traffic camera snapshots this way.
 
 Modules that own tables add an `IDbModelBuilderPlugin`, as described in
 [database model plugins](data-and-persistence.md#database-model-plugins).
