@@ -116,7 +116,7 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
     {
         if (!approved)
         {
-            throw Invalid("Confirm what scheduled runs send to hosted Copilot before enabling.");
+            throw Invalid("Confirm what scheduled runs send to the hosted AI service before enabling.");
         }
         if (await choices.BlockerAsync(ct) is { } blocker)
         {

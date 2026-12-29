@@ -11,12 +11,14 @@ using TayOs.Components;
 using TayOs.Components.Layout;
 using TayOs.Components.Pages;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.Agents;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -361,22 +363,20 @@ public sealed class HomeTests
         var home = ui.Render<Home>();
 
         Assert.Single(home.FindAll("nav"));
-        Assert.Equal(["Today", "Agent activity", "Queue", "Accounts"],
+        Assert.Equal(["Today", "Agents", "Queue", "Settings"],
             home.FindAll("#pane-list a").Select(link => link.TextContent.Trim()));
-        await FollowAsync(ui, home, "#pane-list a[href='./agent-runs']");
+        await FollowAsync(ui, home, "#pane-list [aria-label=Manage] a[href='./agents']");
         Assert.Equal("Dashboard", home.Find("h1").TextContent);
-        Assert.Equal("Agent runs", home.Find("main [aria-label='Agent activity'] [aria-current=page]").TextContent);
+        Assert.Equal("Activity", home.Find("main [aria-label='Agents sections'] [aria-current=page]").TextContent);
 
-        var sessionsLink = home.Find("main [aria-label='Agent activity'] a:not([aria-current])");
-        await home.InvokeAsync(() => navigation.NavigateTo(sessionsLink.GetAttribute("href")!));
-        Assert.Equal("Agent activity", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
-        Assert.Equal("Copilot sessions", home.Find("main [aria-label='Agent activity'] [aria-current=page]").TextContent);
-        Assert.Equal("copilot-sessions", home.FindComponent<OwnerPane>().Instance.Id);
-        Assert.Single(home.FindAll("nav"));
+        await home.Find("main [aria-label='Agents sections'] button:last-child").ClickAsync(new());
+        Assert.EndsWith("/agents/schedules", navigation.Uri);
+        Assert.Equal("Agents", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Equal("Schedules", home.Find("main [aria-label='Agents sections'] [aria-current=page]").TextContent);
 
         await FollowAsync(ui, home, "#pane-list a[href='./queue']");
         Assert.Equal("Queue", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
-        Assert.Empty(home.FindAll("main [aria-label='Agent activity']"));
+        Assert.Empty(home.FindAll("main [aria-label='Agents sections']"));
         Assert.Equal("workstreams", home.FindComponent<OwnerPane>().Instance.Id);
 
         await FollowAsync(ui, home, "#pane-list a[href='./today']");
@@ -434,10 +434,8 @@ public sealed class HomeTests
 
     [Theory]
     [InlineData("queue", "workstreams", null)]
-    [InlineData("agent-runs", "agent-runs", null)]
-    [InlineData("copilot-sessions", "copilot-sessions", null)]
-    [InlineData("accounts", "accounts", null)]
-    [InlineData("accounts?accounts=cleanup-enabled", "accounts", "cleanup-enabled")]
+    [InlineData("settings", "settings", null)]
+    [InlineData("settings?accounts=cleanup-enabled", "settings", "cleanup-enabled")]
     public async Task CanonicalManagementLinksOpenTheirPaneOnTheDashboard(string path, string pane, string? accountsOutcome)
     {
         await using var ui = new BunitContext();
@@ -450,6 +448,26 @@ public sealed class HomeTests
         var activePane = home.FindComponent<OwnerPane>().Instance;
         Assert.Equal(pane, activePane.Id);
         Assert.Equal(accountsOutcome, activePane.Context.AccountsOutcome);
+    }
+
+    [Theory]
+    [InlineData("agent-runs", "runs", null)]
+    [InlineData($"agent-runs/runs/{OriginalJobId}", "runs", OriginalJobId)]
+    [InlineData("copilot-sessions", "sessions", null)]
+    [InlineData($"copilot-sessions/{OriginalJobId}", "sessions", OriginalJobId)]
+    public async Task LegacyAgentLinksOpenActivityInTheSingleAgentsPane(string path, string section, string? item)
+    {
+        await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        RegisterManagementTestServices(ui).NavigateTo(path);
+
+        var home = ui.Render<Home>();
+
+        Assert.Equal("Agents", home.Find("#pane-list [aria-label=Manage] [aria-current=true]").TextContent.Trim());
+        Assert.Equal("Activity", home.Find("main [aria-label='Agents sections'] [aria-current=page]").TextContent);
+        Assert.Equal(new PaneDestination("agents", section, ItemId: item), home.FindComponent<AgentsTab>().Instance.Navigation?.Current);
+        Assert.Equal(section == "runs" ? "Runs" : "Agent sessions",
+            home.Find("main [aria-label='Activity views'] [aria-current=page]").TextContent);
     }
 
     [Fact]
@@ -476,15 +494,23 @@ public sealed class HomeTests
     {
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
-        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        var user = TestUsers.Features(Guid.NewGuid());
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, user.Id.ToString()));
+        var agents = Substitute.For<IUserAgents>();
+        agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        agents.Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
+        var sessions = Substitute.For<ICopilotSessionsPaneSource>();
+        sessions.ListAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CopilotSessionSummary>());
+        user.Features.Set(agents);
+        user.Features.Set(OwnerAgentWork.Instance);
+        user.Features.Set(sessions);
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
         [
             new OwnerPaneView("today", "Today"),
-            new OwnerPaneView("agent-runs", "Agent runs", PaneGroup.Manage, "Agent activity"),
-            new OwnerPaneView("copilot-sessions", "Copilot sessions", PaneGroup.Manage, "Agent activity"),
+            new AgentsPaneView(),
             new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage),
-            new OwnerPaneView("accounts", "Accounts", PaneGroup.Manage)
-        ]);
+            new OwnerPaneView("settings", "Settings", PaneGroup.Manage)
+        ], user);
         return ui.Services.GetRequiredService<NavigationManager>();
     }
 

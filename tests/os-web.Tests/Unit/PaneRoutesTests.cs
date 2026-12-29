@@ -6,7 +6,7 @@ using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Accounts;
-using TayOs.Components.Panes.AgentRuns;
+using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
@@ -152,33 +152,50 @@ public sealed class PaneRoutesTests
     }
 
     [Theory]
-    [InlineData($"agent-runs/runs/{Id}", Id)]
-    [InlineData($"AGENT-RUNS/RUNS/{Id}?view=history", Id)]
-    [InlineData("agent-runs", null)]
-    public void MatchesAndGeneratesAgentRunLinks(string path, string? id)
+    [InlineData("agents", null, null, "./agents")]
+    [InlineData("agent-runs", "runs", null, "./agents/runs")]
+    [InlineData($"agent-runs/runs/{Id}", "runs", Id, $"./agents/runs/{Id}")]
+    [InlineData($"AGENT-RUNS/RUNS/{Id}?view=history", "runs", Id, $"./agents/runs/{Id}")]
+    [InlineData("copilot-sessions", "sessions", null, "./agents/sessions")]
+    [InlineData($"copilot-sessions/{Id}", "sessions", Id, $"./agents/sessions/{Id}")]
+    [InlineData("agents/my-agents", "my-agents", null, "./agents/my-agents")]
+    [InlineData("agents/my-agents/built-in", "my-agents", "built-in", "./agents/my-agents/built-in")]
+    [InlineData("agents/schedules", "schedules", null, "./agents/schedules")]
+    public void AgentLinksMatchCanonicalDestinationsAndGenerateOnlyCanonicalPaths(string path, string? section, string? id, string href)
     {
-        var routes = new PaneRoutes([new TodayPaneView(), new AgentRunsPaneView()]);
-        var destination = new PaneDestination("agent-runs", ItemId: id);
+        var routes = new PaneRoutes([new TodayPaneView(), new AgentsPaneView()]);
+        var destination = new PaneDestination("agents", section, ItemId: id);
         Assert.Equal(destination, routes.Match(path));
-        Assert.Equal(id is null ? "./agent-runs" : $"./agent-runs/runs/{id}", routes.Href(destination));
+        Assert.Equal(href, routes.Href(destination));
+        Assert.Equal(destination, routes.Match(href[2..]));
     }
 
     [Theory]
     [InlineData("agent-runs/runs")]
     [InlineData("agent-runs/runs/not-a-guid")]
     [InlineData($"agent-runs/runs/{Id}/output")]
+    [InlineData($"copilot-sessions/{Id}/export")]
     public void RejectsUnsupportedAgentRunShapes(string path) =>
-        Assert.Null(new PaneRoutes([new AgentRunsPaneView()]).Match(path));
+        Assert.Null(new PaneRoutes([new AgentsPaneView()]).Match(path));
 
     [Fact]
     public void AgentRunNodeLinksContainOnlyTheRunIdAndNodeOrdinal()
     {
-        var routes = new PaneRoutes([new AgentRunsPaneView()]);
-        var destination = AgentRunsPaneView.RunNode(Guid.Parse(Id), 2);
-        var path = $"agent-runs/runs/{Id}/nodes/2";
+        var routes = new PaneRoutes([new AgentsPaneView()]);
+        var destination = AgentsPaneView.RunNode(Guid.Parse(Id), 2);
+        var path = $"agents/runs/{Id}/nodes/2";
         Assert.Equal($"./{path}", routes.Href(destination));
         Assert.Equal(destination, routes.Match(path));
+        Assert.Equal(destination, routes.Match($"agent-runs/runs/{Id}/nodes/2"));
         Assert.Null(routes.Match($"agent-runs/runs/{Id}/nodes/02"));
+    }
+
+    [Fact]
+    public void LegacyPanePathsRespectReservedEndpoints()
+    {
+        var routes = new PaneRoutes([new AgentsPaneView()]);
+        routes.ValidateReservedRoute(["copilot-sessions", null, "export"]);
+        Assert.Throws<InvalidOperationException>(() => routes.ValidateReservedRoute(["copilot-sessions", null]));
     }
 
     [Theory]

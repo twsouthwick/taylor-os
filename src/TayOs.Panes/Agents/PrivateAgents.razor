@@ -1,0 +1,380 @@
+@inherits PaneControlComponent<PrivateAgentsData>
+
+<AgentRunsRegion Label="My agents" Focusable="true" Focus="@Model.Focus">
+    <h3>My agents</h3>
+    @if (Model.Page is { } page)
+    {
+        <div class="agent-actions">
+            @if (Model.Draft is null)
+            {
+                <button type="button" class="button-primary" disabled="@Model.Busy" @onclick="Model.OnCreate">New private agent</button>
+            }
+            <button type="button" disabled="@Model.Busy" @onclick="Model.OnRefresh">Refresh my agents and sources</button>
+        </div>
+        @if (Model.Draft is { } draft)
+        {
+            <fieldset disabled="@Model.Busy">
+                <legend>@(draft.Id is null ? "New private agent" : $"Edit revision {draft.Revision}")</legend>
+                <label class="agent-field">Agent name <input @ref="_editorTitle" required maxlength="160" value="@draft.Title"
+                        @onchange="args => SetTitle(args.Value as string)" /></label>
+                <label class="agent-field">Instructions <textarea required maxlength="16000" rows="6" value="@draft.Instructions"
+                        @onchange="args => SetInstructions(args.Value as string)"></textarea></label>
+                <p class="agent-hint">Use plain instructions. Don't include credentials or secrets.</p>
+                <label class="agent-choice">
+                    <input type="checkbox" checked="@draft.CardOutput" @onchange="args => SetCardOutput(args.Value is true)" />
+                    <span>Show the result as a card</span>
+                </label>
+                <fieldset>
+                    <legend>Allowed tools and sources</legend>
+                    @foreach (var missing in draft.Tools.Where(tool => !page.Tools.Any(choice => choice.Id == tool.Id)))
+                    {
+                        <div @key="missing.Id">
+                            <p>@missing.Id is no longer installed.</p>
+                            <button type="button" @onclick="() => SetAllowed(missing.Id, false)">Remove @missing.Id</button>
+                        </div>
+                    }
+                    @foreach (var tool in page.Tools)
+                    {
+                        var saved = draft.Tools.FirstOrDefault(item => item.Id == tool.Id);
+                        <div @key="tool.Id" class="private-tool">
+                            <label class="agent-choice">
+                                <input type="checkbox" checked="@(saved is not null)"
+                                       @onchange="args => SetAllowed(tool.Id, args.Value is true)" />
+                                <span>@tool.Label (@tool.Scope)</span>
+                            </label>
+                            <p class="agent-hint">@tool.Description</p>
+                            @if (saved is not null)
+                            {
+                                <label class="agent-field">
+                                    @tool.Label source
+                                    @if (tool.IsNamed)
+                                    {
+                                        <input maxlength="512" value="@saved.Source" placeholder="Plugin source key"
+                                               @onchange="args => SetSource(tool.Id, args.Value as string)" />
+                                    }
+                                    else
+                                    {
+                                        <select value="@(saved.Source ?? "")" @onchange="args => SetSource(tool.Id, args.Value as string)">
+                                            <option value="">No source</option>
+                                            @if (!string.IsNullOrEmpty(saved.Source) && !tool.Options.Any(option => option.Value == saved.Source))
+                                            {
+                                                <option value="@saved.Source">Saved source unavailable</option>
+                                            }
+                                            @foreach (var option in tool.Options)
+                                            {
+                                                <option value="@option.Value" disabled="@option.Disabled">@option.Label</option>
+                                            }
+                                        </select>
+                                    }
+                                </label>
+                                <label class="agent-choice">
+                                    <input type="checkbox" checked="@saved.Required"
+                                           @onchange="args => SetRequired(tool.Id, args.Value is true)" />
+                                    <span>Require a source for @tool.Label</span>
+                                </label>
+                                @if (tool.ImageOptIn is { } imageOptIn)
+                                {
+                                    <label class="agent-choice">
+                                        <input type="checkbox" checked="@saved.AllowImages" data-image-opt-in="@tool.Id"
+                                               @onchange="args => SetAllowImages(tool.Id, args.Value is true)" />
+                                        <span>@imageOptIn</span>
+                                    </label>
+                                    <p class="agent-hint">Off by default. When it's on, each image the agent views is sent to the hosted AI service with the run, and conditions the agent describes are interpreted from the image.</p>
+                                }
+                                @if (tool.EmptyHint is { } hint)
+                                {
+                                    <p class="agent-hint">@hint</p>
+                                }
+                            }
+                        </div>
+                    }
+                </fieldset>
+                <PrivateSubagents Page="page" Draft="draft" Nodes="@(Model.DraftTree?.Root.Children ?? DraftSubagents.ForDraft(page, draft).Root.Children)"
+                                  Error="Model.SubagentError" OnChanged="Model.OnDraftChanged" />
+                @if (Model.PendingEditor is { } pendingTitle)
+                {
+                    <PaneState Kind="PaneStateKind.Notice">Discard your unsaved changes and open the editor for @pendingTitle?</PaneState>
+                    <div class="agent-actions">
+                        <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnConfirmEditor.InvokeAsync(true)">Discard changes and open</button>
+                        <button type="button" @onclick="() => Model.OnConfirmEditor.InvokeAsync(false)">Keep editing</button>
+                    </div>
+                }
+                @{
+                    var view = Model.Review;
+                    var reviewing = view is { Review: { Error: null, Progress.IsTerminal: false } };
+                    var reviewBlocked = page.RunBlocked is not null || reviewing;
+                }
+                <section class="agent-review" aria-labelledby="agent-review-heading">
+                    <h4 id="agent-review-heading">Review</h4>
+                    <p class="agent-hint">An agent reads this draft's text and proposes clearer, safer wording. Accepted changes apply only to this unsaved draft.</p>
+                    @if (page.RunBlocked is { } blockedReason)
+                    {
+                        <PaneState Kind="PaneStateKind.Notice">@blockedReason</PaneState>
+                    }
+                    <label class="agent-choice">
+                        <input type="checkbox" checked="@Model.ReviewApproved" disabled="@reviewBlocked"
+                               @onchange="args => Model.OnApproveReview.InvokeAsync(args.Value is true)" />
+                        <span>Send this draft's name, instructions, result format, tool and source names, and subagent names and descriptions to the hosted AI service for a review. No source data, tool results or run history is sent.</span>
+                    </label>
+                    <div class="agent-actions">
+                        <button type="button" disabled="@(reviewBlocked || !Model.ReviewApproved)" @onclick="Model.OnReview">Review draft</button>
+                    </div>
+                    @if (view is not null)
+                    {
+                        var review = view.Review;
+                        @if (view.LoadError is { } loadError)
+                        {
+                            <PaneState Kind="PaneStateKind.Error" State="review-load-failed">@loadError</PaneState>
+                        }
+                        @if (review.Error is { } reviewError)
+                        {
+                            <PaneState Kind="PaneStateKind.Error" State="review-failed">@reviewError Your draft wasn't changed.</PaneState>
+                        }
+                        else if (!review.Progress.IsTerminal)
+                        {
+                            <PaneState Kind="PaneStateKind.Loading" State="review-progress">
+                                @(review.Progress.Status == WorkItemStatus.Queued ? "Review queued…" : "Reviewing your draft…")
+                            </PaneState>
+                        }
+                        @if (view.Outdated)
+                        {
+                            <PaneState Kind="PaneStateKind.Notice" State="review-outdated">You've changed this draft since the review. Review it again to check your latest changes.</PaneState>
+                        }
+                        @if (review is { Error: null, Progress.Status: WorkItemStatus.Completed, Proposals.Count: 0, Notes.Count: 0 })
+                        {
+                            <PaneState Kind="PaneStateKind.Notice" State="review-empty">The review didn't propose any changes.</PaneState>
+                        }
+                        @if (review.Proposals.Count > 0)
+                        {
+                            <ol class="agent-proposals" aria-label="Proposed changes">
+                                @for (var index = 0; index < review.Proposals.Count; index++)
+                                {
+                                    var at = index;
+                                    var proposal = review.Proposals[at];
+                                    var state = view.Proposals[at];
+                                    <li @key="at" class="agent-proposal" data-proposal-state="@state.ToString().ToLowerInvariant()">
+                                        <h5>@FieldLabel(proposal)</h5>
+                                        <p>@proposal.Reason</p>
+                                        <p class="agent-diff" role="group" aria-label="@($"Proposed change: {FieldLabel(proposal)}")">
+                                            @foreach (var part in TextDiff.Compute(proposal.Before, proposal.After))
+                                            {
+                                                @switch (part.Kind)
+                                                {
+                                                    case TextDiffKind.Removed:
+                                                        <del>@part.Text</del>
+                                                        break;
+                                                    case TextDiffKind.Added:
+                                                        <ins>@part.Text</ins>
+                                                        break;
+                                                    default:
+                                                        @part.Text
+                                                        break;
+                                                }
+                                            }
+                                        </p>
+                                        @switch (state)
+                                        {
+                                            case PrivateAgentProposalState.Pending:
+                                                <div class="agent-actions">
+                                                    <button type="button" @onclick="() => Model.OnAcceptProposal.InvokeAsync(at)">Accept</button>
+                                                    <button type="button" @onclick="() => Model.OnDismissProposal.InvokeAsync(at)">Dismiss</button>
+                                                </div>
+                                                break;
+                                            case PrivateAgentProposalState.Accepted:
+                                                <p class="agent-hint">Accepted. Save the revision to keep it.</p>
+                                                break;
+                                            case PrivateAgentProposalState.Dismissed:
+                                                <p class="agent-hint">Dismissed.</p>
+                                                break;
+                                            default:
+                                                <p class="agent-hint">This field changed after the review, so this proposal can't be accepted.</p>
+                                                <div class="agent-actions">
+                                                    <button type="button" @onclick="() => Model.OnDismissProposal.InvokeAsync(at)">Dismiss</button>
+                                                </div>
+                                                break;
+                                        }
+                                    </li>
+                                }
+                            </ol>
+                        }
+                        @if (review.Notes.Count > 0)
+                        {
+                            <h5>Notes</h5>
+                            <p class="agent-hint">Notes aren't applied. Change tools, sources and subagents yourself.</p>
+                            <ul aria-label="Review notes">
+                                @foreach (var note in review.Notes)
+                                {
+                                    <li>@note</li>
+                                }
+                            </ul>
+                        }
+                    }
+                </section>
+                <div class="agent-actions">
+                    <button type="button" class="button-primary" @onclick="Model.OnSave">Save revision</button>
+                    <button type="button" @onclick="Model.OnCancelEdit">Cancel editing</button>
+                </div>
+            </fieldset>
+        }
+        else
+        {
+            @if (page.Agents.Count == 0)
+            {
+                <PaneState State="no-private-agents">No private agents yet. Create one or copy a built-in agent.</PaneState>
+            }
+            else
+            {
+                <ul class="agent-card-list" aria-label="Private definitions">
+                    @foreach (var agent in page.Agents)
+                    {
+                        <li @key="agent.Draft.Id">
+                            <button type="button" disabled="@Model.Busy" aria-current="@(agent.Draft.Id == Model.Selected?.Draft.Id ? "true" : null)"
+                                    @onclick="() => Model.OnSelect.InvokeAsync(agent.Draft.Id!.Value)">
+                                @($"{agent.Draft.Title} (revision {agent.Draft.Revision}{(agent.Archived ? ", archived" : "")})")
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+            @if (Model.Selected is { Draft: { Id: not null, Revision: not null } definition } card)
+            {
+                var blocked = Model.Busy || card.NeedsReview || card.UnavailableTools.Count > 0 || page.RunBlocked is not null;
+                <article class="agent-card">
+                    <h4>@definition.Title</h4>
+                    <details>
+                        <summary>Saved instructions</summary>
+                        <pre>@definition.Instructions</pre>
+                    </details>
+                    @if (definition.CardOutput)
+                    {
+                        <p class="agent-hint">Shows its result as a card.</p>
+                    }
+                    @if (definition.Tools.Count > 0)
+                    {
+                        <ul aria-label="Saved sources">
+                            @foreach (var tool in definition.Tools)
+                            {
+                                <li @key="tool.Id">
+                                    @Label(page, tool.Id): @(card.UnavailableTools.Contains(tool.Id) ? "Source unavailable or access revoked" : SourceLabel(page, tool))@(tool.AllowImages ? " (can view images)" : "")
+                                </li>
+                            }
+                        </ul>
+                    }
+                    <div class="agent-actions">
+                        <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnDuplicate.InvokeAsync(definition)">Duplicate</button>
+                        @if (!card.Archived)
+                        {
+                            <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnEdit.InvokeAsync(definition)">Edit</button>
+                            @if (!Model.ConfirmArchive)
+                            {
+                                <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnConfirmArchive.InvokeAsync(true)">Archive</button>
+                            }
+                        }
+                    </div>
+                    @if (Model.ConfirmArchive && !card.Archived)
+                    {
+                        <PaneState Kind="PaneStateKind.Notice">Archive this agent? It won't accept new runs, and its schedules will pause. Existing runs and their history are kept.</PaneState>
+                        @if (card.ArchiveDependents.Count > 0)
+                        {
+                            <p>These agents or their enabled schedules use this subagent. Agents still using it will need review, and their schedules will pause:</p>
+                            <ul aria-label="Affected agents">
+                                @foreach (var title in card.ArchiveDependents)
+                                {
+                                    <li>@title</li>
+                                }
+                            </ul>
+                        }
+                        <div class="agent-actions">
+                            <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnArchive.InvokeAsync(definition)">Confirm archive</button>
+                            <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnConfirmArchive.InvokeAsync(false)">Keep agent</button>
+                        </div>
+                    }
+                    @if (card.Archived)
+                    {
+                        <PaneState Kind="PaneStateKind.Notice">Archived agents can't start new runs.</PaneState>
+                    }
+                    else
+                    {
+                        @if (page.RunBlocked is { } reason)
+                        {
+                            <PaneState Kind="PaneStateKind.Notice">@reason</PaneState>
+                        }
+                        @if (card.UnavailableTools.Count > 0)
+                        {
+                            <p class="agent-hint">Edit the unavailable sources before running this agent.</p>
+                        }
+                        @if (card.NeedsReview)
+                        {
+                            <PaneState Kind="PaneStateKind.Notice">Needs review: Update, replace or remove the affected subagents before running or scheduling this agent.</PaneState>
+                        }
+                        <AgentApprovalSources Nodes="card.ApprovalNodes" />
+                        <label class="agent-choice">
+                            <input type="checkbox" checked="@Model.Approved" disabled="@blocked"
+                                   @onchange="args => Model.OnApprove.InvokeAsync(args.Value is true)" />
+                            <span>@(card.Subagents.Count == 0
+                                ? "Send this revision's instructions and the selected source data to the hosted AI service for this run."
+                                : "Send the listed agents' instructions and selected source data to the hosted AI service for this run.")</span>
+                        </label>
+                        @if (card.ViewsImages)
+                        {
+                            <p class="agent-hint" data-image-notice>This agent can view images. Each image it views is sent to the hosted AI service with the run.</p>
+                        }
+                        <div class="agent-actions">
+                            <button type="button" class="button-primary" disabled="@(blocked || !Model.Approved)"
+                                    @onclick="() => Model.OnStart.InvokeAsync(definition)">Run private agent</button>
+                        </div>
+                    }
+                </article>
+            }
+        }
+    }
+</AgentRunsRegion>
+
+@code {
+    private ElementReference _editorTitle;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Model is { Draft: not null, Page: not null } && Model.EditorFocus?.Take() == true)
+        {
+            await _editorTitle.FocusAsync();
+        }
+    }
+
+    private Task Change(Func<PrivateAgentDraft, PrivateAgentDraft> change) => Model.OnDraftChanged.InvokeAsync(change);
+
+    private Task SetTitle(string? title) => Change(draft => draft with { Title = title ?? "" });
+
+    private Task SetInstructions(string? instructions) => Change(draft => draft with { Instructions = instructions ?? "" });
+
+    private Task SetCardOutput(bool cardOutput) => Change(draft => draft with { CardOutput = cardOutput });
+
+    private Task SetSource(string id, string? source) => SetTool(id, tool => tool with { Source = source });
+
+    private Task SetRequired(string id, bool required) => SetTool(id, tool => tool with { Required = required });
+
+    private Task SetAllowImages(string id, bool allow) => SetTool(id, tool => tool with { AllowImages = allow });
+
+    private Task SetAllowed(string id, bool allowed) => Change(draft =>
+    {
+        if (draft.Tools.Any(tool => tool.Id == id) == allowed) return draft;
+        return draft with { Tools = allowed ? [.. draft.Tools, new(id, false, null)] : [.. draft.Tools.Where(tool => tool.Id != id)] };
+    });
+
+    private Task SetTool(string id, Func<PrivateAgentToolDraft, PrivateAgentToolDraft> change) =>
+        Change(draft => draft with { Tools = [.. draft.Tools.Select(item => item.Id == id ? change(item) : item)] });
+
+    private static string FieldLabel(PrivateAgentProposal proposal) => proposal.Field switch
+    {
+        PrivateAgentReviewField.Title => "Agent name",
+        PrivateAgentReviewField.Instructions => "Instructions",
+        _ => $"Description of {proposal.Subagent}"
+    };
+
+    private static string Label(PrivateAgentsPage page, string id) => page.Tools.FirstOrDefault(tool => tool.Id == id)?.Label ?? id;
+
+    private static string SourceLabel(PrivateAgentsPage page, PrivateAgentToolDraft tool) => tool.Source is { Length: > 0 } source
+        ? page.Tools.FirstOrDefault(choice => choice.Id == tool.Id)?.Options.FirstOrDefault(option => option.Value == source)?.Label
+            ?? source
+        : "Not selected (won't be used)";
+}

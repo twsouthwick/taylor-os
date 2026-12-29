@@ -162,7 +162,7 @@ public sealed class NewsTab : ControlPane
         {
             var start = await DigestRuns.StartAsync(Lifetime);
             if (start.Job is { } job)
-                _status = job.IsTerminal ? job.Message : "Digest requested. See Agent runs for details.";
+                _status = job.IsTerminal ? job.Message : "Digest requested. See Agents → Activity for details.";
             else
                 _digestError = start.Error;
         }

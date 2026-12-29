@@ -161,7 +161,7 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
     {
         if (!allowHostedInference)
         {
-            throw new InvalidOperationException("Authorize sending the selected inputs to hosted Copilot before starting an agent.");
+            throw new InvalidOperationException("Authorize sending the selected inputs to the hosted AI service before starting an agent.");
         }
 
         var input = new AgentRunInput(Guid.NewGuid(), definition, trigger, allowHostedInference, authorization) { Schedule = schedule };

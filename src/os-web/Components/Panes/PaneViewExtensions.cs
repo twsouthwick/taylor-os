@@ -1,9 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes.Accounts;
-using TayOs.Components.Panes.AgentRuns;
+using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.Calendar;
-using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -39,7 +38,7 @@ internal static class PaneViewExtensions
         .AddFeatureProvider<IUserFeatureContext, WeatherPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, TrafficPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, SkiPaneInputs.Link>(PaneBindingOrder)
-        .AddFeatureProvider<IUserFeatureContext, CopilotSessionsPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, AgentsPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CardImageCache.Link>();
 
     /// <summary>Whether a module registered <paramref name="kind"/>, so the host knows to add its pane.</summary>
@@ -61,8 +60,7 @@ internal static class PaneViewExtensions
             .AddMailPaneInputs()
             .AddNewsPaneInputs()
             .AddMessagesPaneInputs()
-            .AddAgentRunsPaneInputs()
-            .AddPaneView<CopilotSessionsPaneView>()
+            .AddAgentsPaneInputs()
             .AddPaneView<Workstreams.TasksPaneView>()
             .AddSettingsSection<CustomPagesSection>()
             .AddAppearancePaneInputs()

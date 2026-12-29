@@ -251,7 +251,7 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
     {
         if (!approved)
         {
-            throw Invalid("Confirm what can be sent to hosted Copilot before starting.");
+            throw Invalid("Confirm what can be sent to the hosted AI service before starting.");
         }
         if (await choices.BlockerAsync(ct) is { } blocker)
         {

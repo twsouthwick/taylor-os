@@ -1,0 +1,9 @@
+@inherits PaneControlComponent<AgentsNavigationData>
+
+<nav class="agents-navigation" aria-label="@Model.Label">
+    @foreach (var item in Model.Items)
+    {
+        <button @key="item.View" type="button" aria-current="@(item.Current ? "page" : null)"
+                @onclick="() => Model.Select.InvokeAsync(item.View)">@item.Text</button>
+    }
+</nav>

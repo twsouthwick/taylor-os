@@ -9,10 +9,9 @@ using TayOs.Calendar;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
-using TayOs.Components.Panes.AgentRuns;
+using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.Calendar;
-using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -57,7 +56,7 @@ public sealed class PaneViewRegistrationTests
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
             [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(CustomPagePaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
-                typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(QueuePaneView), typeof(SettingsPaneView)],
+                typeof(MessagesPaneView), typeof(AgentsPaneView), typeof(QueuePaneView), typeof(SettingsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
@@ -318,15 +317,14 @@ public sealed class PaneViewRegistrationTests
         if (news) expectedTabs.Add(("news", "News"));
         if (mail) expectedTabs.Add(("messages", "Messages"));
         Assert.Equal(expectedTabs, tabs.Where(tab => tab.Group == PaneGroup.Main).Select(tab => (tab.Id, tab.Title)));
-        List<(string, string, string?)> expectedManage = agents ? [("agent-runs", "Agent runs", "Agent activity")] : [];
-        expectedManage.AddRange([("copilot-sessions", "Copilot sessions", "Agent activity"), ("workstreams", "Queue", null),
-            ("settings", "Settings", null)]);
+        (string, string, string?)[] expectedManage = [("agents", "Agents", null), ("workstreams", "Queue", null),
+            ("settings", "Settings", null)];
         Assert.Equal(expectedManage,
             tabs.Where(tab => tab.Group == PaneGroup.Manage).Select(tab => (tab.Id, tab.Title, tab.TabGroup)));
         var shell = context.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, tabs)
             .Add(component => component.ShowActivePane, false));
-        Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agent activity", "Queue", "Settings"]),
+        Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agents", "Queue", "Settings"]),
             shell.FindAll("nav[aria-label='Dashboard navigation'] a").Select(entry => entry.TextContent.Trim()));
         Assert.Equal("Settings", shell.Find("#pane-list a[href='./settings']").TextContent.Trim());
         Assert.Equal(["Main panes", "Manage"],
@@ -377,8 +375,8 @@ public sealed class PaneViewRegistrationTests
         await using var app = builder.Build();
         await using var scope = app.Services.CreateAsyncScope();
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
-        Assert.Equal(expectedWeather ? ["get-started", "weather", "copilot-sessions", "workstreams", "settings"]
-            : new[] { "get-started", "copilot-sessions", "workstreams", "settings" }, panes);
+        Assert.Equal(expectedWeather ? ["get-started", "weather", "agents", "workstreams", "settings"]
+            : new[] { "get-started", "agents", "workstreams", "settings" }, panes);
         Assert.Equal(["today", "newspaper"], scope.ServiceProvider.GetServices<TayOs.Pages.PageTemplate>()
             .Where(template => template.IsStarter).Select(template => template.Id));
         Assert.Equal(addWeather, scope.ServiceProvider.GetServices<ISettingsSection>().Any(section => section is WeatherPlacesSection));
@@ -405,8 +403,7 @@ public sealed class PaneViewRegistrationTests
             ("mail", typeof(MailTab)),
             ("news", typeof(NewsTab)),
             ("messages", typeof(MessagesTab)),
-            ("agent-runs", typeof(AgentRunsTab)),
-            ("copilot-sessions", typeof(CopilotSessionsTab)),
+            ("agents", typeof(AgentsTab)),
             ("workstreams", typeof(QueueTab)),
             ("settings", typeof(TayOs.Components.Panes.Settings.SettingsTab)),
         ];

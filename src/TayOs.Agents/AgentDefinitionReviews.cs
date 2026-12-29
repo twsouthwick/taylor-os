@@ -232,7 +232,7 @@ internal sealed class AgentDefinitionReviews(ITayOsUser user, IAgentOrchestrator
     {
         if (!approved)
         {
-            throw Invalid("Confirm what can be sent to hosted Copilot before requesting a review.");
+            throw Invalid("Confirm what can be sent to the hosted AI service before requesting a review.");
         }
         if (await choices.BlockerAsync(ct) is { } blocker)
         {
@@ -416,7 +416,7 @@ internal sealed class AgentDefinitionReviewJobHandler(IOptionsMonitor<AgentRunOp
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         {
-            throw new TransientJobException("Copilot didn't respond in time.", "copilot_timeout");
+            throw new TransientJobException("The hosted AI service didn't respond in time.", "copilot_timeout");
         }
         catch (Exception exception) when (failures.IsTransient(exception))
         {

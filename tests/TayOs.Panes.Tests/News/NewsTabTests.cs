@@ -218,7 +218,7 @@ public sealed class NewsTabTests
 
         await tab.InvokeAsync(() => Button(tab, "Refresh digest").Click());
         Assert.Equal(1, digestRuns.Starts);
-        Assert.Contains("See Agent runs for details.", Text(tab));
+        Assert.Contains("See Agents → Activity for details.", Text(tab));
         var running = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Running, 0,
             "Generating digest.", Now, [], [], NewsJobKinds.DigestNews);
         var feedRefresh = new WorkItemProgress("refresh", NewsRefreshRequest.Source, NewsRefreshRequest.Title,
