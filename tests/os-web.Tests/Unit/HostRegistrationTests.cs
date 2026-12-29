@@ -203,13 +203,16 @@ public sealed class HostRegistrationTests
         var agentRun = Assert.Single(registrations, r => r.Kind == new JobKind("RunAgent"));
         Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, true),
             (agentRun.ReplaySafe, agentRun.Lane, agentRun.Connection, agentRun.Coalescing, agentRun.RecordCopilotSessions));
+        var agentReview = Assert.Single(registrations, r => r.Kind == new JobKind("ReviewAgentDefinition"));
+        Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, true),
+            (agentReview.ReplaySafe, agentReview.Lane, agentReview.Connection, agentReview.Coalescing, agentReview.RecordCopilotSessions));
         var tasksRefresh = Assert.Single(registrations, r => r.Kind == TaskJobKinds.Refresh);
         Assert.Equal((true, JobConnection.Required, JobCoalescing.SameKindAndConnection, false),
             (tasksRefresh.ReplaySafe, tasksRefresh.Connection, tasksRefresh.Coalescing, tasksRefresh.RecordCopilotSessions));
         var taskWrite = Assert.Single(registrations, r => r.Kind == TaskJobKinds.Write);
         Assert.Equal((false, JobConnection.Required, JobCoalescing.None, false),
             (taskWrite.ReplaySafe, taskWrite.Connection, taskWrite.Coalescing, taskWrite.RecordCopilotSessions));
-        Assert.All(registrations.Where(r => r != calendarApply && r != agentRun && r != tasksRefresh && r != taskWrite &&
+        Assert.All(registrations.Where(r => r != calendarApply && r != agentRun && r != agentReview && r != tasksRefresh && r != taskWrite &&
                 !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
             r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required, null, true),
                 (r.Lane, r.Coalescing, r.IdempotencyKey, r.Connection, r.Labels, r.RecordCopilotSessions)));

@@ -596,6 +596,139 @@ public sealed class AgentRunsTabTests
     }
 
     [Fact]
+    public async Task ReviewProposalsChangeOnlyTheUnsavedDraft()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var agents = Substitute.For<IPrivateAgents>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
+        var sent = new PrivateAgentDraft(null, null, "Brief", "Summarize.", []);
+        var id = Guid.NewGuid();
+        agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>())
+            .Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Queued)));
+        agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed))
+        {
+            Proposals =
+            [
+                new(PrivateAgentReviewField.Title, null, "Say when it runs.", "Brief", "Morning brief"),
+                new(PrivateAgentReviewField.Instructions, null, "Bound the result.", "Summarize.", "Summarize in three bullets.")
+            ],
+            Notes = ["Add a calendar source."]
+        });
+        await using var ui = CreateContext(history, owner, out var changes, agents: agents);
+        var tab = Render(ui, owner);
+        var section = () => tab.Find("section[aria-label='My agents']");
+
+        Show(tab, "My agents");
+        Button(section(), "New private agent").Click();
+        section().QuerySelector("input[maxlength='160']")!.Change("Brief");
+        section().QuerySelector("textarea")!.Change("Summarize.");
+        Assert.True(Button(section(), "Review draft").HasAttribute("disabled"));
+        section().QuerySelector(".agent-review input[type=checkbox]")!.Change(true);
+        Button(section(), "Review draft").Click();
+
+        await agents.Received(1).ReviewAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Title == "Brief" && draft.Instructions == "Summarize."),
+            true, Arg.Any<CancellationToken>());
+        Assert.Contains("Review queued…", section().QuerySelector("[data-state='review-progress']")!.TextContent);
+        Assert.False(section().QuerySelector(".agent-review input[type=checkbox]")!.HasAttribute("checked"));
+        Assert.True(Button(section(), "Review draft").HasAttribute("disabled"));
+
+        changes.Publish(owner, ChangeTopic.Jobs);
+        tab.WaitForAssertion(() => Assert.Equal(2, section().QuerySelectorAll(".agent-proposal").Length));
+        var instructions = section().QuerySelectorAll(".agent-proposal")[1];
+        Assert.Equal("Summarize.", instructions.QuerySelector("del")!.TextContent);
+        Assert.Equal("Summarize in three bullets.", instructions.QuerySelector("ins")!.TextContent);
+        Assert.Contains("Add a calendar source.", section().QuerySelector("ul[aria-label='Review notes']")!.TextContent);
+
+        Button(section().QuerySelectorAll(".agent-proposal")[0], "Accept").Click();
+        Assert.Equal("Morning brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        Assert.Equal("accepted", section().QuerySelectorAll(".agent-proposal")[0].GetAttribute("data-proposal-state"));
+        Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
+        Button(section().QuerySelectorAll(".agent-proposal")[1], "Dismiss").Click();
+        Assert.Equal("dismissed", section().QuerySelectorAll(".agent-proposal")[1].GetAttribute("data-proposal-state"));
+        Assert.Equal("Summarize.", section().QuerySelector("textarea")!.GetAttribute("value"));
+        await agents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+
+        Button(section(), "Save revision").Click();
+        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Title == "Morning brief" && draft.Instructions == "Summarize."),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task OutdatedEmptyAndFailedReviewsLeaveTheDraftUnchanged()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var agents = Substitute.For<IPrivateAgents>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
+        var sent = new PrivateAgentDraft(null, null, "Brief", "Summarize.", []);
+        var completed = Guid.NewGuid();
+        var empty = Guid.NewGuid();
+        var failed = Guid.NewGuid();
+        agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>()).Returns(
+            _ => new PrivateAgentReview(completed, sent, Progress(completed, WorkItemStatus.Completed)),
+            _ => throw new PrivateAgentException("Hosted inference for agent runs is disabled."),
+            _ => new PrivateAgentReview(empty, sent, Progress(empty, WorkItemStatus.Completed)),
+            _ => new PrivateAgentReview(failed, sent, Progress(failed, WorkItemStatus.Running)));
+        agents.ReadReviewAsync(completed, Arg.Any<CancellationToken>()).Returns(
+            new PrivateAgentReview(completed, sent, Progress(completed, WorkItemStatus.Completed))
+            {
+                Proposals = [new(PrivateAgentReviewField.Instructions, null, "Bound the result.", "Summarize.", "Summarize briefly.")]
+            });
+        agents.ReadReviewAsync(empty, Arg.Any<CancellationToken>()).Returns(
+            new PrivateAgentReview(empty, sent, Progress(empty, WorkItemStatus.Completed)));
+        agents.ReadReviewAsync(failed, Arg.Any<CancellationToken>()).Returns(
+            new PrivateAgentReview(failed, sent, Progress(failed, WorkItemStatus.Failed)) { Error = "Copilot returned a result that didn't pass validation." });
+        await using var ui = CreateContext(history, owner, out var changes, agents: agents);
+        var tab = Render(ui, owner);
+        var section = () => tab.Find("section[aria-label='My agents']");
+
+        Show(tab, "My agents");
+        Button(section(), "New private agent").Click();
+        section().QuerySelector("input[maxlength='160']")!.Change("Brief");
+        section().QuerySelector("textarea")!.Change("Summarize.");
+        RequestReview();
+        tab.WaitForAssertion(() => Assert.Single(section().QuerySelectorAll(".agent-proposal")));
+
+        // The review stays with the draft while another view is open.
+        Show(tab, "Built-in agents");
+        Show(tab, "My agents");
+        section().QuerySelector("textarea")!.Change("Summarize my feed.");
+        Assert.NotNull(section().QuerySelector("[data-state='review-outdated']"));
+        var proposal = section().QuerySelector(".agent-proposal")!;
+        Assert.Equal("changed", proposal.GetAttribute("data-proposal-state"));
+        Assert.DoesNotContain(proposal.QuerySelectorAll("button"), button => button.TextContent.Trim() == "Accept");
+
+        RequestReview();
+        Assert.Contains("Hosted inference for agent runs is disabled.", tab.Find("[data-state='private-notice']").TextContent);
+        Assert.NotNull(section().QuerySelector(".agent-proposal"));
+
+        RequestReview();
+        tab.WaitForAssertion(() => Assert.NotNull(section().QuerySelector("[data-state='review-empty']")));
+        Assert.Empty(section().QuerySelectorAll(".agent-proposal"));
+
+        RequestReview();
+        Assert.NotNull(section().QuerySelector("[data-state='review-progress']"));
+        changes.Publish(owner, ChangeTopic.Jobs);
+        tab.WaitForAssertion(() => Assert.Contains("didn't pass validation. Your draft wasn't changed.",
+            section().QuerySelector("[data-state='review-failed']")!.TextContent));
+        Assert.Equal("Brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        Assert.Equal("Summarize my feed.", section().QuerySelector("textarea")!.GetAttribute("value"));
+
+        void RequestReview()
+        {
+            section().QuerySelector(".agent-review input[type=checkbox]")!.Change(true);
+            Button(section(), "Review draft").Click();
+        }
+    }
+
+    private static WorkItemProgress Progress(Guid id, WorkItemStatus status) =>
+        new(id.ToString(), "agents", "Review agent definition", status, 0, status.ToString(), Now, [], [],
+            AgentJobKinds.ReviewDefinition);
+
+    [Fact]
     public async Task SchedulesShowTimesAndErrorsAndEnableOnlyAfterApproval()
     {
         var owner = Guid.NewGuid();

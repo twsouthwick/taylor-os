@@ -3,7 +3,7 @@ using TayOs.Services;
 namespace TayOs.Agents;
 
 internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBindings tools, AgentSourceChoices choices,
-    BuiltInAgentCatalog builtIns, AgentRunService runs) : IPrivateAgents
+    BuiltInAgentCatalog builtIns, AgentRunService runs, AgentDefinitionReviews reviews) : IPrivateAgents
 {
     public Task<PrivateAgentsPage> LoadAsync(CancellationToken ct) => ShowErrorsAsync(() => LoadCoreAsync(ct));
 
@@ -141,6 +141,12 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
         }
         return await runs.StartAsync(Guid.NewGuid().ToString("N"), snapshot, AgentRunTrigger.Manual, approved, ct);
     });
+
+    public Task<PrivateAgentReview> ReviewAsync(PrivateAgentDraft draft, bool approved, CancellationToken ct) =>
+        ShowErrorsAsync(() => reviews.RequestAsync(draft, approved, ct));
+
+    public Task<PrivateAgentReview?> ReadReviewAsync(Guid id, CancellationToken ct) =>
+        ShowErrorsAsync(() => reviews.ReadAsync(id, ct));
 
     private async Task<bool> AvailableAsync(PrivateAgentToolChoice tool, AgentRunTarget target, CancellationToken ct)
     {
