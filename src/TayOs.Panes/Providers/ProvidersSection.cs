@@ -20,6 +20,8 @@ public sealed class ProvidersSection : SettingsSectionView<ProvidersTab>
 
 public sealed class ProvidersTab : ControlPane
 {
+    internal const string NotConfigured = "Not configured on this server. An administrator needs to add its key.";
+
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<ProvidersTab> Logger { get; set; } = default!;
     [Inject] private IEnumerable<IProviderGroup> Groups { get; set; } = default!;
@@ -94,9 +96,9 @@ public sealed class ProvidersTab : ControlPane
             rows.Add(new(provider.Id, provider.DisplayName, provider.Description, features)
             {
                 SetUp = choice.Enabled,
-                Configure = group?.Configure(provider),
-                SetupNotice = group?.SetupNotice(provider),
-                Setup = provider.RequiresSetup && group?.ManagesSetup(provider) != true
+                Configure = choice.Configured ? group?.Configure(provider) : null,
+                SetupNotice = choice.Configured ? group?.SetupNotice(provider) : NotConfigured,
+                Setup = choice.Configured && provider.RequiresSetup && group?.ManagesSetup(provider) != true
                     ? new(choice.Enabled ? $"Remove {provider.DisplayName}" : $"Set up {provider.DisplayName}",
                         Handle(() => SaveAsync((user, ct) => user.Providers.SetEnabledAsync(provider.Id, !choice.Enabled, ct),
                             enabledProvider: choice.Enabled ? null : provider.Id)))

@@ -12,6 +12,7 @@ using TayOs.Services;
 using TayOs.News;
 using TayOs.Tasks;
 using TayOs.Today;
+using TayOs.Mountains;
 using TayOs.Traffic;
 using TayOs.Weather;
 using TayOs.Provider.Noaa;
@@ -43,7 +44,7 @@ internal static class DashboardHost
             .AddWsdot()
             .AddTestProvider();
 
-        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddTasks().AddToday().AddAgents();
+        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents();
 
         var app = builder.Build();
         app.UseDashboard();

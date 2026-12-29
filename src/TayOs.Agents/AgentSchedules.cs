@@ -97,7 +97,6 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
         if (schedule.AgentId.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
         {
             await PrivateAgentStore.RequireAvailableAsync(run.Definition, locked.Db, builtIns, ct);
-            AgentSubagents.RequireExecutionAvailable(run.Definition);
         }
         var cron = Parse(schedule);
         var sources = Read(schedule).Sources;

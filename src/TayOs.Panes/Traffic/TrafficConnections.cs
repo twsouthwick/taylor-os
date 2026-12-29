@@ -28,12 +28,12 @@ public sealed class TrafficConnections : IConnectionGroup
         var data = await user.Features.GetRequiredFeature<ITrafficSettingsInputs>().ReadAsync(ct);
         return ConnectionGroupRows.Saved([.. data.Cameras.Select(camera => new ConnectionRow(
             camera.Id.ToString(CultureInfo.InvariantCulture), camera.Name,
-            camera.CatalogId is not null ? data.ProviderName ?? "Saved camera" : "Saved camera",
-            Attention(camera, data.ProviderName)))]);
+            camera.SourceName ?? "Saved camera", Attention(camera)))]);
     }
 
-    internal static ConnectionAttention? Attention(TrafficCameraRow camera, string? providerName) =>
-        camera.ResumeRequired ? new("Paused", "Resume this camera to see its snapshots.")
-        : camera.NoLongerListed ? new($"No longer listed by {providerName}", "The camera is no longer in the catalog.")
+    internal static ConnectionAttention? Attention(TrafficCameraRow camera) =>
+        camera.SourceName is null ? new("Source unavailable", "No camera provider on this server serves this camera. Remove it.")
+        : camera.ResumeRequired ? new("Paused", "Resume this camera to see its snapshots.")
+        : camera.NoLongerListed ? new($"No longer listed by {camera.SourceName}", "The camera is no longer in the catalog.")
         : null;
 }

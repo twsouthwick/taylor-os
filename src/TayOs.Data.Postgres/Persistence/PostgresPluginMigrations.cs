@@ -16,6 +16,7 @@ internal static class PostgresPluginMigrations
         services.AddPostgresPluginMigrations<JobsMigrationsDbContext>(JobsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MailMigrationsDbContext>(MailMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MicrosoftMigrationsDbContext>(MicrosoftMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<MountainsMigrationsDbContext>(MountainsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<NewsMigrationsDbContext>(NewsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<RssMigrationsDbContext>(RssMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<TasksMigrationsDbContext>(TasksMigrationsDbContext.PluginName);
@@ -162,4 +163,11 @@ internal sealed class TrafficMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "traffic";
+}
+
+internal sealed class MountainsMigrationsDbContext(
+    DbContextOptions<MountainsMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "mountains";
 }

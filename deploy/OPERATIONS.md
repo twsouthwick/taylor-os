@@ -29,6 +29,7 @@ unset.
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../docs/developer/development.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
+| Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Settings › Providers lists the provider as not configured, and it makes no requests. |
 
 The Compose file passes the optional Outlook, Gmail, Copilot and embedding settings through from
 `.env`, so enabling one is a matter of adding its values to `.env` and running
@@ -145,7 +146,9 @@ its configured instructions and bounded excerpts, timestamps and references from
 hosted GitHub Copilot. Copilot handles that data under its service terms. Taylor OS journals the
 run's Copilot session for its owner, redacted, trimmed and protected as described in
 [Copilot session journals](../src/os-web/Data/README.md#copilot-session-journals). The encrypted configuration snapshot and bounded final result
-follow normal job retention. Disabling the operator setting blocks new tool disclosures and final
+follow normal job retention. Runs with subagents skip the session journal and disclose only status,
+timings and counts in live progress. Set `AgentRuns__TreeRunTimeout` to change their overall deadline
+(default `00:10:00`); nested turns still use `Copilot__RunTimeout`. Disabling the operator setting blocks new tool disclosures and final
 results at the next authorization check; it cannot recall data already sent.
 
 In **Agent runs → Built-in agents**, choose Daily Briefing and select at least one synced mailbox,

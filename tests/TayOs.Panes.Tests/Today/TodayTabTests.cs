@@ -431,7 +431,12 @@ public sealed partial class TodayTabTests
 
     private sealed class FakeLayouts : IUserPageLayouts
     {
-        public PageLayout? Today { get; set; }
+        public Dictionary<string, PageLayout> Saved { get; } = new(StringComparer.Ordinal);
+        public PageLayout? Today
+        {
+            get => Saved.GetValueOrDefault("today");
+            set => Set("today", value);
+        }
         public Exception? ReadFailure { get; set; }
         public Exception? WriteFailure { get; set; }
         public List<(string PageId, PageLayout? Layout)> Writes { get; } = [];
@@ -440,7 +445,7 @@ public sealed partial class TodayTabTests
         {
             if (PendingRead is { } pending)
                 await pending.Task;
-            return ReadFailure is { } failure ? throw failure : pageId == "today" ? Today : null;
+            return ReadFailure is { } failure ? throw failure : Saved.GetValueOrDefault(pageId);
         }
 
         public Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct)
@@ -448,8 +453,7 @@ public sealed partial class TodayTabTests
             if (WriteFailure is { } failure)
                 return Task.FromException(failure);
             Writes.Add((pageId, layout));
-            if (pageId == "today")
-                Today = layout;
+            Set(pageId, layout);
             return Task.CompletedTask;
         }
 
@@ -458,9 +462,16 @@ public sealed partial class TodayTabTests
             if (WriteFailure is { } failure)
                 return Task.FromException(failure);
             Writes.Add((pageId, null));
-            if (pageId == "today")
-                Today = null;
+            Set(pageId, null);
             return Task.CompletedTask;
+        }
+
+        private void Set(string pageId, PageLayout? layout)
+        {
+            if (layout is null)
+                Saved.Remove(pageId);
+            else
+                Saved[pageId] = layout;
         }
     }
 
@@ -1111,7 +1122,7 @@ public sealed partial class TodayTabTests
     private static Task ToggleSources(IRenderedComponent<TodayTab> tab) =>
         tab.InvokeAsync(() => tab.Find(".today-sources-toggle").Click());
 
-    private static AngleSharp.Dom.IElement Button(IRenderedComponent<TodayTab> tab, string text) =>
+    private static AngleSharp.Dom.IElement Button<TPane>(IRenderedComponent<TPane> tab, string text) where TPane : IComponent =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text || button.GetAttribute("aria-label") == text);
 
     private static CalendarAccount[] Account(params (string Id, string Name, CalendarEvent[] Events)[] calendars) =>

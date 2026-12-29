@@ -190,10 +190,16 @@ News also registers the `tayos.news` read tool and its feed scope. Feed provider
 `IDbFeedStateCleanup` in the transaction that removes a feed or list, so `TayOs.Provider.Rss` needs no
 foreign key to a News table.
 
-`TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. The host adapts
-`user.TrafficCameras` and the registered `ITrafficCameraCatalog` to the Traffic cameras group in Settings › Connections
-in `TrafficPaneSource`. The Traffic group in Settings › Providers links there and claims
-providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read when the
+`TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. Camera providers
+register each `ITrafficCameraCatalog` and `ITrafficSnapshotReader` with `TryAddEnumerable`, and the host adapts
+`user.TrafficCameras` and every registered catalog to the Traffic cameras group in Settings › Connections in `TrafficPaneSource`. A saved
+camera's `Source` is its provider ID and selects its catalog and snapshot reader; a camera whose source is no longer
+registered shows as unavailable and can still be removed. Search, route browsing, the map and nearby results combine every
+catalog the owner can use, each checked on its own: a source that's off or can't be read gets its own notice and doesn't
+block the others. Every result and saved camera shows its source's name, route groups keep source-scoped opaque IDs, and
+groups are labeled with their source when more than one source lists them. Shared Traffic code never names a provider.
+The Traffic group in Settings › Providers links there and claims
+providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. A catalog is read when the
 owner searches, browses, maps, or saves a camera there, or has saved places for nearby results. When the provider
 supports browsing, **Browse by route** lists its groups and counts from the same cached catalog as search. A selected
 group keeps catalog order and can be scrolled past the 25-result search limit. **Map** plots cameras with coordinates
@@ -202,18 +208,29 @@ clusters and no tile service or snapshots. The host also shows the ten nearest c
 weather place. All views use the same provider opt-in and 12-camera saved limit. WSDOT joins coordinates from its
 public KML feed by camera ID; the RSS still determines which cameras are listed. The feeds are shared, with independent
 24-hour refreshes and last-good copies, so unavailable locations don't prevent searching or browsing by route.
-Saved cameras the catalog no longer lists are marked and can still be removed.
+Saved cameras their catalog no longer lists are marked and can still be removed.
 
-The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through the
-registered `ITrafficSnapshotReader`, which the same `TrafficPaneSource` adapts. It's shown once the owner has saved a
+The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through its
+source's `ITrafficSnapshotReader`, which the same `TrafficPaneSource` adapts. Cameras from a source that's off are left
+out with a notice. It's shown once the owner has saved a
 camera. `TrafficTab` re-reads snapshots every two
-minutes on the injected `TimeProvider` and on **Refresh**. The provider decides whether a read reuses its cached copy:
+minutes on the injected `TimeProvider` and on **Refresh**. The provider decides whether a read reuses its cached copy. Providers build their snapshot
+cache on `TayOs.Plugins.PublicImageCache`, each with its own image host allowlist and route prefix, so
 WSDOT snapshots are reused for at most 60 seconds per image URL (less when `max-age` is shorter, never for `no-cache`),
 then revalidated with `If-None-Match` and `If-Modified-Since`. A `no-store` response, a blocked or failed fetch, a
 non-image or SVG body, or one over 2 MB is unavailable and remembered for 60 seconds. Downloads have a 10-second deadline,
 at most four run at once, and the shared cache holds about 32 MB. Capture time is the snapshot's `Last-Modified`, never the
 RSS `updated` stamp; the pane marks a snapshot stale after 10 minutes or when the capture time is unknown. Each card shows
-the provider's `TrafficImageCredit`, linking to WSDOT's camera page, and only snapshots, never video.
+its own source's `TrafficImageCredit` (for WSDOT, a link to its camera page) and only snapshots, never video.
+
+`TayOs.Mountains` owns `mountains.resorts`, with its own `mountains.__ef_migrations_mountains` history. Each owner can
+save up to 12 resorts with a name, coordinates, optional elevation in metres and an optional `https` conditions link.
+The host adapts `user.SkiResorts` to the Ski resorts group in Settings › Connections and the **Ski** pane in `SkiPaneSource`. Settings adds
+resorts through Core `IWeatherPlaceSearch`, so `TayOs.Mountains` doesn't reference `TayOs.Weather`; renaming changes
+only the display name. `SkiConnections` describes the saved resorts for Connections, reusing the tab's
+add, rename and remove controls. The Ski pane, registered after Traffic, is shown once the owner has saved a resort and lists a
+card per resort in saved order with its elevation, in feet when the owner's Weather unit is Fahrenheit and in metres
+when it's Celsius (otherwise from the browser's region), and its conditions link.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.
@@ -237,8 +254,9 @@ for places saved during its initial pass and reads those too. Until readings
 arrive, the Weather pane and Today distinguish a pending forecast from a completed read with no temperature.
 A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
 survive a restart; the pane then reads live as before.
-`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with the frame time overlaid on the map and
-a short hold on the latest frame. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
+`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with a short hold on the latest frame. The
+frame images carry their own timestamps, so the card adds no time text; the map itself is the button that pauses and resumes
+the loop. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
 and stops the loop while the card is off screen or the tab is hidden.
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.

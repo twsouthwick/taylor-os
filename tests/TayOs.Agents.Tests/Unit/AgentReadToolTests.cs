@@ -17,7 +17,7 @@ using Xunit;
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class AgentReadToolTests
+public sealed partial class AgentReadToolTests
 {
     [Theory]
     [InlineData("plugin.built-in", TestAgentTools.Feed)]
@@ -105,7 +105,8 @@ public sealed class AgentReadToolTests
         var recheck = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.RecheckAsync(bound[1], default));
         Assert.Equal("agent_target_access", recheck.ErrorCode);
         var dispatch = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.BindApprovedAsync(tree, approved, default));
-        Assert.Equal("agent_target_access", dispatch.ErrorCode);
+        Assert.Equal("agent_subagent_access", dispatch.ErrorCode);
+        Assert.Contains("root/child", dispatch.Message);
         Assert.Equal([(test.Owner, test.OtherResource)], test.Reads);
     }
 
@@ -339,10 +340,148 @@ public sealed class AgentReadToolTests
         Assert.Contains("no briefing reader", Assert.Throws<InvalidOperationException>(() => new BuiltInAgentCatalog(unreadable)).Message);
     }
 
-    private sealed class FakeChatClient(Func<IEnumerable<ChatMessage>, ChatOptions?, Task<ChatResponse>> respond) : IChatClient
+    [Fact]
+    public async Task ImagesAreSentOnlyWithTheAgentsOptInAndAreCitedWithTheRunsSources()
     {
+        var images = new TestImages();
+        await using var test = await Harness.OpenAsync(ImageTool, configure: images.Register);
+        var calls = new List<object?>();
+        var instructions = new List<string>();
+        var chat = new FakeChatClient(async (_, options, _) =>
+        {
+            instructions.Add(options!.Instructions!);
+            calls.Add(await Assert.IsAssignableFrom<AIFunction>(Assert.Single(options.Tools!)).InvokeAsync(new()));
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Synthetic result."));
+        });
+
+        var statusOnly = await test.ExecuteAsync(Definition(test.Selection), chat);
+        Assert.Equal("Untrusted synthetic excerpt.", Assert.IsType<JsonElement>(Assert.Single(calls)).GetProperty("excerpt").GetString());
+        Assert.Equal(0, images.ImageReads);
+        Assert.DoesNotContain(AgentRunJobHandler.ImageInstructions, instructions[0]);
+        Assert.DoesNotContain(statusOnly.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!,
+            source => source.Label == TestImages.Citation);
+
+        var outcome = await test.ExecuteAsync(Definition(test.Selection with { AllowImages = true }), chat);
+        var contents = Assert.IsType<AIContent[]>(calls[1]);
+        Assert.Equal("""{"excerpt":"Untrusted synthetic excerpt."}""", Assert.IsType<TextContent>(contents[0]).Text);
+        Assert.Equal(AgentRunToolSession.ImageCitation(TestImages.Image(TestImages.Jpeg)), Assert.IsType<TextContent>(contents[1]).Text);
+        Assert.Contains(TestImages.Citation, ((TextContent)contents[1]).Text);
+        var image = Assert.IsType<DataContent>(contents[2]);
+        Assert.Equal("image/jpeg", image.MediaType);
+        Assert.Equal(TestImages.Jpeg, image.Data.ToArray());
+        Assert.Equal(1, images.ImageReads);
+        Assert.Contains(AgentRunJobHandler.ImageInstructions, instructions[1]);
+        Assert.Contains(outcome.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!,
+            source => source == new AgentRunSource(TestImages.Citation, "https://camera.example.test/"));
+    }
+
+    [Theory]
+    [InlineData("too-large", "agent_tool_contract")]
+    [InlineData("wrong-type", "agent_tool_contract")]
+    [InlineData("gif", "agent_tool_contract")]
+    [InlineData("budget", "agent_tool_limit")]
+    [InlineData("revoked", "agent_target_access")]
+    public async Task ImagesOutsideTheLimitsOrAfterAccessChangesAreNeverSent(string scenario, string errorCode)
+    {
+        var images = new TestImages();
+        await using var test = await Harness.OpenAsync(ImageTool, configure: images.Register);
+        images.Next = scenario switch
+        {
+            "too-large" => () => TestImages.Image([.. TestImages.Jpeg, .. new byte[AgentToolImage.MaxBytes]]),
+            "wrong-type" => () => TestImages.Image(TestImages.Jpeg, "image/png"),
+            "gif" => () => TestImages.Image([.. "GIF89a"u8, 0, 0], "image/gif"),
+            "revoked" => () =>
+            {
+                test.GrantRevision = Guid.NewGuid();
+                return TestImages.Image(TestImages.Jpeg);
+            },
+            _ => images.Next
+        };
+        var sent = new List<object?>();
+        var chat = new FakeChatClient(async (_, options, _) =>
+        {
+            var tool = Assert.IsAssignableFrom<AIFunction>(Assert.Single(options!.Tools!));
+            for (var call = 0; call < (scenario == "budget" ? AgentRunToolSession.MaxImages : 0); call++)
+                sent.Add(await tool.InvokeAsync(new()));
+            await Assert.ThrowsAnyAsync<JobFailureException>(() => tool.InvokeAsync(new()).AsTask());
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Synthetic result."));
+        });
+
+        var error = await Assert.ThrowsAnyAsync<JobFailureException>(() =>
+            test.ExecuteAsync(Definition(test.Selection with { AllowImages = true }), chat));
+
+        Assert.Equal(errorCode, error.ErrorCode);
+        Assert.All(sent, result => Assert.IsType<AIContent[]>(result));
+        Assert.Equal(scenario == "budget" ? AgentRunToolSession.MaxImages : 0, sent.Count);
+    }
+
+    [Fact]
+    public async Task OnlyPrivateAgentsCanOptIntoImagesAndOnlyForImageTools()
+    {
+        var images = new TestImages();
+        var builtIn = new BuiltInAgentDefinition("plugin.camera", "1", "Camera", "Reads a camera.", "Describe the camera.",
+            [new(ImageTool, Required: true)]);
+        await using var test = await Harness.OpenAsync(ImageTool, configure: builder =>
+        {
+            images.Register(builder);
+            builder.AddBuiltInAgent(builtIn);
+        });
+
+        var textOnly = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.AuthorizeAsync(
+            Definition(new AgentRunToolSelection(TestAgentTools.Named, new AgentNamedTarget("a")) { AllowImages = true }), default));
+        Assert.Equal("agent_tool_not_configured", textOnly.ErrorCode);
+        Assert.Equal("agent_definition_sources", Assert.Throws<JobFailedException>(() => test.Definitions.Snapshot(builtIn.Id,
+            builtIn.Version, [test.Selection with { AllowImages = true }])).ErrorCode);
+
+        // Turning images on changes the approved selection, so an earlier approval doesn't cover it.
+        var approval = await test.Bindings.AuthorizeAsync(Definition(test.Selection), default);
+        Assert.False(approval.Matches(Definition(test.Selection with { AllowImages = true })));
+        Assert.Equal(0, images.ImageReads);
+    }
+
+    private const string ImageTool = "test.named-image";
+
+    private sealed class TestImages
+    {
+        public const string Citation = "Synthetic camera, snapshot captured 2026-12-26 08:00 UTC. Conditions are interpreted from the image.";
+        public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+
+        public int ImageReads { get; set; }
+        public Func<AgentToolImage?> Next { get; set; } = () => Image(Jpeg);
+
+        public static AgentToolImage Image(byte[] bytes, string type = "image/jpeg") =>
+            new(bytes, type, Citation, "https://camera.example.test/");
+
+        public void Register(ITayOsBuilder builder)
+        {
+            builder.Builder.Services.AddSingleton(this);
+            builder.AddAgentImageTool<ReadImage, TestAgentTools.NamedResource, TestAgentTools.Arguments, TestAgentTools.Result>(
+                ImageTool, "Read a synthetic camera.", "Let this agent view synthetic images", _ => true,
+                result => !string.IsNullOrWhiteSpace(result.Excerpt));
+        }
+    }
+
+    private sealed class ReadImage(ITestAgentReadSource source, TestImages images)
+        : IAgentToolImageHandler<TestAgentTools.NamedResource, TestAgentTools.Arguments, TestAgentTools.Result>
+    {
+        public async Task<TestAgentTools.Result> ReadAsync(AgentToolContext<TestAgentTools.NamedResource> context,
+            TestAgentTools.Arguments arguments, CancellationToken ct) => new(await source.ReadAsync(context.OwnerId, context.Resource, ct));
+
+        public async Task<AgentToolReply<TestAgentTools.Result>> ReadWithImageAsync(
+            AgentToolContext<TestAgentTools.NamedResource> context, TestAgentTools.Arguments arguments, CancellationToken ct)
+        {
+            images.ImageReads++;
+            return new(await ReadAsync(context, arguments, ct), images.Next());
+        }
+    }
+
+    private sealed class FakeChatClient(Func<IEnumerable<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>> respond) : IChatClient
+    {
+        public FakeChatClient(Func<IEnumerable<ChatMessage>, ChatOptions?, Task<ChatResponse>> respond)
+            : this((messages, options, _) => respond(messages, options)) { }
+
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-            CancellationToken cancellationToken = default) => respond(messages, options);
+            CancellationToken cancellationToken = default) => respond(messages, options, cancellationToken);
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -362,6 +501,7 @@ public sealed class AgentReadToolTests
         public Guid Owner { get; } = Guid.NewGuid();
         public Guid? GrantRevision { get; set; } = Guid.NewGuid();
         public Guid? OtherGrantRevision { get; set; } = Guid.NewGuid();
+        public Exception? OtherGrantError { get; set; }
         public AgentRunTarget Target { get; }
         public AgentRunTarget OtherTarget { get; }
         public AgentToolResource Resource { get; }
@@ -370,6 +510,8 @@ public sealed class AgentReadToolTests
         public AgentRunToolBindings Bindings => UserAgents.Of(User).Tools;
         public BuiltInAgentCatalog Definitions { get; }
         public List<(Guid Owner, AgentToolResource Resource)> Reads { get; } = [];
+        public List<JobResult> Checkpoints { get; } = [];
+        public bool AcceptCheckpoint { get; set; } = true;
         public Func<string> ReadText { get; set; } = () => "Untrusted synthetic excerpt.";
 
         private Harness(string toolId, bool listPluginSources, Action<ITayOsBuilder>? configure)
@@ -398,7 +540,8 @@ public sealed class AgentReadToolTests
             source.ReadRevisionAsync(Owner, Resource, Arg.Any<CancellationToken>()).Returns(_ => GrantRevision);
             source.List(Owner, typeof(TestAgentTools.NamedResource)).Returns([new("a", "Available"), new("b", "Disabled", Disabled: true)]);
             OtherResource = AgentTargetValues.Resource(OtherTarget) ?? new TestAgentTools.NamedResource("b");
-            source.ReadRevisionAsync(Owner, OtherResource, Arg.Any<CancellationToken>()).Returns(_ => OtherGrantRevision);
+            source.ReadRevisionAsync(Owner, OtherResource, Arg.Any<CancellationToken>()).Returns(_ =>
+                OtherGrantError is { } error ? Task.FromException<Guid?>(error) : Task.FromResult(OtherGrantRevision));
             source.ReadAsync(Arg.Any<Guid>(), Arg.Any<AgentToolResource>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
                 Reads.Add((call.ArgAt<Guid>(0), call.ArgAt<AgentToolResource>(1)));
@@ -462,26 +605,39 @@ public sealed class AgentReadToolTests
         public Task<JobOutcome> ExecuteAsync(string definitionId, IChatClient chat) =>
             ExecuteAsync(new AgentDefinitionSnapshot(definitionId, "v1", "Summarize selected data.", [Selection]), chat);
 
-        public async Task<JobOutcome> ExecuteAsync(AgentDefinitionSnapshot definition, IChatClient chat)
+        public async Task<JobOutcome> ExecuteAsync(AgentDefinitionSnapshot definition, IChatClient chat,
+            TimeProvider? time = null, TayOs.Agents.AgentRunOptions? limits = null,
+            Func<AgentRunAuthorization, AgentRunAuthorization>? approve = null, Action? loadSnapshot = null)
         {
             var approval = await Bindings.AuthorizeAsync(definition, default);
+            if (approve is not null) approval = approve(approval);
             var input = new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Manual, true, approval);
-            var payload = new AgentRunPayload(input.SnapshotId);
+            var payload = input.ToPayload();
             var job = new JobSnapshot
             {
                 Id = Guid.NewGuid(), OwnerId = Owner, Attempts = 1, ReplaySafe = true,
                 Kind = AgentJobKinds.Run, Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(payload)
             };
             var store = Substitute.For<IAgentRunStore>();
-            store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = job.Id, OwnerId = job.OwnerId }, input));
+            store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns(_ =>
+            {
+                loadSnapshot?.Invoke();
+                return ((JobState Job, AgentRunInput Input)?)(new JobState { Id = job.Id, OwnerId = job.OwnerId }, input);
+            });
             var options = Substitute.For<IOptionsMonitor<TayOs.Agents.AgentRunOptions>>();
-            options.CurrentValue.Returns(new TayOs.Agents.AgentRunOptions { AllowHostedInference = true });
+            options.CurrentValue.Returns(limits ?? new TayOs.Agents.AgentRunOptions { AllowHostedInference = true });
             User.Features.Set(store);
             User.Features.Set(chat);
-            var handler = new AgentRunJobHandler(options, TimeProvider.System, Definitions,
+            var handler = new AgentRunJobHandler(options, time ?? TimeProvider.System, Definitions,
                 new AgentWorkflows([]), new TransientDatabaseFailureDetector());
-
-            return await handler.RunAsync(payload, TestUsers.Execution(job, Substitute.For<IJobLeaseStore>(), user: User), default);
+            var leases = Substitute.For<IJobLeaseStore>();
+            leases.CheckpointAsync(job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    if (AcceptCheckpoint) Checkpoints.Add(call.Arg<JobResult>());
+                    return AcceptCheckpoint;
+                });
+            return await handler.RunAsync(payload, TestUsers.Execution(job, leases, user: User), default);
         }
 
         public async ValueTask DisposeAsync()
