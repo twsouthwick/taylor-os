@@ -134,7 +134,7 @@ public sealed class TasksTab : ControlPane
                 yield return new PaneStateControl("tasks-no-lists", PaneRegion.Main, PaneStateKind.Empty, "No task lists found.");
             else
                 yield return new PaneStateControl("tasks-awaiting-lists", PaneRegion.Main, PaneStateKind.Notice,
-                    "No task lists are available to browse yet. Check the account status under Task lists.");
+                    "No task lists are available to browse yet. Check each account's status beside its task lists.");
             yield break;
         }
 
@@ -157,7 +157,7 @@ public sealed class TasksTab : ControlPane
         var sourceLabel = $"{source.DisplayName} / {list.List.Name}";
         var toggleCompleted = new PaneButton(_showCompleted ? "Hide completed" : "Show completed", Handle(ToggleCompletedAsync));
         yield return PaneControl.For<TaskItemList, TaskItemListData>("tasks", PaneRegion.Main, new(sourceLabel,
-            items.Select(row => new TaskItemRow(row.Item.Key, row.Item.Fields.Title, RowStatus(row.Item, row.Due, today))).ToArray(),
+            items.Select(row => new TaskItemRow(row.Item.Key, row.Item.Fields.Title, RowStatus(row.Item, row.Due, today), row.Item.IsCompleted)).ToArray(),
             _selectedTask,
             CanWrite(source) && !_submitting
                 ? [new("New task", Bind((source.Source, listKey), NewTaskAsync)) { Kind = PaneActionKind.Primary }, toggleCompleted]
@@ -219,12 +219,13 @@ public sealed class TasksTab : ControlPane
         : date < today ? new($"Overdue · {ShortDate(date)}", StatusTone.Warning)
         : new(date == today ? "Due today" : $"Due {ShortDate(date)}", StatusTone.Neutral);
 
-    private string DetailStatus(TaskItem task, DateOnly today)
+    private PaneStatus DetailStatus(TaskItem task, DateOnly today)
     {
         var due = task.Fields.Due?.InTimeZone(_zone);
         var state = task.IsCompleted ? "Completed" : due < today ? "Overdue" : null;
         var date = due is { } value ? $"Due {value:d}" : task.IsCompleted ? null : "No due date";
-        return string.Join(" · ", new[] { state, date }.OfType<string>());
+        var tone = task.IsCompleted ? StatusTone.Success : due < today ? StatusTone.Warning : StatusTone.Neutral;
+        return new(string.Join(" · ", new[] { state, date }.OfType<string>()), tone);
     }
 
     private static string ShortDate(DateOnly date) => date.ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture);

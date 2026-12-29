@@ -1,7 +1,35 @@
-.task-editor {
-    display: grid;
-    gap: 0.5rem;
+.task-editor-detail {
     min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.task-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    min-width: 0;
+}
+
+.task-editor__field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+}
+
+.task-editor__field label {
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.task-editor__optional,
+.task-editor__hint {
+    color: var(--text-muted);
+    font-weight: 400;
+}
+
+.task-editor__hint {
+    font-size: 0.8125rem;
 }
 
 .task-editor input,
@@ -9,7 +37,6 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    padding: 0.5rem;
 }
 
 .task-editor textarea {
@@ -20,4 +47,5 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
+    padding-block-start: 0.25rem;
 }

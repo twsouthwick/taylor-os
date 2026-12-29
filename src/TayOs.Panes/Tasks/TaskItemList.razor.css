@@ -6,48 +6,109 @@
     list-style: none;
 }
 
+/* The title button stretches over the whole row, so the row is one 44px+ target with the status inside it. */
 .task-items__row {
+    position: relative;
     display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    padding-block-end: 0.4rem;
+    align-items: flex-start;
+    gap: 0.6rem;
+    min-height: var(--touch-target);
+    padding: 0.55rem 0.75rem;
     border-block-end: 1px solid var(--line);
     overflow-wrap: anywhere;
 }
 
 .task-items__row:last-child {
-    padding-block-end: 0;
     border-block-end: none;
 }
 
-/* The title opens the task's notes, so it keeps a full 44px touch target. */
-.task-items__title {
-    display: flex;
-    align-items: center;
+.task-items__row:hover {
+    background: var(--state-hover);
+}
+
+.task-items__row--selected,
+.task-items__row--selected:hover {
+    box-shadow: inset var(--selected-indicator-width) 0 0 var(--accent);
+    background: var(--accent-soft);
+}
+
+.task-items__check {
+    display: inline-flex;
+    flex-shrink: 0;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-block-start: 0.05rem;
+    color: var(--text-muted);
+}
+
+.task-items__check svg {
     width: 100%;
-    min-height: var(--touch-target);
-    padding: 0.25rem 0;
+    height: 100%;
+}
+
+.task-items__row--completed .task-items__check {
+    color: var(--success);
+}
+
+.task-items__body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+}
+
+.task-items__title {
+    display: block;
+    width: 100%;
+    min-block-size: 0;
+    min-inline-size: 0;
+    padding: 0;
     border: none;
     border-radius: 0;
     background: transparent;
     color: var(--text);
     font: inherit;
     font-weight: 600;
+    line-height: 1.35;
     text-align: start;
     cursor: pointer;
 }
 
-.task-items__title:hover,
-.task-items__title:focus-visible {
-    text-decoration: underline;
+.task-items__title::after {
+    content: "";
+    position: absolute;
+    inset: 0;
 }
 
-.task-items__title[aria-current="true"] {
-    box-shadow: inset var(--selected-indicator-width) 0 0 var(--accent);
-    padding-inline-start: 0.6rem;
+.task-items__title:enabled:hover {
+    background: transparent;
+}
+
+/* The row draws the focus ring, since the button's own box is only the title text. */
+.task-items__title:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+.task-items__row:has(.task-items__title:focus-visible) {
+    outline: var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.task-items__row--completed .task-items__title {
+    color: var(--text-muted);
+    font-weight: 400;
+    text-decoration: line-through;
 }
 
 .task-items__status {
     color: var(--text-muted);
     font-size: 0.8125rem;
+}
+
+/* Forced colors drop the inset shadow and row background, so selection needs a real border. */
+@media (forced-colors: active) {
+    .task-items__row--selected {
+        border-inline-start: var(--selected-indicator-width) solid Highlight;
+    }
 }
