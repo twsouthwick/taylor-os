@@ -51,27 +51,31 @@ public sealed class AccountsTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        var providers = Connections.EnabledProviders;
         var setup = Navigation?.Current == AccountSetupLinks.Destination ? Context.AccountSetup : null;
+        var selectedProvider = setup is null ? null : Context.AccountSetupProvider;
+        var providers = selectedProvider is null ? Connections.EnabledProviders
+            : Connections.EnabledProviders.Where(provider => provider.ProviderId == selectedProvider).ToArray();
+        var accounts = selectedProvider is null ? _accounts : _accounts.Where(account => account.ProviderId == selectedProvider).ToArray();
         var outcome = Context.AccountsOutcome;
         var succeeded = setup?.Unavailable != true && AccountsOutcomes.Succeeded(outcome);
         if (providers.Count > 0 && (setup is null || succeeded))
         {
             yield return new PaneButtonControl("add-account-button", PaneRegion.CommandActions,
                 new("Add account", default)
-                { Kind = PaneActionKind.Primary, Icon = "+ ", Href = AccountSetupLinks.Open(), SameTab = true });
+                { Kind = PaneActionKind.Primary, Icon = "+ ", Href = selectedProvider is null
+                    ? AccountSetupLinks.Open() : AccountSetupLinks.ForProvider(selectedProvider), SameTab = true });
         }
         if (setup?.Unavailable != true && outcome is not null && AccountsOutcomes.Message(outcome) is not null)
         {
             var openLabel = succeeded && setup?.Intent is { } intent
-                && _accounts.Any(account => account.Provider is not null && account.Access.HasFlag(intent.ReadAccess))
+                && accounts.Any(account => account.Provider is not null && account.Access.HasFlag(intent.ReadAccess))
                 ? intent.OpenLabel : null;
             yield return PaneControl.For<AccountsOutcome, AccountsOutcome.Data>("account-outcome", PaneRegion.Intro,
                 new(outcome, setup, openLabel));
         }
 
         var candidates = setup?.Intent is { } requested && !succeeded && !_unavailable
-            ? _accounts.Where(account => account.ChangeAccessAction is not null && account.Provider is { } provider
+            ? accounts.Where(account => account.ChangeAccessAction is not null && account.Provider is { } provider
                 && Supports(provider, requested) && !account.Access.HasFlag(requested.ReadAccess)).ToArray()
             : [];
         var target = candidates.FirstOrDefault(account => account.Alias == Context.ChangeAccessAlias);
@@ -83,14 +87,14 @@ public sealed class AccountsTab : ControlPane
                 new(AddAccountId, choices, setup, candidates));
         }
 
-        yield return (_loading, _unavailable, _accounts.Length) switch
+        yield return (_loading, _unavailable, accounts.Length) switch
         {
             (true, _, _) => new PaneStateControl("loading-accounts", PaneRegion.Main, PaneStateKind.Loading, "Loading connected accounts…"),
             (_, true, _) => new PaneStateControl("unavailable", PaneRegion.Main, PaneStateKind.Notice, "Connected accounts are temporarily unavailable."),
             (_, _, 0) => new PaneStateControl("no-accounts", PaneRegion.Main, PaneStateKind.Empty,
                 providers.Count == 0 ? "No accounts connected. No providers are configured for new connections." : "No accounts connected."),
             _ => PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
-                new([.. _accounts.Select(account => WithAttention(account, target, setup))], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync))
+                new([.. accounts.Select(account => WithAttention(account, target, setup))], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync))
                 { FolderContext = _hasFolderSelection ? Context : null })
         };
         if (_calendarsUnavailable)

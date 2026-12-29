@@ -15,6 +15,7 @@ internal sealed class WeatherPlaceRow : IOwnedEntity
     public double Longitude { get; init; }
     public string? Label { get; set; }
     public bool IsDefault { get; set; }
+    public bool ResumeRequired { get; set; }
 }
 
 internal sealed class WeatherPreferenceRow : IOwnedEntity

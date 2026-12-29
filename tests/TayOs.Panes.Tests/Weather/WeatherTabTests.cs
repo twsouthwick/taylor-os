@@ -118,34 +118,19 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
-    public async Task SetupOffersRegisteredSearchProviderAndRestoresItWhenSearchRacesAnOptOut()
+    public async Task PlaceSearchNeedsNoProviderChoiceAndDoesNotSaveAPlace()
     {
-        var enabled = false;
         var providers = Substitute.For<IUserProviders>();
-        providers.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => new IntegrationProviderChoice[] { new(SearchProvider, enabled) });
-        providers.When(store => store.SetEnabledAsync(SearchProvider.Id, true, Arg.Any<CancellationToken>())).Do(_ => enabled = true);
-        var inputs = new WeatherInputsFake
-        {
-            SearchOverride = () =>
-            {
-                enabled = false;
-                throw new ProviderDisabledException(SearchProvider.DisplayName);
-            }
-        };
+        providers.ListAsync(Arg.Any<CancellationToken>()).Returns([new(SearchProvider, false)]);
+        var inputs = new WeatherInputsFake();
         await using var context = CreateContext(inputs, providers: providers);
-        var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
-        Assert.Empty(tab.FindAll("#weather-query"));
-        Assert.Equal("Turn on Fixture search to search for places", tab.Find("#weather-search-setup-title").TextContent.Trim());
-        Assert.Equal("See all providers", tab.Find("a[href='./settings/providers']").TextContent.Trim());
-
-        await Button(tab, "Turn on Fixture search");
-        Assert.Single(focus.Invocations);
+        Assert.Empty(tab.FindAll("#weather-search-setup-title"));
         await tab.Find("#weather-query").InputAsync("Portland");
         await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
 
-        Assert.Empty(tab.FindAll("#weather-query, [data-state=weather-search-error]"));
-        Assert.NotNull(tab.Find("#weather-search-setup-title"));
+        Assert.Empty(await inputs.ListAsync(default));
+        await providers.DidNotReceive().SetEnabledAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -1276,7 +1261,7 @@ public sealed class WeatherTabTests
     }
 
     [Fact]
-    public async Task ATurnedOffAlertsProviderIsShownOnceAsAChoiceNotAFailure()
+    public async Task AnUnconfiguredWeatherCompanionIsShownOnceAsAChoiceNotAFailure()
     {
         var inputs = new WeatherInputsFake(new SavedWeatherPlace(Oregon, null, true))
         {
@@ -1287,9 +1272,9 @@ public sealed class WeatherTabTests
         var tab = Render(context);
 
         var notice = tab.Find("[data-state=weather-alerts-disabled]");
-        Assert.Contains("Weather alerts and radar are off because NOAA / National Weather Service is turned off in Settings under Providers.",
+        Assert.Contains("Add NOAA / National Weather Service in Weather places to get weather alerts and radar.",
             notice.TextContent);
-        Assert.Equal("./settings/providers", notice.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./settings/weather", notice.QuerySelector("a")!.GetAttribute("href"));
         Assert.DoesNotContain("temporarily unavailable", tab.Markup);
         Assert.DoesNotContain("Try Refresh", tab.Markup);
         Assert.Empty(tab.FindAll("[data-state=weather-radar-disabled], [data-state=weather-refresh-failed]"));

@@ -18,7 +18,7 @@ public sealed class TrafficCamerasSettingsTabTests
     private static readonly TrafficCameraListing EastSummit = new("8206", "I-90 at MP 53.4: East Snoqualmie Summit");
 
     [Fact]
-    public async Task WhileTheProviderIsOffTheTabExplainsHowToEnableItAndOffersNoSearch()
+    public async Task AnUnavailableCatalogStillAllowsRemovalWithoutSearching()
     {
         var inputs = new TrafficInputsFake { Enabled = false };
         inputs.Saved.Add(new(1, "8205", Summit.Name, false));
@@ -27,7 +27,7 @@ public sealed class TrafficCamerasSettingsTabTests
         var tab = context.Render<TrafficCamerasSettingsTab>();
 
         var off = tab.Find("[data-state=traffic-provider-off]");
-        Assert.Contains("WSDOT, which is off", off.TextContent);
+        Assert.Contains("The WSDOT camera catalog isn't available on this server.", off.TextContent);
         var link = Assert.Single(off.QuerySelectorAll("a"));
         Assert.Equal("Open Traffic providers", link.TextContent.Trim());
         Assert.Equal("./settings/providers#provider-goal-traffic", link.GetAttribute("href"));
@@ -212,6 +212,14 @@ public sealed class TrafficCamerasSettingsTabTests
         {
             Removed.Add(id);
             return Task.FromResult(Saved.RemoveAll(camera => camera.Id == id) > 0);
+        }
+
+        public Task<bool> ResumeAsync(long id, CancellationToken ct)
+        {
+            var index = Saved.FindIndex(camera => camera.Id == id && camera.ResumeRequired);
+            if (index < 0) return Task.FromResult(false);
+            Saved[index] = Saved[index] with { ResumeRequired = false };
+            return Task.FromResult(true);
         }
     }
 }

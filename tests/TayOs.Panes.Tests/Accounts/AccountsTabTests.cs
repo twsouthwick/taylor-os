@@ -207,6 +207,29 @@ public sealed class AccountsTabTests
         Assert.Equal("calendar", chooser.QuerySelector("form input[name=intent]")?.GetAttribute("value"));
     }
 
+    [Fact]
+    public async Task ProviderSettingsOffersOnlyItsConnectionFormAndItsOwnSavedAccounts()
+    {
+        var gmail = Gmail with { ProviderId = "google" };
+        var outlook = Outlook with { ProviderId = "graph" };
+        var paused = new PaneAccount("paused", "Paused inbox", "Gmail", null, "/fake/remove/paused",
+            ConnectedAccountAccess.MailRead)
+        {
+            ProviderId = gmail.ProviderId, ResumeRequired = true, ResumeAction = "/fake/resume/paused"
+        };
+        var other = new PaneAccount("other", "Other inbox", "Outlook", "/fake/reconnect/other", "/fake/remove/other",
+            ConnectedAccountAccess.MailRead, outlook) { ProviderId = outlook.ProviderId };
+        await using var context = CreateContext(new FakeAccounts([outlook, gmail], [paused, other]));
+
+        var tab = Render(context, setup: AccountSetupContext.Read(Routes, null, null), setupProvider: gmail.ProviderId);
+
+        AssertPost(tab, gmail.ConnectAction, "Continue to Google sign-in");
+        AssertPost(tab, "/fake/resume/paused", "Resume account");
+        Assert.Contains("Paused inbox", tab.Markup);
+        Assert.DoesNotContain("Other inbox", tab.Markup);
+        Assert.Empty(tab.FindAll($"form[action='{outlook.ConnectAction}']"));
+    }
+
     [Theory]
     [InlineData("not-registered", true, "This account setup option isn't available.")]
     [InlineData("calendar", false, "No configured providers can supply this access.")]
@@ -486,11 +509,12 @@ public sealed class AccountsTabTests
     }
 
     internal static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null, Guid? owner = null,
-        string? changeAlias = null, ConnectedAccountAccess? addAccess = null, AccountSetupContext? setup = null) =>
+        string? changeAlias = null, ConnectedAccountAccess? addAccess = null, AccountSetupContext? setup = null,
+        string? setupProvider = null) =>
         component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts")
             .AddCascadingValue(new PaneNavigation(setup is not null ? AccountSetupLinks.Destination : AccountSetupLinks.AccountsDestination, default))
             .Add(t => t.Context, new PaneViewContext([], outcome, default, default, OwnerId: owner)
-                { ChangeAccessAlias = changeAlias, AddAccess = addAccess, AccountSetup = setup }));
+                { ChangeAccessAlias = changeAlias, AddAccess = addAccess, AccountSetup = setup, AccountSetupProvider = setupProvider }));
 
     internal static void AssertPost<T>(IRenderedComponent<T> tab, string action, string label) where T : Microsoft.AspNetCore.Components.IComponent
     {

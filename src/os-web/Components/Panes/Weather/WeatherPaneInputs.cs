@@ -12,18 +12,21 @@ namespace TayOs.Components.Panes.Weather;
 /// unavailable, like a provider failure. A radar or alert read whose provider is turned off throws
 /// <see cref="ProviderDisabledException"/>, so the pane can say so instead of reporting a failure.
 /// </summary>
-internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayOsUser owner,
+internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch? search, ITayOsUser owner,
     IOwnerChangePublisher changes, TimeProvider clock, IPaneFailures failures) : IWeatherPaneInputs, IWeatherSettingsInputs
 {
     private Module.IWeatherPlaces places => owner.SavedWeatherPlaces;
 
     internal static void Attach(ITayOsUser user, IServiceProvider services)
     {
-        if (services.GetService<Module.WeatherOptions>() is { Enabled: true }
+        if (services.GetService<Module.WeatherOptions>() is { } options
             && user.Features.Get<Module.IWeatherPlaces>() is not null)
         {
-            var source = ActivatorUtilities.CreateInstance<WeatherPaneSource>(services, user);
-            user.Features.Set<IWeatherPaneInputs>(source);
+            var source = new WeatherPaneSource(services.GetService<Module.IWeatherPlaceSearch>(), user,
+                services.GetRequiredService<IOwnerChangePublisher>(), services.GetRequiredService<TimeProvider>(),
+                services.GetRequiredService<IPaneFailures>());
+            if (options.Enabled)
+                user.Features.Set<IWeatherPaneInputs>(source);
             user.Features.Set<IWeatherSettingsInputs>(source);
         }
     }
@@ -31,7 +34,8 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
     Task<IReadOnlyList<SavedWeatherPlace>> IWeatherSettingsInputs.ListAsync(CancellationToken ct) => ListSavedAsync(ct);
 
     private async Task<IReadOnlyList<SavedWeatherPlace>> ListSavedAsync(CancellationToken ct) =>
-        (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
+        (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault)
+            { ResumeRequired = place.ResumeRequired })
             .ToList();
 
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
@@ -45,6 +49,8 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
 
     public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken ct)
     {
+        if (search is null)
+            throw new WeatherUnavailableException();
         try
         {
             return [.. (await search.SearchAsync(owner, query, ct)).Select(location => ToPane(location))];
@@ -168,6 +174,8 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch search, ITayO
 
     public Task<bool> SetDefaultAsync(long id, CancellationToken ct) => NotifyAsync(() => places.SetDefaultAsync(id, ct));
 
+    public Task<bool> ResumeAsync(long id, CancellationToken ct) => NotifyAsync(() => places.ResumeAsync(id, ct));
+
     private async Task<bool> NotifyAsync(Func<Task<bool>> update)
     {
         if (!await update()) return false;
@@ -235,9 +243,10 @@ internal static class WeatherPaneInputs
     {
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IProviderGroup, WeatherPlacesSection.Group>());
         var options = services.LastOrDefault(service => !service.IsKeyedService && service.ServiceType == typeof(Module.WeatherOptions));
-        if (options?.ImplementationInstance is not Module.WeatherOptions { Enabled: true })
+        if (options?.ImplementationInstance is not Module.WeatherOptions weather)
             return services;
-        return services.AddSettingsSection<WeatherPlacesSection>().AddPaneView<WeatherPaneView>();
+        services.AddSettingsSection<WeatherPlacesSection>();
+        return weather.Enabled ? services.AddPaneView<WeatherPaneView>() : services;
     }
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>

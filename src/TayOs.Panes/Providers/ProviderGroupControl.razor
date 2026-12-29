@@ -13,14 +13,47 @@
         <ul class="provider-list" role="list">
             @foreach (var row in Model.Rows)
             {
-                <li @key="row.Toggle.Id">
-                    <ProviderSwitch Toggle="row.Toggle" Description="@row.Description" Saving="Model.Saving" />
+                <li @key="row.Id" aria-labelledby="@($"provider-name-{row.Id}")">
+                    <div class="provider-row">
+                        <span class="provider-row__copy">
+                            <strong id="@($"provider-name-{row.Id}")">@row.Name</strong>
+                            @if (!string.IsNullOrEmpty(row.Description))
+                            {
+                                <span class="provider-row__description">@row.Description</span>
+                            }
+                            @if (row.SetupNotice is { } notice)
+                            {
+                                <span class="provider-row__description">@notice</span>
+                            }
+                            @if (row.Setup is not null && row.SetUp)
+                            {
+                                <span class="provider-row__status">Set up</span>
+                            }
+                        </span>
+                        @if (row.Setup is { } setup)
+                        {
+                            <PaneControlButton Button="setup" />
+                        }
+                        else if (row.Configure is { } configure)
+                        {
+                            <PaneControlButton Button="configure" />
+                        }
+                    </div>
                     @if (row.Features.Count > 0)
                     {
                         <ul class="provider-features" role="list">
                             @foreach (var feature in row.Features)
                             {
-                                <li @key="feature.Id"><ProviderSwitch Toggle="feature" Saving="Model.Saving" /></li>
+                                <li @key="feature.Id">
+                                    @if (feature.ResumeRequired)
+                                    {
+                                        <PaneControlButton Button="@(new($"Resume {feature.Name}", feature.Change) { Disabled = Model.Saving })" />
+                                    }
+                                    else
+                                    {
+                                        <ProviderSwitch Toggle="feature" Saving="Model.Saving" />
+                                    }
+                                </li>
                             }
                         </ul>
                     }

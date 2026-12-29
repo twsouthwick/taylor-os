@@ -34,7 +34,8 @@ public sealed class TrafficPaneSourceTests
         var (user, cameras, choices) = User();
         choices.IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
         var catalog = Catalog();
-        catalog.FindAsync(user, "8205", Arg.Any<CancellationToken>()).Returns(new TrafficCameraListing("8205", "Summit (renamed)"));
+        catalog.IsListedInCache("8205").Returns(true);
+        catalog.IsListedInCache("1234").Returns(false);
         cameras.ListAsync(default).Returns([
             new SavedTrafficCamera(1, Provider.Id, "8205", "Summit"),
             new SavedTrafficCamera(2, Provider.Id, "1234", "Retired"),
@@ -45,6 +46,7 @@ public sealed class TrafficPaneSourceTests
 
         Assert.True(data.Enabled);
         Assert.Equal([new(1, "8205", "Summit", false), new(2, "1234", "Retired", true), new(3, null, "Elsewhere", false)], data.Cameras);
+        await catalog.DidNotReceiveWithAnyArgs().FindAsync(default!, default!, default);
     }
 
     [Fact]
@@ -53,8 +55,6 @@ public sealed class TrafficPaneSourceTests
         var (user, cameras, choices) = User();
         choices.IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
         var catalog = Catalog();
-        catalog.FindAsync(user, Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns<TrafficCameraListing?>(_ => throw new TrafficCatalogUnavailableException());
         cameras.ListAsync(default).Returns([new SavedTrafficCamera(1, Provider.Id, "8205", "Summit")]);
         var inputs = Inputs(user, catalog);
 

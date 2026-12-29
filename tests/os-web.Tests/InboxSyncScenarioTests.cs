@@ -192,7 +192,6 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
 
         // A calendar-only grant binds no Inbox feature.
         var user = test.Alice;
-        await user.Providers.SetEnabledAsync(ConnectedAccountProviders.Graph, true, default);
         var accounts = test.Alice.AccountConnections();
         Assert.Equal("connected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, null, new ProviderAccount("calendar", "Calendar only"),
             new DelegatedTokens("synthetic-access-calendar", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
@@ -300,7 +299,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         var failure = await Assert.ThrowsAsync<TransientJobException>(() => test.SyncAsync(test.OwnerId, alias));
 
         Assert.Equal("connection_changed", failure.ErrorCode);
-        Assert.Equal(["synthetic-access-alice", "refreshed-1", "refreshed-1"], test.Provider.InboxReads.Select(r => r.AccessToken));
+        Assert.Equal(["synthetic-access-alice"], test.Provider.InboxReads.Select(r => r.AccessToken));
         Assert.Empty(await MessageIdsAsync(test));
         Assert.DoesNotContain(await test.Orchestrator.GetAllAsync(), job => job.Kind == MailJobKinds.EmbedMessages);
 

@@ -26,13 +26,25 @@ internal sealed class ConnectedAccountResolver(
 
     public async Task<IConnectedAccount?> BindAsync(ITayOsUser user, AccountGrant grant, IChangeToken changed, CancellationToken ct)
     {
+        if (grant.ResumeRequired)
+            return null;
+
         if ((grant.LocalProvider ?? settings.Kind(grant.Provider)) is not { } kind)
             return null;
 
         var policy = user.Providers;
         var registration = new IntegrationProvider(kind.Id, kind.Label);
-        Task CheckProviderAsync(CancellationToken token) => policy.RequireEnabledAsync(registration, token);
-        await CheckProviderAsync(ct);
+        await policy.RequireEnabledAsync(registration, ct);
+
+        async Task CheckConnectionAsync(CancellationToken token)
+        {
+            await policy.RequireEnabledAsync(registration, token);
+            var target = await user.AccountStore(grant.Provider).GetReconnectTargetAsync(grant.ConnectionId, token);
+            if (target is not { ResumeRequired: false })
+                throw new AccountProviderException(AccountProviderFailure.NotFound);
+            if (target.Revision != grant.Revision)
+                throw new AccountProviderException(AccountProviderFailure.ConnectionChanged);
+        }
 
         if (grant.LocalProvider is null)
         {
@@ -59,7 +71,7 @@ internal sealed class ConnectedAccountResolver(
                 var store = user.CredentialAccountStore(grant.Provider);
                 client = services.GetRequiredService<CredentialAccountHttp>().Create(credential,
                     token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected,
-                    CheckProviderAsync);
+                    CheckConnectionAsync);
                 context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
                 if (grant.CredentialRejected)
                     account.Features.Set(new AccountCredentialUpdateRequired());
@@ -68,7 +80,7 @@ internal sealed class ConnectedAccountResolver(
             {
                 client = http.CreateClient(HttpClientName);
                 var tokens = new DelegatedAccessTokens(user.AccountStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client,
-                    CheckProviderAsync);
+                    CheckConnectionAsync);
                 var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
                 context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
             }

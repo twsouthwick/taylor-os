@@ -18,10 +18,6 @@
     overflow-wrap: anywhere;
 }
 
-.onboarding-opt-in {
-    color: var(--text-muted);
-}
-
 .onboarding-actions {
     display: flex;
     flex-wrap: wrap;

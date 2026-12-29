@@ -163,12 +163,22 @@ The News digest starts from **News → Grouped digest** and appears in **Agent r
 the same hosted-inference settings, but keeps its existing public News source policy and does not
 enable a schedule.
 
-### Provider opt-in
+### Provider setup
 
-Provider configuration is separate from consent. After configuration, each signed-in owner uses
-**Settings → Providers** to opt in. All providers start off for existing and new users. Opting out
-does not remove saved accounts, feeds, or places. GitHub Copilot and embeddings have independent
-choices.
+Server configuration makes a provider available; it doesn't make it run for anyone. Each provider
+has a section under **Settings → Providers**, and a signed-in owner sets it up there by adding what
+it uses: connecting an account, following a feed, saving a weather place or choosing a traffic
+camera. A provider does nothing for an owner until then, and removing the last account, feed, place
+or camera stops it again. There is no separate opt-in step. GitHub Copilot and embeddings have
+nothing to add, so each owner sets them up separately with **Set up** in their section; they stay
+off until then.
+
+Previously working sources keep working after an upgrade. Sources saved while their provider was
+off stay listed, but do not run until the owner resumes the account, feed, list, place or camera.
+Resume affects only that item. Optional NOAA radar and alerts are configured separately in
+**Weather places**; saving a place does not add them. A saved NOAA choice carries over even if
+forecasts for a place need to be resumed.
+Searching for a place or camera and previewing a feed do not save a source or start recurring work.
 
 ### Design style
 
@@ -178,7 +188,8 @@ Taylor; the migration adds the table without backfilling rows. The color theme s
 
 ### Hosted Weather
 
-Weather is off by default. Set `Weather__AllowNonCommercialOpenMeteo=true` on the web host only
+Hosted forecasts and place search are off by default. **Weather places** remains available to
+manage saved places and the separate NOAA choice. Set `Weather__AllowNonCommercialOpenMeteo=true` on the web host only
 for an eligible non-commercial installation, such as a personal dashboard without subscriptions
 or advertising. The free hosted API has no uptime guarantee and does not permit commercial use.
 Taylor OS does not configure the commercial API in this release. See the [terms](https://open-meteo.com/en/terms),

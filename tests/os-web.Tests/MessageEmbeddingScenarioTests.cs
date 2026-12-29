@@ -347,7 +347,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
 
         await alice.Providers.SetEnabledAsync(embeddings, false, default);
         await alice.Providers.SetEnabledAsync(copilot, true, default);
-        Assert.All(await bob.Providers.ListAsync(default), choice => Assert.False(choice.Enabled));
+        Assert.All(await bob.Providers.ListAsync(default), choice => Assert.Equal(!choice.Provider.RequiresSetup, choice.Enabled));
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(test.Services);
         await RunAsync(queuedBeforeDisable.ToString(), WorkItemStatus.Failed, "provider_disabled");
         Assert.Empty(generator.Calls);

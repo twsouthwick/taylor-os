@@ -9,5 +9,8 @@ public interface IProviderGroup
     string Title { get; }
     string Description { get; }
     bool Claims(IntegrationProvider provider);
+    bool ManagesSetup(IntegrationProvider provider) => false;
+    PaneButton? Configure(IntegrationProvider provider) => null;
+    string? SetupNotice(IntegrationProvider provider) => null;
     PaneButton? NextStep => null;
 }

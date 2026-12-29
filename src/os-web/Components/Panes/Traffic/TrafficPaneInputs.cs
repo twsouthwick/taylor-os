@@ -28,8 +28,7 @@ internal static class TrafficPaneInputs
 
 /// <summary>
 /// Adapts the user's saved cameras, the registered camera catalog and snapshot reader to the Settings tab and the Traffic
-/// pane. The catalog and snapshots are read only while the owner has enabled their provider; when none is registered the
-/// tab and pane show the provider as off.
+/// pane. Settings reads saved cameras and cached catalog status; searching and current snapshots use the registered provider.
 /// </summary>
 internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog? catalog, ITrafficSnapshotReader? snapshots)
     : ITrafficSettingsInputs, ITrafficPaneInputs
@@ -52,7 +51,7 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog?
         if (!await owner.Providers.IsEnabledAsync(snapshots.Provider.Id, ct))
             return new(snapshots.Provider.DisplayName, false, null, []);
 
-        var cameras = await Task.WhenAll(saved.Select(async camera => new TrafficCameraSnapshot(camera.Id, camera.Name,
+        var cameras = await Task.WhenAll(saved.Where(camera => !camera.ResumeRequired).Select(async camera => new TrafficCameraSnapshot(camera.Id, camera.Name,
             camera.Source == snapshots.Provider.Id ? await ReadSnapshotAsync(camera.CameraId, ct) : TrafficSnapshot.Unavailable)));
         return new(snapshots.Provider.DisplayName, true, snapshots.Credit, cameras);
     }
@@ -73,32 +72,13 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog?
     {
         var saved = await owner.TrafficCameras.ListAsync(ct);
         var enabled = catalog is not null && await owner.Providers.IsEnabledAsync(catalog.Provider.Id, ct);
-        var listed = enabled ? await ReadListedAsync(saved, ct) : null;
         return new(catalog?.Provider.DisplayName, enabled, [.. saved.Select(camera =>
         {
             var fromCatalog = camera.Source == catalog?.Provider.Id;
             return new TrafficCameraRow(camera.Id, fromCatalog ? camera.CameraId : null, camera.Name,
-                fromCatalog && listed is not null && !listed.Contains(camera.CameraId));
+                enabled && fromCatalog && !camera.ResumeRequired && catalog!.IsListedInCache(camera.CameraId) == false)
+                { ResumeRequired = camera.ResumeRequired };
         })]);
-    }
-
-    /// <summary>The catalog's saved camera IDs it still lists, or null when the catalog can't be read.</summary>
-    private async Task<HashSet<string>?> ReadListedAsync(IReadOnlyList<SavedTrafficCamera> saved, CancellationToken ct)
-    {
-        var listed = new HashSet<string>(StringComparer.Ordinal);
-        try
-        {
-            foreach (var camera in saved.Where(camera => camera.Source == catalog!.Provider.Id))
-            {
-                if (await catalog!.FindAsync(owner, camera.CameraId, ct) is not null)
-                    listed.Add(camera.CameraId);
-            }
-        }
-        catch (Exception ex) when (ex is TrafficCatalogUnavailableException or ProviderDisabledException)
-        {
-            return null;
-        }
-        return listed;
     }
 
     public Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct) =>
@@ -108,4 +88,6 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog?
         owner.TrafficCameras.AddAsync((catalog ?? throw new TrafficCatalogUnavailableException()).Provider.Id, camera, ct);
 
     public Task<bool> RemoveAsync(long id, CancellationToken ct) => owner.TrafficCameras.RemoveAsync(id, ct);
+
+    public Task<bool> ResumeAsync(long id, CancellationToken ct) => owner.TrafficCameras.ResumeAsync(id, ct);
 }

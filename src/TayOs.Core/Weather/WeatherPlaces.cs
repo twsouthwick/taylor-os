@@ -12,6 +12,7 @@ public sealed record WeatherLocation(long Id, string City, string? Region, strin
 public sealed record SavedWeatherPlace(WeatherLocation Location, string? Label, bool IsDefault)
 {
     public const int MaxLabelLength = 80;
+    public bool ResumeRequired { get; init; }
 }
 
 public enum SaveWeatherPlaceResult
@@ -39,10 +40,16 @@ public interface IWeatherPlaces
 
     /// <summary>Saved places, the default first, then by label or city.</summary>
     Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct);
+
+    /// <summary>Checks the saved configuration before reading a forecast or companion capability.</summary>
+    async Task<bool> CanReadAsync(long id, bool requireForecast, CancellationToken ct) =>
+        (await ListAsync(ct)).Any(place => place.Location.Id == id && (!requireForecast || !place.ResumeRequired));
+
     Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct);
     Task<bool> RenameAsync(long id, string label, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
     Task<bool> SetDefaultAsync(long id, CancellationToken ct);
+    Task<bool> ResumeAsync(long id, CancellationToken ct);
     /// <summary>The owner's chosen units, or null when they haven't chosen.</summary>
     Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct);
 

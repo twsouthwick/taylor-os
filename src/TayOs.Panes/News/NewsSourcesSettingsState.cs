@@ -71,7 +71,9 @@ internal sealed class NewsSourcesSettingsState(
     public WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
 
     public bool CanRefresh => !Busy && ActiveRefresh is null && Feeds is not null
-        && (Feeds.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) || OpmlLists.Count != 0);
+        && (Feeds.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired
+            && !OpmlLists.Any(list => list.Id == feed.OpmlListId && list.ResumeRequired))
+            || OpmlLists.Any(list => !list.ResumeRequired));
 
     /// <summary>The title of the followed OPML list that added this feed, if any.</summary>
     public string? ListTitle(NewsSubscriptionView feed) => feed.OpmlListId is { } id
@@ -204,6 +206,13 @@ internal sealed class NewsSourcesSettingsState(
     public void StartUnfollow(NewsOpmlListView list) => Unfollowing = list.Id;
 
     public void CancelUnfollow() => Unfollowing = null;
+
+    public Task ResumeOpmlAsync(NewsOpmlListView list) => RunAsync(async (owner, ct) =>
+    {
+        var resumed = await subscriptions.ResumeOpmlAsync(list.Id, ct);
+        Status = resumed ? "List resumed." : "This list is no longer paused or followed.";
+        await ReloadAsync(owner, ct);
+    });
 
     public Task UnfollowOpmlAsync(NewsOpmlListView list) => RunAsync(async (owner, ct) =>
     {

@@ -140,7 +140,7 @@ public sealed class NewsSourceHelperTests
 
         Assert.Equal(helper.Id, Assert.Single(helpers.Helpers).Id);
         var denied = await Assert.ThrowsAsync<FeedInputException>(() => helpers.ResolveAsync(helper.Id, "Feed query", default));
-        Assert.Contains("Synthetic feed provider is disabled", denied.Message, StringComparison.Ordinal);
+        Assert.Contains("Synthetic feed provider isn't set up", denied.Message, StringComparison.Ordinal);
         Assert.Empty(helper.Inputs);
     }
 

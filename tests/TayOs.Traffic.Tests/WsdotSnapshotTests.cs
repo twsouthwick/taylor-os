@@ -419,6 +419,7 @@ public sealed class WsdotSnapshotTests
             throw new NotSupportedException();
 
         public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> ResumeAsync(long id, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class Choices(bool enabled) : IUserProviders

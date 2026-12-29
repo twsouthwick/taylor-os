@@ -32,13 +32,13 @@ internal sealed class FeedSourceBinder(ITayOsUser user, PublicHttpFetcher fetche
     /// <summary>Binds a followed source. A paused source, or one whose required credential is null, binds no read features.</summary>
     internal ValueTask<IFeedSource> BindAsync(FeedSourceKind kind, Uri url, Guid id, string title, IChangeToken changed,
         CancellationToken ct, Guid revision = default, bool credentialRequired = false, NewsRequestCredential? credential = null,
-        bool paused = false)
+        bool paused = false, Func<CancellationToken, Task<bool>>? canRead = null)
     {
         var owner = user.Id;
         return BindAsync(new Source(id, kind, url, title, CreateFeatures(), changed), revision,
             credentialRequired, credential, paused, async (validators, token) =>
             {
-                var response = await fetcher.FetchSubscriptionAsync(owner, url, token, validators, credential);
+                var response = await fetcher.FetchSubscriptionAsync(owner, url, token, validators, credential, canRead);
                 if ((id != Guid.Empty || credential is not null) && kind == FeedSourceKind.Feed && !response.NotModified
                     && await ArticleReader.IsFeedLoginAsync(response, token))
                 {
@@ -75,9 +75,10 @@ internal sealed class FeedSourceBinder(ITayOsUser user, PublicHttpFetcher fetche
         }
     }
 
-    internal async Task<ValidatedFeed> ValidateFeedAsync(Uri url, CancellationToken ct)
+    internal async Task<ValidatedFeed> ValidateFeedAsync(Uri url, CancellationToken ct,
+        Func<CancellationToken, Task<bool>>? canRead = null)
     {
-        var source = await PreviewAsync(FeedSourceKind.Feed, url, ct);
+        var source = await BindAsync(FeedSourceKind.Feed, url, Guid.Empty, url.Host, NullChangeToken.Singleton, ct, canRead: canRead);
         try
         {
             var result = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(ct);

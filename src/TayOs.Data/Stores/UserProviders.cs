@@ -15,15 +15,17 @@ internal sealed class UserProviders(ITayOsUser user, IReadOnlyDictionary<string,
     public async Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct)
     {
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
-        var enabled = await db.ProviderOptIns.Select(choice => choice.ProviderId).ToHashSetAsync(ct);
+        var setUp = await db.ProviderOptIns.Select(choice => choice.ProviderId).ToHashSetAsync(ct);
         return [.. registered.Values.OrderBy(provider => provider.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .Select(provider => new IntegrationProviderChoice(provider, enabled.Contains(provider.Id)))];
+            .Select(provider => new IntegrationProviderChoice(provider, !provider.RequiresSetup || setUp.Contains(provider.Id)))];
     }
 
     public async Task<bool> IsEnabledAsync(string providerId, CancellationToken ct)
     {
-        if (!registered.ContainsKey(providerId))
+        if (!registered.TryGetValue(providerId, out var provider))
             return false;
+        if (!provider.RequiresSetup)
+            return true;
 
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
         return await db.ProviderOptIns.AnyAsync(choice => choice.ProviderId == providerId, ct);
@@ -31,8 +33,11 @@ internal sealed class UserProviders(ITayOsUser user, IReadOnlyDictionary<string,
 
     public async Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct)
     {
-        if (!registered.ContainsKey(providerId))
+        if (!registered.TryGetValue(providerId, out var provider))
             throw new ArgumentException("The integration provider is not registered.", nameof(providerId));
+        // Other providers are set up by configuring their accounts, sources or places, so there's no choice to save.
+        if (!provider.RequiresSetup)
+            return;
 
         await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var db = locked.Db;

@@ -34,6 +34,7 @@ public interface INewsSubscriptionStore
 
     /// <summary>Unfollows the list and the feeds it added. Saved stories are kept.</summary>
     Task<bool> UnfollowOpmlAsync(Guid id, CancellationToken ct = default);
+    Task<bool> ResumeOpmlAsync(Guid id, CancellationToken ct = default);
 }
 
 /// <summary>

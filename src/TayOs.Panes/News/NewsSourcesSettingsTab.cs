@@ -84,7 +84,7 @@ public sealed class NewsSourcesSettingsTab : ControlPane
         yield return PaneControl.For<OpmlLists, OpmlListsData>($"opml-lists-{_state.OpmlFormKey}", PaneRegion.Main,
             new(_state.OpmlLists, busy, _state.Unfollowing, Handle<string>(_state.FollowOpmlAsync),
                 Handle<NewsOpmlListView>(list => Run(() => _state.StartUnfollow(list))), Handle<NewsOpmlListView>(_state.UnfollowOpmlAsync),
-                Handle(() => Run(_state.CancelUnfollow))));
+                Handle(() => Run(_state.CancelUnfollow))) { OnResume = Handle<NewsOpmlListView>(_state.ResumeOpmlAsync) });
         if (_state.CredentialSubscription is null && CredentialForm() is { } privateFeed)
         {
             yield return PaneControl.For<PrivateFeedCredential, NewsCredentialFormData>("private-feed-credential", PaneRegion.Main,
@@ -118,6 +118,8 @@ public sealed class NewsSourcesSettingsTab : ControlPane
                 ArticleCredential = _state.FindCredential(selected.Id, NewsCredentialUse.Article),
                 CredentialForm = _state.CredentialSubscription == selected.Id ? CredentialForm() : null,
                 OnEdit = Handle(() => Run(() => _state.StartEdit(selected.Id))),
+                OnResume = Handle(() => _state.SaveEditAsync(selected.Id,
+                    new(selected.Version, selected.Title, selected.Group, false))),
                 OnSaveEdit = Handle<FeedEdit>(edit => _state.SaveEditAsync(selected.Id, edit)),
                 OnCancelEdit = Handle(() => Run(_state.CancelEdit)),
                 OnStartRemoval = Handle(() => Run(() => _state.StartRemoval(selected.Id))),

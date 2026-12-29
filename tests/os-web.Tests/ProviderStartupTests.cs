@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -45,6 +46,7 @@ using TayOs.Services.News;
 using TayOs.Tasks;
 using TayOs.Tests.Infrastructure;
 using TayOs.Today;
+using TayOs.Traffic;
 using Xunit;
 using Weather = TayOs.Weather;
 using static TayOs.Weather.WeatherPlaceUserExtensions;
@@ -139,6 +141,156 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         async ValueTask<DbContext> CreateContextAsync(string name) => name == "platform"
             ? await platform.CreateDbContextAsync()
             : await contributions[name].CreateContextAsync(default);
+    }
+
+    [PostgresFact]
+    public async Task UpgradePreservesActiveSetupAndRequiresExplicitResumeForPreviouslyOffSources()
+    {
+        const long placeId = 811;
+        const string sampleProvider = "test-provider";
+        const string sampleAlias = "sample:test-provider";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = timeout.Token;
+        await using var database = await fixture.CreateEmptyAsync();
+        var builder = NewBuilder(database.ConnectionString, new() { ["Weather:AllowNonCommercialOpenMeteo"] = "true" });
+        var requests = 0;
+        builder.Services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler(
+            () => new RejectOutboundWeather(() => Interlocked.Increment(ref requests))));
+        await using var app = DashboardHost.Build(builder);
+        using var scope = app.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        await using var platform = await services.GetRequiredService<IDbContextFactory<TayOsDbContext>>().CreateDbContextAsync(ct);
+        await SeedSchemaAsync(platform, "20261227060507_AddDashboardPreferences");
+        var migrations = services.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
+        foreach (var (name, baseline) in new[]
+        {
+            ("news", "20261223013530_InitialCreate"), ("weather", "20261223013536_InitialCreate"),
+            ("traffic", "20261227032739_InitialCreate"), ("test_provider", "20261225203518_InitialCreate"),
+        })
+        {
+            await using var context = await migrations[name].CreateContextAsync(ct);
+            await SeedSchemaAsync(context, baseline);
+        }
+
+        var owners = app.Services.GetRequiredService<AppUserStore>();
+        var activeId = await owners.ResolveAsync("https://issuer.example.test", "legacy-active", null, ct);
+        var pausedId = await owners.ResolveAsync("https://issuer.example.test", "legacy-paused", null, ct);
+        var companionOnlyId = await owners.ResolveAsync("https://issuer.example.test", "legacy-companion-only", null, ct);
+        var feedId = Guid.NewGuid();
+        var listId = Guid.NewGuid();
+        var importedId = Guid.NewGuid();
+        foreach (var id in new[] { activeId, pausedId })
+        {
+            await platform.Database.ExecuteSqlAsync($"""
+                INSERT INTO account_connections ("OwnerId", "Alias", "Provider", "CreatedAtUtc")
+                VALUES ({id}, {sampleAlias}, {sampleProvider}, now());
+                INSERT INTO test_provider.feature_choices ("OwnerId", "FeatureId") VALUES ({id}, 'tasks');
+                INSERT INTO weather.places ("OwnerId", "Id", "City", "Latitude", "Longitude", "IsDefault")
+                VALUES ({id}, {placeId}, 'Portland', 45.52, -122.68, TRUE);
+                INSERT INTO traffic.cameras ("OwnerId", "Source", "CameraId", "Name")
+                VALUES ({id}, 'wsdot', '8205', 'Summit');
+                INSERT INTO news.opml_lists ("OwnerId", "Id", "Url", "Title")
+                VALUES ({id}, {listId}, 'https://example.test/list.opml', 'Saved list');
+                INSERT INTO news.subscriptions (
+                    "OwnerId", "Id", "FeedUrl", "Title", "OpmlListId", "IsPaused", "FeedSignInRequired",
+                    "CredentialRevision", "RefreshErrorIsTransient", "LastRefreshChangedEntries"
+                ) VALUES
+                    ({id}, {feedId}, 'https://example.test/feed.xml', 'Saved feed', NULL, FALSE, FALSE, {Guid.Empty}, FALSE, 0),
+                    ({id}, {importedId}, 'https://example.test/import.xml', 'Imported feed', {listId}, TRUE, FALSE, {Guid.Empty}, FALSE, 0);
+                """, ct);
+        }
+        foreach (var provider in new[] { sampleProvider, "open-meteo", "wsdot", "rss", "noaa", "copilot" })
+        {
+            await platform.Database.ExecuteSqlAsync($"""
+                INSERT INTO provider_opt_ins ("OwnerId", "ProviderId") VALUES ({activeId}, {provider});
+                """, ct);
+        }
+        await platform.Database.ExecuteSqlAsync($"""
+            INSERT INTO provider_opt_ins ("OwnerId", "ProviderId") VALUES ({companionOnlyId}, 'noaa');
+            INSERT INTO weather.places ("OwnerId", "Id", "City", "Latitude", "Longitude", "IsDefault")
+            VALUES ({companionOnlyId}, {placeId}, 'Portland', 45.52, -122.68, TRUE);
+            """, ct);
+        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(ct);
+
+        await using var active = await app.Services.OpenUserAsync(activeId);
+        await using var paused = await app.Services.OpenUserAsync(pausedId);
+        await using var companionOnly = await app.Services.OpenUserAsync(companionOnlyId);
+        var companionPlace = Assert.IsAssignableFrom<Weather.IWeatherPlace>(await companionOnly.WeatherPlaces.GetAsync(placeId, ct));
+        Assert.Null(companionPlace.Features.Get<Weather.IForecastFeature>());
+        Assert.NotNull(companionPlace.Features.Get<Weather.IRadarFeature>());
+        Assert.NotNull(companionPlace.Features.Get<Weather.IAlertFeature>());
+        Assert.False(Assert.Single(await active.SavedWeatherPlaces.ListAsync(ct)).ResumeRequired);
+        Assert.True(Assert.Single(await paused.SavedWeatherPlaces.ListAsync(ct)).ResumeRequired);
+        Assert.NotNull(await active.ReadAccountAsync(sampleAlias, ct));
+        Assert.Null(await paused.ReadAccountAsync(sampleAlias, ct));
+        Assert.True(Assert.Single(await Samples(paused).ListAsync(ct), choice => choice.Id == "tasks").ResumeRequired);
+        Assert.False(Assert.Single(await Cameras(active).ListAsync(ct)).ResumeRequired);
+        var camera = Assert.Single(await Cameras(paused).ListAsync(ct));
+        Assert.True(camera.ResumeRequired);
+        Assert.True(await Cameras(paused).ResumeAsync(camera.Id, ct));
+        Assert.False(Assert.Single(await Cameras(paused).ListAsync(ct)).ResumeRequired);
+
+        Assert.NotNull((await active.ReadFeedAsync(feedId, ct))!.Features.Get<IFeedEntriesFeature>());
+        Assert.Null((await paused.ReadFeedAsync(feedId, ct))!.Features.Get<IFeedEntriesFeature>());
+        Assert.Null((await paused.ReadFeedAsync(listId, ct))!.Features.Get<IFeedListFeature>());
+        Assert.True(await paused.News.Subscriptions.ResumeOpmlAsync(listId, ct));
+        Assert.NotNull((await paused.ReadFeedAsync(listId, ct))!.Features.Get<IFeedListFeature>());
+        Assert.Null((await paused.ReadFeedAsync(importedId, ct))!.Features.Get<IFeedEntriesFeature>());
+        var pausedFeed = Assert.Single(await paused.News.Subscriptions.ListAsync(ct), feed => feed.Id == feedId);
+        Assert.True(pausedFeed.IsPaused);
+        Assert.True(await active.Providers.IsEnabledAsync("copilot", ct));
+        Assert.False(await active.Providers.IsEnabledAsync("embeddings", ct));
+        Assert.False(await paused.Providers.IsEnabledAsync("copilot", ct));
+        Assert.True(await active.Providers.IsEnabledAsync("noaa", ct));
+        Assert.False(await paused.Providers.IsEnabledAsync("noaa", ct));
+
+        var worker = app.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
+        var subscriptions = paused.News.Subscriptions;
+        Assert.Equal(NewsEditResult.Updated,
+            await subscriptions.EditAsync(feedId, pausedFeed.Version, pausedFeed.Title, pausedFeed.Group, paused: false, ct));
+        var feedReader = (await paused.ReadFeedAsync(feedId, ct))!.Features.GetRequiredFeature<IFeedEntriesFeature>();
+        Assert.True(await subscriptions.UnfollowOpmlAsync(listId, ct));
+        var queuedNews = await paused.Jobs.QueueAsync(
+            new(Guid.NewGuid().ToString("N"), NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
+        Assert.True(await subscriptions.RemoveAsync(feedId, ct));
+        Assert.True(await worker.ClaimAndRunAsync(ct));
+        Assert.Equal(0, (await paused.Jobs.GetByIdAsync(queuedNews.Id, ct))?.SuccessfulSteps);
+        await Assert.ThrowsAsync<FeedInputException>(() => feedReader.ReadAsync(ct));
+        Assert.NotNull(await active.ReadFeedAsync(feedId, ct));
+
+        var queued = await QueueWeatherAsync();
+        Assert.True(await worker.ClaimAndRunAsync(ct));
+        Assert.Equal("No active weather readings to refresh.", (await paused.Jobs.GetByIdAsync(queued.Id, ct))?.Message);
+        Assert.Equal(0, requests);
+
+        Assert.True(await paused.SavedWeatherPlaces.ResumeAsync(placeId, ct));
+        var place = Assert.IsAssignableFrom<Weather.IWeatherPlace>(await paused.WeatherPlaces.GetAsync(placeId, ct));
+        var forecast = Assert.IsAssignableFrom<Weather.IForecastFeature>(place.Features.Get<Weather.IForecastFeature>());
+        var radar = Assert.IsAssignableFrom<Weather.IRadarFeature>(place.Features.Get<Weather.IRadarFeature>());
+        var alerts = Assert.IsAssignableFrom<Weather.IAlertFeature>(place.Features.Get<Weather.IAlertFeature>());
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => radar.ReadRadarAsync(ct));
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => alerts.ReadAlertsAsync(ct));
+
+        queued = await QueueWeatherAsync();
+        Assert.True(await paused.SavedWeatherPlaces.RemoveAsync(placeId, ct));
+        Assert.True(await worker.ClaimAndRunAsync(ct));
+        Assert.Equal("No saved places to refresh.", (await paused.Jobs.GetByIdAsync(queued.Id, ct))?.Message);
+        await Assert.ThrowsAsync<Weather.WeatherUnavailableException>(() => forecast.ReadWeatherAsync(ct));
+        Assert.Equal(0, requests);
+        Assert.Single(await active.SavedWeatherPlaces.ListAsync(ct));
+
+        await Samples(paused).SetEnabledAsync("tasks", true, ct);
+        Assert.NotNull(await paused.ReadAccountAsync(sampleAlias, ct));
+        Assert.False(Assert.Single(await Samples(paused).ListAsync(ct), choice => choice.Id == "tasks").ResumeRequired);
+
+        Task<WorkItemProgress> QueueWeatherAsync() => paused.Jobs.QueueAsync(
+            new(Guid.NewGuid().ToString("N"), Weather.WeatherRefreshRequest.Source, Weather.WeatherRefreshRequest.Title,
+                Kind: Weather.WeatherJobKinds.RefreshWeather), ct);
+        static IIntegrationProviderFeatures Samples(ITayOsUser user) =>
+            Assert.IsAssignableFrom<IIntegrationProviderFeatures>(user.Features.GetKeyed<IIntegrationProviderFeatures>(sampleProvider));
+        static ITrafficCameras Cameras(ITayOsUser user) => user.Features.GetRequiredFeature<ITrafficCameras>();
+        Task SeedSchemaAsync(DbContext context, string target) =>
+            context.Database.ExecuteSqlRawAsync(context.GetService<IMigrator>().GenerateScript(toMigration: target), ct);
     }
 
     [PostgresTheory]
@@ -394,10 +546,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await app.StopAsync(ct);
     }
 
-    [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TestProviderGatesTheNormalTasksPathIncludingSavedDataAndPreviouslyQueuedRefresh(bool disableProvider)
+    [PostgresFact]
+    public async Task TestProviderGatesTheNormalTasksPathIncludingSavedDataAndPreviouslyQueuedRefresh()
     {
         const string providerId = "test-provider";
         const string featureId = "tasks";
@@ -416,16 +566,10 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Task<bool?> TodayAvailableAsync() => requirement.ReadAsync(alice, failures,
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, default);
         var settings = FeatureSettings(alice);
-        Assert.False(Assert.Single(await alice.Providers.ListAsync(default), choice => choice.Provider.Id == providerId).Enabled);
+        // The provider needs no separate opt-in; choosing sample data is its setup.
+        Assert.True(Assert.Single(await alice.Providers.ListAsync(default), choice => choice.Provider.Id == providerId).Enabled);
         Assert.Null(await alice.ReadAccountAsync(alias, default));
         Assert.False(await TodayAvailableAsync());
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => settings.SetEnabledAsync(featureId, true, default));
-
-        await alice.Providers.SetEnabledAsync(providerId, true, default);
-        Assert.False((await ReadTasksChoiceAsync(settings)).Enabled);
-        Assert.False(await TodayAvailableAsync());
-        await alice.Providers.SetEnabledAsync(providerId, false, default);
-        await alice.Providers.SetEnabledAsync(providerId, true, default);
         Assert.False((await ReadTasksChoiceAsync(settings)).Enabled);
         Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(alice));
@@ -439,7 +583,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Null(account.Features.Get<ITaskWriteFeature>());
         var read = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
         var list = Assert.Single(await read.ListListsAsync(default));
-        await bob.Providers.SetEnabledAsync(providerId, true, default);
         Assert.False((await ReadTasksChoiceAsync(FeatureSettings(bob))).Enabled);
         Assert.Empty(await bob.Tasks.Snapshots.ReadAsync(default));
         Assert.Null(await bob.ReadAccountAsync(alias, default));
@@ -461,17 +604,9 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         var queued = await QueueAsync(alice);
         var beforeDisable = alice.ChangeToken;
-        if (disableProvider)
-        {
-            await alice.Providers.SetEnabledAsync(providerId, false, default);
-            await Assert.ThrowsAsync<ProviderDisabledException>(() => read.ListTasksAsync(list.Key, default));
-        }
-        else
-        {
-            await settings.SetEnabledAsync(featureId, false, default);
-            var denied = await Assert.ThrowsAsync<AccountProviderException>(() => read.ListTasksAsync(list.Key, default));
-            Assert.Equal(AccountProviderFailure.NotFound, denied.Failure);
-        }
+        await settings.SetEnabledAsync(featureId, false, default);
+        var denied = await Assert.ThrowsAsync<AccountProviderException>(() => read.ListTasksAsync(list.Key, default));
+        Assert.Equal(AccountProviderFailure.NotFound, denied.Failure);
         Assert.True(beforeDisable.HasChanged);
         Assert.False(await TodayAvailableAsync());
         Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
@@ -484,12 +619,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         await using var restarted = DashboardHost.Build(NewBuilder(database.ConnectionString));
         await using var resumed = await OpenAsync(restarted, aliceId);
-        Assert.Equal(!disableProvider, await resumed.Providers.IsEnabledAsync(providerId, default));
-        if (disableProvider)
-            await resumed.Providers.SetEnabledAsync(providerId, true, default);
-        Assert.Equal(disableProvider, (await ReadTasksChoiceAsync(FeatureSettings(resumed))).Enabled);
-        if (!disableProvider)
-            await FeatureSettings(resumed).SetEnabledAsync(featureId, true, default);
+        Assert.False((await ReadTasksChoiceAsync(FeatureSettings(resumed))).Enabled);
+        await FeatureSettings(resumed).SetEnabledAsync(featureId, true, default);
         var restored = Assert.Single(await resumed.Tasks.Snapshots.ReadAsync(default));
         Assert.Equal(snapshot.Source, restored.Source);
         Assert.Equal(items.OrderBy(item => item.Key.TaskId), Assert.Single(restored.Lists).Items.OrderBy(item => item.Key.TaskId));
@@ -529,7 +660,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var owner = await app.Services.GetRequiredService<AppUserStore>()
             .ResolveAsync("https://issuer.example.test", "sample-dashboard-owner", null, default);
         await using var user = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
-        await user.Providers.SetEnabledAsync(providerId, true, default);
         var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(
             user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
         await settings.SetEnabledAsync("tasks", true, default);
@@ -546,7 +676,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Empty((await inbox.GetOverviewAsync(query, default)).Mailboxes);
 
         var provider = SyncProvider.ProviderKind;
-        await user.Providers.SetEnabledAsync(provider.Id, true, default);
         var accounts = user.AccountConnections();
         Assert.Equal("connected", await accounts.SaveAsync(provider.Id, null,
             new("synthetic-subject", "Calendar only"), new("synthetic-access", "synthetic-refresh",
@@ -604,8 +733,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await using var bob = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(otherOwner));
         var settings = FeatureSettings(alice);
 
-        await alice.Providers.SetEnabledAsync(providerId, true, ct);
-        await bob.Providers.SetEnabledAsync(providerId, true, ct);
         Assert.All(await settings.ListAsync(ct), choice => Assert.False(choice.Enabled));
         await RefreshAsync(real, MailJobKinds.SyncInbox);
         await RefreshAsync(real, CalendarJobKinds.SyncCalendar);
@@ -681,11 +808,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Empty(SampleMessageIds(await bob.Mail.Inbox.GetOverviewAsync(new(), ct)));
         Assert.Null(await bob.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
 
-        await alice.Providers.SetEnabledAsync(providerId, false, ct);
-        Assert.Null(await alice.ReadAccountAsync(alias, ct));
-        Assert.Null(await alice.Mail.Inbox.GetMessageAsync(alias, messageId, ct));
-        Assert.Null(await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
-        await alice.Providers.SetEnabledAsync(providerId, true, ct);
         Assert.Equal(sampleIds, SampleMessageIds(await alice.Mail.Inbox.GetOverviewAsync(new(), ct)));
         Assert.NotNull(await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
 
@@ -726,7 +848,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
     [PostgresTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TestWeatherUsesNormalPlaceReadsAndHidesItsReadingsWhenEitherChoiceIsOff(bool liveWeatherEnabled)
+    public async Task TestWeatherUsesNormalPlaceReadsAndHidesItsReadingsWhenItsChoiceIsOff(bool liveWeatherEnabled)
     {
         const string providerId = "test-provider";
         const string featureId = "weather";
@@ -755,13 +877,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(
             alice.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
 
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => settings.SetEnabledAsync(featureId, true, default));
-        await alice.Providers.SetEnabledAsync(providerId, true, default);
-        if (liveWeatherEnabled)
-        {
-            await alice.Providers.SetEnabledAsync("open-meteo", true, default);
-            await alice.Providers.SetEnabledAsync("noaa", true, default);
-        }
         Assert.False(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
         var real = new Weather.WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
         Assert.Equal(Weather.SaveWeatherPlaceResult.SavedAsDefault, await alice.SavedWeatherPlaces.SaveAsync(real, default));
@@ -806,17 +921,12 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         await settings.SetEnabledAsync(featureId, true, default);
         Assert.Equal(sample.Id, Assert.Single(await inputs.ListAsync(default), place => !place.IsDefault).Location.Id);
 
-        await alice.Providers.SetEnabledAsync(providerId, false, default);
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => forecast.ReadWeatherAsync(default));
-        await AssertHiddenAsync();
-        await alice.Providers.SetEnabledAsync(providerId, true, default);
         Assert.True(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
         Assert.Equal(sample.Id, Assert.Single(await inputs.ListAsync(default), place => !place.IsDefault).Location.Id);
         clock.Advance(TimeSpan.FromHours(1));
         Assert.Equal(clock.GetUtcNow(), (await inputs.ReadWeatherAsync(sample, default)).RetrievedAt);
 
         await using var bob = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(bobId));
-        await bob.Providers.SetEnabledAsync(providerId, true, default);
         Assert.Null(await bob.WeatherPlaces.GetAsync(sample.Id, default));
         await using var production = BuildProduction(database.ConnectionString);
         await using var productionUser = await production.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(aliceId));
@@ -875,9 +985,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(alice.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
         var news = alice.News.Subscriptions;
         Assert.Equal(rss, Assert.Single(await news.ListAsync(ct)).Id);
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => settings.SetEnabledAsync(featureId, true, ct));
-        await alice.Providers.SetEnabledAsync(providerId, true, ct);
-        await bob.Providers.SetEnabledAsync(providerId, true, ct);
         Assert.All(await settings.ListAsync(ct), choice => Assert.False(choice.Enabled));
         Assert.Equal(rss, Assert.Single(await news.ListAsync(ct)).Id);
 
@@ -920,10 +1027,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal("No new or updated news.", repeat.Message);
         Assert.Equal(saved, (await news.ReadDigestAsync(ct)).Where(entry => entry.SubscriptionId == sample.Id));
 
-        await alice.Providers.SetEnabledAsync(providerId, false, ct);
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => read.ReadAsync(ct));
-        await AssertHiddenAsync(alice);
-        await alice.Providers.SetEnabledAsync(providerId, true, ct);
         Assert.True(Assert.Single(await settings.ListAsync(ct), choice => choice.Id == featureId).Enabled);
         Assert.Equal(sample.Id, Assert.Single(await news.ListAsync(ct), feed => feed.Id != rss).Id);
         Assert.NotNull(beforeOptOut.LastSuccessfulRefreshAtUtc);
@@ -1075,7 +1178,6 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             if (!provider)
                 return;
             await using var user = await services.OpenUserAsync(Owner, ct);
-            await user.Providers.SetEnabledAsync(SyncProvider.ProviderKind.Id, true, ct);
             var accounts = user.AccountConnections();
             Assert.Equal("connected", await accounts.SaveAsync(SyncProvider.ProviderKind.Id, null,
                 new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",

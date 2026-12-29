@@ -278,7 +278,7 @@ internal sealed class WsdotSnapshotReader(WsdotCameraCatalog catalog, WsdotSnaps
     {
         await user.Providers.RequireEnabledAsync(Provider, ct);
         if (user.Features.Get<ITrafficCameras>() is not { } cameras
-            || !(await cameras.ListAsync(ct)).Any(camera => camera.Source == Provider.Id && camera.CameraId == cameraId))
+            || !await IsActiveAsync(cameras))
             return TrafficSnapshot.Unavailable;
 
         WsdotCamera? listed;
@@ -290,6 +290,14 @@ internal sealed class WsdotSnapshotReader(WsdotCameraCatalog catalog, WsdotSnaps
         {
             return TrafficSnapshot.Unavailable;
         }
-        return listed is null ? TrafficSnapshot.NotListed : await cache.ReadAsync(listed.Image, ct);
+        if (listed is null)
+            return TrafficSnapshot.NotListed;
+        if (!await IsActiveAsync(cameras))
+            return TrafficSnapshot.Unavailable;
+
+        return await cache.ReadAsync(listed.Image, ct);
+
+        async Task<bool> IsActiveAsync(ITrafficCameras owned) => (await owned.ListAsync(ct)).Any(camera =>
+            camera.Source == Provider.Id && camera.CameraId == cameraId && !camera.ResumeRequired);
     }
 }

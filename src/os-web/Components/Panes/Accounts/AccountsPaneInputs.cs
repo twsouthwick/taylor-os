@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Mail;
+using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes.Accounts;
@@ -13,7 +14,8 @@ internal static class AccountsPaneInputs
         services.TryAddSingleton<ConnectedAccountScopes>();
         services.TryAddSingleton(provider => new AccountPaneProviders(
             provider.GetService<ConnectedAccountSettings>() is { } settings
-                ? BuildProviders(settings, provider.GetRequiredService<ConnectedAccountScopes>()) : new Dictionary<string, AccountProvider>()));
+                ? BuildProviders(settings, provider.GetRequiredService<ConnectedAccountScopes>()) : new Dictionary<string, AccountProvider>())
+            { Registered = provider.GetServices<AccountProviderDefinition>().Select(definition => definition.Kind.Id).ToHashSet(StringComparer.Ordinal) });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, AccountsSection.Group>());
         return services.AddSettingsSection<AccountsSection>();
 
@@ -27,6 +29,7 @@ internal static class AccountsPaneInputs
                         { Label = scopes.AreaLabel(area.Access) }).ToArray(),
                     provider.Provider.SignInScopes, provider.Provider.PermissionsUrl)
                 {
+                    ProviderId = provider.ProviderId,
                     PersonalPermissionsUrl = provider.Provider.PersonalPermissionsUrl,
                     SignInService = provider.Provider.Kind.Service,
                     AccountTypeHint = provider.Provider.Kind.AccountTypeHint
@@ -37,6 +40,7 @@ internal static class AccountsPaneInputs
                     scopes.Areas(provider.Kind.Id).Select(area => new AccountAccessArea(area.Access, area.Scopes)
                         { Label = scopes.AreaLabel(area.Access) }).ToArray(), [])
                 {
+                    ProviderId = provider.Kind.Id,
                     AccountTypeHint = provider.Kind.AccountTypeHint,
                     CredentialFields = provider.CredentialFields
                 });
@@ -76,14 +80,20 @@ internal static class AccountsPaneInputs
                 var changeAccess = provider is null ? null : $"{prefix}/{account.Provider.Id}/reconnect/{account.Alias}";
                 return new PaneAccount(account.Alias, account.DisplayName, account.Provider.Label, changeAccess,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, provider)
-                    { NeedsReconnect = account.Features.Get<AccountCredentialUpdateRequired>() is not null };
+                    { ProviderId = account.Provider.Id, NeedsReconnect = account.Features.Get<AccountCredentialUpdateRequired>() is not null };
             });
             var unavailable = user.Features.GetAll<AccountProviderUnavailable>()
                 .Where(account => user.Account(account.Alias) is null)
                 .Select(account => new PaneAccount(account.Alias, account.DisplayName,
                     account.DisabledProviderName is { } disabled ? $"{disabled} (disabled in Providers)"
                         : settings.Kind(account.ProviderId)?.Label ?? account.ProviderId, null,
-                    $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null));
+                    $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null)
+                {
+                    ProviderId = account.ProviderId,
+                    ResumeRequired = account.ResumeRequired,
+                    ResumeAction = account.ResumeRequired && providers.ById.ContainsKey(account.ProviderId)
+                        ? $"{ConnectedAccountOAuth.RoutePrefix}/resume/{account.Alias}" : null,
+                });
             return [.. bound, .. unavailable];
         }
     }

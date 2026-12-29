@@ -143,6 +143,34 @@ public sealed class NewsOpmlSyncTests
     }
 
     [Fact]
+    public async Task UnfollowingDuringReconciliationStopsSubsequentRequests()
+    {
+        const string feedUrl = "https://new.example/feed";
+        var test = new Harness();
+        var active = true;
+        var requests = new List<string>();
+        test.Store.IsActiveAsync(test.ListId, Arg.Any<CancellationToken>()).Returns(_ => active);
+        using var fetcher = NewsFeedTests.FakeFetcher(uri =>
+        {
+            requests.Add(uri.AbsoluteUri);
+            if (uri.AbsoluteUri == ListUrl)
+                return Ok($"""<opml version="2.0"><body><outline xmlUrl="{feedUrl}"/></body></opml>""");
+            active = false;
+            return new HttpResponseMessage(HttpStatusCode.MovedPermanently)
+            {
+                Headers = { Location = new Uri("https://moved.example/feed") }
+            };
+        });
+
+        var (feeds, _, _) = await test.SyncAsync(fetcher);
+
+        Assert.Empty(feeds);
+        Assert.Equal([ListUrl, feedUrl], requests);
+        await test.Store.Received(1).SaveAsync(test.Job.Lease, test.ListId,
+            Arg.Is<NewsOpmlSyncResult>(result => result.Additions.Count == 0), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task AnUnchangedListPassesItsPendingUpdateWithoutReconciling()
     {
         var test = new Harness();
@@ -213,6 +241,7 @@ public sealed class NewsOpmlSyncTests
             Execution = TestUsers.Execution(Job, Queue);
             var state = new NewsOpmlSyncState(new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
             Store.ReadForSyncAsync(ListId, Arg.Any<CancellationToken>()).Returns(configure?.Invoke(state) ?? state);
+            Store.IsActiveAsync(ListId, Arg.Any<CancellationToken>()).Returns(true);
         }
 
         /// <summary>The job's context for a user who follows the list, bound without stored provider state.</summary>

@@ -21,6 +21,7 @@ public sealed record TrafficCameraListing(string CameraId, string Name)
 public sealed record SavedTrafficCamera(long Id, string Source, string CameraId, string Name)
 {
     public const int MaxSourceLength = 64;
+    public bool ResumeRequired { get; init; }
 }
 
 public enum AddTrafficCameraResult
@@ -46,6 +47,7 @@ public interface ITrafficCameras
 
     /// <summary>Removes the saved camera with <paramref name="id"/>, returning whether the owner had saved it.</summary>
     Task<bool> RemoveAsync(long id, CancellationToken ct);
+    Task<bool> ResumeAsync(long id, CancellationToken ct);
 }
 
 /// <summary>
@@ -72,6 +74,9 @@ public interface ITrafficCameraCatalog
     /// <exception cref="ProviderDisabledException">The owner hasn't enabled <see cref="Provider"/>.</exception>
     /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
     Task<TrafficCameraListing?> FindAsync(ITayOsUser user, string cameraId, CancellationToken ct);
+
+    /// <summary>Reports known catalog membership without reading the provider, or null if it isn't known.</summary>
+    bool? IsListedInCache(string cameraId) => null;
 }
 
 public sealed class TrafficCatalogUnavailableException() : Exception("The traffic camera catalog is temporarily unavailable.");

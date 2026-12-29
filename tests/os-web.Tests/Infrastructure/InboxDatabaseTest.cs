@@ -152,7 +152,6 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         bool cleanup = false)
     {
         var owner = For(ownerId);
-        await owner.Providers.SetEnabledAsync(provider, true, default);
         var store = owner.AccountConnections();
         var access = ConnectedAccountAccess.MailRead;
         if (provider == ConnectedAccountProviders.Graph)

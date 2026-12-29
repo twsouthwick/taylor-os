@@ -10,7 +10,7 @@ public sealed class ProvidersSection : SettingsSectionView<ProvidersTab>
 {
     public override string Id => SettingsPaneView.ProvidersSection;
     public override string Title => "Providers";
-    public override string Summary => "Choose which services Taylor OS can use";
+    public override string Summary => "Set up the services Taylor OS can use";
     public override string Icon => "◈";
     public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
 }
@@ -41,7 +41,8 @@ public sealed class ProvidersTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         yield return new PaneTextControl("provider-choice-help", PaneRegion.Intro,
-            "Providers are off until you enable them. Enabling a provider does not connect accounts, grant access, or supply credentials.");
+            "Set up a provider by adding what it uses, such as an account, a feed or a place, in its section. " +
+            "Providers do nothing for you until then, and setting one up doesn't grant access or supply credentials.");
         if (_error is { } error)
             yield return new PaneStateControl("provider-choice-error", PaneRegion.Main, PaneStateKind.Notice, error,
                 new("Try again", Handle(LoadAsync)));
@@ -63,7 +64,7 @@ public sealed class ProvidersTab : ControlPane
             var anchor = SettingsPaneView.ProviderGroupAnchor(group.Id);
             if (GroupControl(anchor, group.Title, group.Description, claimed[group], group.NextStep,
                     [.. nested[group].Select(section => new ProviderGroupLink(section.Id, section.Title, section.Icon, section.Summary,
-                        SettingsPaneView.SectionHref(section.Id)))], anchor) is { } control)
+                        SettingsPaneView.SectionHref(section.Id)))], anchor, group) is { } control)
                 yield return control;
         }
         if (GroupControl("provider-other", "Other providers", null, claimed[null]) is { } other)
@@ -76,30 +77,41 @@ public sealed class ProvidersTab : ControlPane
 
     private PaneControl? GroupControl(string id, string title, string? description,
         IEnumerable<IntegrationProviderChoice> choices, PaneButton? nextStep = null,
-        IReadOnlyList<ProviderGroupLink>? links = null, string? anchor = null)
+        IReadOnlyList<ProviderGroupLink>? links = null, string? anchor = null,
+        IProviderGroup? group = null)
     {
         var rows = new List<ProviderGroupRow>();
         string? confirmation = null;
-        var anyEnabled = false;
         foreach (var choice in choices)
         {
             var provider = choice.Provider;
-            anyEnabled |= choice.Enabled;
-            if (choice.Enabled && _justEnabled == provider.Id)
-                confirmation = $"{provider.DisplayName} is on.";
-            var toggle = new ProviderToggle(provider.Id, provider.DisplayName, choice.Enabled,
-                Handle(() => SaveAsync((user, ct) => user.Providers.SetEnabledAsync(provider.Id, !choice.Enabled, ct),
-                    enabledProvider: choice.Enabled ? null : provider.Id)));
+            if (choice.Enabled && provider.RequiresSetup && _justEnabled == provider.Id)
+                confirmation = $"{provider.DisplayName} is set up.";
             ProviderToggle[] features = choice.Enabled && _features.TryGetValue(provider.Id, out var settings)
                 ? [.. settings.Select(feature => new ProviderToggle(feature.Id, feature.DisplayName, feature.Enabled,
                     Handle(() => SaveAsync((user, ct) => Settings(user, provider.Id)
-                        .SetEnabledAsync(feature.Id, !feature.Enabled, ct)))))]
+                        .SetEnabledAsync(feature.Id, !feature.Enabled, ct))))
+                    { ResumeRequired = feature.ResumeRequired })]
                 : [];
-            rows.Add(new(toggle, provider.Description, features));
+            rows.Add(new(provider.Id, provider.DisplayName, provider.Description, features)
+            {
+                SetUp = choice.Enabled,
+                Configure = group?.Configure(provider),
+                SetupNotice = group?.SetupNotice(provider),
+                Setup = provider.RequiresSetup && group?.ManagesSetup(provider) != true
+                    ? new(choice.Enabled ? $"Remove {provider.DisplayName}" : $"Set up {provider.DisplayName}",
+                        Handle(() => SaveAsync((user, ct) => user.Providers.SetEnabledAsync(provider.Id, !choice.Enabled, ct),
+                            enabledProvider: choice.Enabled ? null : provider.Id)))
+                    {
+                        Kind = choice.Enabled ? PaneActionKind.Secondary : PaneActionKind.Primary,
+                        Busy = _saving
+                    }
+                    : null
+            });
         }
         links ??= [];
         return rows.Count == 0 && links.Count == 0 ? null : PaneControl.For<ProviderGroupControl, ProviderGroupModel>(id, PaneRegion.Main,
-            new(title, description, rows, _saving, anyEnabled ? nextStep : null, confirmation) { Links = links, Anchor = anchor });
+            new(title, description, rows, _saving, nextStep, confirmation) { Links = links, Anchor = anchor });
     }
 
     private async Task LoadAsync()
@@ -122,7 +134,7 @@ public sealed class ProvidersTab : ControlPane
                 }
                 catch (ProviderDisabledException)
                 {
-                    // Another session opted out after the provider choices were read.
+                    // Another session removed the provider's setup after the provider choices were read.
                 }
             }
             if (version == _loadVersion)

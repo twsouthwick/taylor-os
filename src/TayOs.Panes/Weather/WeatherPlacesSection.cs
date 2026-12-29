@@ -17,6 +17,10 @@ public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSett
         public bool Claims(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
             capability == typeof(IForecastFeature) || capability == typeof(IWeatherPlaceSearch) ||
             capability == typeof(IAlertFeature) || capability == typeof(IRadarFeature));
+        public bool ManagesSetup(IntegrationProvider provider) => IsWeatherCompanion(provider);
+        public PaneButton? Configure(IntegrationProvider provider) => NextStep is null ? null
+            : new(IsWeatherCompanion(provider) ? "Manage radar and alerts" : "Manage weather places", default)
+                { Href = Href, SameTab = true };
         public PaneButton? NextStep => sections.Any(section => section.Id == SectionId)
             ? new("Add a place", default) { Href = Href, SameTab = true }
             : null;
@@ -48,12 +52,14 @@ public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSett
         return new(places.Count, OnboardingCard.ForProviders("add-weather-place", "Save a weather place",
             "See conditions and forecasts for a place you care about at a glance.",
             new("Add a weather place", default) { Href = Href, SameTab = true },
-            SearchProviders(providers),
-            "Enable a place search provider to find and save a location."));
+            SearchProviders(providers)));
     }
 
     internal static IEnumerable<IntegrationProviderChoice> SearchProviders(IEnumerable<IntegrationProviderChoice> providers) =>
         providers.Where(choice => choice.Provider.SetupCapabilities.Contains(typeof(IWeatherPlaceSearch)));
+
+    internal static bool IsWeatherCompanion(IntegrationProvider provider) => provider.RequiresSetup
+        && provider.Capabilities.Any(capability => capability == typeof(IAlertFeature) || capability == typeof(IRadarFeature));
 
     internal static PaneDestination Destination(long? id = null) =>
         SettingsPaneView.Destination(SectionId, id is { } place ? WeatherPaneView.FormatPlaceId(place) : null);

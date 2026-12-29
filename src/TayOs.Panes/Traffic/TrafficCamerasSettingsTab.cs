@@ -52,7 +52,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         if (!data.Enabled)
             yield return new PaneStateControl("traffic-provider-off", PaneRegion.Main, PaneStateKind.Notice,
                 data.ProviderName is { } provider
-                    ? $"Traffic cameras come from {provider}, which is off. Turn it on to search its cameras."
+                    ? $"The {provider} camera catalog isn't available on this server."
                     : "No traffic camera provider is available.",
                 new("Open Traffic providers", default) { Href = SettingsPaneView.ProviderGroupHref(TrafficCamerasSection.GroupId), SameTab = true });
 
@@ -63,13 +63,9 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
             yield return new PaneListControl("traffic-saved-cameras", PaneRegion.Main,
                 $"Saved cameras ({data.Cameras.Count} of {ITrafficCameras.MaxCameras})", "traffic-saved-title",
                 [.. data.Cameras.Select(camera => new PaneListRow(camera.Id, camera.Name,
-                    Status: camera.NoLongerListed ? new($"No longer listed by {data.ProviderName}", StatusTone.Warning) : null,
-                    Actions: [new("Remove", Bind(camera, RemoveAsync))
-                    {
-                        Kind = PaneActionKind.Destructive,
-                        AccessibleLabel = $"Remove {camera.Name}",
-                        Disabled = _writing,
-                    }]))]);
+                    Status: camera.ResumeRequired ? new("Paused", StatusTone.Warning)
+                        : camera.NoLongerListed ? new($"No longer listed by {data.ProviderName}", StatusTone.Warning) : null,
+                    Actions: CameraActions(camera, data.Enabled)))]);
 
         if (!data.Enabled)
             yield break;
@@ -79,6 +75,21 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
                 $"You've saved {ITrafficCameras.MaxCameras} cameras, the most you can keep. Remove one to add another.");
         foreach (var control in SearchControls(data.ProviderName!))
             yield return control;
+    }
+
+    private IReadOnlyList<PaneButton> CameraActions(TrafficCameraRow camera, bool canSearch)
+    {
+        List<PaneButton> buttons = [];
+        if (camera.ResumeRequired && canSearch && camera.CatalogId is not null)
+            buttons.Add(new("Resume", Bind(camera, ResumeAsync))
+                { AccessibleLabel = $"Resume {camera.Name}", Disabled = _writing });
+        buttons.Add(new("Remove", Bind(camera, RemoveAsync))
+        {
+            Kind = PaneActionKind.Destructive,
+            AccessibleLabel = $"Remove {camera.Name}",
+            Disabled = _writing,
+        });
+        return buttons;
     }
 
     private IEnumerable<PaneControl> SearchControls(string provider)
@@ -203,6 +214,14 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
             _notice = $"Removed {camera.Name}.";
         else
             _writeError = "That camera is no longer saved.";
+    });
+
+    private Task ResumeAsync(TrafficCameraRow camera) => WriteAsync(async () =>
+    {
+        if (await Inputs.ResumeAsync(camera.Id, Lifetime))
+            _notice = $"Resumed {camera.Name}.";
+        else
+            _writeError = "That camera is no longer paused or saved.";
     });
 
     private async Task WriteAsync(Func<Task> write)

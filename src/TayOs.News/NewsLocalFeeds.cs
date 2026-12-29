@@ -11,6 +11,13 @@ internal static class NewsLocalFeeds
     internal static IQueryable<NewsSubscription> WebSubscriptions(TayOsDbContextBase db) =>
         db.NewsSubscriptions.Where(feed => !feed.FeedUrl.StartsWith(Prefix));
 
+    internal static IQueryable<NewsSubscription> ActiveWebSubscriptions(TayOsDbContextBase db)
+    {
+        var lists = db.NewsOpmlLists;
+        return WebSubscriptions(db).Where(feed => !feed.IsPaused && !lists.Any(list =>
+            list.OwnerId == feed.OwnerId && list.Id == feed.OpmlListId && list.ResumeRequired));
+    }
+
     internal static async Task<IFeedSource[]> ReadAsync(ITayOsUser user, CancellationToken ct) =>
         [.. (await user.ReadFeedsAsync(ct)).Where(IsLocal)];
 

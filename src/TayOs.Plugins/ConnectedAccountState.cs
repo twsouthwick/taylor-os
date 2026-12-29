@@ -29,11 +29,8 @@ public interface IConnectedAccountState
 
 public sealed record ProviderAccountStateQuery(Func<TayOsDbContextBase, IQueryable<ConnectedAccountState>> Query)
 {
-    /// <summary>Limits the projection of provider-managed accounts to current opt-ins in the caller's transaction.</summary>
-    public string? RequiredProviderOptIn { get; init; }
-
     internal static ProviderAccountStateQuery For<TRow>(string provider) where TRow : ProviderAccountRow =>
-        new(db => db.Set<TRow>().Select(account => new ConnectedAccountState
+        new(db => db.Set<TRow>().Where(account => !account.Connection.ResumeRequired).Select(account => new ConnectedAccountState
         {
             OwnerId = account.OwnerId,
             Alias = account.Alias,

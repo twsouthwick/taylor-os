@@ -193,13 +193,12 @@ foreign key to a News table.
 `TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. The host adapts
 `user.TrafficCameras` and the registered `ITrafficCameraCatalog` to `/settings/traffic-cameras` in
 `TrafficPaneSource`. The Traffic group in Settings › Providers links to **Traffic cameras** and claims
-providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read only after
-the owner enables its provider. When the provider is off, the camera page links back to that group. Saved cameras the
-enabled catalog no longer lists are marked and can still be removed.
+providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read when the
+owner searches for or saves a camera there. Saved cameras the catalog no longer lists are marked and can still be removed.
 
 The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through the
 registered `ITrafficSnapshotReader`, which the same `TrafficPaneSource` adapts. It's shown once the owner has saved a
-camera; with the provider off it links to the Traffic cameras tab instead. `TrafficTab` re-reads snapshots every two
+camera. `TrafficTab` re-reads snapshots every two
 minutes on the injected `TimeProvider` and on **Refresh**. The provider decides whether a read reuses its cached copy:
 WSDOT snapshots are reused for at most 60 seconds per image URL (less when `max-age` is shorter, never for `no-cache`),
 then revalidated with `If-None-Match` and `If-Modified-Since`. A `no-store` response, a blocked or failed fetch, a

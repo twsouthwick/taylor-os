@@ -12,7 +12,8 @@ internal sealed class TrafficCameraStore(ITayOsUser user, IOwnerChangePublisher 
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.TrafficCameras.AsNoTracking().OrderBy(camera => camera.Id)
-            .Select(camera => new SavedTrafficCamera(camera.Id, camera.Source, camera.CameraId, camera.Name))
+            .Select(camera => new SavedTrafficCamera(camera.Id, camera.Source, camera.CameraId, camera.Name)
+                { ResumeRequired = camera.ResumeRequired })
             .ToListAsync(ct);
     }
 
@@ -51,6 +52,20 @@ internal sealed class TrafficCameraStore(ITayOsUser user, IOwnerChangePublisher 
         if (removed)
             changes.Publish(user.Id, ITrafficCameras.Changed);
         return removed;
+    }
+
+    public async Task<bool> ResumeAsync(long id, CancellationToken ct)
+    {
+        var resumed = await ChangeAsync(async db =>
+        {
+            var camera = await db.TrafficCameras.SingleOrDefaultAsync(camera => camera.Id == id && camera.ResumeRequired, ct);
+            if (camera is null) return false;
+            camera.ResumeRequired = false;
+            return true;
+        }, ct);
+        if (resumed)
+            changes.Publish(user.Id, ITrafficCameras.Changed);
+        return resumed;
     }
 
     /// <summary>Runs <paramref name="change"/> under the owner lock and commits it.</summary>

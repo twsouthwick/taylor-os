@@ -77,6 +77,7 @@ public sealed record AccountGrant
     public Guid Revision { get; init; }
     public ConnectedAccountAccess Access { get; init; }
     public string? DisplayName { get; init; }
+    public bool ResumeRequired { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ServerAccountCredential? Credential { get; }
     public bool CredentialRejected { get; }
@@ -227,7 +228,7 @@ public static class AccountFeatureContextExtensions
 
 /// <summary>How a provider request failed, for mail and calendar alike.</summary>
 /// <remarks><see cref="NotFound"/> means the requested resource, such as a synced mail folder, no longer exists.</remarks>
-public enum AccountProviderFailure { ReconnectRequired, Throttled, Transient, CursorExpired, Incomplete, NotFound }
+public enum AccountProviderFailure { ReconnectRequired, Throttled, Transient, CursorExpired, Incomplete, NotFound, ConnectionChanged }
 
 /// <summary>A provider request failed. The message is only the failure kind, never provider text.</summary>
 public sealed class AccountProviderException(AccountProviderFailure failure) : Exception(failure.ToString())

@@ -207,6 +207,9 @@ internal sealed class NewsRefresh(
     {
         async Task<SourceArticle> ReadArticleAsync(ArticleCandidate candidate, NewsRequestCredential? credential, CancellationToken token)
         {
+            if (await store.ReadAsync(subscription, token) is not { FeedSignInRequired: false } current
+                || current.CredentialRevision != state.CredentialRevision)
+                return Excerpt(candidate, "This source is no longer active.");
             if (provider is not null)
                 await providers.RequireEnabledAsync(provider, token);
             return credential is null

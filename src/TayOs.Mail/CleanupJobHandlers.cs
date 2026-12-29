@@ -223,7 +223,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
                     }
                     if (authorization.Result == CleanupStartResult.ConnectionChanged)
                     {
-                        return "The account changed during cleanup. Prepare a new preview.";
+                        return ConnectionChangedHalt;
                     }
                     if (authorization.Result != CleanupStartResult.Started || authorization.Endpoint is null)
                     {
@@ -249,7 +249,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
             case CleanupStartResult.CancelRequested or CleanupStartResult.LeaseLost:
                 throw new OperationCanceledException("The cleanup was cancelled or lost its lease.");
             case CleanupStartResult.ConnectionChanged:
-                return "The account changed during cleanup. Prepare a new preview.";
+                return ConnectionChangedHalt;
             default:
                 return "This preview no longer approves that unsubscribe. Prepare a new preview.";
         }
@@ -302,7 +302,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 return (CleanupItemOutcome.Skipped, null, null);
             case CleanupStartResult.ConnectionChanged:
                 return (retry ? CleanupItemOutcome.Failed : null, retry ? "The account changed during cleanup." : null,
-                    "The account changed during cleanup. Prepare a new preview.");
+                    ConnectionChangedHalt);
             case CleanupStartResult.CancelRequested or CleanupStartResult.LeaseLost:
                 throw new OperationCanceledException("The cleanup was cancelled or lost its lease.");
             default:
@@ -311,14 +311,20 @@ internal sealed class ApplyCleanupPlanJobHandler(
     }
 
     private const string ReconnectHalt = "Reconnect the account and enable cleanup again in Accounts.";
+    private const string ConnectionChangedHalt = "The account changed during cleanup. Prepare a new preview.";
 
     // Renewing the token failed before any write was sent for this message.
     private (CleanupItemOutcome, string?, string?) RenewalFailed(Exception ex)
     {
         logger.LogWarning("Cleanup could not renew its access token: {ExceptionType}.", ex.GetType().Name);
-        return ex is AccountProviderException { Failure: AccountProviderFailure.ReconnectRequired }
-            ? (CleanupItemOutcome.Failed, "The provider rejected the grant.", ReconnectHalt)
-            : (CleanupItemOutcome.Failed, "Taylor OS couldn't renew access.", "The provider was unavailable. Prepare a new preview later.");
+        return ex switch
+        {
+            AccountProviderException { Failure: AccountProviderFailure.ConnectionChanged } =>
+                (CleanupItemOutcome.Failed, "The account changed during cleanup.", ConnectionChangedHalt),
+            AccountProviderException { Failure: AccountProviderFailure.ReconnectRequired } =>
+                (CleanupItemOutcome.Failed, "The provider rejected the grant.", ReconnectHalt),
+            _ => (CleanupItemOutcome.Failed, "Taylor OS couldn't renew access.", "The provider was unavailable. Prepare a new preview later.")
+        };
     }
 }
 

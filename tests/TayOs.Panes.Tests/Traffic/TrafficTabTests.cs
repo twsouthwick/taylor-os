@@ -132,7 +132,7 @@ public sealed class TrafficTabTests
     }
 
     [Theory]
-    [InlineData("WSDOT", "Traffic cameras come from WSDOT, which is off.")]
+    [InlineData("WSDOT", "The WSDOT camera service isn't available on this server.")]
     [InlineData(null, "No traffic camera provider is available.")]
     public async Task WhileTheProviderIsOffThePaneLinksToTrafficCamerasSettings(string? provider, string message)
     {

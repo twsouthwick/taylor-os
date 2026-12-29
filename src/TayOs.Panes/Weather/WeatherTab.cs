@@ -228,13 +228,13 @@ public sealed class WeatherTab : ControlPane
     private IEnumerable<PaneControl> AlertControls(SavedWeatherPlace selected, PlaceWeather weather, TimeZoneInfo? zone,
         IReadOnlyList<WeatherAlert> active, DateTimeOffset now)
     {
-        // A turned-off provider is the owner's choice: say so once, without suggesting a retry.
+        // A companion without setup is not a failed reading.
         if (weather.AlertsDisabled is { } alertsProvider)
         {
             var radarToo = weather.RadarDisabled == alertsProvider;
             yield return new PaneStateControl("weather-alerts-disabled", PaneRegion.Main, PaneStateKind.Notice,
-                $"Weather alerts{(radarToo ? " and radar are" : " are")} off because {alertsProvider} is turned off in Settings under Providers.",
-                ProvidersAction);
+                $"Add {alertsProvider} in Weather places to get weather alerts{(radarToo ? " and radar" : "")}.",
+                WeatherPlacesAction);
             yield break;
         }
 
@@ -274,7 +274,7 @@ public sealed class WeatherTab : ControlPane
             // The alerts notice already names a provider that is off for both.
             if (weather.AlertsDisabled != radarProvider)
                 yield return new PaneStateControl("weather-radar-disabled", PaneRegion.Main, PaneStateKind.Notice,
-                    $"Radar is off because {radarProvider} is turned off in Settings under Providers.", ProvidersAction);
+                    $"Add {radarProvider} in Weather places to get radar.", WeatherPlacesAction);
             yield break;
         }
 
@@ -318,8 +318,8 @@ public sealed class WeatherTab : ControlPane
             });
     }
 
-    private PaneButton? ProvidersAction => Routes.Href(SettingsPaneView.Destination(SettingsPaneView.ProvidersSection)) is { } href
-        ? new("Open Providers settings", default) { Href = href, SameTab = true }
+    private PaneButton? WeatherPlacesAction => Routes.Href(WeatherPlacesSection.Destination()) is { } href
+        ? new("Open Weather places", default) { Href = href, SameTab = true }
         : null;
 
     private WeatherPlaceTab Tab(SavedWeatherPlace place, IReadOnlyList<SavedWeatherPlace> places)

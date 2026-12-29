@@ -22,6 +22,7 @@ internal sealed record NewsOpmlSyncResult(IFeedStateUpdate? StateUpdate, string?
 
 internal interface INewsOpmlSyncStore
 {
+    Task<bool> IsActiveAsync(Guid id, CancellationToken ct);
     Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid id, CancellationToken ct);
     Task<Guid[]> FailAsync(JobLease lease, Guid id, string error, CancellationToken ct);
     Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult result, CancellationToken ct);
@@ -34,13 +35,29 @@ internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
     public Task<IReadOnlyList<NewsOpmlListView>> ListAsync(CancellationToken ct = default) =>
         WithDatabaseAsync<IReadOnlyList<NewsOpmlListView>>(ct, async db => await db.NewsOpmlLists.AsNoTracking()
             .OrderBy(list => list.Title).ThenBy(list => list.Id)
-            .Select(list => new NewsOpmlListView(list.Id, list.Url, list.Title, list.LastSuccessfulSyncAtUtc, list.SyncError))
+            .Select(list => new NewsOpmlListView(list.Id, list.Url, list.Title, list.LastSuccessfulSyncAtUtc, list.SyncError)
+                { ResumeRequired = list.ResumeRequired })
             .ToListAsync(ct));
 
     public Task<bool> AnyAsync(CancellationToken ct) => WithDatabaseAsync(ct, db => db.NewsOpmlLists.AnyAsync(ct));
 
     public Task<bool> ExistsAsync(string url, CancellationToken ct) =>
         WithDatabaseAsync(ct, db => db.NewsOpmlLists.AnyAsync(list => list.Url == url, ct));
+
+    public Task<bool> IsActiveAsync(Guid id, CancellationToken ct) =>
+        WithJobDatabaseAsync(ct, db => db.NewsOpmlLists.AnyAsync(list => list.Id == id && !list.ResumeRequired, ct));
+
+    public Task<bool> ResumeAsync(Guid id, CancellationToken ct) => WithDatabaseAsync(ct, async db =>
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.LockUserAsync(ct);
+        if (await db.NewsOpmlLists.Where(list => list.Id == id && list.ResumeRequired)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(list => list.ResumeRequired, false), ct) != 1)
+            return false;
+        await tx.CommitAsync(ct);
+        changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
+        return true;
+    });
 
     public Task<bool> InsertAsync(string url, string title, CancellationToken ct) => WithDatabaseAsync(ct, async db =>
     {
@@ -75,7 +92,7 @@ internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
 
     public Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid id, CancellationToken ct) => WithJobDatabaseAsync(ct, async db =>
     {
-        if (!await db.NewsOpmlLists.AnyAsync(item => item.Id == id, ct))
+        if (!await db.NewsOpmlLists.AnyAsync(item => item.Id == id && !item.ResumeRequired, ct))
         {
             return null;
         }
@@ -103,7 +120,7 @@ internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var list = await db.RowLocks.FindForUpdateAsync<NewsOpmlList, Guid>(db, id, ct);
-        if (list is null)
+        if (list is null || list.ResumeRequired)
         {
             return [];
         }

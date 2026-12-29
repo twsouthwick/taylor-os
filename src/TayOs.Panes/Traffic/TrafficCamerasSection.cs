@@ -18,6 +18,7 @@ public sealed class TrafficCamerasSection : SettingsSectionView<TrafficCamerasSe
             provider.Capabilities.Contains(typeof(ITrafficCameraCatalog)) ||
             provider.SetupCapabilities.Contains(typeof(ITrafficCameraCatalog));
         public PaneButton NextStep => new("Choose cameras", default) { Href = SettingsPaneView.SectionHref(SectionId), SameTab = true };
+        public PaneButton Configure(IntegrationProvider provider) => NextStep;
     }
 
     public override string Id => SectionId;

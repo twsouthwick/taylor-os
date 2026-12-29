@@ -116,6 +116,14 @@ internal sealed class WeatherInputsFake(params SavedWeatherPlace[] saved) : IWea
         return Task.FromResult(true);
     }
 
+    public Task<bool> ResumeAsync(long id, CancellationToken ct)
+    {
+        var index = Places.FindIndex(place => place.Location.Id == id && place.ResumeRequired);
+        if (index < 0) return Task.FromResult(false);
+        Places[index] = Places[index] with { ResumeRequired = false };
+        return Task.FromResult(true);
+    }
+
     public Task<WeatherReport> ReadWeatherAsync(WeatherLocation location, CancellationToken ct)
     {
         Reads.Add(location.Id);

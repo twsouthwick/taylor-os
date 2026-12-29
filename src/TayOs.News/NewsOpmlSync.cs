@@ -37,7 +37,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, FeedSourceBinder bi
             var read = await list.ReadAsync(ct);
             result = read.Entries is null
                 ? NewsOpmlSyncResult.Unchanged(read.StateUpdate)
-                : await ResolveAsync(state, source.Title, read.StateUpdate, read.Metadata, read.Entries, ct);
+                : await ResolveAsync(id, state, source.Title, read.StateUpdate, read.Metadata, read.Entries, ct);
         }
         catch (ProviderDisabledException ex)
         {
@@ -53,7 +53,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, FeedSourceBinder bi
         return (await lists.SaveAsync(context.Job.Lease, id, result, ct), null, false);
     }
 
-    private async Task<NewsOpmlSyncResult> ResolveAsync(NewsOpmlSyncState state, string previousTitle, IFeedStateUpdate? update,
+    private async Task<NewsOpmlSyncResult> ResolveAsync(Guid id, NewsOpmlSyncState state, string previousTitle, IFeedStateUpdate? update,
         string? title, IReadOnlyCollection<OpmlEntry> entries, CancellationToken ct)
     {
         // Listed URLs follow the upload rules; an entry they reject isn't part of the list.
@@ -79,7 +79,8 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, FeedSourceBinder bi
             {
                 try
                 {
-                    additions.Add(new(pair.Key, await binder.ValidateFeedAsync(new Uri(pair.Key), token), pair.Value ?? group));
+                    var feed = await binder.ValidateFeedAsync(new Uri(pair.Key), token, token => lists.IsActiveAsync(id, token));
+                    additions.Add(new(pair.Key, feed, pair.Value ?? group));
                 }
                 catch (FeedInputException ex) when (ex.IsTransient)
                 {

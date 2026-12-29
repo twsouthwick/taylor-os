@@ -42,32 +42,26 @@ public sealed class OnboardingTabTests
     }
 
     [Fact]
-    public async Task DisabledProviderOffersOwnerOptInFirstAndUnknownOptionsStayHidden()
+    public async Task OnboardingLinksToSourceSetupWithoutChangingProviderChoices()
     {
         await using var fixture = new Fixture(new(FeedIntegration, false), new(new("unrelated", "Unrelated"), false));
         var pane = fixture.Render();
         var card = pane.Find(".onboarding-cards section");
 
-        Assert.Contains("Enable a feed provider so Taylor OS can read feeds", card.TextContent);
-        Assert.Empty(card.QuerySelectorAll("a"));
+        Assert.Equal("./settings/news", card.QuerySelector("a")!.GetAttribute("href"));
         Assert.Single(pane.FindAll(".onboarding-cards section"));
         Assert.DoesNotContain("Unrelated", pane.Markup);
 
-        await pane.Find("button[data-action=primary]").ClickAsync(new());
-
-        await fixture.Providers.Received(1).SetEnabledAsync(FeedIntegration.Id, true, Arg.Any<CancellationToken>());
-        Assert.Equal("./settings/news", pane.Find(".onboarding-cards a").GetAttribute("href"));
-        Assert.Contains("Fixture feeds is enabled.", pane.Find(".onboarding-progress").TextContent);
-        Assert.Contains("0 sources added", pane.Find(".onboarding-progress").TextContent);
-        Assert.Empty(pane.FindAll(".onboarding-welcome a"));
+        Assert.Empty(card.QuerySelectorAll("button"));
+        await fixture.Providers.DidNotReceive().SetEnabledAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task DisabledAndReconnectNeededAccountsOfferRecovery()
+    public async Task PausedAndReconnectNeededAccountsOfferItemRecovery()
     {
         await using var fixture = new Fixture(new IntegrationProviderChoice(AccountIntegration, false));
         fixture.User.Features.SetKeyed("offline", new AccountProviderUnavailable("offline", AccountIntegration.Id,
-            "Saved account", ConnectedAccountAccess.MailRead) { DisabledProviderName = AccountIntegration.DisplayName });
+            "Saved account", ConnectedAccountAccess.MailRead) { ResumeRequired = true });
         fixture.User.Features.SetKeyed("repair", BoundAccount("repair", "Account needing repair"));
         var reconnect = new WorkItemProgress("sample-job", "fixture", "Sync", WorkItemStatus.Reconnect, 0, "",
             DateTimeOffset.UnixEpoch, [], []) { ConnectionAlias = "repair" };
@@ -76,13 +70,12 @@ public sealed class OnboardingTabTests
 
         Assert.Equal("2 sources added", pane.Find(".onboarding-progress").TextContent.Trim());
         var offline = pane.Find("section[aria-labelledby=onboarding-recover-offline]");
-        Assert.Contains("Your saved account is still here", offline.TextContent);
-        Assert.Equal("Enable Fixture connections", offline.QuerySelector("button")!.TextContent.Trim());
+        Assert.Contains("This saved account is paused", offline.TextContent);
+        Assert.Empty(offline.QuerySelectorAll("button"));
         Assert.Equal("./settings/accounts#account-offline", offline.QuerySelector("a")!.GetAttribute("href"));
         Assert.Equal("./settings/accounts#account-repair",
             pane.Find("section[aria-labelledby=onboarding-recover-repair] a").GetAttribute("href"));
 
-        await offline.QuerySelector("button")!.ClickAsync(new());
         await pane.InvokeAsync(() =>
         {
             fixture.User.Features.SetKeyed("offline", BoundAccount("offline", "Saved account"));

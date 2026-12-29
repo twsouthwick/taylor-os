@@ -6,7 +6,11 @@
                 <span class="account-card__provider">@Account.ProviderLabel</span>
             </div>
             <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas)</p>
-            @if (Account.NeedsReconnect)
+            @if (Account.ResumeRequired)
+            {
+                <p class="account-card__warning" role="status">Paused. Taylor OS won't use this account until you resume it.</p>
+            }
+            else if (Account.NeedsReconnect)
             {
                 <p class="account-card__warning" role="status">
                     @ReconnectMessage
@@ -50,6 +54,10 @@
                 <AccountFolders @key="(folderContext.OwnerId, Account.Alias)" Alias="@Account.Alias" Context="folderContext" />
             }
         </div>
+    }
+    @if (Account.ResumeAction is { } resume)
+    {
+        <AccountActionForm Action="@resume" Label="Resume account" />
     }
     <PaneActionConfirmation Label="Remove account" AccessibleLabel="@($"Remove account {Account.DisplayName}")"
                             Prompt="@($"Disconnect {Account.DisplayName} from Taylor OS?")">
