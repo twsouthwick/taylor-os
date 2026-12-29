@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Mountains;
 using TayOs.Plugins;
 using TayOs.Services;
 
@@ -11,9 +12,11 @@ public static class TrafficModule
         /// <summary>
         /// Adds saved traffic cameras in the <c>traffic</c> schema. Each opened user gets them as <c>user.TrafficCameras</c>.
         /// Cameras are chosen from an <see cref="ITrafficCameraCatalog"/> that a provider such as <c>AddWsdot()</c> registers.
+        /// Each saved ski resort also gets <see cref="INearbyTrafficCameras"/> from those catalogs.
         /// </summary>
         public ITayOsBuilder AddTraffic() =>
             builder.AddTrafficModel().AddTrafficAgentTools().AddFeatureProvider<IUserFeatureContext, TrafficCameraUserLink>()
+                .AddFeatureProvider<ISkiResortFeatureContext, NearbyTrafficCamerasLink>()
                 .AddUserPresence<OwnerTrafficCameras, OwnerTrafficCamerasLink>();
     }
 }

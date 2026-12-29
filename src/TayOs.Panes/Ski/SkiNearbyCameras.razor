@@ -1,0 +1,203 @@
+@using System.Globalization
+@using Microsoft.Extensions.Logging
+@using TayOs.Traffic
+@inherits SkiResortRegionComponent<INearbyTrafficCameras>
+@implements IDisposable
+@inject TimeProvider Clock
+@inject PaneRoutes Routes
+@inject ILogger<SkiNearbyCameras> Logger
+@inject IPaneFailures Failures
+
+<div class="ski-cameras" aria-labelledby="@HeadingId">
+    <h4 id="@HeadingId" class="ski-cameras__title">Nearby traffic cameras</h4>
+    @if (_failed)
+    {
+        <p class="ski-cameras__state" data-state="ski-cameras-unavailable">
+            Nearby cameras are temporarily unavailable.
+            <button type="button" class="ski-cameras__retry" @onclick="ReloadAsync">Try again</button>
+        </p>
+    }
+    else if (_list is not { } list)
+    {
+        <p class="ski-cameras__state" data-state="ski-cameras-loading" role="status">Loading nearby cameras…</p>
+    }
+    else if (list.EnabledSources == 0)
+    {
+        <p class="ski-cameras__state" data-state="ski-cameras-no-sources">Turn on a traffic camera source to see cameras near @Context.Resort.Name.</p>
+    }
+    else if (list.UnavailableSources == list.EnabledSources)
+    {
+        <p class="ski-cameras__state" data-state="ski-cameras-unavailable">Nearby cameras are temporarily unavailable.</p>
+    }
+    else
+    {
+        @if (list.Cameras.Count == 0)
+        {
+            <p class="ski-cameras__state" data-state="ski-cameras-empty">No traffic cameras within @Radius.</p>
+        }
+        else
+        {
+            <ul class="ski-cameras__list">
+                @foreach (var camera in list.Cameras)
+                {
+                    <li class="ski-camera" @key="(camera.Source, camera.Camera.CameraId)">
+                        @Snapshot(camera)
+                        <p class="ski-camera__name">
+                            <span>@camera.Camera.Name</span>
+                            <span class="ski-camera__distance">@SkiUnits.FormatDistance(camera.DistanceKm, Context.Unit) away</span>
+                        </p>
+                        <p class="ski-camera__credit">
+                            @if (camera.Credit is { } credit)
+                            {
+                                <a href="@credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@credit.Text</a>
+                            }
+                            else
+                            {
+                                <span>From @camera.SourceName</span>
+                            }
+                        </p>
+                    </li>
+                }
+            </ul>
+        }
+        @if (list.UnavailableSources > 0)
+        {
+            <p class="ski-cameras__state" data-state="ski-cameras-partial">Some camera sources are temporarily unavailable.</p>
+        }
+    }
+    <p class="ski-cameras__settings">
+        <a href="@Routes.Href(Settings)">Traffic camera settings</a>
+    </p>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PaneDestination Settings { get; set; } = default!;
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly HashSet<string> _failedImages = new(StringComparer.Ordinal);
+    private INearbyTrafficCameras? _loaded;
+    private NearbyTrafficCameraList? _list;
+    private DateTimeOffset _readAt;
+    private int _loadVersion;
+    private bool _failed, _refreshing;
+
+    private string HeadingId => $"ski-resort-{Context.Resort.Id.ToString(CultureInfo.InvariantCulture)}-cameras";
+    private string Radius => SkiUnits.FormatDistance(INearbyTrafficCameras.RadiusKm, Context.Unit);
+
+    protected override void OnInitialized() => _ = RefreshPeriodicallyAsync();
+
+    // A rebuilt resort brings a new feature, so the cameras are read again.
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(Feature, _loaded))
+            return;
+        _loaded = Feature;
+        _list = null;
+        _failed = false;
+        await LoadAsync();
+    }
+
+    private async Task RefreshPeriodicallyAsync()
+    {
+        using var timer = new PeriodicTimer(TrafficSnapshot.RefreshInterval, Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_lifetime.Token))
+            {
+                await InvokeAsync(async () =>
+                {
+                    await LoadAsync();
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_refreshing) return;
+        _refreshing = true;
+        try
+        {
+            await LoadAsync();
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        var ct = _lifetime.Token;
+        try
+        {
+            var list = await Feature.ReadAsync(ct);
+            if (ct.IsCancellationRequested || version != _loadVersion) return;
+            _list = list;
+            _readAt = Clock.GetUtcNow();
+            _failedImages.Clear();
+            _failed = false;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Cannot read the cameras near a ski resort ({FailureType}).", ex.GetType().Name);
+            if (!ct.IsCancellationRequested && version == _loadVersion) _failed = true;
+        }
+    }
+
+    private RenderFragment Snapshot(NearbyTrafficCamera camera) => __builder =>
+    {
+        var snapshot = camera.Snapshot;
+        if (snapshot is { State: TrafficSnapshotState.Available, ImageUrl: { } image } && !_failedImages.Contains(image))
+        {
+            var stale = snapshot.CapturedAt is not { } at || _readAt - at > TrafficSnapshot.StaleAfter;
+            <figure class="ski-camera__snapshot" data-state="@(stale ? "ski-camera-stale" : "ski-camera-current")">
+                <img src="@image" alt="Traffic camera snapshot: @camera.Camera.Name" loading="lazy"
+                     @onerror="() => _failedImages.Add(image)" />
+                <figcaption class="ski-camera__age">
+                    @if (stale)
+                    {
+                        <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
+                        <span class="visually-hidden">This snapshot may be out of date. </span>
+                    }
+                    @if (snapshot.CapturedAt is { } captured)
+                    {
+                        <time datetime="@captured.ToString("O", CultureInfo.InvariantCulture)">@Age(captured)</time>
+                    }
+                    else
+                    {
+                        <span>Capture time unknown</span>
+                    }
+                </figcaption>
+            </figure>
+        }
+        else
+        {
+            <p class="ski-camera__missing" data-state="ski-camera-unavailable">Snapshot unavailable</p>
+        }
+    };
+
+    private string Age(DateTimeOffset captured)
+    {
+        var age = _readAt - captured;
+        if (age < TimeSpan.FromMinutes(1))
+            return "Captured just now";
+        if (age < TimeSpan.FromHours(1))
+            return $"Captured {(int)age.TotalMinutes} min ago";
+        if (age < TimeSpan.FromDays(1))
+            return $"Captured {(int)age.TotalHours} h ago";
+        return $"Captured {captured.ToString("d MMM HH:mm 'UTC'", CultureInfo.InvariantCulture)}";
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

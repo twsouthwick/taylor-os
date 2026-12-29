@@ -224,6 +224,14 @@ add, rename and remove controls. The Ski pane, registered after Traffic, is show
 card per resort in saved order with its elevation, in feet when the owner's Weather unit is Fahrenheit and in metres
 when it's Celsius (otherwise from the browser's region), and its conditions link.
 
+`TayOs.Traffic` binds `INearbyTrafficCameras` on each saved resort while a camera catalog is registered, without reading
+anything. When the resort's card is shown, it lists up to four located cameras within 25 km, nearest first, from every
+catalog the owner has enabled, and reads each one's snapshot through the provider's `ITrafficSnapshotReader.ReadListedAsync`
+and the same validated image route as the Traffic pane. That read serves cameras the catalog lists without requiring the
+owner to save them; the provider still fetches only its catalog's image host. The card re-reads on the Traffic pane's
+schedule (`TrafficSnapshot.RefreshInterval`), marks snapshots stale after `TrafficSnapshot.StaleAfter`, shows each source's
+credit, and links to **Traffic cameras** in Settings; cameras can't be saved from the card.
+
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.
 The host adapts the module's contracts to Weather pane inputs in `WeatherPaneSource`. The forecast

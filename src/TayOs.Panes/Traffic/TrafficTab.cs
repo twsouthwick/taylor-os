@@ -7,13 +7,12 @@ using TayOs.Traffic;
 namespace TayOs.Components.Panes.Traffic;
 
 /// <summary>
-/// Shows current snapshots for the owner's saved cameras. Visible snapshots are re-read every <see cref="RefreshInterval"/>
+/// Shows current snapshots for the owner's saved cameras. Visible snapshots are re-read every
+/// <see cref="TrafficSnapshot.RefreshInterval"/>
 /// while the pane is open, and on demand; the provider decides whether a read reuses its cached copy.
 /// </summary>
 public sealed class TrafficTab : ControlPane
 {
-    public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(2);
-
     private ITrafficPaneInputs Inputs => RequireUserFeature<ITrafficPaneInputs>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
@@ -34,7 +33,7 @@ public sealed class TrafficTab : ControlPane
 
     private async Task RefreshPeriodicallyAsync()
     {
-        using var timer = new PeriodicTimer(RefreshInterval, Clock);
+        using var timer = new PeriodicTimer(TrafficSnapshot.RefreshInterval, Clock);
         try
         {
             while (await timer.WaitForNextTickAsync(Lifetime))

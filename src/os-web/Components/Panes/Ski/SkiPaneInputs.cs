@@ -1,21 +1,30 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Mountains;
 using TayOs.Services;
+using TayOs.Traffic;
 using Module = TayOs.Weather;
 
 namespace TayOs.Components.Panes.Ski;
 
 internal static class SkiPaneInputs
 {
-    /// <summary>Adds the Ski resorts Settings tab and the Ski pane when the Mountains module is registered.</summary>
+    /// <summary>
+    /// Adds the Ski resorts Settings tab and the Ski pane when the Mountains module is registered, with nearby traffic
+    /// cameras on resort cards when the Traffic module is registered too.
+    /// </summary>
     internal static IServiceCollection AddSkiPaneInputs(this IServiceCollection services)
     {
         var module = typeof(MountainsModule).Assembly;
         if (!services.Any(service => service.ServiceType.Assembly == module))
             return services;
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, SkiConnections>());
+        var traffic = typeof(TrafficModule).Assembly;
+        if (services.Any(service => service.ServiceType.Assembly == traffic))
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion>(
+                new SkiNearbyCamerasRegion(SettingsPaneView.Destination(TrafficCamerasSection.SectionId))));
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();
     }
 

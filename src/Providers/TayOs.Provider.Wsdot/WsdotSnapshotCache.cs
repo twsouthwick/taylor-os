@@ -264,7 +264,7 @@ internal sealed class WsdotSnapshotImages(WsdotSnapshotCache cache) : ICachedIma
     public CachedImage? Read(Guid key) => cache.Read(key);
 }
 
-/// <summary>Reads snapshots for the owner's saved WSDOT cameras, resolving each image from the catalog.</summary>
+/// <summary>Reads snapshots for the owner's saved and nearby WSDOT cameras, resolving each image from the catalog.</summary>
 internal sealed class WsdotSnapshotReader(WsdotCameraCatalog catalog, WsdotSnapshotCache cache) : ITrafficSnapshotReader
 {
     internal static TrafficImageCredit ImageCredit { get; } =
@@ -281,6 +281,21 @@ internal sealed class WsdotSnapshotReader(WsdotCameraCatalog catalog, WsdotSnaps
             || !await IsActiveAsync(cameras))
             return TrafficSnapshot.Unavailable;
 
+        return await ReadCatalogImageAsync(cameraId, () => IsActiveAsync(cameras), ct);
+
+        async Task<bool> IsActiveAsync(ITrafficCameras owned) => (await owned.ListAsync(ct)).Any(camera =>
+            camera.Source == Provider.Id && camera.CameraId == cameraId && !camera.ResumeRequired);
+    }
+
+    /// <summary>Reads any camera the catalog lists, for the Traffic module's nearby cameras; the image host is still fixed.</summary>
+    public async Task<TrafficSnapshot> ReadListedAsync(ITayOsUser user, string cameraId, CancellationToken ct)
+    {
+        await user.Providers.RequireEnabledAsync(Provider, ct);
+        return await ReadCatalogImageAsync(cameraId, null, ct);
+    }
+
+    private async Task<TrafficSnapshot> ReadCatalogImageAsync(string cameraId, Func<Task<bool>>? stillAllowed, CancellationToken ct)
+    {
         WsdotCamera? listed;
         try
         {
@@ -292,12 +307,9 @@ internal sealed class WsdotSnapshotReader(WsdotCameraCatalog catalog, WsdotSnaps
         }
         if (listed is null)
             return TrafficSnapshot.NotListed;
-        if (!await IsActiveAsync(cameras))
+        if (stillAllowed is not null && !await stillAllowed())
             return TrafficSnapshot.Unavailable;
 
         return await cache.ReadAsync(listed.Image, ct);
-
-        async Task<bool> IsActiveAsync(ITrafficCameras owned) => (await owned.ListAsync(ct)).Any(camera =>
-            camera.Source == Provider.Id && camera.CameraId == cameraId && !camera.ResumeRequired);
     }
 }

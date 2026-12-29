@@ -97,8 +97,5 @@ public sealed record TrafficCameraSnapshot(long Id, string Name, TrafficSnapshot
 public sealed record TrafficSnapshotControl(TrafficCameraSnapshot Camera, string ProviderName, TrafficImageCredit Credit,
     DateTimeOffset Now)
 {
-    /// <summary>A snapshot captured longer ago than this is marked stale.</summary>
-    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(10);
-
-    public bool IsStale => Camera.Snapshot.CapturedAt is not { } captured || Now - captured > StaleAfter;
+    public bool IsStale => Camera.Snapshot.CapturedAt is not { } captured || Now - captured > TrafficSnapshot.StaleAfter;
 }
