@@ -20,9 +20,14 @@ public sealed class TodayTab : TodayPagePane
     private PageLayout? _defaultLayout;
 
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
-    protected override string PageId => TodayPaneView.PaneId;
+    protected override string HomePageId => TodayPaneView.PaneId;
     protected override PageLayout DefaultLayout => _defaultLayout ??= CreateDefaultLayout();
-    protected override bool EmbedAgenda => SavedLayout is null && !IsEditingLayout;
+    protected override bool EmbedAgenda => UsesLegacyOverview && !IsEditingLayout;
+
+    // An uncustomized page in the template's own style keeps Today's original overview; another style renders the default
+    // layout in that style.
+    private bool UsesLegacyOverview =>
+        SavedLayout is null && (PageStyle is null || PageStyle.Id == TodayPaneView.PageTemplate.LayoutStyleId);
 
     protected override void OnInitialized()
     {
@@ -48,6 +53,12 @@ public sealed class TodayTab : TodayPagePane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
+        if (DescribeDeletedPage() is { } deleted)
+        {
+            yield return deleted;
+            yield break;
+        }
+
         // The Paper keeps its URL, but Today only promotes it once a source confirms the owner has something to print.
         if (_setup.Confirmed)
             yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
@@ -75,7 +86,7 @@ public sealed class TodayTab : TodayPagePane
         foreach (var control in DescribeLayoutEditing(blocks))
             yield return control;
         var editing = IsEditingLayout;
-        var legacy = SavedLayout is null && !editing;
+        var legacy = UsesLegacyOverview && !editing;
         if (legacy)
         {
             if (blocks.ContainsKey(TodayBlockInfo.NowNext) || _setup.Welcome || _setup.Loaded && _setup.Choices().Count > 0)
@@ -110,11 +121,11 @@ public sealed class TodayTab : TodayPagePane
             yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
                 "No jobs need attention and there are no recommendations.");
 
-        if (SavedLayout is { } saved)
+        if (!UsesLegacyOverview)
         {
             if (DescribeRecovery(work) is { } recovery)
                 yield return recovery;
-            yield return RenderPageLayout(saved, blocks);
+            yield return RenderPageLayout(SavedLayout ?? DefaultLayout, blocks, PageStyle);
             yield break;
         }
 
@@ -223,8 +234,104 @@ public abstract class TodayPagePane : PageLayoutPane
             ? State.LoadAsync(Context.WorkItems, JobsChangedAsync)
             // A sync transition can unblock a due refresh. Other job updates only affect the display.
             : Features.Calendar && !previous.SequenceEqual(jobs) ? ReloadCalendarsAsync() : Task.CompletedTask;
-        return Task.WhenAll(stateLoad, base.OnParametersSetAsync(), rebuildEdition ? LoadEditionAsync(rebuild: true) : Task.CompletedTask);
+        return Task.WhenAll(stateLoad, base.OnParametersSetAsync(), rebuildEdition ? LoadEditionAsync(rebuild: true) : Task.CompletedTask,
+            UpdatePageAsync());
     }
+
+    private ITayOsUser? _pageUser;
+    private Guid? _pageOwner;
+    private int _pageRead;
+    private bool _hasPages;
+
+    /// <summary>The page shown when the pane opens at its own route rather than <c>/p/{id}</c>, such as Today's starter page.</summary>
+    protected abstract string HomePageId { get; }
+
+    // The shell keys a page by its ID, so the routed page is fixed for the controller's lifetime.
+    private string? RoutedPageId => Navigation?.Current is { PaneId: CustomPagePaneView.PaneId, ItemId: var id }
+        && PageLayout.IsValidPageId(id) ? id : null;
+
+    protected sealed override string PageId => RoutedPageId ?? HomePageId;
+
+    /// <summary>The owner's page, once read. Null while loading, without page storage, or when the page doesn't exist.</summary>
+    private protected CustomPage? Page { get; private set; }
+    private protected bool PageLoaded { get; private set; }
+    private protected bool PageUnavailable { get; private set; }
+
+    /// <summary>Whether the owner's page storage was read and the page isn't there, such as a starter page the owner deleted.</summary>
+    private protected bool PageMissing => _hasPages && PageLoaded && Page is null && !PageUnavailable;
+
+    private protected PageLayoutStyle? PageStyle =>
+        Page is { } page ? PageLayoutStyles.Find(page.LayoutStyleId) ?? PageLayoutStyles.Default : null;
+
+    protected override string DisplayTitle => Page?.Title ?? Title;
+
+    private Task UpdatePageAsync()
+    {
+        var user = User;
+        var owner = Context.OwnerId;
+        if ((PageLoaded || _pageRead > 0) && ReferenceEquals(user, _pageUser) && owner == _pageOwner)
+            return Task.CompletedTask;
+
+        _pageUser = user;
+        _pageOwner = owner;
+        Page = null;
+        PageLoaded = false;
+        PageUnavailable = false;
+        _hasPages = user?.Features.Get<IUserPages>() is not null;
+        if (!_hasPages || owner is not { } currentOwner || currentOwner != user!.Id)
+        {
+            PageLoaded = true;
+            return Task.CompletedTask;
+        }
+
+        Watch(IUserPages.Changed, () => ReloadPageAsync(user, currentOwner));
+        return ReloadPageAsync(user, currentOwner);
+    }
+
+    private bool IsPageOwner(ITayOsUser user, Guid owner) =>
+        !Lifetime.IsCancellationRequested && ReferenceEquals(User, user) && user.Id == owner && Context.OwnerId == owner;
+
+    private async Task ReloadPageAsync(ITayOsUser user, Guid owner)
+    {
+        if (!IsPageOwner(user, owner))
+            return;
+        var version = ++_pageRead;
+        var page = Page;
+        var unavailable = false;
+        try
+        {
+            page = await user.Pages.GetAsync(PageId, Lifetime);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Could not read page {PageId} ({FailureType}).", PageId, ex.GetType().Name);
+            unavailable = true;
+        }
+
+        if (version != _pageRead || !IsPageOwner(user, owner))
+            return;
+        Page = page;
+        PageUnavailable = unavailable;
+        PageLoaded = true;
+        // A page's metadata can change its default layout, such as a template's, so load any blocks it now selects.
+        await RefreshSelectedBlocksAsync();
+    }
+
+    private protected Task RetryPageAsync() =>
+        _pageUser is { } user && _pageOwner is { } owner ? ReloadPageAsync(user, owner) : Task.CompletedTask;
+
+    /// <summary>
+    /// Shown in place of a template's starter page that the owner deleted, such as at <c>/today</c>. The template's other
+    /// routes, such as The Today Paper, keep working.
+    /// </summary>
+    private protected PaneControl? DescribeDeletedPage() => !PageMissing ? null :
+        new PaneStateControl("page-deleted", PaneRegion.Main, PaneStateKind.Empty,
+            $"You deleted your {Title} page. Add it again from Settings › Pages.",
+            new("Open Settings › Pages", Bind(new PaneDestination("settings", CustomPagesSection.SectionId), NavigateAsync)));
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

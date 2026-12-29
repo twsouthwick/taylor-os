@@ -81,9 +81,9 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
     {
         await user.Providers.RequireEnabledAsync(Registration, ct);
         var catalog = await ReadAsync(ct);
-        var locations = await _locations.ReadAsync(token => FetchAsync(LocationsUrl, ParseLocations, token), ct);
-        if (locations is null)
-            return [];
+        // Without locations, nearby and map views can't tell "nothing here" from "unknown"; search and browse still work.
+        var locations = await _locations.ReadAsync(token => FetchAsync(LocationsUrl, ParseLocations, token), ct)
+            ?? throw new TrafficCatalogUnavailableException();
 
         List<TrafficCameraListing> located = [];
         foreach (var camera in catalog.Cameras)

@@ -1,0 +1,48 @@
+@using TayOs.Pages
+@inherits PaneControlComponent<CustomPageFormControl>
+
+<PaneCard Title="@Model.Title" HeadingId="@($"{Model.Id}-title")">
+    <form class="custom-page-form" @onsubmit="() => Model.Save.InvokeAsync()" @onsubmit:preventDefault>
+        @if (Model.Templates.Count > 0)
+        {
+            <label for="@($"{Model.Id}-template")">Start from</label>
+            <select id="@($"{Model.Id}-template")" disabled="@Model.Busy" @bind:get="Model.TemplateId" @bind:set="Model.TemplateChanged.InvokeAsync">
+                <option value="">Blank page</option>
+                @foreach (var template in Model.Templates)
+                {
+                    <option value="@template.Id">@template.Title template</option>
+                }
+            </select>
+        }
+        <label for="@($"{Model.Id}-name")">Page title</label>
+        <input id="@($"{Model.Id}-name")" value="@Model.Name" @oninput="e => Model.NameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+               maxlength="@IUserPages.MaxTitleLength" autocomplete="off" required disabled="@Model.Busy" />
+        <fieldset class="custom-page-form__icons" disabled="@Model.Busy">
+            <legend>Icon</legend>
+            @foreach (var icon in PageIcons.All)
+            {
+                <label class="custom-page-form__icon">
+                    <input type="radio" name="@($"{Model.Id}-icon")" value="@icon.Id" checked="@(icon.Id == Model.IconId)"
+                           @onchange="() => Model.IconChanged.InvokeAsync(icon.Id)" />
+                    <span aria-hidden="true">@icon.Glyph</span>
+                    <span>@icon.DisplayName</span>
+                </label>
+            }
+        </fieldset>
+        <label for="@($"{Model.Id}-style")">Layout style</label>
+        <select id="@($"{Model.Id}-style")" disabled="@Model.Busy" @bind:get="Model.StyleId" @bind:set="Model.StyleChanged.InvokeAsync">
+            @foreach (var style in PageLayoutStyles.All)
+            {
+                <option value="@style.Id">@style.DisplayName</option>
+            }
+        </select>
+        @if (Model.Error is { } error)
+        {
+            <p class="custom-page-form__error" role="alert">@error</p>
+        }
+        <div class="custom-page-form__row">
+            <button type="submit" class="button-primary" disabled="@Model.Busy">@Model.SaveLabel</button>
+            <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="() => Model.Cancel.InvokeAsync()">Cancel</button>
+        </div>
+    </form>
+</PaneCard>

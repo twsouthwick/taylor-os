@@ -82,6 +82,33 @@ public sealed class TrafficCamerasTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task NearbyResortCamerasAreOffUntilEachOwnerTurnsThemOn()
+    {
+        await using var database = await postgres.CreateEmptyAsync();
+        var factory = await MigrateAsync(database);
+        var users = new AppUserStore(factory, new FakeTimeProvider());
+        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        var published = new Published();
+        await using var services = UserServices(database, published);
+        await using var aliceUser = await OpenAsync(services, alice);
+        await using var bobUser = await OpenAsync(services, bob);
+
+        Assert.False(await aliceUser.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
+        await aliceUser.TrafficPreferences.SetNearbyResortCamerasAsync(false, default);
+        Assert.Empty(published.Preferences);
+
+        await aliceUser.TrafficPreferences.SetNearbyResortCamerasAsync(true, default);
+        await aliceUser.TrafficPreferences.SetNearbyResortCamerasAsync(true, default);
+        Assert.True(await aliceUser.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
+        Assert.False(await bobUser.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
+
+        await aliceUser.TrafficPreferences.SetNearbyResortCamerasAsync(false, default);
+        Assert.False(await aliceUser.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
+        Assert.Equal([alice, alice], published.Preferences);
+    }
+
+    [PostgresFact]
     public async Task CamerasLiveInTheTrafficSchema()
     {
         await using var database = await postgres.CreateEmptyAsync();
@@ -92,7 +119,7 @@ public sealed class TrafficCamerasTests(PostgresFixture postgres)
             SELECT table_schema || '.' || table_name AS "Value" FROM information_schema.tables
             WHERE table_schema = 'traffic' ORDER BY 1
             """).ToListAsync();
-        Assert.Equal(["traffic.__ef_migrations_traffic", "traffic.cameras"], tables);
+        Assert.Equal(["traffic.__ef_migrations_traffic", "traffic.cameras", "traffic.preferences"], tables);
     }
 
     private static IServiceCollection TrafficServices()
@@ -130,13 +157,19 @@ public sealed class TrafficCamerasTests(PostgresFixture postgres)
     private static async Task<IOpenTayOsUser> OpenAsync(IServiceProvider services, Guid owner) =>
         await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default);
 
-    /// <summary>Records the owners told their saved cameras changed.</summary>
+    /// <summary>Records the owners told their saved cameras or Traffic choices changed.</summary>
     private sealed class Published : IOwnerChangePublisher
     {
         public List<Guid> Owners { get; } = [];
+        public List<Guid> Preferences { get; } = [];
 
         public void Publish(Guid ownerId, ChangeTopic topic)
         {
+            if (topic == ITrafficPreferences.Changed)
+            {
+                Preferences.Add(ownerId);
+                return;
+            }
             Assert.Equal(ITrafficCameras.Changed, topic);
             Owners.Add(ownerId);
         }

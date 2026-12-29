@@ -40,6 +40,21 @@ internal sealed class DriveBCSnapshotReader(DriveBCCameraCatalog catalog, DriveB
         if (user.Features.Get<ITrafficCameras>() is not { } cameras || !await IsActiveAsync(cameras))
             return TrafficSnapshot.Unavailable;
 
+        return await ReadCatalogImageAsync(cameraId, () => IsActiveAsync(cameras), ct);
+
+        async Task<bool> IsActiveAsync(ITrafficCameras owned) => (await owned.ListAsync(ct)).Any(camera =>
+            camera.Source == Provider.Id && camera.CameraId == cameraId && !camera.ResumeRequired);
+    }
+
+    /// <summary>Reads any camera the catalog lists, for the Traffic module's nearby cameras; the image host is still fixed.</summary>
+    public async Task<TrafficSnapshot> ReadListedAsync(ITayOsUser user, string cameraId, CancellationToken ct)
+    {
+        await user.Providers.RequireEnabledAsync(Provider, ct);
+        return await ReadCatalogImageAsync(cameraId, null, ct);
+    }
+
+    private async Task<TrafficSnapshot> ReadCatalogImageAsync(string cameraId, Func<Task<bool>>? stillAllowed, CancellationToken ct)
+    {
         DriveBCCamera? listed;
         try
         {
@@ -51,7 +66,7 @@ internal sealed class DriveBCSnapshotReader(DriveBCCameraCatalog catalog, DriveB
         }
         if (listed is null)
             return TrafficSnapshot.NotListed;
-        if (!await IsActiveAsync(cameras))
+        if (stillAllowed is not null && !await stillAllowed())
             return TrafficSnapshot.Unavailable;
 
         var snapshot = TrafficSnapshot.Unavailable;
@@ -62,8 +77,5 @@ internal sealed class DriveBCSnapshotReader(DriveBCCameraCatalog catalog, DriveB
                 snapshot = new(TrafficSnapshotState.Available, read.Url, read.LastModified);
         }
         return snapshot with { Caption = listed.Caption, AdditionalCredit = listed.Credit };
-
-        async Task<bool> IsActiveAsync(ITrafficCameras owned) => (await owned.ListAsync(ct)).Any(camera =>
-            camera.Source == Provider.Id && camera.CameraId == cameraId && !camera.ResumeRequired);
     }
 }

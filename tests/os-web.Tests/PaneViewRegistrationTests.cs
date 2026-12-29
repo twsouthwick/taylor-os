@@ -133,15 +133,15 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(traffic ? ["connections", "accounts", "providers", "weather", "traffic-cameras", "appearance"]
-            : ["connections", "accounts", "providers", "weather", "appearance"], sections);
+        Assert.Equal(traffic ? ["connections", "accounts", "providers", "weather", "traffic-cameras", "pages", "appearance"]
+            : ["connections", "accounts", "providers", "weather", "pages", "appearance"], sections);
         Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras"] : ["accounts", "weather"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
         var groups = scope.ServiceProvider.GetServices<IProviderGroup>().Select(group => group.Title);
         Assert.Equal(traffic ? ["Accounts", "Weather", "Traffic", "AI and assistance"]
             : new[] { "Accounts", "Weather", "AI and assistance" }, groups);
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
-        Assert.Equal(traffic ? ["today", "newspaper", "get-started", "weather", "traffic"] : new[] { "today", "newspaper", "get-started", "weather" }, panes);
+        Assert.Equal(traffic ? ["get-started", "weather", "traffic"] : new[] { "get-started", "weather" }, panes);
         var trafficPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == TrafficPaneView.PaneId);
         Assert.Equal(traffic, trafficPane is not null);
         if (trafficPane is not null)
@@ -180,17 +180,32 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(mountains ? ["connections", "accounts", "providers", "weather", "traffic-cameras", "ski-resorts", "appearance"]
-            : ["connections", "accounts", "providers", "weather", "traffic-cameras", "appearance"], sections);
+        Assert.Equal(mountains ? ["connections", "accounts", "providers", "weather", "traffic-cameras", "ski-resorts", "pages", "appearance"]
+            : ["connections", "accounts", "providers", "weather", "traffic-cameras", "pages", "appearance"], sections);
         Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts"] : ["accounts", "weather", "traffic-cameras"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
-        Assert.Equal(mountains ? ["today", "newspaper", "get-started", "weather", "traffic", "ski"]
-            : new[] { "today", "newspaper", "get-started", "weather", "traffic" }, panes);
+        Assert.Equal(mountains ? ["get-started", "weather", "traffic", "ski"]
+            : new[] { "get-started", "weather", "traffic" }, panes);
         var skiPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == SkiPaneView.PaneId);
         Assert.Equal(mountains, skiPane is not null);
+        Assert.Equal(mountains, scope.ServiceProvider.GetRequiredService<PaneViewManager>().TodayControls().Any(control => control.Id == "ski-today"));
         if (skiPane is not null)
             Assert.Equal(ConnectionRoutes.Add(SkiResortsSection.SectionId), skiPane.SetupDestination);
+        Assert.Equal(mountains, scope.ServiceProvider.GetServices<ISkiResortCardRegion>()
+            .Any(region => region.Id == SkiNearbyCamerasRegion.RegionId));
+    }
+
+    [Fact]
+    public async Task SkiCardsShowNearbyCamerasOnlyWithTheTrafficModule()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.AddDashboard();
+        builder.TayOs.AddMountains();
+
+        await using var app = builder.Build();
+
+        Assert.DoesNotContain(app.Services.GetServices<ISkiResortCardRegion>(), region => region.Id == SkiNearbyCamerasRegion.RegionId);
     }
 
     [Fact]
@@ -295,7 +310,8 @@ public sealed class PaneViewRegistrationTests
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var tabs = manager.Compose(new([], null, default, default));
 
-        List<(string, string)> expectedTabs = [("today", "Today"), ("newspaper", "Newspaper"), ("get-started", "Get started")];
+        // Today and Newspaper reach navigation as the owner's starter pages, not as registered panes.
+        List<(string, string)> expectedTabs = [("get-started", "Get started")];
         if (weather) expectedTabs.Add(("weather", "Weather"));
         if (calendar) expectedTabs.Add(("calendar", "Calendar"));
         if (tasks) expectedTabs.Add(("tasks", "Tasks"));
@@ -330,6 +346,7 @@ public sealed class PaneViewRegistrationTests
         List<Type> expectedSetup = [typeof(TayOs.Components.Panes.Settings.ConnectionsSection), typeof(AccountsSection), typeof(ProvidersSection)];
         if (weather) expectedSetup.Add(typeof(WeatherPlacesSection));
         if (news) expectedSetup.Add(typeof(NewsSourcesSection));
+        expectedSetup.Add(typeof(CustomPagesSection));
         expectedSetup.Add(typeof(AppearanceSection));
         Assert.Equal(expectedSetup, services.Where(descriptor => descriptor.ServiceType == typeof(ISettingsSection))
             .Select(descriptor => descriptor.ImplementationType));
@@ -360,8 +377,10 @@ public sealed class PaneViewRegistrationTests
         await using var app = builder.Build();
         await using var scope = app.Services.CreateAsyncScope();
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
-        Assert.Equal(expectedWeather ? ["today", "newspaper", "get-started", "weather", "copilot-sessions", "workstreams", "settings"]
-            : new[] { "today", "newspaper", "get-started", "copilot-sessions", "workstreams", "settings" }, panes);
+        Assert.Equal(expectedWeather ? ["get-started", "weather", "copilot-sessions", "workstreams", "settings"]
+            : new[] { "get-started", "copilot-sessions", "workstreams", "settings" }, panes);
+        Assert.Equal(["today", "newspaper"], scope.ServiceProvider.GetServices<TayOs.Pages.PageTemplate>()
+            .Where(template => template.IsStarter).Select(template => template.Id));
         Assert.Equal(addWeather, scope.ServiceProvider.GetServices<ISettingsSection>().Any(section => section is WeatherPlacesSection));
         Assert.Equal(addWeather, scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Any(group => group is WeatherConnections));
     }
@@ -417,8 +436,24 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Theory]
-    [InlineData("today", "Today")]
-    [InlineData("newspaper", "Newspaper")]
+    [InlineData("today")]
+    [InlineData("newspaper")]
+    public void StarterTemplatePathsStillOpenTheirPanes(string path)
+    {
+        var services = new ServiceCollection();
+        AddModuleInputs(services, mail: true, calendar: true, news: true, agents: true, tasks: true);
+        services.AddLogging().AddSingleton(new WeatherOptions { Enabled = true }).AddPaneViews();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        var routes = scope.ServiceProvider.GetRequiredService<PaneRoutes>();
+        Assert.Equal(new PaneDestination(path), routes.Match(path));
+        Assert.Equal($"./{path}", routes.LandingHref(path));
+        Assert.Contains(scope.ServiceProvider.GetServices<IPaneView>(),
+            pane => pane is IPageTemplateView { Template.IsStarter: true } template && template.Id == path && template.Template.Id == path);
+    }
+
+    [Theory]
     [InlineData("queue", "Queue")]
     [InlineData("tasks", "Tasks")]
     [InlineData("settings", "Settings")]

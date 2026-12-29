@@ -14,6 +14,12 @@ internal sealed class TrafficCameraRow : IOwnedEntity
     public bool ResumeRequired { get; set; }
 }
 
+internal sealed class TrafficPreferenceRow : IOwnedEntity
+{
+    public Guid OwnerId { get; set; }
+    public bool NearbyResortCameras { get; set; }
+}
+
 internal sealed class TrafficModel : IDbModelBuilderPlugin
 {
     public string Name => "traffic";
@@ -32,6 +38,12 @@ internal sealed class TrafficModel : IDbModelBuilderPlugin
         cameras.Property(camera => camera.Name).HasMaxLength(TrafficCameraListing.MaxNameLength);
         cameras.HasIndex(camera => new { camera.OwnerId, camera.Source, camera.CameraId }).IsUnique();
         cameras.HasOne(owner, null).WithMany().HasForeignKey(nameof(TrafficCameraRow.OwnerId)).OnDelete(DeleteBehavior.Cascade);
+
+        var preferences = modelBuilder.Entity<TrafficPreferenceRow>();
+        preferences.ToTable("preferences");
+        preferences.HasKey(preference => preference.OwnerId);
+        preferences.HasOne(owner, null).WithMany().HasForeignKey(nameof(TrafficPreferenceRow.OwnerId))
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }
 
@@ -45,5 +57,6 @@ internal static class TrafficModelRegistration
     extension(TayOsDbContextBase db)
     {
         internal DbSet<TrafficCameraRow> TrafficCameras => db.Set<TrafficCameraRow>();
+        internal DbSet<TrafficPreferenceRow> TrafficPreferences => db.Set<TrafficPreferenceRow>();
     }
 }

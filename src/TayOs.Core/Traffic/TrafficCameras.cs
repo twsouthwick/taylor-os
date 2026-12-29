@@ -125,14 +125,29 @@ public interface ITrafficCameraCatalog
     Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(ITayOsUser user, string groupId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<TrafficCameraListing>>([]);
 
-    /// <summary>All listed cameras with known coordinates, or no results when locations aren't available.</summary>
+    /// <summary>All listed cameras with known coordinates, or no results when the catalog doesn't publish locations.</summary>
     /// <exception cref="ProviderDisabledException">The provider isn't available to this owner.</exception>
-    /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
+    /// <exception cref="TrafficCatalogUnavailableException">The catalog or its published locations can't be read.</exception>
     Task<IReadOnlyList<TrafficCameraListing>> ListLocatedAsync(ITayOsUser user, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<TrafficCameraListing>>([]);
 
     /// <summary>Reports known catalog membership without reading the provider, or null if it isn't known.</summary>
     bool? IsListedInCache(string cameraId) => null;
+}
+
+/// <summary>The owner's Traffic choices, read with <c>user.TrafficPreferences</c>.</summary>
+public interface ITrafficPreferences
+{
+    /// <summary>Published to the owner after a Traffic choice changes.</summary>
+    static ChangeTopic Changed { get; } = new("traffic.preferences");
+
+    /// <summary>
+    /// Whether the owner has turned on traffic cameras near their saved ski resorts. It's off until they turn it on, and
+    /// while it's off no camera catalog or snapshot is read for those resorts.
+    /// </summary>
+    Task<bool> ReadNearbyResortCamerasAsync(CancellationToken ct);
+
+    Task SetNearbyResortCamerasAsync(bool show, CancellationToken ct);
 }
 
 public sealed class TrafficCatalogUnavailableException() : Exception("The traffic camera catalog is temporarily unavailable.");
@@ -143,5 +158,8 @@ public static class TrafficCameraUserExtensions
     {
         /// <summary>The user's saved traffic cameras. Requires the Traffic module.</summary>
         public ITrafficCameras TrafficCameras => user.Features.GetRequiredFeature<ITrafficCameras>();
+
+        /// <summary>The user's Traffic choices. Requires the Traffic module.</summary>
+        public ITrafficPreferences TrafficPreferences => user.Features.GetRequiredFeature<ITrafficPreferences>();
     }
 }
