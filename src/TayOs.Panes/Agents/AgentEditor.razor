@@ -1,0 +1,402 @@
+@* The stacked agent editor: Instructions, then Tools & sources, subagents and review. The controller owns the draft. *@
+<fieldset class="agent-editor" disabled="@Model.Busy">
+    <legend>@(Draft.Id is null ? "New agent" : $"Edit revision {Draft.Revision}")</legend>
+    @if (Model.Errors.Count > 0)
+    {
+        <div class="agent-editor-errors" role="alert" data-state="agent-editor-errors">
+            <p>Fix @(Model.Errors.Count == 1 ? "this problem" : $"these {Model.Errors.Count} problems") before saving:</p>
+            <ul>
+                @foreach (var error in Model.Errors)
+                {
+                    <li>@error.Message</li>
+                }
+            </ul>
+        </div>
+    }
+    <section class="agent-editor-row" aria-labelledby="agent-editor-instructions">
+        <h4 id="agent-editor-instructions">Instructions</h4>
+        <label class="agent-field">
+            Agent name
+            <input @ref="_title" required maxlength="@AgentEditorValidation.MaxTitle" value="@Draft.Title"
+                   aria-invalid="@Invalid(AgentEditorValidation.Title)" aria-describedby="@ErrorId(AgentEditorValidation.Title)"
+                   @onchange="SetTitle" />
+        </label>
+        @FieldError(AgentEditorValidation.Title)
+        <label class="agent-field">
+            What should this agent do?
+            <textarea @ref="_instructions" required maxlength="@AgentEditorValidation.MaxInstructions" rows="6" value="@Draft.Instructions"
+                      aria-invalid="@Invalid(AgentEditorValidation.Instructions)"
+                      aria-describedby="agent-editor-secrets @ErrorId(AgentEditorValidation.Instructions)"
+                      @onchange="SetInstructions"></textarea>
+        </label>
+        @FieldError(AgentEditorValidation.Instructions)
+        <p class="agent-hint" id="agent-editor-secrets">Use plain instructions. Don't include credentials or secrets.</p>
+        <label class="agent-choice">
+            <input type="checkbox" checked="@Draft.CardOutput" @onchange="SetCardOutput" />
+            <span>Show the result as a card</span>
+        </label>
+    </section>
+    <section class="agent-editor-row" aria-labelledby="agent-editor-tools">
+        <h4 id="agent-editor-tools" tabindex="-1" @ref="_toolsHeading">Tools &amp; sources</h4>
+        @if (Draft.Tools.Count == 0)
+        {
+            <p class="agent-hint" data-state="no-agent-tools">
+                No tools added. Without tools, this agent has no direct access to your connected sources.
+                @if (Draft.Subagents.Count > 0)
+                {
+                    @(" Its subagents still read their own sources and return results to it.")
+                }
+            </p>
+        }
+        else
+        {
+            <ul class="agent-tools" aria-label="Added tools">
+                @foreach (var saved in Draft.Tools)
+                {
+                    var tool = Page.Tools.FirstOrDefault(choice => choice.Id == saved.Id);
+                    var field = AgentEditorValidation.Tool(saved.Id);
+                    <li @key="saved.Id" class="agent-tool" data-tool-id="@saved.Id">
+                        @if (tool is null)
+                        {
+                            <fieldset>
+                                <legend>@saved.Id</legend>
+                                <p data-state="tool-uninstalled">This tool is no longer installed, so the agent can't use it.</p>
+                                @FieldError(field)
+                                <div class="agent-actions">
+                                    <button type="button" @ref="_fields[field]" aria-describedby="@ErrorId(field)"
+                                            @onclick="() => Remove(saved.Id)">Remove @saved.Id</button>
+                                </div>
+                            </fieldset>
+                        }
+                        else
+                        {
+                            var missing = !tool.IsNamed && !string.IsNullOrEmpty(saved.Source)
+                                && !tool.Options.Any(option => option.Value == saved.Source);
+                            // A revoked source can still be listed or be a named key, so the selected agent's card says which are
+                            // unavailable. It's matched by tool and source, so an edited or duplicated draft keeps the warning.
+                            var unavailable = missing || (!string.IsNullOrEmpty(saved.Source) && Model.Selected is { } selected
+                                && selected.UnavailableTools.Contains(saved.Id)
+                                && selected.Draft.Tools.Any(prior => prior.Id == saved.Id && prior.Source == saved.Source));
+                            <fieldset>
+                                <legend>@tool.Label</legend>
+                                <p class="agent-hint">@tool.Description</p>
+                                <label class="agent-field">
+                                    @($"{tool.Label} source ({tool.Scope})")
+                                    @if (tool.IsNamed)
+                                    {
+                                        <input @ref="_fields[field]" maxlength="@AgentEditorValidation.MaxSource" value="@saved.Source"
+                                               placeholder="Plugin source key" aria-invalid="@Invalid(field)" aria-describedby="@ErrorId(field)"
+                                               @onchange="args => SetSource(tool.Id, args.Value as string)" />
+                                    }
+                                    else
+                                    {
+                                        <select @ref="_fields[field]" value="@(saved.Source ?? "")" aria-invalid="@Invalid(field)"
+                                                aria-describedby="@ErrorId(field)" @onchange="args => SetSource(tool.Id, args.Value as string)">
+                                            <option value="">No source</option>
+                                            @if (missing)
+                                            {
+                                                <option value="@saved.Source">Saved source unavailable</option>
+                                            }
+                                            @foreach (var option in tool.Options)
+                                            {
+                                                <option value="@option.Value" disabled="@option.Disabled">@option.Label</option>
+                                            }
+                                        </select>
+                                    }
+                                </label>
+                                @FieldError(field)
+                                @if (unavailable)
+                                {
+                                    <p class="agent-hint" data-state="source-unavailable">The saved source is no longer available. Choose another source or remove this tool.</p>
+                                }
+                                @if (tool.EmptyHint is { } hint)
+                                {
+                                    <p class="agent-hint">@hint</p>
+                                }
+                                <label class="agent-choice">
+                                    <input type="checkbox" checked="@saved.Required"
+                                           @onchange="args => SetRequired(tool.Id, args.Value is true)" />
+                                    <span>Require a source to run</span>
+                                </label>
+                                @if (tool.ImageOptIn is { } imageOptIn)
+                                {
+                                    <label class="agent-choice">
+                                        <input type="checkbox" checked="@saved.AllowImages" data-image-opt-in="@tool.Id"
+                                               @onchange="args => SetAllowImages(tool.Id, args.Value is true)" />
+                                        <span>@imageOptIn</span>
+                                    </label>
+                                    <p class="agent-hint">Off by default. When it's on, each image the agent views is sent to the hosted AI service with the run, and conditions the agent describes are interpreted from the image.</p>
+                                }
+                                <div class="agent-actions">
+                                    <button type="button" aria-label="@($"Remove {tool.Label}")" @onclick="() => Remove(tool.Id)">Remove</button>
+                                </div>
+                            </fieldset>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @{
+            var available = Available;
+            var full = Full;
+        }
+        <div class="agent-tool-picker">
+            <label class="agent-field">
+                Tool to add
+                <select @ref="_picker" value="@Choice" disabled="@(full || available.Length == 0)"
+                        @onchange="args => Choose(args.Value as string)">
+                    <option value="">@(available.Length == 0 ? "All tools are added" : "Choose a tool")</option>
+                    @foreach (var tool in available)
+                    {
+                        <option value="@tool.Id">@($"{tool.Label} ({tool.Scope})")</option>
+                    }
+                </select>
+            </label>
+            <button type="button" disabled="@(full || Choice.Length == 0)" @onclick="AddChosen">Add tool</button>
+        </div>
+        @if (full)
+        {
+            <p class="agent-hint">An agent can use up to @AgentEditorValidation.MaxTools tools. Remove one to add another.</p>
+        }
+        @{
+            var sources = Draft.Tools.Count(tool => !string.IsNullOrWhiteSpace(tool.Source));
+        }
+        <p class="agent-editor-summary" role="status" data-state="agent-editor-summary">
+            @(sources switch { 0 => "No sources selected.", 1 => "1 source selected.", _ => $"{sources} sources selected." })
+            Saving doesn't start a run.
+        </p>
+    </section>
+    <PrivateSubagents Page="Page" Draft="Draft" Nodes="@(Model.DraftTree?.Root.Children ?? DraftSubagents.ForDraft(Page, Draft).Root.Children)"
+                      Error="Model.SubagentError" OnChanged="Model.OnDraftChanged" />
+    @if (Model.PendingEditor is { } pendingTitle)
+    {
+        <PaneState Kind="PaneStateKind.Notice">Discard your unsaved changes and open the editor for @pendingTitle?</PaneState>
+        <div class="agent-actions">
+            <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnConfirmEditor.InvokeAsync(true)">Discard changes and open</button>
+            <button type="button" @onclick="() => Model.OnConfirmEditor.InvokeAsync(false)">Keep editing</button>
+        </div>
+    }
+    @{
+        var view = Model.Review;
+        var reviewing = view is { Review: { Error: null, Progress.IsTerminal: false } };
+        var reviewBlocked = Page.RunBlocked is not null || reviewing;
+    }
+    <section class="agent-review" aria-labelledby="agent-review-heading">
+        <h4 id="agent-review-heading">Review</h4>
+        <p class="agent-hint">An agent reads this draft's text and proposes clearer, safer wording. Accepted changes apply only to this unsaved draft.</p>
+        @if (Page.RunBlocked is { } blockedReason)
+        {
+            <PaneState Kind="PaneStateKind.Notice">@blockedReason</PaneState>
+        }
+        <label class="agent-choice">
+            <input type="checkbox" checked="@Model.ReviewApproved" disabled="@reviewBlocked"
+                   @onchange="args => Model.OnApproveReview.InvokeAsync(args.Value is true)" />
+            <span>Send this draft's name, instructions, result format, tool and source names, and subagent names and descriptions to the hosted AI service for a review. No source data, tool results or run history is sent.</span>
+        </label>
+        <div class="agent-actions">
+            <button type="button" disabled="@(reviewBlocked || !Model.ReviewApproved)" @onclick="Model.OnReview">Review draft</button>
+        </div>
+        @if (view is not null)
+        {
+            var review = view.Review;
+            @if (view.LoadError is { } loadError)
+            {
+                <PaneState Kind="PaneStateKind.Error" State="review-load-failed">@loadError</PaneState>
+            }
+            @if (review.Error is { } reviewError)
+            {
+                <PaneState Kind="PaneStateKind.Error" State="review-failed">@reviewError Your draft wasn't changed.</PaneState>
+            }
+            else if (!review.Progress.IsTerminal)
+            {
+                <PaneState Kind="PaneStateKind.Loading" State="review-progress">
+                    @(review.Progress.Status == WorkItemStatus.Queued ? "Review queued…" : "Reviewing your draft…")
+                </PaneState>
+            }
+            @if (view.Outdated)
+            {
+                <PaneState Kind="PaneStateKind.Notice" State="review-outdated">You've changed this draft since the review. Review it again to check your latest changes.</PaneState>
+            }
+            @if (review is { Error: null, Progress.Status: WorkItemStatus.Completed, Proposals.Count: 0, Notes.Count: 0 })
+            {
+                <PaneState Kind="PaneStateKind.Notice" State="review-empty">The review didn't propose any changes.</PaneState>
+            }
+            @if (review.Proposals.Count > 0)
+            {
+                <ol class="agent-proposals" aria-label="Proposed changes">
+                    @for (var index = 0; index < review.Proposals.Count; index++)
+                    {
+                        var at = index;
+                        var proposal = review.Proposals[at];
+                        var state = view.Proposals[at];
+                        <li @key="at" class="agent-proposal" data-proposal-state="@state.ToString().ToLowerInvariant()">
+                            <h5>@FieldLabel(proposal)</h5>
+                            <p>@proposal.Reason</p>
+                            <p class="agent-diff" role="group" aria-label="@($"Proposed change: {FieldLabel(proposal)}")">
+                                @foreach (var part in TextDiff.Compute(proposal.Before, proposal.After))
+                                {
+                                    @switch (part.Kind)
+                                    {
+                                        case TextDiffKind.Removed:
+                                            <del>@part.Text</del>
+                                            break;
+                                        case TextDiffKind.Added:
+                                            <ins>@part.Text</ins>
+                                            break;
+                                        default:
+                                            @part.Text
+                                            break;
+                                    }
+                                }
+                            </p>
+                            @switch (state)
+                            {
+                                case PrivateAgentProposalState.Pending:
+                                    <div class="agent-actions">
+                                        <button type="button" @onclick="() => Model.OnAcceptProposal.InvokeAsync(at)">Accept</button>
+                                        <button type="button" @onclick="() => Model.OnDismissProposal.InvokeAsync(at)">Dismiss</button>
+                                    </div>
+                                    break;
+                                case PrivateAgentProposalState.Accepted:
+                                    <p class="agent-hint">Accepted. Save the revision to keep it.</p>
+                                    break;
+                                case PrivateAgentProposalState.Dismissed:
+                                    <p class="agent-hint">Dismissed.</p>
+                                    break;
+                                default:
+                                    <p class="agent-hint">This field changed after the review, so this proposal can't be accepted.</p>
+                                    <div class="agent-actions">
+                                        <button type="button" @onclick="() => Model.OnDismissProposal.InvokeAsync(at)">Dismiss</button>
+                                    </div>
+                                    break;
+                            }
+                        </li>
+                    }
+                </ol>
+            }
+            @if (review.Notes.Count > 0)
+            {
+                <h5>Notes</h5>
+                <p class="agent-hint">Notes aren't applied. Change tools, sources and subagents yourself.</p>
+                <ul aria-label="Review notes">
+                    @foreach (var note in review.Notes)
+                    {
+                        <li>@note</li>
+                    }
+                </ul>
+            }
+        }
+    </section>
+    <div class="agent-actions">
+        <button type="button" class="button-primary" @onclick="Model.OnSave">Save agent</button>
+        <button type="button" @onclick="Model.OnCancelEdit">Cancel</button>
+    </div>
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public PrivateAgentsData Model { get; set; } = default!;
+    [Parameter, EditorRequired] public PrivateAgentsPage Page { get; set; } = default!;
+    [Parameter, EditorRequired] public PrivateAgentDraft Draft { get; set; } = default!;
+
+    private ElementReference _title;
+    private ElementReference _instructions;
+    private ElementReference _picker;
+    private ElementReference _toolsHeading;
+    private readonly Dictionary<string, ElementReference> _fields = [];
+    private string _choice = "";
+    private string? _focusTool;
+    private bool _focusPicker;
+    private string? _removed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Model.EditorFocus?.Take() == true)
+        {
+            await _title.FocusAsync();
+        }
+        else if (Model.Errors.Count > 0 && Model.ErrorFocus?.Take() == true)
+        {
+            await FocusFieldAsync(Model.Errors[0].Field);
+        }
+        else if (_focusTool is { } id && Draft.Tools.Any(tool => tool.Id == id)
+                 && _fields.TryGetValue(AgentEditorValidation.Tool(id), out var source))
+        {
+            _focusTool = null;
+            await source.FocusAsync();
+        }
+        else if (_focusPicker && !Draft.Tools.Any(tool => tool.Id == _removed))
+        {
+            _focusPicker = false;
+            // The picker is disabled when nothing is left to add, so focus moves to the section heading instead.
+            await (Available.Length > 0 && !Full ? _picker : _toolsHeading).FocusAsync();
+        }
+    }
+
+    private Task FocusFieldAsync(string field) => field switch
+    {
+        AgentEditorValidation.Title => _title.FocusAsync().AsTask(),
+        AgentEditorValidation.Instructions => _instructions.FocusAsync().AsTask(),
+        _ when _fields.TryGetValue(field, out var element) => element.FocusAsync().AsTask(),
+        _ => Task.CompletedTask
+    };
+
+    private string? Invalid(string field) => Model.Errors.Any(error => error.Field == field) ? "true" : null;
+
+    private string? ErrorId(string field) => Model.Errors.Any(error => error.Field == field) ? $"agent-editor-error-{field}" : null;
+
+    private RenderFragment FieldError(string field) => Model.Errors.FirstOrDefault(error => error.Field == field) is { } error
+        ? @<p class="agent-field-error" id="@($"agent-editor-error-{field}")">@error.Message</p>
+        : _ => { };
+
+    private Task Change(Func<PrivateAgentDraft, PrivateAgentDraft> change) => Model.OnDraftChanged.InvokeAsync(change);
+
+    // Method groups keep their event handler IDs across renders, so changes sent before the next render still apply.
+    private Task SetTitle(ChangeEventArgs args) => Change(draft => draft with { Title = args.Value as string ?? "" });
+
+    private Task SetInstructions(ChangeEventArgs args) => Change(draft => draft with { Instructions = args.Value as string ?? "" });
+
+    private Task SetCardOutput(ChangeEventArgs args) => Change(draft => draft with { CardOutput = args.Value is true });
+
+    private Task SetSource(string id, string? source) => SetTool(id, tool => tool with { Source = source });
+
+    private Task SetRequired(string id, bool required) => SetTool(id, tool => tool with { Required = required });
+
+    private Task SetAllowImages(string id, bool allow) => SetTool(id, tool => tool with { AllowImages = allow });
+
+    private void Choose(string? id) => _choice = id ?? "";
+
+    private PrivateAgentToolChoice[] Available => [.. Page.Tools.Where(tool => !Draft.Tools.Any(saved => saved.Id == tool.Id))];
+
+    private bool Full => Draft.Tools.Count >= AgentEditorValidation.MaxTools;
+
+    // The chosen tool, unless it's been added since.
+    private string Choice => Available.Any(tool => tool.Id == _choice) ? _choice : "";
+
+    private Task AddChosen()
+    {
+        var id = Choice;
+        if (id.Length == 0) return Task.CompletedTask;
+        _choice = "";
+        _focusTool = id;
+        return Change(draft => draft.Tools.Any(tool => tool.Id == id) || draft.Tools.Count >= AgentEditorValidation.MaxTools
+            ? draft : draft with { Tools = [.. draft.Tools, new(id, false, null)] });
+    }
+
+    private Task Remove(string id)
+    {
+        _removed = id;
+        _focusPicker = true;
+        _fields.Remove(AgentEditorValidation.Tool(id));
+        return Change(draft => draft with { Tools = [.. draft.Tools.Where(tool => tool.Id != id)] });
+    }
+
+    private Task SetTool(string id, Func<PrivateAgentToolDraft, PrivateAgentToolDraft> change) =>
+        Change(draft => draft with { Tools = [.. draft.Tools.Select(item => item.Id == id ? change(item) : item)] });
+
+    private static string FieldLabel(PrivateAgentProposal proposal) => proposal.Field switch
+    {
+        PrivateAgentReviewField.Title => "Agent name",
+        PrivateAgentReviewField.Instructions => "Instructions",
+        _ => $"Description of {proposal.Subagent}"
+    };
+}
