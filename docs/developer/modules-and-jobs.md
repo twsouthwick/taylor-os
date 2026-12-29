@@ -309,6 +309,23 @@ from every trigger, including cron and explicit retry, but leaves queued runs an
 current grants for each run and read. Archiving also pauses the agent's schedules in the
 same owner-locked transaction instead of leaving them active to retry rejected starts.
 
+Private definitions can store an ordered list of named subagent references, each with a description and a pin.
+A private pin uses the owner's `private:<id>` key and an exact revision. A built-in pin uses the exact ID,
+version and fingerprint plus its selected sources. A built-in is a leaf. Pins are part of the encrypted
+private revision; resolving a tree uses each private revision's own protector and never substitutes the newest
+revision. Save and admission validate up to five direct children per agent, five levels below the root and 16
+subagent occurrences across the tree. Cycles are checked by definition key, not revision. Function names are
+unique among siblings and cannot shadow the node's selected source tools.
+
+The private agent list reports **Update available** when the same private definition has a newer revision, and
+**Needs review** when a pin is archived or unavailable. A still-installed built-in pin with the same fingerprint
+stays **Current**; built-in version strings aren't ordered. An unavailable pin prevents start or retry.
+Admission checks the resolved tree against the owner's saved revision under the owner lock, and retry also
+requires the original root revision to still be current. Archiving a private agent pauses enabled schedules for
+the archived agent and for definitions that reference it directly or through pinned descendants, in the same transaction.
+Until tree-wide approval and delegation are implemented, a resolved tree with subagents cannot be queued or
+enabled for scheduled runs; it never silently executes just the root.
+
 The **Agent runs** tab shows the status, timing, definition revision and trigger for each retained
 run. Selecting a failed or cancelled run shows the latest retained success for the same definition
 separately. Only successfully used, host-bound sources are attributed; labels and stable,
