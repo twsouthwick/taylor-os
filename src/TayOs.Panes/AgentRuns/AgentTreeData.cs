@@ -34,20 +34,12 @@ public static class AgentTrees
             .ToDictionary(group => group.Key, group => Labels(group.First().Sources), StringComparer.Ordinal);
         // Approval nodes start with the root, and each child's path appends its function name to its parent's.
         var rootPath = card.ApprovalNodes.FirstOrDefault()?.Path ?? "root";
-        var children = card.Subagents.Select(child => Subagent(child, $"{rootPath}/{child.Reference.FunctionName}", sources)).ToArray();
-        var status = children.Any(child => child.Status == AgentSubagentStatus.NeedsReview) ? AgentSubagentStatus.NeedsReview
-            : children.Any(child => child.Status == AgentSubagentStatus.UpdateAvailable) ? AgentSubagentStatus.UpdateAvailable
-            : AgentSubagentStatus.Current;
+        var (status, reasons) = Pins(card.Subagents);
         var root = new AgentTreeNode(rootPath, draft.Title, false, $"Revision {draft.Revision}", status)
         {
             Sources = sources.GetValueOrDefault(rootPath) ?? [],
-            Reason = status switch
-            {
-                AgentSubagentStatus.NeedsReview => "A subagent needs review. This agent can't run until it's updated, replaced or removed.",
-                AgentSubagentStatus.UpdateAvailable => "A subagent has a newer revision. Runs keep using the pinned revision until you update it.",
-                _ => null,
-            },
-            Children = children,
+            Reason = Join(reasons),
+            Children = [.. card.Subagents.Select(child => Subagent(child, $"{rootPath}/{child.Reference.FunctionName}", sources))],
         };
         return new($"private:{draft.Id}", $"Agent tree for {draft.Title}", root);
     }
@@ -74,26 +66,52 @@ public static class AgentTrees
     {
         var reference = state.Reference;
         var builtIn = reference.BuiltInFingerprint is not null;
-        var children = state.Subagents.Select(child => Subagent(child, $"{path}/{child.Reference.FunctionName}", sources)).ToArray();
+        var (pinStatus, reasons) = Pins(state.Subagents);
+        // A problem with this pin itself comes first, because fixing its subagents won't make it usable.
+        if (state.Unavailable)
+        {
+            reasons.Insert(0, builtIn
+                ? $"Built-in version {reference.Revision} is no longer installed or has changed. Replace or remove it."
+                : "This agent is archived or its pinned revision is unavailable. Replace or remove it.");
+        }
+        if (state.Status == AgentSubagentStatus.UpdateAvailable)
+        {
+            reasons.Insert(0, "A newer revision of this agent is saved. Runs keep using the pinned revision until you update it.");
+        }
+        var status = state.Status == AgentSubagentStatus.NeedsReview ? AgentSubagentStatus.NeedsReview
+            : state.Status == AgentSubagentStatus.UpdateAvailable ? AgentSubagentStatus.UpdateAvailable
+            : pinStatus;
         return new(path, state.Title ?? $"Unavailable agent ({reference.FunctionName})", builtIn,
-            builtIn ? $"Version {reference.Revision}" : $"Revision {reference.Revision}", state.Status)
+            builtIn ? $"Version {reference.Revision}" : $"Revision {reference.Revision}", status)
         {
             Sources = sources.GetValueOrDefault(path) ?? [],
-            Reason = Reason(state, builtIn),
-            Children = children,
+            Reason = Join(reasons),
+            Children = [.. state.Subagents.Select(child => Subagent(child, $"{path}/{child.Reference.FunctionName}", sources))],
         };
     }
 
-    private static string? Reason(AgentSubagentState state, bool builtIn) => state.Status switch
+    /// <summary>
+    /// What an agent's own pins need: review when any of them does, or an update when any of them has a newer revision.
+    /// Updates don't roll up further, because only the agent that owns an outdated pin can update it.
+    /// </summary>
+    private static (AgentSubagentStatus Status, List<string> Reasons) Pins(IReadOnlyList<AgentSubagentState> pins)
     {
-        AgentSubagentStatus.UpdateAvailable => "A newer revision of this agent is saved. Runs keep using the pinned revision until you update it.",
-        AgentSubagentStatus.NeedsReview when builtIn =>
-            $"Built-in version {state.Reference.Revision} is no longer installed or has changed. Replace or remove it.",
-        AgentSubagentStatus.NeedsReview when state.Subagents.Any(child => child.Status == AgentSubagentStatus.NeedsReview) =>
-            "One of its subagents needs review.",
-        AgentSubagentStatus.NeedsReview => "This agent is archived or its pinned revision is unavailable. Replace or remove it.",
-        _ => null,
-    };
+        var reasons = new List<string>();
+        var status = AgentSubagentStatus.Current;
+        if (pins.Any(pin => pin.Status == AgentSubagentStatus.NeedsReview))
+        {
+            status = AgentSubagentStatus.NeedsReview;
+            reasons.Add("A subagent needs review. This agent can't run until it's updated, replaced or removed.");
+        }
+        if (pins.Any(pin => pin.Status == AgentSubagentStatus.UpdateAvailable))
+        {
+            status = status == AgentSubagentStatus.Current ? AgentSubagentStatus.UpdateAvailable : status;
+            reasons.Add("A subagent has a newer revision. Runs keep using the pinned revision until you update it.");
+        }
+        return (status, reasons);
+    }
+
+    private static string? Join(List<string> reasons) => reasons.Count == 0 ? null : string.Join(" ", reasons);
 
     private static IReadOnlyList<string> Labels(IReadOnlyList<AgentSelectedSource> sources) =>
         [.. sources.Select(source => $"{source.ToolLabel}: {source.Label}")];

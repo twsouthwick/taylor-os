@@ -174,11 +174,11 @@ internal sealed class PrivateAgentTree(BuiltInAgentCatalog builtIns, IReadOnlyDi
             var title = target?.Configuration.Title;
             sources.Add(new(path, title ?? pin.AgentId, pin.Revision, target?.Snapshot().Tools ?? []));
             var children = target is null ? [] : DescribeChildren(target, path, remainingDepth);
-            var status = target is not { Archived: false }
-                || children.Any(child => child.Status == AgentSubagentStatus.NeedsReview)
+            var unavailable = target is not { Archived: false };
+            var status = unavailable || children.Any(child => child.Status == AgentSubagentStatus.NeedsReview)
                 ? AgentSubagentStatus.NeedsReview
-                : target.CurrentRevision > target.Revision ? AgentSubagentStatus.UpdateAvailable : AgentSubagentStatus.Current;
-            return new(pin.Draft(), title, status, children);
+                : target!.CurrentRevision > target.Revision ? AgentSubagentStatus.UpdateAvailable : AgentSubagentStatus.Current;
+            return new(pin.Draft(), title, status, children) { Unavailable = unavailable };
         }
     }
 

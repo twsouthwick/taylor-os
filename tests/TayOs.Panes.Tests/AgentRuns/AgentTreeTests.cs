@@ -61,15 +61,52 @@ public sealed class AgentTreeTests
 
         var archived = Item(tree, "Unavailable agent (archived_helper)");
         Assert.Contains("archived or its pinned revision is unavailable", Details(archived));
-        Assert.Contains("One of its subagents needs review", Details(Item(tree, "Level one")));
+        Assert.Contains("A subagent needs review", Details(Item(tree, "Level one")));
+
+        // An outdated pin shows on the agent that owns it, and doesn't roll up further.
+        var owner = Item(tree, "Level three");
+        Assert.Equal("Update available", Status(owner));
+        Assert.Contains("A subagent has a newer revision", Details(owner));
+        Assert.Equal("Update available", Status(Item(tree, "Level four")));
+        Assert.DoesNotContain("newer revision", Details(Item(tree, "Level two")));
 
         // Only the focused node's editor button is a Tab stop.
         Assert.Equal("0", weekly.QuerySelector(":scope > .agent-tree__node .agent-tree__edit")!.GetAttribute("tabindex"));
         var edit = builtIn.QuerySelector(".agent-tree__edit")!;
         Assert.Equal("-1", edit.GetAttribute("tabindex"));
-        Assert.Equal("Review News digest in the editor", edit.GetAttribute("aria-label"));
+        Assert.Equal("Open editor for News digest", edit.GetAttribute("aria-label"));
         await edit.ClickAsync(new());
         Assert.Equal(1, edits);
+    }
+
+    [Fact]
+    public async Task AnArchivedPinExplainsItselfBeforeItsSubagentsProblems()
+    {
+        await using var ui = CreateContext(out _);
+        var missing = new AgentSubagentState(new("gone", "Gone.", "news.digest", "1") { BuiltInFingerprint = "old" }, null,
+            AgentSubagentStatus.NeedsReview, []) { Unavailable = true };
+        var archived = new AgentSubagentState(new("helper", "Helps.", $"private:{Guid.NewGuid()}", "2"), "Helper",
+            AgentSubagentStatus.NeedsReview, [missing]) { Unavailable = true };
+        var draft = new PrivateAgentDraft(Guid.NewGuid(), 1, "Parent", "Delegate.", []);
+        var tree = Render(ui, AgentTrees.ForPrivate(new(draft, false, []) { Subagents = [archived] }));
+
+        var reason = Item(tree, "Helper").QuerySelector(":scope > .agent-tree__node .agent-tree__reason")!.TextContent;
+        Assert.StartsWith("This agent is archived or its pinned revision is unavailable.", reason, StringComparison.Ordinal);
+        Assert.Contains("A subagent needs review.", reason);
+    }
+
+    [Fact]
+    public async Task ClickingOrActivatingABranchOpensAndClosesIt()
+    {
+        await using var ui = CreateContext(out _);
+        var tree = Render(ui, AgentTrees.ForPrivate(Card()));
+
+        await Item(tree, "Level one").ClickAsync(new());
+        Assert.Equal("false", Item(tree, "Level one").GetAttribute("aria-expanded"));
+        Assert.Equal("true", Item(tree, "Weekly review").GetAttribute("aria-expanded"));
+        Assert.Equal("0", Item(tree, "Level one").GetAttribute("tabindex"));
+        await Item(tree, "Level one").ClickAsync(new());
+        Assert.Equal("true", Item(tree, "Level one").GetAttribute("aria-expanded"));
     }
 
     [Fact]
@@ -156,13 +193,13 @@ public sealed class AgentTreeTests
 
         var levelTwo = Private("level_two", "Level two", 1, AgentSubagentStatus.NeedsReview,
             Private("level_three", "Level three", 1, AgentSubagentStatus.Current,
-                Private("level_four", "Level four", 1, AgentSubagentStatus.Current,
+                Private("level_four", "Level four", 1, AgentSubagentStatus.UpdateAvailable,
                     Private("level_five", "Level five", 1, AgentSubagentStatus.Current))),
-            Private("archived_helper", null, 1, AgentSubagentStatus.NeedsReview));
+            Private("archived_helper", null, 1, AgentSubagentStatus.NeedsReview) with { Unavailable = true });
         var levelOne = Private("level_one", "Level one", 1, AgentSubagentStatus.NeedsReview, levelTwo);
         var mail = Private("mail_triage", "Mail triage", 2, AgentSubagentStatus.UpdateAvailable);
         var news = new AgentSubagentState(new("news_digest", "Summarizes news.", "news.digest", "3") { BuiltInFingerprint = "abc" },
-            "News digest", AgentSubagentStatus.NeedsReview, []);
+            "News digest", AgentSubagentStatus.NeedsReview, []) { Unavailable = true };
         var draft = new PrivateAgentDraft(Guid.NewGuid(), 4, "Weekly review", "Review the week.", []);
         return new(draft, false, [])
         {

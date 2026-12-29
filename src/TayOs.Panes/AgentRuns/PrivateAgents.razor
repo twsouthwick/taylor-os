@@ -15,7 +15,7 @@
         {
             <fieldset disabled="@Model.Busy">
                 <legend>@(draft.Id is null ? "New private agent" : $"Edit revision {draft.Revision}")</legend>
-                <label class="agent-field">Agent name <input required maxlength="160" value="@draft.Title"
+                <label class="agent-field">Agent name <input @ref="_editorTitle" required maxlength="160" value="@draft.Title"
                         @onchange="args => SetTitle(args.Value as string)" /></label>
                 <label class="agent-field">Instructions <textarea required maxlength="16000" rows="6" value="@draft.Instructions"
                         @onchange="args => SetInstructions(args.Value as string)"></textarea></label>
@@ -180,6 +180,16 @@
 </AgentRunsRegion>
 
 @code {
+    private ElementReference _editorTitle;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Model is { Draft: not null, Page: not null } && Model.EditorFocus?.Take() == true)
+        {
+            await _editorTitle.FocusAsync();
+        }
+    }
+
     private Task Change(Func<PrivateAgentDraft, PrivateAgentDraft> change) => Model.OnDraftChanged.InvokeAsync(change);
 
     private Task SetTitle(string? title) => Change(draft => draft with { Title = title ?? "" });

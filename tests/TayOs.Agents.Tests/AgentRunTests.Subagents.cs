@@ -82,8 +82,8 @@ public sealed partial class AgentRunTests
         Assert.False(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
 
         await agents.ArchiveAsync(child.Id!.Value, 2, default);
-        Assert.Equal(AgentSubagentStatus.NeedsReview,
-            (await agents.LoadAsync(default)).Agents.Single(agent => agent.Draft.Id == root.Id).Subagents[0].Status);
+        var archivedPin = (await agents.LoadAsync(default)).Agents.Single(agent => agent.Draft.Id == root.Id).Subagents[0];
+        Assert.Equal((AgentSubagentStatus.NeedsReview, true), (archivedPin.Status, archivedPin.Unavailable));
         var unavailable = await Assert.ThrowsAsync<JobFailedException>(() =>
             stores.Runs.StartAsync("archived", snapshot, AgentRunTrigger.Manual, true, default));
         Assert.Equal("agent_subagent_unavailable", unavailable.ErrorCode);
@@ -172,7 +172,8 @@ public sealed partial class AgentRunTests
         });
         Assert.Equal("Paused because the agent was archived.", page.Schedules.Single(schedule => schedule.AgentTitle == "Leaf (archived)").Error);
         var rootState = Assert.Single((await agents.LoadAsync(default)).Agents.Single(agent => agent.Draft.Id == root.Id).Subagents);
-        Assert.Equal(AgentSubagentStatus.NeedsReview, rootState.Status);
+        Assert.Equal((AgentSubagentStatus.NeedsReview, false), (rootState.Status, rootState.Unavailable));
+        Assert.True(Assert.Single(rootState.Subagents).Unavailable);
         changes.Received(1).Publish(owner, ChangeTopic.AgentDefinitions);
         changes.Received(1).Publish(owner, ChangeTopic.AgentSchedules);
     }

@@ -12,5 +12,8 @@ export function connect(tree) {
 }
 
 export function focusActive(tree) {
-    tree.querySelector('[role="treeitem"][tabindex="0"]')?.focus();
+    // An expanded item spans its subagents, so scroll its own row into view rather than the whole item.
+    const item = tree.querySelector('[role="treeitem"][tabindex="0"]');
+    item?.focus({ preventScroll: true });
+    item?.querySelector(':scope > .agent-tree__node')?.scrollIntoView({ block: "nearest" });
 }

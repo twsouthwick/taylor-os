@@ -80,6 +80,10 @@
     color: var(--text-muted);
 }
 
+.agent-tree__item[aria-expanded] > .agent-tree__node {
+    cursor: pointer;
+}
+
 .agent-tree__item[aria-expanded] > .agent-tree__node > .agent-tree__chevron {
     border-radius: var(--radius-small);
     background: var(--surface-muted);

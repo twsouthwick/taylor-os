@@ -108,9 +108,8 @@ public partial class AgentTree
         _focusPending = true;
     }
 
-    private void Select(Row row) => Focus(row);
-
-    private void Toggle(Row row)
+    /// <summary>A click or a screen reader's activation focuses the node and opens or closes its branch.</summary>
+    private void Activate(Row row)
     {
         Focus(row);
         SetOpen(row, _collapsed.Contains(row.Node.Key));

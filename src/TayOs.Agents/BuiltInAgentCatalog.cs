@@ -84,7 +84,7 @@ internal sealed class BuiltInAgentCatalog
         }
         catch (JobFailedException error) when (error.ErrorCode == AgentSubagents.UnavailableCode)
         {
-            return new(pin.Draft(), null, AgentSubagentStatus.NeedsReview, []);
+            return new(pin.Draft(), null, AgentSubagentStatus.NeedsReview, []) { Unavailable = true };
         }
     }
 

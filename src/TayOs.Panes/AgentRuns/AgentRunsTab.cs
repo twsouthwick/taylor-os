@@ -24,6 +24,7 @@ public sealed class AgentRunsTab : ControlPane
     private PaneDestination? _destination;
     private FocusRequest? _detailFocus;
     private FocusRequest? _privateFocus;
+    private FocusRequest? _privateEditorFocus;
     private FocusRequest? _editorFocus;
 
     protected override string DetailBackLabel => "Back to run history";
@@ -194,6 +195,7 @@ public sealed class AgentRunsTab : ControlPane
             new(state.LoadError is null ? state.Page : null, state.Draft, state.Selected, state.Approved, state.ConfirmArchive, state.Busy,
                 _privateFocus)
             {
+                EditorFocus = _privateEditorFocus,
                 OnCreate = Handle(() => Run(state.Create)),
                 OnRefresh = Handle(state.LoadAsync),
                 OnSelect = Handle<Guid>(id => Run(() => state.Select(id))),
@@ -212,10 +214,15 @@ public sealed class AgentRunsTab : ControlPane
         {
             yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, AgentTrees.ForPrivate(card) with
             {
-                OnEdit = card.Archived ? default : Handle(() =>
+                OnEdit = card.Archived || state.Busy ? default : Handle(() =>
                 {
-                    state.Edit(card.Draft);
-                    _privateFocus = new();
+                    // An archive or other change can finish after the button was rendered.
+                    if (!state.Busy && state.Draft is null && state.Selected is { Archived: false } current
+                        && current.Draft.Id == card.Draft.Id)
+                    {
+                        state.Edit(current.Draft);
+                        _privateEditorFocus = new();
+                    }
                     return Task.CompletedTask;
                 }),
             });

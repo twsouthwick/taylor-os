@@ -23,9 +23,10 @@
                     aria-expanded="@(branch ? (open ? "true" : "false") : null)"
                     tabindex="@(active ? 0 : -1)"
                     @onfocus="() => _active = node.Key"
+                    @onclick="() => Activate(row)" @onclick:stopPropagation="true"
                     @onkeydown="args => KeyDown(row, args)" @onkeydown:stopPropagation="true">
             <div class="agent-tree__node">
-                <span class="agent-tree__chevron" aria-hidden="true" @onclick="() => Toggle(row)">
+                <span class="agent-tree__chevron" aria-hidden="true">
                     @if (branch)
                     {
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
@@ -34,7 +35,7 @@
                         </svg>
                     }
                 </span>
-                <div class="agent-tree__body" @onclick="() => Select(row)">
+                <div class="agent-tree__body">
                     <span class="agent-tree__outline">@Outline(row)</span>
                     <span class="agent-tree__heading">
                         <strong id="@($"{id}-title")" class="agent-tree__title">@node.Title</strong>
@@ -55,7 +56,7 @@
                     @if (node.Reason is not null && Model.OnEdit.HasDelegate)
                     {
                         <button type="button" class="agent-tree__edit" tabindex="@(active ? 0 : -1)"
-                                aria-label="@($"Review {node.Title} in the editor")"
+                                aria-label="@($"Open editor for {node.Title}")"
                                 @onclick="Model.OnEdit" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
                             Open editor
                         </button>

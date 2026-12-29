@@ -590,6 +590,7 @@ public sealed class AgentRunsTabTests
 
         Assert.Equal("Edit revision 2", tab.Find("section[aria-label='My agents'] legend").TextContent);
         Assert.Empty(tab.FindAll("[role=tree]"));
+        ui.JSInterop.VerifyFocusAsyncInvoke();
     }
 
     [Fact]

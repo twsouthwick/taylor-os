@@ -143,7 +143,11 @@ public enum AgentSubagentStatus
 }
 
 public sealed record AgentSubagentState(AgentSubagentDraft Reference, string? Title, AgentSubagentStatus Status,
-    IReadOnlyList<AgentSubagentState> Subagents);
+    IReadOnlyList<AgentSubagentState> Subagents)
+{
+    /// <summary>Whether the pinned target itself is archived, missing or changed, not only one of its subagents.</summary>
+    public bool Unavailable { get; init; }
+}
 
 public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source);
 
