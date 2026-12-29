@@ -15,7 +15,13 @@ internal sealed class MailPaperContributor(ITransientFailureDetector transient, 
 
     public PaperSectionDescriptor Section => new("mail", "Inbox", 20, PaperSectionPresentation.Correspondence,
         Display: new("Needs you", "From your Inbox", "Needs you", "No saved Needs you items.",
-            "Copilot didn't choose any Inbox items for this edition.", "mail", "Open Mail"));
+            "Copilot didn't choose any Inbox items for this edition.", "mail", "Open Mail")
+        {
+            UnavailableStoryLinkLabel = "Open in Mail",
+            UnavailableStoryPrintNote = "Read it in Mail.",
+            PrintStorySingular = "Needs you item",
+            PrintStoryPlural = "Needs you items",
+        });
 
     public string EditorialInstructions =>
         "Set fullText to true only for a mail candidate whose exact wording or context matters, at most 2; "

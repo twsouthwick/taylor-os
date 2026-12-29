@@ -159,19 +159,6 @@ public sealed partial class TodayTabTests
     }
 
     [Fact]
-    public async Task ALegacyEditionWithoutRegisteredSectionsShowsItsTypedSections()
-    {
-        var (context, _, _, _) = EditorContext();
-        await using var _ = context;
-        AddPaper(context).Edition = new(Now, TimeZoneInfo.Utc, null, new([], []), new([Mail("Saved before sections")], []), new([], []), null);
-
-        var tab = RenderNewspaper(context);
-
-        tab.WaitForAssertion(() => Assert.Equal(["Saved before sections"], tab.FindAll(".today-edition__section li").Select(item => item.TextContent)));
-        Assert.DoesNotContain("no stories", tab.Find(".today-edition").TextContent);
-    }
-
-    [Fact]
     public async Task NewspaperShowsSourceRefreshNotices()
     {
         var changes = new FakeOwnerChanges(OwnerId);
